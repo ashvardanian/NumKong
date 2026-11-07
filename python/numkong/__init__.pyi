@@ -5,7 +5,7 @@ Author: Ash Vardanian
 Date: August 3, 2024
 """
 
-from collections.abc import Buffer
+from collections.abc import Buffer, Callable, Sequence
 from enum import IntEnum, IntFlag
 from typing import Any, Literal, TypedDict, Unpack, overload
 
@@ -16,6 +16,7 @@ from typing import Any, Literal, TypedDict, Unpack, overload
 #
 # We cannot maintain a separate `.pyi` file for every Python version, so assume Python 3.12 with
 # NumPy available.
+from numpy import dtype as _DType
 from numpy.typing import NDArray
 
 # region Forward Declarations and Shared Types
@@ -431,6 +432,88 @@ class BlockScaledTensor:
     def resize(self, *shape: int) -> BlockScaledTensor: ...
     def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> BlockScaledTensor: ...
     def __repr__(self) -> str: ...
+
+class Generator:
+    def __init__(self, seed: int | None = None, *, array_factory: Callable[..., _PlainTensorLike] | None = None) -> None: ...
+    @property
+    def state(self) -> int: ...
+    @state.setter
+    def state(self, value: int) -> None: ...
+    def random(
+        self,
+        size: int | tuple[int, ...] | None = None,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def standard_normal(
+        self,
+        size: int | tuple[int, ...] | None = None,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def uniform(
+        self,
+        low: float | _PlainTensorLike = 0.0,
+        high: float | _PlainTensorLike = 1.0,
+        size: int | tuple[int, ...] | None = None,
+        *,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def normal(
+        self,
+        loc: float | _PlainTensorLike = 0.0,
+        scale: float | _PlainTensorLike = 1.0,
+        size: int | tuple[int, ...] | None = None,
+        *,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def laplace(
+        self,
+        loc: float | _PlainTensorLike = 0.0,
+        scale: float | _PlainTensorLike = 1.0,
+        size: int | tuple[int, ...] | None = None,
+        *,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def beta(
+        self,
+        a: float | _PlainTensorLike,
+        b: float | _PlainTensorLike,
+        size: int | tuple[int, ...] | None = None,
+        *,
+        dtype: str | type | _DType = "float64",
+        out: _PlainTensorLike | None = None,
+    ) -> float | Tensor | _PlainTensorLike | None: ...
+    def poisson(
+        self,
+        lam: float | _PlainTensorLike = 1.0,
+        size: int | tuple[int, ...] | None = None,
+        *,
+        out: _PlainTensorLike | None = None,
+    ) -> int | Tensor | _PlainTensorLike | None: ...
+    def integers(
+        self,
+        low: int | _PlainTensorLike,
+        high: int | _PlainTensorLike | None = None,
+        size: int | tuple[int, ...] | None = None,
+        dtype: str | type | _DType = "int64",
+        endpoint: bool = False,
+        *,
+        out: _PlainTensorLike | None = None,
+    ) -> int | Tensor | _PlainTensorLike | None: ...
+    def choice(
+        self,
+        a: int | Sequence[object] | _PlainTensorLike,
+        size: int | tuple[int, ...] | None = None,
+        replace: bool = True,
+        p: Sequence[float] | _PlainTensorLike | None = None,
+        axis: int = 0,
+        shuffle: bool = True,
+    ) -> object: ...
+    def shuffle(self, x: list[object] | _PlainTensorLike, axis: int = 0) -> None: ...
 
 class DotsPackedMatrix:
     def __new__(
