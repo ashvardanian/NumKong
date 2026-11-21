@@ -420,11 +420,25 @@ class Tensor:
         """Reset to an empty shape (size 0) while keeping the allocated capacity."""
         ...
 
-    def moments(self) -> tuple[float, float]:
+    def moments(
+        self,
+        axis: int | tuple[int, ...] | None = None,
+        *,
+        keepdims: bool = False,
+        out: tuple[Tensor, Tensor] | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> tuple[float | int, float | int] | tuple[Tensor, Tensor]:
         """Return the sum and the sum of squares of all elements."""
         ...
 
-    def minmax(self) -> tuple[float, int, float, int] | None:
+    def minmax(
+        self,
+        axis: int | tuple[int, ...] | None = None,
+        *,
+        keepdims: bool = False,
+        out: tuple[Tensor, Tensor, Tensor, Tensor] | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> tuple[float, int, float, int] | tuple[Tensor, Tensor, Tensor, Tensor] | None:
         """Return `(min_value, min_index, max_value, max_index)`, or None when every element is NaN."""
         ...
 
@@ -1568,23 +1582,46 @@ def astype(
 def moments(
     a: _BufferType,
     /,
+    axis: int | tuple[int, ...] | None = None,
     *,
+    keepdims: bool = False,
+    out: tuple[Tensor, Tensor] | None = None,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[float, float]:
-    """Compute the sum and the sum of squares of all elements, returned as a pair."""
+) -> tuple[float | int, float | int] | tuple[Tensor, Tensor]:
+    """Return the sum and the sum of squares, or per-slice pairs along one or more axes.
+
+    Args:
+      a: Input Tensor, NumPy array or any buffer-protocol object.
+      axis: Axis or axes to reduce along, or None to reduce every element to a pair of scalars.
+      keepdims: Keep each reduced axis as a size-1 dimension.
+      out: Preallocated pair of Tensors for the sums and the sums of squares.
+      dtype: Input dtype to read `a` as, overriding the one it reports.
+    """
     ...
 
 def minmax(
     a: _BufferType,
     /,
+    axis: int | tuple[int, ...] | None = None,
     *,
+    keepdims: bool = False,
+    out: tuple[Tensor, Tensor, Tensor, Tensor] | None = None,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[float, int, float, int] | None:
-    """Find the smallest and largest elements with their indices.
+) -> tuple[float, int, float, int] | tuple[Tensor, Tensor, Tensor, Tensor] | None:
+    """Find the smallest and largest elements with their indices, or per-slice ones along axes.
 
     Returns `(min_value, min_index, max_value, max_index)`, or None when every element is NaN.
+    With an axis, returns four Tensors whose `uint64` indices count within each slice, and an
+    all-NaN slice reports `2**64 - 1` as both indices.
+
+    Args:
+      a: Input Tensor, NumPy array or any buffer-protocol object.
+      axis: Axis or axes to reduce along, or None to reduce every element to four scalars.
+      keepdims: Keep each reduced axis as a size-1 dimension.
+      out: Preallocated four Tensors for the minimums, their indices, the maximums and theirs.
+      dtype: Input dtype to read `a` as, overriding the one it reports.
     """
     ...
 
