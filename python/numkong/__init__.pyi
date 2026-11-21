@@ -336,6 +336,7 @@ class Tensor:
         keepdims: bool = False,
         out: tuple[Tensor, Tensor] | None = None,
         dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+        accumulator_dtype: Literal["float64"] | None = None,
         **dispatch: Unpack[_Dispatch],
     ) -> tuple[float | int, float | int] | tuple[Tensor, Tensor]: ...
     def minmax(
@@ -1208,6 +1209,7 @@ def moments(
     keepdims: bool = False,
     out: tuple[Tensor, Tensor] | None = None,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    accumulator_dtype: Literal["float64"] | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[float | int, float | int] | tuple[Tensor, Tensor]: ...
 def minmax(
