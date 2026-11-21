@@ -607,6 +607,116 @@ def test_module_sum_takes_an_axis_tuple(capabilities, np_rng: np.random.Generato
     assert_allclose(result, expected)
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize(
+    ("dtype", "result_dtype"), [("uint8", "uint64"), ("float16", "float32"), ("float32", "float64")]
+)
+@pytest.mark.parametrize(("shape", "axes", "keepdims"), [((5, 7, 3), (0, 1), False), ((2, 5, 7, 9), (0, 1, 2), True)])
+def test_moments_along_axes_matches_numpy(dtype, result_dtype, shape, axes, keepdims, np_rng):
+    """Reduce interleaved channels into two tensors of per-channel moments."""
+    pixels = np_rng.integers(0, 16, size=shape).astype(dtype)
+    sums, squares = nk.moments(pixels, axis=axes, keepdims=keepdims)
+    wide = pixels.astype(result_dtype)
+    for actual, expected in (
+        (sums, wide.sum(axis=axes, keepdims=keepdims)),
+        (squares, (wide * wide).sum(axis=axes, keepdims=keepdims)),
+    ):
+        assert isinstance(actual, nk.Tensor)
+        actual_array = np.asarray(actual)
+        assert actual_array.dtype == expected.dtype
+        np.testing.assert_array_equal(actual_array, expected)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("axis", [1, (-1, 0)])
+def test_moments_with_strided_input(axis):
+    """Accept signed input and negative strides, with distinct sum and square dtypes."""
+    values = np.arange(-30, 30, dtype=np.int16).reshape(3, 4, 5)
+    view = values[:, ::-1, ::2]
+    expected_sum = view.sum(axis=axis, dtype=np.int64)
+    expected_squares = (view.astype(np.int64) ** 2).sum(axis=axis, dtype=np.uint64)
+    for result in (
+        nk.moments(view, axis=axis),
+        nk.Tensor(values)[:, ::-1, ::2].moments(axis=axis),
+    ):
+        sums, squares = map(np.asarray, result)
+        assert sums.dtype == expected_sum.dtype
+        assert squares.dtype == expected_squares.dtype
+        np.testing.assert_array_equal(sums, expected_sum)
+        np.testing.assert_array_equal(squares, expected_squares)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize(("shape", "axis", "out_shape"), [((0, 4, 3), (0, 1), (3,)), ((2, 0, 3), (0, 2), (0,))])
+def test_moments_empty_axis(shape, axis, out_shape):
+    """Empty reductions produce zero moments with the unreduced shape."""
+    sums, squares = nk.moments(np.empty(shape, dtype=np.float32), axis=axis)
+    expected = np.zeros(out_shape, dtype=np.float64)
+    np.testing.assert_array_equal(np.asarray(sums), expected)
+    np.testing.assert_array_equal(np.asarray(squares), expected)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_moments_along_axes_write_out(np_rng: np.random.Generator):
+    """out=(sums, squares) receives both moments and is returned."""
+    pixels = np_rng.integers(0, 16, size=(5, 7, 3)).astype(np.uint8)
+    out = (nk.zeros((3,), dtype="uint64"), nk.zeros((3,), dtype="uint64"))
+    result = nk.moments(pixels, axis=(0, 1), out=out)
+    assert result[0] is out[0]
+    assert result[1] is out[1]
+    wide = pixels.astype(np.uint64)
+    np.testing.assert_array_equal(np.asarray(out[0]), wide.sum(axis=(0, 1)))
+    np.testing.assert_array_equal(np.asarray(out[1]), (wide * wide).sum(axis=(0, 1)))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["uint8", "float32"])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_minmax_along_an_axis_matches_numpy(dtype: str, axis: int, np_rng: np.random.Generator):
+    """Extremes and their uint64 indices along one axis match NumPy."""
+    values = np_rng.permutation(5 * 7 * 3).reshape(5, 7, 3).astype(dtype)
+    mins, argmins, maxs, argmaxs = nk.minmax(values, axis)
+    assert np.asarray(argmins).dtype == np.uint64
+    np.testing.assert_array_equal(np.asarray(mins), values.min(axis=axis))
+    np.testing.assert_array_equal(np.asarray(argmins), values.argmin(axis=axis))
+    np.testing.assert_array_equal(np.asarray(maxs), values.max(axis=axis))
+    np.testing.assert_array_equal(np.asarray(argmaxs), values.argmax(axis=axis))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_minmax_along_axes_keeps_dims(np_rng: np.random.Generator):
+    """A tuple of axes with keepdims=True indexes elements within each flattened slice."""
+    values = np_rng.permutation(5 * 7 * 3).reshape(5, 7, 3).astype(np.float32)
+    flat = values.reshape(35, 3)
+    expected = (flat.min(axis=0), flat.argmin(axis=0), flat.max(axis=0), flat.argmax(axis=0))
+    for actual, wanted in zip(nk.Tensor(values).minmax(axis=(0, 1), keepdims=True), expected, strict=True):
+        assert actual.shape == (1, 1, 3)
+        np.testing.assert_array_equal(np.asarray(actual).reshape(3), wanted)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_minmax_along_axes_write_out(np_rng: np.random.Generator):
+    """out=(mins, argmins, maxs, argmaxs) receives all four results and is returned."""
+    values = np_rng.permutation(5 * 7 * 3).reshape(5, 7, 3).astype(np.float32)
+    out = tuple(nk.zeros((3,), dtype=dtype) for dtype in ("float32", "uint64", "float32", "uint64"))
+    result = nk.minmax(values, axis=(0, 1), out=out)
+    assert all(actual is given for actual, given in zip(result, out, strict=True))
+    np.testing.assert_array_equal(np.asarray(out[1]), values.reshape(35, 3).argmin(axis=0))
+    np.testing.assert_array_equal(np.asarray(out[3]), values.reshape(35, 3).argmax(axis=0))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_minmax_along_an_axis_flags_all_nan_slices():
+    """An all-NaN slice reports 2**64 - 1 as both indices, where the scalar form returns None."""
+    values = np.array([[np.nan, np.nan], [np.nan, 1.0]], dtype=np.float32)
+    mins, argmins, maxs, argmaxs = nk.minmax(values, axis=1)
+    np.testing.assert_array_equal(np.asarray(argmins), [2**64 - 1, 1])
+    np.testing.assert_array_equal(np.asarray(argmaxs), [2**64 - 1, 1])
+    np.testing.assert_array_equal(np.asarray(mins), [np.inf, 1.0])
+    np.testing.assert_array_equal(np.asarray(maxs), [-np.inf, 1.0])
+    assert nk.minmax(values[0]) is None
+
+
 # endregion Multi-axis reductions
 
 # region N-D tensor contraction tests

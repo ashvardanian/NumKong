@@ -547,6 +547,17 @@ assert nk_sumsq > int(naive_sumsq)
 
 Same-width accumulation is a bad default for low-precision storage.
 
+Pass `axis` to get two tensors with the same reduced shape.
+These reductions leave one sum and one sum of squares per channel:
+
+```python
+images = np.arange(2 * 4 * 8 * 3, dtype=np.uint8).reshape(2, 4, 8, 3)
+sums, sums_of_squares = nk.moments(images, axis=(0, 1, 2))
+assert sums.shape == sums_of_squares.shape == (3,)
+```
+
+Pass `keepdims=True` to retain the reduced axes with length one, and `out` with a pair of tensors to write into them.
+
 ## Min/Max Reductions
 
 Min/max reductions are in a separate section because they cover strided reduction cases.
@@ -576,6 +587,18 @@ Fresh measurement for the rewritten docs:
 on an Apple M2 Pro, `np.argmin(matrix[:, 1])` on a row-major float32 array of 2,000,000 x 3 took about 1.63 ms median.
 The equivalent NumKong `Tensor(... )[:, 1].argmin()` took about `0.67 ms` median.
 That is about `2.45x` faster on this strided reduction case.
+
+Pass `axis` to get four tensors with the same reduced shape: minimums, their indices, maximums and their indices.
+These reductions find the extremes of every channel:
+
+```python
+images = np.arange(2 * 4 * 8 * 3, dtype=np.uint8).reshape(2, 4, 8, 3)
+mins, argmins, maxs, argmaxs = nk.minmax(images, axis=(0, 1, 2))
+assert mins.shape == argmaxs.shape == (3,)
+```
+
+Indices count elements within each slice, and an all-NaN slice reports `2**64 - 1` for both, where the scalar form returns `None`.
+Pass `keepdims=True` to retain the reduced axes with length one, and `out` with four tensors to write into them.
 
 ## Sparse Operations
 
