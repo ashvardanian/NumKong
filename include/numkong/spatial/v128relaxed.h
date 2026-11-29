@@ -36,7 +36,7 @@
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
 #include "numkong/types.h"
-#include "numkong/spatial/v128.h" // `nk_angular_normalize_f64_v128_`
+#include "numkong/spatial/v128.h" // `nk_angular_normalize_f64_v128_`, `nk_angular_normalize_f32_v128_`
 #include "numkong/reduce/v128.h"  // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_v128_`
 #include "numkong/dot/v128.h"     // `nk_dot2_f64x2_v128_`, `nk_dot_stable_sum_f64x2_v128_`
 #include "numkong/cast/serial.h"
@@ -307,8 +307,7 @@ nk_angular_f16_v128relaxed_cycle:
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
 
-    // Normalize using f64 helper (handles edge cases: zero vectors, perpendicular, clamping)
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -397,7 +396,7 @@ nk_angular_bf16_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -477,7 +476,7 @@ nk_angular_e4m3_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -554,7 +553,7 @@ nk_angular_e5m2_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -631,7 +630,7 @@ nk_angular_e2m3_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -708,7 +707,7 @@ nk_angular_e3m2_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -851,7 +850,7 @@ NUMKONG_API nk_status_t nk_angular_u8_v128relaxed(nk_u8_t const *a, nk_u8_t cons
     nk_assert_(stream == NUMKONG_NULL);
     nk_i64_t dot_ab, norm_aa, norm_bb;
     nk_dots_triple_u8_v128relaxed_(a, b, n, &dot_ab, &norm_aa, &norm_bb);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)dot_ab, (nk_f64_t)norm_aa, (nk_f64_t)norm_bb);
+    *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab, (nk_f32_t)norm_aa, (nk_f32_t)norm_bb);
     return nk_success_k;
 }
 
@@ -961,7 +960,7 @@ NUMKONG_API nk_status_t nk_angular_i8_v128relaxed(nk_i8_t const *a, nk_i8_t cons
     nk_assert_(stream == NUMKONG_NULL);
     nk_i64_t dot_ab, norm_aa, norm_bb;
     nk_dots_triple_i8_v128relaxed_(a, b, n, &dot_ab, &norm_aa, &norm_bb);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)dot_ab, (nk_f64_t)norm_aa, (nk_f64_t)norm_bb);
+    *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab, (nk_f32_t)norm_aa, (nk_f32_t)norm_bb);
     return nk_success_k;
 }
 

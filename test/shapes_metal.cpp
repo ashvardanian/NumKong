@@ -15,7 +15,7 @@
 #include "cross_device.hpp" // `test_rmsds_packed`, `device_transport_packs`
 
 #if NUMKONG_ARCH_METAL_
-#include "numkong/shapes/metal.h" // `nk_wassersteinprocrustes_slot_bytes_metal_`
+#include "numkong/shapes/metal.h" // `nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_`
 #endif
 
 namespace ashvardanian::numkong::test {
@@ -51,10 +51,11 @@ error_stats_t test_transport_packed_metal() {
                       column_count * sizeof(nk_f32_t), flips, static_cast<void *>(memory), memory_bytes, capabilities,
                       backend.stream);
     };
+    nk::vector<f16_t> row_coordinates, column_coordinates;
     auto const row_packs = device_transport_packs<f16_t>(backend, generator, transport_layout_t::random_k, rows, points,
-                                                         stats);
+                                                         row_coordinates, stats);
     auto const column_packs = device_transport_packs<f16_t>(backend, generator, transport_layout_t::random_k, columns,
-                                                            largest, stats);
+                                                            largest, column_coordinates, stats);
     std::byte *memory = workspace.raw_values_data();
     stats.expect_true(
         launch(row_packs, rows, column_packs, columns, distances, turns, memory + 1, bytes) == nk_misaligned_k,
@@ -62,8 +63,8 @@ error_stats_t test_transport_packed_metal() {
     stats.expect_true(
         launch(row_packs, rows, column_packs, columns, distances, turns, memory, 1) == nk_unexpected_dimensions_k,
         "a workspace below one slot passed");
-    nk_size_t const slot_bytes = procrustes_k ? nk_wassersteinprocrustes_slot_bytes_metal_(largest)
-                                              : nk_gromovwassersteins_slot_bytes_metal_(largest);
+    nk_size_t const slot_bytes = procrustes_k ? nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest)
+                                              : nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest);
     nk_size_t const memory_bytes = nk::min_of(bytes, 6 * slot_bytes);
     stats.expect_status(launch(row_packs, rows, column_packs, columns, distances, turns, memory, memory_bytes));
     stats.expect_status(

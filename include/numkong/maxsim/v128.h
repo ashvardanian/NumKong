@@ -11,8 +11,8 @@
  *  range [-63, 63].
  *
  *  Each pack reads its source once: the first pass loads a row, stores it into the packed originals
- *  and accumulates its abs-max and F64 sum of squares. The second pass quantizes the originals row
- *  it just wrote.
+ *  and accumulates its abs-max and sum of squares, F32 for bf16 and f16 and F64 for f32. The second
+ *  pass quantizes the originals row it just wrote.
  */
 #ifndef NUMKONG_MAXSIM_V128_H
 #define NUMKONG_MAXSIM_V128_H
@@ -24,7 +24,7 @@
 #include "numkong/maxsim/serial.h" // `nk_maxsim_packed_header_t`
 #include "numkong/cast/serial.h"   // `nk_partial_load_b16x8_serial_`
 #include "numkong/cast/v128.h"     // `nk_f16x4_to_f32x4_v128_`
-#include "numkong/reduce/v128.h"   // `nk_reduce_max_f32x4_v128_`, `nk_reduce_add_f64x2_v128_`
+#include "numkong/reduce/v128.h"   // `nk_reduce_max_f32x4_v128_`, `nk_reduce_add_f32x4_v128_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -33,6 +33,17 @@ extern "C" {
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("simd128"))), apply_to = function)
 #endif
+
+/** Raises @p absmax_f32x4 to the magnitudes of @p first_f32x4 and @p second_f32x4 and adds their
+ *  squares to @p sumsq_f32x4. */
+NUMKONG_INLINE void nk_maxsim_moments_f32x4x2_v128_(v128_t first_f32x4, v128_t second_f32x4, v128_t *absmax_f32x4,
+                                                    v128_t *sumsq_f32x4) {
+    // Pseudo-maximum keeps the running lane when the new one is NaN, as the serial comparison does
+    *absmax_f32x4 = wasm_f32x4_pmax(*absmax_f32x4, wasm_f32x4_abs(first_f32x4));
+    *absmax_f32x4 = wasm_f32x4_pmax(*absmax_f32x4, wasm_f32x4_abs(second_f32x4));
+    *sumsq_f32x4 = wasm_f32x4_add(*sumsq_f32x4, wasm_f32x4_mul(first_f32x4, first_f32x4));
+    *sumsq_f32x4 = wasm_f32x4_add(*sumsq_f32x4, wasm_f32x4_mul(second_f32x4, second_f32x4));
+}
 
 /** Raises @p absmax_f32x4 to the magnitudes of @p values_f32x4 and adds their squares, each exact
  *  in F64, to @p sumsq_f64x2. */
@@ -76,7 +87,8 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
                                                                             sizeof(nk_bf16_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     v128_t const high_mask_u32x4 = wasm_i32x4_splat((int)0xFFFF0000);
 
@@ -85,19 +97,19 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
         nk_bf16_t *original_row = (nk_bf16_t *)(originals + vector_index * header->original_stride);
         nk_i8_t *quantized_row = quantized_i8 + vector_index * depth_i8_padded;
 
-        v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f64x2 = wasm_f64x2_splat(0);
+        v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f32x4 = wasm_f32x4_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
             nk_size_t const count = nk_min_of_two(depth - depth_index, 8);
             nk_b128_vec_t raw_vec;
             if (count == 8) nk_load_b128_v128_(source_row + depth_index * sizeof(nk_bf16_t), &raw_vec);
             else nk_partial_load_b16x8_serial_(source_row + depth_index * sizeof(nk_bf16_t), &raw_vec, count);
             nk_store_b128_v128_(&raw_vec, original_row + depth_index);
-            nk_maxsim_moments_f32x4_v128_(wasm_i32x4_shl(raw_vec.v128, 16), &absmax_f32x4, &sumsq_f64x2);
-            nk_maxsim_moments_f32x4_v128_(wasm_v128_and(raw_vec.v128, high_mask_u32x4), &absmax_f32x4, &sumsq_f64x2);
+            nk_maxsim_moments_f32x4x2_v128_(wasm_i32x4_shl(raw_vec.v128, 16),
+                                            wasm_v128_and(raw_vec.v128, high_mask_u32x4), &absmax_f32x4, &sumsq_f32x4);
         }
         nk_f32_t scale = nk_reduce_max_f32x4_v128_(absmax_f32x4) / 63.0f;
         if (scale == 0.0f) scale = 1.0f;
-        nk_f64_t const norm_squared = nk_reduce_add_f64x2_v128_(sumsq_f64x2);
+        nk_f32_t const norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
 
         v128_t const scale_f32x4 = wasm_f32x4_splat(scale);
         v128_t sum_i32x4 = wasm_i32x4_splat(0);
@@ -110,9 +122,8 @@ NUMKONG_INLINE void nk_maxsim_pack_bf16_v128_( //
                                                         wasm_i32x4_shl(wasm_u32x4_extend_high_u16x8(second_u16x8), 16),
                                                         scale_f32x4, quantized_row + depth_index, sum_i32x4);
         }
-        metadata[vector_index].inverse_norm_f64 = norm_squared <= 0.0 ? 0.0 : nk_rsqrt_f64_serial_(norm_squared);
-        metadata[vector_index].screen_weight_f32 = scale * (nk_f32_t)metadata[vector_index].inverse_norm_f64;
-        metadata[vector_index].sum_i8_i32 = nk_reduce_add_i32x4_v128_(sum_i32x4);
+        nk_maxsim_vector_metadata_f32_serial_(scale, norm_squared, nk_reduce_add_i32x4_v128_(sum_i32x4),
+                                              &metadata[vector_index]);
     }
 }
 
@@ -124,7 +135,8 @@ NUMKONG_INLINE void nk_maxsim_pack_f32_v128_( //
                                                                             sizeof(nk_f32_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
@@ -152,9 +164,8 @@ NUMKONG_INLINE void nk_maxsim_pack_f32_v128_( //
                 wasm_v128_load(original_row + depth_index), wasm_v128_load(original_row + depth_index + 4),
                 wasm_v128_load(original_row + depth_index + 8), wasm_v128_load(original_row + depth_index + 12),
                 scale_f32x4, quantized_row + depth_index, sum_i32x4);
-        metadata[vector_index].inverse_norm_f64 = norm_squared <= 0.0 ? 0.0 : nk_rsqrt_f64_serial_(norm_squared);
-        metadata[vector_index].screen_weight_f32 = scale * (nk_f32_t)metadata[vector_index].inverse_norm_f64;
-        metadata[vector_index].sum_i8_i32 = nk_reduce_add_i32x4_v128_(sum_i32x4);
+        nk_maxsim_vector_metadata_f64_serial_(scale, norm_squared, nk_reduce_add_i32x4_v128_(sum_i32x4),
+                                              &metadata[vector_index]);
     }
 }
 
@@ -166,7 +177,8 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
                                                                             sizeof(nk_f16_t), nk_cap_v128relaxed_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
 
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
@@ -174,7 +186,7 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
         nk_f16_t *original_row = (nk_f16_t *)(originals + vector_index * header->original_stride);
         nk_i8_t *quantized_row = quantized_i8 + vector_index * depth_i8_padded;
 
-        v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f64x2 = wasm_f64x2_splat(0);
+        v128_t absmax_f32x4 = wasm_f32x4_splat(0), sumsq_f32x4 = wasm_f32x4_splat(0);
         for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
             nk_size_t const count = nk_min_of_two(depth - depth_index, 8);
             nk_b128_vec_t raw_vec;
@@ -183,12 +195,12 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
             nk_store_b128_v128_(&raw_vec, original_row + depth_index);
             nk_b64_vec_t low_vec, high_vec;
             low_vec.u64 = raw_vec.u64s[0], high_vec.u64 = raw_vec.u64s[1];
-            nk_maxsim_moments_f32x4_v128_(nk_f16x4_to_f32x4_v128_(low_vec).v128, &absmax_f32x4, &sumsq_f64x2);
-            nk_maxsim_moments_f32x4_v128_(nk_f16x4_to_f32x4_v128_(high_vec).v128, &absmax_f32x4, &sumsq_f64x2);
+            nk_maxsim_moments_f32x4x2_v128_(nk_f16x4_to_f32x4_v128_(low_vec).v128,
+                                            nk_f16x4_to_f32x4_v128_(high_vec).v128, &absmax_f32x4, &sumsq_f32x4);
         }
         nk_f32_t scale = nk_reduce_max_f32x4_v128_(absmax_f32x4) / 63.0f;
         if (scale == 0.0f) scale = 1.0f;
-        nk_f64_t const norm_squared = nk_reduce_add_f64x2_v128_(sumsq_f64x2);
+        nk_f32_t const norm_squared = nk_reduce_add_f32x4_v128_(sumsq_f32x4);
 
         v128_t const scale_f32x4 = wasm_f32x4_splat(scale);
         v128_t sum_i32x4 = wasm_i32x4_splat(0);
@@ -203,9 +215,8 @@ NUMKONG_INLINE void nk_maxsim_pack_f16_v128_( //
                 nk_f16x4_to_f32x4_v128_(third_vec).v128, nk_f16x4_to_f32x4_v128_(fourth_vec).v128, scale_f32x4,
                 quantized_row + depth_index, sum_i32x4);
         }
-        metadata[vector_index].inverse_norm_f64 = norm_squared <= 0.0 ? 0.0 : nk_rsqrt_f64_serial_(norm_squared);
-        metadata[vector_index].screen_weight_f32 = scale * (nk_f32_t)metadata[vector_index].inverse_norm_f64;
-        metadata[vector_index].sum_i8_i32 = nk_reduce_add_i32x4_v128_(sum_i32x4);
+        nk_maxsim_vector_metadata_f32_serial_(scale, norm_squared, nk_reduce_add_i32x4_v128_(sum_i32x4),
+                                              &metadata[vector_index]);
     }
 }
 

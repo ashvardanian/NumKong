@@ -773,7 +773,7 @@ status_t shapes_rmsds_reference(std::span<std::span<in_type_ const> const> a_clo
                                         rotation[axis * 3 + 2] * b.coordinate(i, 2);
                 sum = sum + residual * residual;
             }
-        result = (sum / math_t(to_double(points))).sqrt();
+        result = square_root_reference(sum / math_t(to_double(points)));
     }
     return status_t::success_k;
 }
@@ -792,9 +792,6 @@ int shapes_compare_(shapes_reference_cloud_<math_type_> const &a,
                 return a.coordinate(point, axis) < b.coordinate(point, axis) ? -1 : 1;
     return 0;
 }
-
-/** The stopping tolerance of the network simplex in every math type, relative to its cost scale. */
-inline constexpr double shapes_transport_epsilon_k = 1e-12;
 
 /**
  *  @brief How far a kernel's packing may move each point of @p cloud from where the reference packs
@@ -816,7 +813,7 @@ nk_f64_t shapes_storage_bound(shapes_reference_cloud_<math_type_> const &cloud) 
     for (std::size_t axis = 0; axis != 3; ++axis)
         largest_input = nk::max_of(largest_input, std::fabs(to_double(cloud.centroid[axis])));
     largest_input += scale * radius;
-    nk_f64_t displacement = 2 * std::sqrt(3.0) * half_ulp<scalar_type_>(radius) +
+    nk_f64_t displacement = nk_shapes_pack_error_bound(scalar_type_::dtype()) * radius +
                             (terms + 2) * roundoff * largest_input / scale + 64 * roundoff * radius;
     if constexpr (kind_ == nk_kernel_chamfers_packed_k || kind_ == nk_kernel_hausdorffs_packed_k) {
         nk_f64_t const spreads[3] = {to_double(cloud.spreads[0]), to_double(cloud.spreads[1]),
@@ -843,19 +840,19 @@ nk_f64_t shapes_storage_bound(shapes_reference_cloud_<math_type_> const &cloud) 
 template <typename scalar_type_, nk_kernel_kind_t kind_>
 nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f64_t a_radius, nk_f64_t b_radius,
                                nk_f64_t reference, nk_f64_t displacement) noexcept {
-    using distance_t = typename scalar_type_::shapes_distance_t;
-    nk_f64_t const roundoff = half_ulp<distance_t>(1.0);
-    nk_f64_t const terms = std::is_same_v<scalar_type_, f64_t> ? 8 : to_double(a_points + b_points);
+    nk_dtype_t const dtype = scalar_type_::dtype();
+    nk_size_t const points = a_points + b_points;
     nk_f64_t const scale = (a_radius + b_radius) * (a_radius + b_radius);
-    nk_f64_t const tolerance = shapes_transport_epsilon_k * scale;
-    if constexpr (kind_ == nk_kernel_chamfers_packed_k) return (terms + 8) * roundoff * reference + displacement;
-    else if constexpr (kind_ == nk_kernel_hausdorffs_packed_k) return 8 * roundoff * reference + displacement;
+    if constexpr (kind_ == nk_kernel_chamfers_packed_k)
+        return nk_chamfers_error_bound(dtype, points) * reference + displacement;
+    else if constexpr (kind_ == nk_kernel_hausdorffs_packed_k)
+        return nk_hausdorffs_error_bound(dtype) * reference + displacement;
     else if constexpr (kind_ == nk_kernel_wassersteinprocrustes_packed_k) {
-        nk_f64_t const squared = (terms + 32) * roundoff * scale + tolerance;
+        nk_f64_t const squared = nk_wassersteinprocrustes_error_bound(dtype, points) * scale;
         return nk::min_of(std::sqrt(squared), squared / reference) + displacement;
     }
     else {
-        nk_f64_t const loss = 4 * ((terms + 64) * roundoff * scale + tolerance);
+        nk_f64_t const loss = nk_gromovwassersteins_error_bound(dtype, points) * scale;
         return nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference)) + 2 * displacement;
     }
 }
@@ -866,9 +863,7 @@ nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f6
  *  zero between two kernels on the same packs. */
 template <typename scalar_type_, nk_kernel_kind_t kind_>
 nk_f64_t shapes_rotation_bound(nk_f64_t turn) noexcept {
-    nk_f64_t const roundoff = half_ulp<typename scalar_type_::shapes_distance_t>(1.0);
-    bool const flips = kind_ == nk_kernel_chamfers_packed_k || kind_ == nk_kernel_hausdorffs_packed_k;
-    return std::ldexp(1.0, -24) + (flips ? 32 : 4096) * roundoff + turn;
+    return nk_shapes_rotation_error_bound(scalar_type_::dtype(), kind_) + turn;
 }
 
 /**
@@ -1132,7 +1127,8 @@ std::size_t shapes_transport_layout_(shapes_transport_workspace_<math_type_> &wo
 template <typename math_type_>
 math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
                                    shapes_reference_cloud_<math_type_> const &b,
-                                   shapes_transport_workspace_<math_type_> &workspace, math_type_ *rotation) noexcept {
+                                   shapes_transport_workspace_<math_type_> &workspace, math_type_ *rotation,
+                                   nk_dtype_t dtype) noexcept {
     using math_t = math_type_;
     std::size_t const n = a.points, m = b.points;
     math_t *const a_points = workspace.row_points, *const b_points = workspace.column_points;
@@ -1147,7 +1143,8 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
     math_t const mass = math_t(to_double(n * m));
     math_t const radii = a.max_radius + b.max_radius;
     using dual_t = typename shapes_simplex_<math_t>::dual_t;
-    dual_t const tolerance = shapes_output_<dual_t>(radii * radii) * dual_t(shapes_transport_epsilon_k);
+    dual_t const tolerance = shapes_output_<dual_t>(radii * radii) *
+                             dual_t(nk_shapes_transport_tolerance_(dtype, n + m));
     auto const cost = [&](std::size_t i, std::size_t j) noexcept {
         math_t squared {};
         for (std::size_t axis = 0; axis != 3; ++axis) {
@@ -1228,13 +1225,16 @@ math_type_ shapes_procrustes_pair_(shapes_reference_cloud_<math_type_> const &a,
 template <typename math_type_>
 shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_> const &a,
                                              shapes_reference_cloud_<math_type_> const &b,
-                                             shapes_transport_workspace_<math_type_> &workspace,
-                                             math_type_ *rotation) noexcept {
+                                             shapes_transport_workspace_<math_type_> &workspace, math_type_ *rotation,
+                                             nk_dtype_t dtype) noexcept {
     using math_t = math_type_;
     using wide_t = shapes_wide_<math_t>;
     std::size_t const n = a.points, m = b.points;
     math_t procrustes_rotation[9];
-    shapes_procrustes_pair_(a, b, workspace, procrustes_rotation);
+    shapes_procrustes_pair_(a, b, workspace, procrustes_rotation, dtype);
+    math_t const radii = a.max_radius + b.max_radius;
+    wide_t const tolerance = shapes_output_<wide_t>(radii * radii) *
+                             wide_t(nk_shapes_transport_tolerance_(dtype, n + m));
 
     math_t const *const a_points = workspace.row_points, *const b_points = workspace.column_points;
     wide_t *const row_distances = workspace.distances, *const column_distances = workspace.distances + n * n;
@@ -1307,12 +1307,9 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
         }
         wide_t gradient_plan = inner(gradient, plan);
         for (std::size_t step = 0; step != 32; ++step) {
-            wide_t largest {};
-            for (std::size_t cell = 0; cell != n * m; ++cell)
-                if (largest < gradient[cell].abs()) largest = gradient[cell].abs();
             if (step == 0) simplex.northwest_corner(cost);
             else simplex.recompute_potentials(cost);
-            simplex.solve(cost, largest * wide_t(shapes_transport_epsilon_k));
+            simplex.solve(cost, tolerance);
             auto const vertex_arc_weights = [&](auto &&visit) noexcept {
                 simplex.arcs([&](std::size_t k, std::size_t l, std::uint32_t moved) noexcept {
                     if (moved) visit(k, l, wide_t(to_double(moved)) / mass);
@@ -1325,6 +1322,7 @@ shapes_wide_<math_type_> shapes_gromov_pair_(shapes_reference_cloud_<math_type_>
                 vertex_vertex = vertex_vertex + vertex_gradient[k * m + l] * weight;
             });
             wide_t const linear = gradient_vertex - gradient_plan;
+            if (!(tolerance < wide_t(4.0) * linear)) break;
             wide_t const quadratic = vertex_vertex - wide_t(2.0) * gradient_vertex + gradient_plan;
             wide_t const curvature = wide_t(-2.0) * quadratic, slope = wide_t(-4.0) * linear;
             wide_t gamma = curvature + slope < wide_t(0.0) ? wide_t(1.0) : wide_t(0.0);
@@ -1404,10 +1402,10 @@ status_t shapes_transport_reference(std::span<std::span<in_type_ const> const> a
             if (swapped) std::swap(a, b);
             math_t core[9];
             if constexpr (kind_ == nk_kernel_wassersteinprocrustes_packed_k)
-                result = square_root_reference(shapes_procrustes_pair_(*a, *b, arrays, core));
+                result = square_root_reference(shapes_procrustes_pair_(*a, *b, arrays, core, in_type_::dtype()));
             else {
                 // ½ · √loss in the wide type, rounded once into the distance type
-                shapes_wide_<math_t> const loss = shapes_gromov_pair_(*a, *b, arrays, core);
+                shapes_wide_<math_t> const loss = shapes_gromov_pair_(*a, *b, arrays, core, in_type_::dtype());
                 result = shapes_output_<distance_type_>(
                     square_root_reference(loss < shapes_wide_<math_t>(0.0) ? shapes_wide_<math_t>(0.0) : loss) *
                     shapes_wide_<math_t>(0.5));

@@ -460,11 +460,25 @@ NUMKONG_INLINE void nk_euclidean_through_f32_from_dot_neon_(nk_b128_vec_t const 
     result_vec->f32x4 = vsqrtq_f32(dist_sq_f32x4);
 }
 
+/** Rounds 2 u64 lanes into f32 within 2 roundings: each 32-bit word converts once, and the high
+ *  word joins the low one in one FMA. Lanes below 2³² round once. */
+NUMKONG_INLINE float32x2_t nk_u64x2_to_f32x2_neon_(uint64x2_t values_u64x2) {
+    return vfma_n_f32(vcvt_f32_u32(vmovn_u64(values_u64x2)), vcvt_f32_u32(vshrn_n_u64(values_u64x2, 32)),
+                      4294967296.0f);
+}
+
+/** Rounds 2 i64 lanes within ±2⁴⁸ into f32 once, as the exact halves above and below bit 24. */
+NUMKONG_INLINE float32x2_t nk_i64x2_to_f32x2_neon_(int64x2_t values_i64x2) {
+    float32x2_t const high_f32x2 = vcvt_f32_s32(vmovn_s64(vshrq_n_s64(values_i64x2, 24)));
+    float32x2_t const low_f32x2 = vcvt_f32_s32(vmovn_s64(vandq_s64(values_i64x2, vdupq_n_s64(0xFFFFFF))));
+    return vfma_n_f32(low_f32x2, high_f32x2, 16777216.0f);
+}
+
 /** Angular from_dot for i32 dots d against u32 norms a, b, with the rules of the f32 variant.
  *  With s = √(ab), a positive dot takes 1 − d / s as (ab − d²) / (ab + d · s), whose
  *  numerator is an exact integer by Cauchy–Schwarz, and any other dot as (ab − d · s) / ab,
  *  so neither cancels and equal vectors give exactly 0. UMULL and SMLSL form ab − d² exactly
- *  in U64 lanes, cheaper than F32 TwoProduct behind a range guard or than F64 lanes. */
+ *  in U64 lanes, and each rounds into F32 within 2 roundings. */
 NUMKONG_INLINE void nk_angular_through_i32_from_dot_neon_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                           nk_b128_vec_t const *target_sumsqs_vec,
                                                           nk_b128_vec_t *result_vec) {
@@ -476,10 +490,10 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_neon_(nk_b128_vec_t const *d
     int64x2_t const gaps_ab_i64x2 = vmlsl_s32(vreinterpretq_s64_u64(products_ab_u64x2), vget_low_s32(dots_i32x4),
                                               vget_low_s32(dots_i32x4));
     int64x2_t const gaps_cd_i64x2 = vmlsl_high_s32(vreinterpretq_s64_u64(products_cd_u64x2), dots_i32x4, dots_i32x4);
-    float32x4_t const gaps_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_u64(vreinterpretq_u64_s64(gaps_ab_i64x2))),
-                                                     vcvtq_f64_u64(vreinterpretq_u64_s64(gaps_cd_i64x2)));
-    float32x4_t const products_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_u64(products_ab_u64x2)),
-                                                         vcvtq_f64_u64(products_cd_u64x2));
+    float32x4_t const gaps_f32x4 = vcombine_f32(nk_u64x2_to_f32x2_neon_(vreinterpretq_u64_s64(gaps_ab_i64x2)),
+                                                nk_u64x2_to_f32x2_neon_(vreinterpretq_u64_s64(gaps_cd_i64x2)));
+    float32x4_t const products_f32x4 = vcombine_f32(nk_u64x2_to_f32x2_neon_(products_ab_u64x2),
+                                                    nk_u64x2_to_f32x2_neon_(products_cd_u64x2));
     float32x4_t const dots_f32x4 = vcvtq_f32_s32(dots_i32x4);
     float32x4_t const roots_f32x4 = vsqrtq_f32(products_f32x4);
     uint32x4_t const positive_u32x4 = vcgtzq_s32(dots_i32x4);
@@ -494,8 +508,7 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_neon_(nk_b128_vec_t const *d
 }
 
 /** Euclidean from_dot for i32 dots d against u32 norms a, b: a + b − 2d is the exact
- *  squared distance in I64 lanes, below 2³⁵ and so exact in F64, and rounds once into F32
- *  for the root. */
+ *  squared distance in I64 lanes, below 2³⁵, and rounds once into F32 for the root. */
 NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_neon_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                             nk_b128_vec_t const *target_sumsqs_vec,
                                                             nk_b128_vec_t *result_vec) {
@@ -508,7 +521,7 @@ NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_neon_(nk_b128_vec_t const 
     int64x2_t const distances_sq_cd_i64x2 = vmlsl_high_n_s32(
         vreinterpretq_s64_u64(vaddw_high_u32(query_sumsq_u64x2, target_sumsqs_u32x4)), dots_i32x4, 2);
     result_vec->f32x4 = vsqrtq_f32(
-        vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_s64(distances_sq_ab_i64x2)), vcvtq_f64_s64(distances_sq_cd_i64x2)));
+        vcombine_f32(nk_i64x2_to_f32x2_neon_(distances_sq_ab_i64x2), nk_i64x2_to_f32x2_neon_(distances_sq_cd_i64x2)));
 }
 
 /** Angular from_dot for u32 dots d and norms a, b: (ab − d²) / (ab + d · √(ab)) as in the i32
@@ -521,10 +534,10 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_neon_(nk_b128_vec_t const *d
     uint64x2_t const products_cd_u64x2 = vmull_high_n_u32(target_sumsqs_u32x4, query_sumsq);
     uint64x2_t const gaps_ab_u64x2 = vmlsl_u32(products_ab_u64x2, vget_low_u32(dots_u32x4), vget_low_u32(dots_u32x4));
     uint64x2_t const gaps_cd_u64x2 = vmlsl_high_u32(products_cd_u64x2, dots_u32x4, dots_u32x4);
-    float32x4_t const gaps_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_u64(gaps_ab_u64x2)),
-                                                     vcvtq_f64_u64(gaps_cd_u64x2));
-    float32x4_t const products_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_u64(products_ab_u64x2)),
-                                                         vcvtq_f64_u64(products_cd_u64x2));
+    float32x4_t const gaps_f32x4 = vcombine_f32(nk_u64x2_to_f32x2_neon_(gaps_ab_u64x2),
+                                                nk_u64x2_to_f32x2_neon_(gaps_cd_u64x2));
+    float32x4_t const products_f32x4 = vcombine_f32(nk_u64x2_to_f32x2_neon_(products_ab_u64x2),
+                                                    nk_u64x2_to_f32x2_neon_(products_cd_u64x2));
     float32x4_t const denominators_f32x4 = vfmaq_f32(products_f32x4, vcvtq_f32_u32(dots_u32x4),
                                                      vsqrtq_f32(products_f32x4));
     // A zero norm makes 0 / 0, and FMAXNM turns that NaN into 1 for one zero norm and 0 for two
@@ -543,8 +556,8 @@ NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_neon_(nk_b128_vec_t const 
         vaddw_u32(query_sumsq_u64x2, vget_low_u32(target_sumsqs_u32x4)), vget_low_u32(dots_u32x4), 2);
     uint64x2_t const distances_sq_cd_u64x2 = vmlsl_high_n_u32(vaddw_high_u32(query_sumsq_u64x2, target_sumsqs_u32x4),
                                                               dots_u32x4, 2);
-    result_vec->f32x4 = vsqrtq_f32(
-        vcvt_high_f32_f64(vcvt_f32_f64(vcvtq_f64_u64(distances_sq_ab_u64x2)), vcvtq_f64_u64(distances_sq_cd_u64x2)));
+    result_vec->f32x4 = vsqrtq_f32(vcombine_f32(nk_i64x2_to_f32x2_neon_(vreinterpretq_s64_u64(distances_sq_ab_u64x2)),
+                                                nk_i64x2_to_f32x2_neon_(vreinterpretq_s64_u64(distances_sq_cd_u64x2))));
 }
 
 #pragma endregion F16 and BF16 Floats

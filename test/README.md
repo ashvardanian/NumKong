@@ -63,7 +63,6 @@ All floating-point families report `max_abs` and `max_rel`; the rest of each row
 - __`approximate_k`__ — results computed and stored in one type, measured against a ULP budget: trigonometry and elementwise sums.
   Fails on `max_ulp > NUMKONG_ULP_THRESHOLD_{F32,F16,BF16}`, picked by the type of the results.
 - __`bounded_k`__ — results held to the `nk_*_error_bound` of their family, like `nk_dot_error_bound`, on every backend: dot products, batched dots and distances, bilinear and Mahalanobis forms, sparse dots, moments, probability divergences, single-vector distances, MaxSim, geographic distances, and elementwise scale, blend and FMA.
-  Shape distances have no `nk_*_error_bound`, so `test/shapes.cpp` derives each bound from the cloud sizes and radii, the unit roundoff of the distance type, and the transport tolerance.
   A result may land (roundings + 1) · bound · Σ|terms| from exact, plus the rounding into its output type, where `tracked` references carry the roundings and Σ|terms| through the same arithmetic.
   Roundings of products, quotients and functions count against the term's bound, and those of sums against the reduction's, which differ when a family sums in a wider type than it computes its terms in.
   Reports `max_bound`, the largest error as a share of its own bound, and fails when it exceeds 1.

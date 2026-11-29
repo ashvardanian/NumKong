@@ -168,15 +168,19 @@ NUMKONG_INLINE void nk_euclidean_through_f64_from_dot_loongsonasx_(nk_b256_vec_t
     result_vec->ymm_pd = __lasx_xvfsqrt_d((__m256d)__lasx_xvandn_v(negative_i64x4, (__m256i)dist_sq_f64x4));
 }
 
-/** Rounds 4 exact u64 lanes, given as lanes {0, 2} and {1, 3}, into f32 lanes in order. The
- *  u64 → f64 step keeps the full unsigned range that the signed @c vffint.s.l would wrap. */
+/** Rounds 4 exact u64 lanes, given as lanes {0, 2} and {1, 3}, into f32 lanes in order within 2
+ *  roundings: each 32-bit word converts once, and the high word joins the low one in one FMA. */
 NUMKONG_INLINE __m128 nk_u64x4_to_f32x4_loongsonasx_(__m128i even_u64x2, __m128i odd_u64x2) {
-    __m128 const swapped_f32x4 = __lsx_vfcvt_s_d(__lsx_vffint_d_lu(odd_u64x2), __lsx_vffint_d_lu(even_u64x2));
+    // Picking the words packs lanes {0, 2} low and {1, 3} high, which the shuffle interleaves
+    __m128 const low_f32x4 = __lsx_vffint_s_wu(__lsx_vpickev_w(odd_u64x2, even_u64x2));
+    __m128 const high_f32x4 = __lsx_vffint_s_wu(__lsx_vpickod_w(odd_u64x2, even_u64x2));
+    __m128 const swapped_f32x4 = __lsx_vfmadd_s(high_f32x4, nk_xvreplgr2vr_s_128_loongsonasx_(4294967296.0f),
+                                                low_f32x4);
     return (__m128)__lsx_vshuf4i_w((__m128i)swapped_f32x4, 0b11011000);
 }
 
 /** Angular from_dot for 4 i32 dots and u32 norms (LSX 128-bit). @c vmulwev/vmulwod make ab and
- *  d² exact in 64 bits, the gap ab − d² converts through f64, and FMA keeps the rest in f32. */
+ *  d² exact in 64 bits, the gap ab − d² rounds into f32, and FMA keeps the rest in f32. */
 NUMKONG_INLINE void nk_angular_through_i32_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                                  nk_b128_vec_t const *target_sumsqs_vec,
                                                                  nk_b128_vec_t *result_vec) {
@@ -226,7 +230,7 @@ NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_loongsonasx_(nk_b128_vec_t
 }
 
 /** Angular from_dot for 4 u32 dots and norms (LSX 128-bit). @c vmulwev/vmulwod make ab and d²
- *  exact in 64 bits, the gap ab − d² converts through f64, and FMA keeps the rest in f32. */
+ *  exact in 64 bits, the gap ab − d² rounds into f32, and FMA keeps the rest in f32. */
 NUMKONG_INLINE void nk_angular_through_u32_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                                  nk_b128_vec_t const *target_sumsqs_vec,
                                                                  nk_b128_vec_t *result_vec) {

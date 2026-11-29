@@ -22,6 +22,23 @@
 #if NUMKONG_ARCH_ROCM_
 
 #include "numkong/rocm.cuh"
+
+/*  Warp shims: the transport stamp reads a team of one warp through them, a wavefront's lanes
+ *  stepping together so their writes need no barrier, and xor shuffles folding its scans. */
+NUMKONG_DEVICE void nk_shapes_warp_sync_rocm_(void) {}
+NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_rocm_(nk_f64_t value, unsigned offset) {
+    return nk_shuffle_xor_f64_rocm_(value, offset);
+}
+NUMKONG_DEVICE nk_f32_t nk_shapes_warp_xor_f32_rocm_(nk_f32_t value, unsigned offset) {
+    return nk_shuffle_xor_f32_rocm_(value, offset);
+}
+NUMKONG_DEVICE nk_u32_t nk_shapes_warp_xor_u32_rocm_(nk_u32_t value, unsigned offset) {
+    return nk_shuffle_xor_u32_rocm_(value, offset);
+}
+NUMKONG_DEVICE nk_u64_t nk_shapes_warp_xor_u64_rocm_(nk_u64_t value, unsigned offset) {
+    return nk_shuffle_xor_u64_rocm_(value, offset);
+}
+
 #include "numkong/shapes/simt.cuh"
 
 #if defined(__cplusplus)
@@ -34,6 +51,12 @@ nk_define_shapes_pack_simt_(f32, f64, nk_assign_from_to_, nk_assign_from_to_, 0x
 nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, 0x1p-7f, rocm)
 
 #pragma endregion Warp Pack
+
+#pragma region Transport
+
+nk_define_shapes_transport_simt_(rocm)
+
+#pragma endregion Transport
 
 #pragma region Chamfer and Hausdorff
 
@@ -398,36 +421,34 @@ static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
  *  memory, so that the block tier addresses its state as shared. */
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, 1)
     nk_wassersteinprocrustes_packed_f32_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
-    extern __shared__ nk_f64_t nk_shapes_shared_rocm_[];
-    __shared__ nk_f64_t shared_rotation[9];
+    extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
     __shared__ int last;
     nk_size_t const items = (schedule.class_slots ? (nk_size_t)*schedule.class_count : schedule.pairs) * 8;
     nk_shapes_team_simt_t team;
     if (!nk_shapes_find_team_simt_(&schedule, items, &team)) return;
     if (team.region)
-        nk_wassersteinprocrustes_walk_f32_simt_(&schedule, &team, items, nk_shapes_shared_rocm_,
-                                                team.region + nk_shapes_meeting_bytes_simt_k, shared_rotation, &last);
+        nk_wassersteinprocrustes_walk_f32_rocm_(&schedule, &team, items, nk_shapes_shared_rocm_,
+                                                team.region + nk_shapes_meeting_bytes_simt_k, &last);
     else
-        nk_wassersteinprocrustes_walk_f32_simt_(
+        nk_wassersteinprocrustes_walk_f32_rocm_(
             &schedule, &team, items, nk_shapes_shared_rocm_,
-            (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x), shared_rotation, &last);
+            (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x), &last);
 }
 
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, 1)
     nk_wassersteinprocrustes_packed_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
-    extern __shared__ nk_f64_t nk_shapes_shared_rocm_[];
-    __shared__ nk_f32_t shared_rotation[9];
+    extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
     __shared__ int last;
     nk_size_t const items = (schedule.class_slots ? (nk_size_t)*schedule.class_count : schedule.pairs) * 8;
     nk_shapes_team_simt_t team;
     if (!nk_shapes_find_team_simt_(&schedule, items, &team)) return;
     if (team.region)
-        nk_wassersteinprocrustes_walk_f16_simt_(&schedule, &team, items, nk_shapes_shared_rocm_,
-                                                team.region + nk_shapes_meeting_bytes_simt_k, shared_rotation, &last);
+        nk_wassersteinprocrustes_walk_f16_rocm_(&schedule, &team, items, nk_shapes_shared_rocm_,
+                                                team.region + nk_shapes_meeting_bytes_simt_k, &last);
     else
-        nk_wassersteinprocrustes_walk_f16_simt_(
+        nk_wassersteinprocrustes_walk_f16_rocm_(
             &schedule, &team, items, nk_shapes_shared_rocm_,
-            (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x), shared_rotation, &last);
+            (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x), &last);
 }
 
 /** Walks every pair in chunks of as many pairs as the workspace has slots. A light launch lists the
@@ -563,34 +584,32 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rocm(void const *con
  *  memory, so that the block tier addresses its network as shared. */
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, 1)
     nk_gromovwassersteins_packed_f32_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
-    extern __shared__ nk_f64_t nk_shapes_shared_rocm_[];
-    __shared__ nk_f64_t shared_fit[9];
+    extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
     __shared__ int last;
     nk_shapes_team_simt_t team;
     if (!nk_shapes_find_team_simt_(&schedule, schedule.pairs * 3, &team)) return;
     if (team.region)
-        nk_gromovwassersteins_walk_f32_simt_(&schedule, &team, nk_shapes_shared_rocm_,
-                                             team.region + nk_shapes_meeting_bytes_simt_k, shared_fit, &last);
+        nk_gromovwassersteins_walk_f32_rocm_(&schedule, &team, nk_shapes_shared_rocm_,
+                                             team.region + nk_shapes_meeting_bytes_simt_k, &last);
     else
-        nk_gromovwassersteins_walk_f32_simt_(&schedule, &team, nk_shapes_shared_rocm_,
+        nk_gromovwassersteins_walk_f32_rocm_(&schedule, &team, nk_shapes_shared_rocm_,
                                              (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x),
-                                             shared_fit, &last);
+                                             &last);
 }
 
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, 1)
     nk_gromovwassersteins_packed_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
-    extern __shared__ nk_f64_t nk_shapes_shared_rocm_[];
-    __shared__ nk_f64_t shared_fit[9];
+    extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
     __shared__ int last;
     nk_shapes_team_simt_t team;
     if (!nk_shapes_find_team_simt_(&schedule, schedule.pairs * 3, &team)) return;
     if (team.region)
-        nk_gromovwassersteins_walk_f16_simt_(&schedule, &team, nk_shapes_shared_rocm_,
-                                             team.region + nk_shapes_meeting_bytes_simt_k, shared_fit, &last);
+        nk_gromovwassersteins_walk_f16_rocm_(&schedule, &team, nk_shapes_shared_rocm_,
+                                             team.region + nk_shapes_meeting_bytes_simt_k, &last);
     else
-        nk_gromovwassersteins_walk_f16_simt_(&schedule, &team, nk_shapes_shared_rocm_,
+        nk_gromovwassersteins_walk_f16_rocm_(&schedule, &team, nk_shapes_shared_rocm_,
                                              (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x),
-                                             shared_fit, &last);
+                                             &last);
 }
 
 /** Walks every pair in chunks of as many pairs as the workspace has slots: the flips of a chunk,
@@ -780,7 +799,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_rocm(void const *const *a_packed,
                                                            sizeof(nk_f64_t), rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations, *limit);
+                                                                  results_stride, rotations,
+                                                                  nk_shapes_limit_f64_to_f32_simt_(*limit));
     return nk_launch_resident_rocm_((void const *)nk_chamfers_packed_f32_rocm_kernel_, nk_shapes_lanes_simt_k, 0, 0,
                                     rows * columns, &schedule, stream);
 }
@@ -796,7 +816,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_rocm(void const *const *a_packe
                                                            sizeof(nk_f64_t), rotations, NUMKONG_NULL, 0, stream);
     if (reached != nk_success_k) return reached;
     nk_shapes_schedule_simt_t schedule = nk_shapes_schedule_simt_(a_packed, rows, b_packed, columns, results,
-                                                                  results_stride, rotations, *limit);
+                                                                  results_stride, rotations,
+                                                                  nk_shapes_limit_f64_to_f32_simt_(*limit));
     return nk_launch_resident_rocm_((void const *)nk_hausdorffs_packed_f32_rocm_kernel_, nk_shapes_lanes_simt_k, 0, 0,
                                     rows * columns, &schedule, stream);
 }

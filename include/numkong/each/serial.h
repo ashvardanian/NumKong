@@ -434,9 +434,9 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
  *  @c columns elements, each normalized separately. One group with a learned γ covers the pre,
  *  post, final and head norms, while groups = heads, columns = depth and a NULL γ give the in-place
  *  unit QK-norm over the strided sections of a fused @b [tokens,3×hidden] QKV buffer. Pass 1 sums
- *  squares in @p reduction_type, F32 for floats up to F32 and F64 for 32-bit integers, and rounds
- *  their mean square to F32, where epsilon adds and the inverse root is taken. Pass 2 widens every
- *  value to F32 and multiplies it there by the inverse RMS and γ, rounding once into the output.
+ *  squares in @p reduction_type, F32 for every input narrower than F64, and rounds their mean
+ *  square to F32, where epsilon adds and the inverse root is taken. Pass 2 widens every value to
+ *  F32 and multiplies it there by the inverse RMS and γ, rounding once into the output.
  *  The @c rmscast verb reads what a dot product of the output type writes, F32 or a 32-bit integer,
  *  and rounds like the cast into that type. */
 #define nk_define_each_rmsnorm_(verb, input_type, output_type, reduction_type, load_and_convert, convert_and_store)    \
@@ -480,8 +480,8 @@ nk_define_each_rmsnorm_(rmscast, f32, e4m3, nk_f32_t, nk_assign_from_to_, nk_f32
 nk_define_each_rmsnorm_(rmscast, f32, e5m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e5m2_serial_)
 nk_define_each_rmsnorm_(rmscast, f32, e2m3, nk_f32_t, nk_assign_from_to_, nk_f32_to_e2m3_serial_)
 nk_define_each_rmsnorm_(rmscast, f32, e3m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e3m2_serial_)
-nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f64_t, nk_assign_from_to_, nk_f32_to_i8_serial_)
-nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f64_t, nk_assign_from_to_, nk_f32_to_u8_serial_)
+nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f32_t, nk_assign_from_to_, nk_f32_to_i8_serial_)
+nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_to_u8_serial_)
 #undef nk_define_each_rmsnorm_
 
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y,

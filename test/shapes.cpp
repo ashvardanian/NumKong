@@ -31,27 +31,38 @@ std::array<std::span<scalar_type_ const>, count_> cloud_spans(nk::vector<scalar_
     return spans;
 }
 
-/** Packs a fixed set of clouds through the public dispatch, plainly or normalized by @p kind_, for
- *  the kernels under test. */
-template <typename scalar_type_, nk_kernel_kind_t kind_ = pack_k, std::size_t count_>
-nk::shapes_packed<scalar_type_> pack_clouds(nk::vector<scalar_type_> const (&clouds)[count_], error_stats_t &stats) {
-    std::array<std::span<scalar_type_ const>, count_> const spans = cloud_spans(clouds);
-    auto packs = kind_ == pack_k ? nk::shapes_pack<scalar_type_>(spans)
-                                 : nk::shapes_pack_normalized<scalar_type_>(spans);
-    stats.expect_status(packs.status);
-    return std::move(packs.value);
-}
-
-/** Packs a fixed set of clouds through @p pack_size and @p pack, when the packs are under test. */
-template <typename scalar_type_, std::size_t count_>
-nk::shapes_packed<scalar_type_> pack_clouds(nk::vector<scalar_type_> const (&clouds)[count_],
-                                            typename scalar_type_::shapes_pack_size_kernel_t pack_size,
-                                            typename scalar_type_::shapes_pack_kernel_t pack, error_stats_t &stats) {
+/** Packs a fixed set of clouds through @p pack_size and @p pack, for the kernels under test. */
+template <typename scalar_type_, std::size_t count_, typename pack_size_type_, typename pack_type_>
+nk::shapes_packed<scalar_type_> pack_clouds(nk::vector<scalar_type_> const (&clouds)[count_], pack_size_type_ pack_size,
+                                            pack_type_ pack, error_stats_t &stats) {
     std::array<std::span<scalar_type_ const>, count_> const spans = cloud_spans(clouds);
     auto packs = nk::shapes_packed<scalar_type_>::make(spans, {}, pack_size, pack);
     stats.expect_status(packs.status);
     return std::move(packs.value);
 }
+
+/** The pack size query through the public dispatch, shaped like a capability's, for a capability
+ *  whose kernels read packs it writes none of. */
+template <typename scalar_type_>
+inline constexpr auto dispatched_pack_size = [](nk_size_t points, nk_size_t *bytes) noexcept {
+    auto const [size, status] = nk::shapes_pack_size<scalar_type_>(points);
+    *bytes = size;
+    return static_cast<nk_status_t>(status);
+};
+
+/** The plain pack through the public dispatch, shaped like a capability's. */
+template <typename scalar_type_>
+inline constexpr auto dispatched_pack =
+    [](typename scalar_type_::raw_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
+        return static_cast<nk_status_t>(nk::shapes_pack<scalar_type_>(points, count, packed));
+    };
+
+/** The normalized pack through the public dispatch, shaped like a capability's. */
+template <typename scalar_type_>
+inline constexpr auto dispatched_pack_normalized =
+    [](typename scalar_type_::raw_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
+        return static_cast<nk_status_t>(nk::shapes_pack_normalized<scalar_type_>(points, count, packed));
+    };
 
 /** A cloud drawn from the distribution @c NUMKONG_RANDOM_DISTRIBUTION names, moved by @p offset
  *  along every axis, and kept within a quarter of the type's range so its centered and rotated
@@ -96,7 +107,8 @@ void mapped_cloud(nk::vector<scalar_type_> const &cloud, std::vector<std::size_t
  *  Gromov-Wasserstein loss. */
 template <nk_kernel_kind_t kind_, typename reference_type_, typename rotation_type_>
 nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
-                      shapes_reference_cloud_<reference_type_> const &b, rotation_type_ const *rotation) {
+                      shapes_reference_cloud_<reference_type_> const &b, rotation_type_ const *rotation,
+                      nk_dtype_t dtype) {
     using reference_t = reference_type_;
     reference_t a_frame[9], b_frame[9], turn[9] {};
     a.frame(a_frame), b.frame(b_frame);
@@ -153,7 +165,8 @@ nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
         reference_t const radii = a.max_radius + b.max_radius;
         arrays.simplex.rows = a.points, arrays.simplex.columns = b.points;
         arrays.simplex.northwest_corner(squared);
-        arrays.simplex.solve(squared, shapes_output_<dual_t>(radii * radii) * dual_t(shapes_transport_epsilon_k));
+        arrays.simplex.solve(squared, shapes_output_<dual_t>(radii * radii) *
+                                          dual_t(nk_shapes_transport_tolerance_(dtype, a.points + b.points)));
         return to_double(square_root_reference(arrays.simplex.plan_value(squared)));
     }
 }
@@ -170,421 +183,6 @@ nk::status_t shapes_oracle(std::span<std::span<scalar_type_ const> const> rows,
         return nk::status_t::success_k;
     }
     else return shapes_transport_reference<scalar_type_, kind_>(rows, columns, results, stride, rotations);
-}
-
-/**
- *  @brief Checks one many-to-many kernel, called through @p call over row and column packs.
- *
- *  Compares an N × M tile of mixed sizes against the oracle, every other trial moved far from the
- *  origin, then checks that swapping the sides transposes the results bit for bit, that a cloud
- *  scores zero against itself, the empty-cloud conventions, and invariance to rotation, reflection,
- *  translation and point order.
- */
-template <typename scalar_type_, nk_kernel_kind_t kind_, typename call_type_>
-error_stats_t test_shapes_kind(call_type_ const &call) {
-    using scalar_t = scalar_type_;
-    using distance_t = typename scalar_t::shapes_distance_t;
-    using raw_distance_t = typename distance_t::raw_t;
-    using reference_t = reference_for<scalar_t>;
-    using reference_cloud_t = shapes_reference_cloud_<reference_t>;
-
-    error_stats_t stats(comparison_family_t::bounded_k);
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const n = test_run.settings.shape_points;
-    nk_f64_t const roundoff = half_ulp<distance_t>(1.0);
-    constexpr bool exact_identity_k = kind_ != gromovwassersteins_k;
-    constexpr nk_kernel_kind_t fit_kind_k = kind_ == gromovwassersteins_k ? wassersteinprocrustes_k : kind_;
-    nk::vector<raw_distance_t> results, transposed_results;
-    nk::vector<nk_f32_t> rotations, transposed_rotations;
-    auto const run = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
-                         nk::vector<raw_distance_t> &out, nk::vector<nk_f32_t> &out_rotations) {
-        resize_vector(out, rows.size() * columns.size());
-        resize_vector(out_rotations, rows.size() * columns.size() * 9);
-        std::fill_n(out.values_data(), out.size(), raw_distance_t(-1));
-        std::fill_n(out_rotations.values_data(), out_rotations.size(), nk_f32_t(-2));
-        return stats.expect_status(call(rows, columns, out.data(), out_rotations.data()));
-    };
-    auto const radius = [](void const *packed) {
-        distance_t max_radius {};
-        nk::status_t const status = nk::shapes_packed_shape<scalar_t>(packed, nullptr, nullptr, nullptr, nullptr,
-                                                                      nullptr, &max_radius, nk::default_capabilities());
-        return nk::succeeded(status) ? to_double(max_radius) : std::numeric_limits<nk_f64_t>::quiet_NaN();
-    };
-    auto const is_identity = [](nk_f32_t const *rotation) {
-        bool identity = true;
-        for (std::size_t i = 0; i != 9; ++i) identity &= rotation[i] == (i % 4 == 0 ? 1.0f : 0.0f);
-        return identity;
-    };
-    auto const orthogonality = [](nk_f32_t const *rotation) {
-        nk_f64_t worst = 0;
-        for (std::size_t i = 0; i != 3; ++i)
-            for (std::size_t j = 0; j != 3; ++j) {
-                nk_f64_t dot = 0;
-                for (std::size_t k = 0; k != 3; ++k) dot += to_double(rotation[k * 3 + i]) * rotation[k * 3 + j];
-                worst = nk::max_of(worst, std::fabs(dot - (i == j)));
-            }
-        return worst;
-    };
-
-    // Empty clouds: zero against each other, infinite against anything else, with identity
-    // rotations; an empty grid succeeds without reading a pack or writing a result
-    {
-        nk::vector<scalar_t> row_clouds[2], column_clouds[2];
-        random_cloud<scalar_t>(generator, n, 0, row_clouds[1]);
-        random_cloud<scalar_t>(generator, n, 0, column_clouds[1]);
-        auto const rows = pack_clouds(row_clouds, stats);
-        auto const columns = pack_clouds(column_clouds, stats);
-        if (run(rows, columns, results, rotations)) {
-            nk_f64_t const both = results[0], row_only = results[2], column_only = results[1];
-            stats.expect_true(both == 0 && std::isinf(row_only) && row_only > 0 && std::isinf(column_only) &&
-                                  column_only > 0 && std::isfinite(to_double(results[3])),
-                              "empty clouds broke the zero and infinity conventions");
-            stats.expect_true(is_identity(&rotations[0]) && is_identity(&rotations[9]) && is_identity(&rotations[18]),
-                              "an empty cloud's rotation is not the identity");
-        }
-        stats.expect_true(call(nk::shapes_packed<scalar_t> {}, columns, nullptr, nullptr) == nk_success_k &&
-                              call(rows, nk::shapes_packed<scalar_t> {}, nullptr, nullptr) == nk_success_k,
-                          "an empty grid failed");
-    }
-
-    // Exact rigid motions and a shuffle of one cloud keep its distance to another
-    {
-        nk::vector<scalar_t> base;
-        stretched_cloud<scalar_t>(generator, n, base);
-        std::vector<std::size_t> order(n), shuffled(n);
-        std::iota(order.begin(), order.end(), 0), std::iota(shuffled.begin(), shuffled.end(), 0);
-        std::shuffle(shuffled.begin(), shuffled.end(), generator);
-        nk::vector<scalar_t> row_clouds[4], column_clouds[1];
-        mapped_cloud(
-            base, order, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
-            row_clouds[0]);
-        mapped_cloud(
-            base, order,
-            [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {-y + 5, -z - 7, x + 3}; },
-            row_clouds[1]);
-        mapped_cloud(
-            base, order,
-            [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {y - 6, x + 2, z + 4}; },
-            row_clouds[2]);
-        mapped_cloud(
-            base, shuffled, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
-            row_clouds[3]);
-        stretched_cloud<scalar_t>(generator, 2 * n / 3 + 1, column_clouds[0]);
-        auto const rows = pack_clouds(row_clouds, stats);
-        auto const columns = pack_clouds(column_clouds, stats);
-        if (run(rows, columns, results, rotations)) {
-            nk_f64_t const a_radius = radius(rows[0]), b_radius = radius(columns[0]);
-            // Each packed coordinate may round one step apart between the poses
-            nk_f64_t const displacement = 2 * std::sqrt(3.0) * half_ulp<scalar_t>(a_radius) +
-                                          64 * roundoff * (a_radius + 10);
-            nk_f64_t const bound = (kind_ == gromovwassersteins_k ? 2 : 1) * displacement +
-                                   2 * shapes_distance_bound<scalar_t, kind_>(n, columns.max_points(), a_radius,
-                                                                              b_radius, results[0], 0);
-            for (std::size_t pose = 1; pose != 4; ++pose)
-                stats.expect_true(
-                    std::fabs(to_double(results[pose]) - results[0]) <= bound,
-                    pose == 3 ? "shuffling the points changed the distance" : "a rigid motion changed the distance");
-        }
-    }
-
-    // Between normalized packs, a cloud scores about zero against its turned, moved and grown copy,
-    // though the copy's rounded inputs turn the principal axes by up to twice their displacement
-    // over the smallest gap between the spreads
-    {
-        nk::vector<scalar_t> base;
-        stretched_cloud<scalar_t>(generator, n, base);
-        std::normal_distribution<nk_f64_t> normal(0, 1);
-        std::uniform_real_distribution<nk_f64_t> shift(-4, 4);
-        nk::f64_t quaternion[4], turn[9], length = 0;
-        for (nk::f64_t &value : quaternion) value = normal(generator), length = length + value * value;
-        for (nk::f64_t &value : quaternion) value = value / square_root_reference(length);
-        quaternion_to_mat3x3_(quaternion, turn);
-        nk_f64_t motion[9];
-        for (std::size_t i = 0; i != 9; ++i) motion[i] = 3.7 * to_double(turn[i]);
-        nk_f64_t const translation[3] = {shift(generator), shift(generator), shift(generator)};
-        std::vector<std::size_t> order(n);
-        std::iota(order.begin(), order.end(), 0);
-        nk::vector<scalar_t> row_clouds[1], column_clouds[1];
-        mapped_cloud(
-            base, order, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
-            row_clouds[0]);
-        mapped_cloud(
-            base, order,
-            [&](nk_f64_t x, nk_f64_t y, nk_f64_t z) {
-                std::array<nk_f64_t, 3> image;
-                for (std::size_t axis = 0; axis != 3; ++axis)
-                    image[axis] = motion[axis * 3 + 0] * x + motion[axis * 3 + 1] * y + motion[axis * 3 + 2] * z +
-                                  translation[axis];
-                return image;
-            },
-            column_clouds[0]);
-        nk_f64_t largest_input = 0;
-        for (std::size_t i = 0; i != column_clouds[0].size_values(); ++i)
-            largest_input = nk::max_of(largest_input, std::fabs(to_double(column_clouds[0][i])));
-        auto const rows = pack_clouds<scalar_t, pack_normalized_k>(row_clouds, stats);
-        auto const columns = pack_clouds<scalar_t, pack_normalized_k>(column_clouds, stats);
-        if (run(rows, columns, results, rotations)) {
-            reference_cloud_t const a = shapes_pack_reference<scalar_t, reference_t, pack_normalized_k>(
-                row_clouds[0].raw_values_data(), n);
-            reference_cloud_t const b = shapes_pack_reference<scalar_t, reference_t, pack_normalized_k>(
-                column_clouds[0].raw_values_data(), n);
-            nk_f64_t const a_radius = to_double(a.max_radius), b_radius = to_double(b.max_radius);
-            nk_f64_t const b_scale = to_double(b.scale);
-            nk_f64_t const spreads[3] = {to_double(a.spreads[0]), to_double(a.spreads[1]), to_double(a.spreads[2])};
-            // The copy's input rounding in normalized units, then each side's packing
-            nk_f64_t const displacement = std::sqrt(3.0) * half_ulp<scalar_t>(largest_input) / b_scale +
-                                          2 * std::sqrt(3.0) * half_ulp<scalar_t>(a_radius) +
-                                          64 * roundoff * (a_radius + 10);
-            nk_f64_t const gap = nk::min_of(spreads[0] - spreads[1], spreads[1] - spreads[2]);
-            nk_f64_t const turned = kind_ == chamfers_k || kind_ == hausdorffs_k ? 2 * a_radius * displacement / gap
-                                                                                 : 0;
-            nk_f64_t const rounding = (kind_ == gromovwassersteins_k ? 2 : 1) * displacement +
-                                      2 * shapes_distance_bound<scalar_t, kind_>(n, n, a_radius, b_radius, results[0],
-                                                                                 0);
-            stats.expect_true(std::fabs(to_double(results[0])) <= rounding + turned,
-                              "a grown copy scores above zero between normalized packs");
-            auto const plain_rows = pack_clouds(row_clouds, stats);
-            auto const plain_columns = pack_clouds(column_clouds, stats);
-            if (run(plain_rows, plain_columns, results, rotations))
-                stats.expect_true(to_double(results[0]) > rounding * b_scale,
-                                  "a grown copy scores within rounding of zero between plain packs");
-        }
-    }
-
-    std::size_t const row_points[] = {n, n / 2 + 2};
-    std::size_t const column_points[] = {n, 2 * n / 3 + 1, n / 4 + 3};
-    std::vector<reference_t> references, reference_rotations;
-    nk::vector<scalar_t> row_clouds[std::size(row_points)], column_clouds[std::size(column_points)];
-    bool far_from_origin = false;
-    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
-        nk_f64_t const offset = (far_from_origin = !far_from_origin) ? 64 : 0;
-        for (std::size_t index = 0; index != std::size(row_points); ++index)
-            random_cloud<scalar_t>(generator, row_points[index], offset, row_clouds[index]);
-        for (std::size_t index = 0; index != std::size(column_points); ++index)
-            random_cloud<scalar_t>(generator, column_points[index], offset, column_clouds[index]);
-        auto const rows = pack_clouds(row_clouds, stats);
-        auto const columns = pack_clouds(column_clouds, stats);
-        if (!run(rows, columns, results, rotations)) continue;
-
-        std::array<std::span<scalar_t const>, std::size(row_points)> const row_spans = cloud_spans(row_clouds);
-        std::array<std::span<scalar_t const>, std::size(column_points)> const column_spans = cloud_spans(column_clouds);
-        std::vector<reference_cloud_t> const row_references = shapes_pack_references_<scalar_t, reference_t, pack_k>(
-            row_spans);
-        std::vector<reference_cloud_t> const column_references = shapes_pack_references_<scalar_t, reference_t, pack_k>(
-            column_spans);
-        references.assign(rows.size() * columns.size(), reference_t(0.0));
-        reference_rotations.assign(rows.size() * columns.size() * 9, reference_t(0.0));
-        stats.expect_status(
-            shapes_oracle<scalar_t, kind_>(row_spans, column_spans, references.data(), reference_rotations.data()));
-        nk_f64_t const entry_bound = shapes_rotation_bound<scalar_t, kind_>(0);
-        for (std::size_t row = 0; row != rows.size(); ++row)
-            for (std::size_t column = 0; column != columns.size(); ++column) {
-                std::size_t const cell = row * columns.size() + column;
-                reference_cloud_t const &row_reference = row_references[row],
-                                        &column_reference = column_references[column];
-                nk_f64_t const row_radius = to_double(row_reference.max_radius);
-                nk_f64_t const column_radius = to_double(column_reference.max_radius);
-                nk_f64_t const displacement = shapes_storage_bound<scalar_t, kind_>(row_reference) +
-                                              shapes_storage_bound<scalar_t, kind_>(column_reference);
-                nk_f64_t const bound = shapes_distance_bound<scalar_t, kind_>(
-                    row_points[row], column_points[column], row_radius, column_radius, to_double(references[cell]),
-                    displacement);
-                stats.accumulate_bounded(distance_t::from_raw(results[cell]), references[cell], bound);
-
-                // Near-tied flips may pick another rotation than the oracle's, so a rotation counts
-                // by its fit, which may trail the oracle's by two distance bounds for the pick and
-                // by 3 × bound × r for entries a bound off
-                nk_f32_t const *rotation = &rotations[cell * 9];
-                stats.expect_true(orthogonality(rotation) <= 4 * entry_bound, "a rotation is not orthogonal");
-                nk_f64_t const oracle_fit = rotation_fit<kind_>(row_reference, column_reference,
-                                                                &reference_rotations[cell * 9]);
-                nk_f64_t const fit_displacement = shapes_storage_bound<scalar_t, fit_kind_k>(row_reference) +
-                                                  shapes_storage_bound<scalar_t, fit_kind_k>(column_reference);
-                nk_f64_t const fit_bound = shapes_distance_bound<scalar_t, fit_kind_k>(
-                    row_points[row], column_points[column], row_radius, column_radius, oracle_fit, fit_displacement);
-                stats.expect_true(rotation_fit<kind_>(row_reference, column_reference, rotation) <=
-                                      oracle_fit + 2 * fit_bound + 3 * entry_bound * column_radius,
-                                  "a rotation fits the clouds worse than the oracle's");
-            }
-
-        // Swapping the sides transposes the distances and the rotations bit for bit
-        if (run(columns, rows, transposed_results, transposed_rotations)) {
-            bool symmetric = true;
-            for (std::size_t row = 0; row != rows.size(); ++row)
-                for (std::size_t column = 0; column != columns.size(); ++column) {
-                    std::size_t const cell = row * columns.size() + column, mirror = column * rows.size() + row;
-                    symmetric &= std::memcmp(&results[cell], &transposed_results[mirror], sizeof(raw_distance_t)) == 0;
-                    for (std::size_t i = 0; i != 3; ++i)
-                        for (std::size_t j = 0; j != 3; ++j)
-                            symmetric &= std::memcmp(&rotations[cell * 9 + i * 3 + j],
-                                                     &transposed_rotations[mirror * 9 + j * 3 + i],
-                                                     sizeof(nk_f32_t)) == 0;
-                }
-            stats.expect_true(symmetric, "swapping the sides changed a distance or a rotation's transpose");
-        }
-
-        // A cloud scores zero against itself, or within the roundings of the GW loss
-        if (run(rows, rows, transposed_results, transposed_rotations))
-            for (std::size_t row = 0; row != rows.size(); ++row) {
-                nk_f64_t const own_radius = radius(rows[row]);
-                nk_f64_t const bound = exact_identity_k
-                                           ? 0
-                                           : shapes_distance_bound<scalar_t, kind_>(row_points[row], row_points[row],
-                                                                                    own_radius, own_radius, 0, 0);
-                stats.expect_true(std::fabs(to_double(transposed_results[row * rows.size() + row])) <= bound,
-                                  "a cloud scores above zero against itself");
-            }
-    }
-    return stats;
-}
-
-/** Checks a Chamfer or Hausdorff kernel, then its limit: at or above the exact distance it keeps
- *  the bits, below it reports something past the limit, on sizes around every tile's edge. */
-template <typename scalar_type_, nk_kernel_kind_t kind_>
-error_stats_t test_shapes_packed(
-    std::conditional_t<kind_ == chamfers_k, typename scalar_type_::chamfers_packed_kernel_t,
-                       typename scalar_type_::hausdorffs_packed_kernel_t>
-        kernel) {
-    using distance_t = typename scalar_type_::shapes_distance_t;
-    using raw_distance_t = typename distance_t::raw_t;
-    raw_distance_t const infinity = distance_t::positive_infinity().raw_;
-    auto const score = [&](void const *const *rows, std::size_t rows_count, void const *const *columns,
-                           std::size_t columns_count, raw_distance_t *results, nk_f32_t *rotations,
-                           raw_distance_t limit, std::size_t row_points, std::size_t column_points) {
-        std::size_t const stride = columns_count * sizeof(raw_distance_t);
-        if constexpr (kind_ == chamfers_k) {
-            auto const [bytes, size_status] = nk::chamfers_workspace_size<scalar_type_>(row_points, column_points);
-            if (nk::failed(size_status)) return static_cast<nk_status_t>(size_status);
-            auto workspace = make_vector<std::byte>(nk::max_of<std::size_t>(bytes, 1));
-            return kernel(rows, rows_count, columns, columns_count, results, stride, rotations, &limit,
-                          workspace.raw_values_data(), bytes, nullptr);
-        }
-        else return kernel(rows, rows_count, columns, columns_count, results, stride, rotations, &limit, nullptr);
-    };
-    auto const call = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
-                          raw_distance_t *results, nk_f32_t *rotations) {
-        return score(rows.data(), rows.size(), columns.data(), columns.size(), results, rotations, infinity,
-                     rows.max_points(), columns.max_points());
-    };
-    error_stats_t stats = test_shapes_kind<scalar_type_, kind_>(call);
-
-    // A stream apart from the one the extended test draws
-    split_mix_generator_t generator(case_stream_key(1));
-    nk::vector<scalar_type_> clouds[2];
-    for (std::size_t points : {std::size_t(1), std::size_t(3), std::size_t(4), std::size_t(7), std::size_t(8),
-                               std::size_t(9), std::size_t(31), std::size_t(33), std::size_t(64)}) {
-        random_cloud<scalar_type_>(generator, points, 0, clouds[0]);
-        random_cloud<scalar_type_>(generator, points + 1, 0, clouds[1]);
-        auto const packs = pack_clouds(clouds, stats);
-        void const *const first = packs[0], *const second = packs[1];
-        raw_distance_t exact = 0, swapped = 0, bounded = 0;
-        stats.expect_true(score(&first, 1, &second, 1, &exact, nullptr, infinity, points, points + 1) == nk_success_k,
-                          "an unbounded pair failed");
-        stats.expect_true(score(&second, 1, &first, 1, &swapped, nullptr, infinity, points + 1, points) == nk_success_k,
-                          "a swapped pair failed");
-        stats.expect_true(exact == swapped, "swapping the sides changed a distance");
-        for (raw_distance_t limit : {raw_distance_t(0), exact / 4, exact / 2, exact, exact * 2}) {
-            stats.expect_true(
-                score(&first, 1, &second, 1, &bounded, nullptr, limit, points, points + 1) == nk_success_k,
-                "a bounded pair failed");
-            stats.expect_true(exact <= limit ? bounded == exact : bounded > limit,
-                              "a limit changed a distance within it or admitted one past it");
-        }
-    }
-    // A scaled copy puts the Hausdorff distance on the gap between radii, the header bound's edge
-    if constexpr (kind_ == hausdorffs_k)
-        for (std::size_t draw = 0; draw != 256; ++draw) {
-            std::size_t const points = 1 + draw % 33;
-            random_cloud<scalar_type_>(generator, points, 0, clouds[0]);
-            resize_vector(clouds[1], points * 3);
-            for (std::size_t i = 0; i != clouds[0].size_values(); ++i)
-                clouds[1][i] = narrow<scalar_type_>(to_double(clouds[0][i]) * 1.25);
-            auto const packs = pack_clouds(clouds, stats);
-            void const *const first = packs[0], *const second = packs[1];
-            raw_distance_t exact = 0, bounded = 0;
-            stats.expect_true(score(&first, 1, &second, 1, &exact, nullptr, infinity, points, points) == nk_success_k,
-                              "an unbounded pair failed");
-            stats.expect_true(score(&first, 1, &second, 1, &bounded, nullptr, exact, points, points) == nk_success_k,
-                              "a bounded pair failed");
-            stats.expect_true(bounded == exact, "a limit equal to the distance changed it");
-        }
-    return stats;
-}
-
-/** Checks a Chamfer kernel that reads a workspace, and its refusal of a short or misaligned one. */
-template <typename scalar_type_>
-error_stats_t test_chamfers_packed_workspace(typename scalar_type_::chamfers_packed_kernel_t kernel) {
-    using distance_t = typename scalar_type_::shapes_distance_t;
-    using raw_distance_t = typename distance_t::raw_t;
-    error_stats_t stats = test_shapes_packed<scalar_type_, chamfers_k>(kernel);
-
-    // A stream apart from the one the extended test draws
-    split_mix_generator_t generator(case_stream_key(2));
-    nk::vector<scalar_type_> row_clouds[1], column_clouds[1];
-    random_cloud<scalar_type_>(generator, test_run.settings.shape_points, 0, row_clouds[0]);
-    random_cloud<scalar_type_>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
-    auto const rows = pack_clouds(row_clouds, stats);
-    auto const columns = pack_clouds(column_clouds, stats);
-    auto const [bytes, size_status] = nk::chamfers_workspace_size<scalar_type_>(rows.max_points(),
-                                                                                columns.max_points());
-    stats.expect_status(size_status);
-    // The query sizes 11 strides for the kernels that widen a cloud, and all read at least 8
-    std::size_t const short_bytes = bytes / 11 * 8 - 1;
-    auto workspace = make_vector<std::byte>(bytes + nk_default_alignment_k);
-    raw_distance_t const limit = distance_t::positive_infinity().raw_;
-    raw_distance_t result;
-    nk_f32_t rotation[9];
-    stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, &result, sizeof(result), rotation, &limit,
-                             workspace.raw_values_data(), short_bytes, nullptr) == nk_unexpected_dimensions_k,
-                      "a short workspace was not refused");
-    stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, &result, sizeof(result), rotation, &limit,
-                             workspace.raw_values_data() + 8, bytes, nullptr) == nk_misaligned_k,
-                      "a misaligned workspace was not refused");
-    return stats;
-}
-
-/** Checks a transport kernel, then that it refuses a workspace one byte short or misaligned. */
-template <typename scalar_type_, nk_kernel_kind_t kind_>
-error_stats_t test_shapes_packed_workspace(typename scalar_type_::shapes_workspace_size_kernel_t workspace_size,
-                                           typename scalar_type_::wassersteinprocrustes_packed_kernel_t kernel) {
-    using scalar_t = scalar_type_;
-    using raw_distance_t = typename scalar_t::shapes_distance_t::raw_t;
-    auto const call_with = [&](nk::shapes_packed<scalar_type_> const &rows,
-                               nk::shapes_packed<scalar_type_> const &columns, raw_distance_t *results,
-                               nk_f32_t *rotations, std::byte *workspace, nk_size_t bytes) {
-        return kernel(rows.data(), rows.size(), columns.data(), columns.size(), results,
-                      columns.size() * sizeof(raw_distance_t), rotations, workspace, bytes, nullptr);
-    };
-    auto const call = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
-                          raw_distance_t *results, nk_f32_t *rotations) {
-        nk_size_t bytes = 0;
-        if (nk_status_t const status = workspace_size(rows.max_points(), columns.max_points(), &bytes);
-            status != nk_success_k)
-            return status;
-        auto workspace = make_vector<std::byte>(nk::max_of<nk_size_t>(bytes, 1));
-        return call_with(rows, columns, results, rotations, workspace.raw_values_data(), bytes);
-    };
-    error_stats_t stats = test_shapes_kind<scalar_t, kind_>(call);
-
-    // A stream apart from the one the extended test draws
-    split_mix_generator_t generator(case_stream_key(1));
-    nk::vector<scalar_t> row_clouds[1], column_clouds[1];
-    random_cloud<scalar_t>(generator, test_run.settings.shape_points, 0, row_clouds[0]);
-    random_cloud<scalar_t>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
-    auto const rows = pack_clouds(row_clouds, stats);
-    auto const columns = pack_clouds(column_clouds, stats);
-    nk_size_t bytes = 0;
-    stats.expect_status(workspace_size(rows.max_points(), columns.max_points(), &bytes));
-    auto workspace = make_vector<std::byte>(bytes + nk_default_alignment_k);
-    raw_distance_t result;
-    nk_f32_t rotation[9];
-    stats.expect_true(call_with(rows, columns, &result, rotation, workspace.raw_values_data(), bytes - 1) ==
-                          nk_unexpected_dimensions_k,
-                      "a workspace one byte short was not refused");
-    stats.expect_true(
-        call_with(rows, columns, &result, rotation, workspace.raw_values_data() + 8, bytes) == nk_misaligned_k,
-        "a misaligned workspace was not refused");
-    return stats;
 }
 
 /** Packs of @p kind_ against the reference packing of the raw cloud: the size the serial kernel
@@ -631,15 +229,14 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
         stats.expect_true(zeros, "an empty cloud packs into more than zeros, the identity frame and a unit scale");
     }
 
-    // The owner packs every cloud as the wrapper does, behind one table of pointers
+    // The owner packs every cloud as the kernel does, behind one table of pointers
     {
         nk::vector<scalar_t> first, second;
         random_cloud<scalar_t>(generator, n, 0, first);
         random_cloud<scalar_t>(generator, n / 2 + 1, 0, second);
         std::span<scalar_t const> const spans[] = {{first.values_data(), first.size_values()},
                                                    {second.values_data(), second.size_values()}};
-        auto const owned = kind_ == pack_k ? nk::shapes_pack<scalar_t>(spans)
-                                           : nk::shapes_pack_normalized<scalar_t>(spans);
+        auto const owned = nk::shapes_packed<scalar_t>::make(spans, {}, pack_size, pack);
         std::size_t second_points = 0;
         bool same = owned && owned.value.size() == 2 && owned.value.max_points() == n &&
                     nk::succeeded(nk::shapes_packed_shape<scalar_t>(owned.value[1], &second_points, nullptr, nullptr,
@@ -647,18 +244,16 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
                     second_points == n / 2 + 1;
         for (std::size_t index = 0; same && index != 2; ++index) {
             std::size_t const points = spans[index].size() / 3;
-            auto const [bytes, size_status] = nk::shapes_pack_size<scalar_t>(points);
-            stats.expect_status(size_status);
+            nk_size_t bytes = 0;
+            stats.expect_status(pack_size(points, &bytes));
             raw_t const *cloud = reinterpret_cast<raw_t const *>(spans[index].data());
             auto expected = make_vector<std::byte>(bytes);
-            stats.expect_status(kind_ == pack_k
-                                    ? nk::shapes_pack<scalar_t>(cloud, points, expected.raw_values_data())
-                                    : nk::shapes_pack_normalized<scalar_t>(cloud, points, expected.raw_values_data()));
+            stats.expect_status(pack(cloud, points, expected.raw_values_data(), nullptr));
             same = std::memcmp(owned.value[index], expected.raw_values_data(), bytes) == 0 &&
                    reinterpret_cast<std::uintptr_t>(owned.value[index]) % nk_default_alignment_k == 0;
         }
-        stats.expect_true(same, "the owner's packs differ from the wrapper's or miss the default alignment");
-        auto const none = kind_ == pack_k ? nk::shapes_pack<scalar_t>({}) : nk::shapes_pack_normalized<scalar_t>({});
+        stats.expect_true(same, "the owner's packs differ from the kernel's or miss the default alignment");
+        auto const none = nk::shapes_packed<scalar_t>::make({}, {}, pack_size, pack);
         stats.expect_true(none && none.value.empty() && none.value.size() == 0, "the owner of no clouds failed");
     }
 
@@ -742,6 +337,446 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
     return stats;
 }
 
+/**
+ *  @brief Checks one many-to-many kernel, called through @p call over row and column packs.
+ *
+ *  Compares an N × M tile of mixed sizes against the oracle, every other trial moved far from the
+ *  origin, then checks that swapping the sides transposes the results bit for bit, that a cloud
+ *  scores zero against itself, the empty-cloud conventions, and invariance to rotation, reflection,
+ *  translation and point order. It packs through @p pack_size, @p pack and @p pack_normalized, and
+ *  checks those packs as @ref test_shapes_pack does.
+ */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename pack_size_type_, typename pack_type_,
+          typename pack_normalized_type_, typename call_type_>
+error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_normalized_type_ pack_normalized,
+                               call_type_ const &call) {
+    using scalar_t = scalar_type_;
+    using distance_t = typename scalar_t::shapes_distance_t;
+    using raw_distance_t = typename distance_t::raw_t;
+    using reference_t = reference_for<scalar_t>;
+    using reference_cloud_t = shapes_reference_cloud_<reference_t>;
+
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    std::size_t const n = test_run.settings.shape_points;
+    nk_f64_t const roundoff = half_ulp<distance_t>(1.0);
+    constexpr bool exact_identity_k = kind_ != gromovwassersteins_k;
+    constexpr nk_kernel_kind_t fit_kind_k = kind_ == gromovwassersteins_k ? wassersteinprocrustes_k : kind_;
+    nk::vector<raw_distance_t> results, transposed_results;
+    nk::vector<nk_f32_t> rotations, transposed_rotations;
+    auto const run = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
+                         nk::vector<raw_distance_t> &out, nk::vector<nk_f32_t> &out_rotations) {
+        resize_vector(out, rows.size() * columns.size());
+        resize_vector(out_rotations, rows.size() * columns.size() * 9);
+        std::fill_n(out.values_data(), out.size(), raw_distance_t(-1));
+        std::fill_n(out_rotations.values_data(), out_rotations.size(), nk_f32_t(-2));
+        return stats.expect_status(call(rows, columns, out.data(), out_rotations.data()));
+    };
+    auto const radius = [](void const *packed) {
+        distance_t max_radius {};
+        nk::status_t const status = nk::shapes_packed_shape<scalar_t>(packed, nullptr, nullptr, nullptr, nullptr,
+                                                                      nullptr, &max_radius, nk::default_capabilities());
+        return nk::succeeded(status) ? to_double(max_radius) : std::numeric_limits<nk_f64_t>::quiet_NaN();
+    };
+    auto const is_identity = [](nk_f32_t const *rotation) {
+        bool identity = true;
+        for (std::size_t i = 0; i != 9; ++i) identity &= rotation[i] == (i % 4 == 0 ? 1.0f : 0.0f);
+        return identity;
+    };
+    auto const orthogonality = [](nk_f32_t const *rotation) {
+        nk_f64_t worst = 0;
+        for (std::size_t i = 0; i != 3; ++i)
+            for (std::size_t j = 0; j != 3; ++j) {
+                nk_f64_t dot = 0;
+                for (std::size_t k = 0; k != 3; ++k) dot += to_double(rotation[k * 3 + i]) * rotation[k * 3 + j];
+                worst = nk::max_of(worst, std::fabs(dot - (i == j)));
+            }
+        return worst;
+    };
+
+    // Empty clouds: zero against each other, infinite against anything else, with identity
+    // rotations; an empty grid succeeds without reading a pack or writing a result
+    {
+        nk::vector<scalar_t> row_clouds[2], column_clouds[2];
+        random_cloud<scalar_t>(generator, n, 0, row_clouds[1]);
+        random_cloud<scalar_t>(generator, n, 0, column_clouds[1]);
+        auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
+        if (run(rows, columns, results, rotations)) {
+            nk_f64_t const both = results[0], row_only = results[2], column_only = results[1];
+            stats.expect_true(both == 0 && std::isinf(row_only) && row_only > 0 && std::isinf(column_only) &&
+                                  column_only > 0 && std::isfinite(to_double(results[3])),
+                              "empty clouds broke the zero and infinity conventions");
+            stats.expect_true(is_identity(&rotations[0]) && is_identity(&rotations[9]) && is_identity(&rotations[18]),
+                              "an empty cloud's rotation is not the identity");
+        }
+        stats.expect_true(call(nk::shapes_packed<scalar_t> {}, columns, nullptr, nullptr) == nk_success_k &&
+                              call(rows, nk::shapes_packed<scalar_t> {}, nullptr, nullptr) == nk_success_k,
+                          "an empty grid failed");
+    }
+
+    // Exact rigid motions and a shuffle of one cloud keep its distance to another
+    {
+        nk::vector<scalar_t> base;
+        stretched_cloud<scalar_t>(generator, n, base);
+        std::vector<std::size_t> order(n), shuffled(n);
+        std::iota(order.begin(), order.end(), 0), std::iota(shuffled.begin(), shuffled.end(), 0);
+        std::shuffle(shuffled.begin(), shuffled.end(), generator);
+        nk::vector<scalar_t> row_clouds[4], column_clouds[1];
+        mapped_cloud(
+            base, order, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
+            row_clouds[0]);
+        mapped_cloud(
+            base, order,
+            [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {-y + 5, -z - 7, x + 3}; },
+            row_clouds[1]);
+        mapped_cloud(
+            base, order,
+            [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {y - 6, x + 2, z + 4}; },
+            row_clouds[2]);
+        mapped_cloud(
+            base, shuffled, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
+            row_clouds[3]);
+        stretched_cloud<scalar_t>(generator, 2 * n / 3 + 1, column_clouds[0]);
+        auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
+        if (run(rows, columns, results, rotations)) {
+            nk_f64_t const a_radius = radius(rows[0]), b_radius = radius(columns[0]);
+            // Each packed coordinate may round one step apart between the poses
+            nk_f64_t const displacement = 2 * std::sqrt(3.0) * half_ulp<scalar_t>(a_radius) +
+                                          64 * roundoff * (a_radius + 10);
+            nk_f64_t const bound = (kind_ == gromovwassersteins_k ? 2 : 1) * displacement +
+                                   2 * shapes_distance_bound<scalar_t, kind_>(n, columns.max_points(), a_radius,
+                                                                              b_radius, results[0], 0);
+            for (std::size_t pose = 1; pose != 4; ++pose)
+                stats.expect_true(
+                    std::fabs(to_double(results[pose]) - results[0]) <= bound,
+                    pose == 3 ? "shuffling the points changed the distance" : "a rigid motion changed the distance");
+        }
+    }
+
+    // Between normalized packs, a cloud scores about zero against its turned, moved and grown copy,
+    // though the copy's rounded inputs turn the principal axes by up to twice their displacement
+    // over the smallest gap between the spreads
+    {
+        nk::vector<scalar_t> base;
+        stretched_cloud<scalar_t>(generator, n, base);
+        std::normal_distribution<nk_f64_t> normal(0, 1);
+        std::uniform_real_distribution<nk_f64_t> shift(-4, 4);
+        nk::f64_t quaternion[4], turn[9], length = 0;
+        for (nk::f64_t &value : quaternion) value = normal(generator), length = length + value * value;
+        for (nk::f64_t &value : quaternion) value = value / square_root_reference(length);
+        quaternion_to_mat3x3_(quaternion, turn);
+        nk_f64_t motion[9];
+        for (std::size_t i = 0; i != 9; ++i) motion[i] = 3.7 * to_double(turn[i]);
+        nk_f64_t const translation[3] = {shift(generator), shift(generator), shift(generator)};
+        std::vector<std::size_t> order(n);
+        std::iota(order.begin(), order.end(), 0);
+        nk::vector<scalar_t> row_clouds[1], column_clouds[1];
+        mapped_cloud(
+            base, order, [](nk_f64_t x, nk_f64_t y, nk_f64_t z) { return std::array<nk_f64_t, 3> {x, y, z}; },
+            row_clouds[0]);
+        mapped_cloud(
+            base, order,
+            [&](nk_f64_t x, nk_f64_t y, nk_f64_t z) {
+                std::array<nk_f64_t, 3> image;
+                for (std::size_t axis = 0; axis != 3; ++axis)
+                    image[axis] = motion[axis * 3 + 0] * x + motion[axis * 3 + 1] * y + motion[axis * 3 + 2] * z +
+                                  translation[axis];
+                return image;
+            },
+            column_clouds[0]);
+        nk_f64_t largest_input = 0;
+        for (std::size_t i = 0; i != column_clouds[0].size_values(); ++i)
+            largest_input = nk::max_of(largest_input, std::fabs(to_double(column_clouds[0][i])));
+        auto const rows = pack_clouds(row_clouds, pack_size, pack_normalized, stats);
+        auto const columns = pack_clouds(column_clouds, pack_size, pack_normalized, stats);
+        if (run(rows, columns, results, rotations)) {
+            reference_cloud_t const a = shapes_pack_reference<scalar_t, reference_t, pack_normalized_k>(
+                row_clouds[0].raw_values_data(), n);
+            reference_cloud_t const b = shapes_pack_reference<scalar_t, reference_t, pack_normalized_k>(
+                column_clouds[0].raw_values_data(), n);
+            nk_f64_t const a_radius = to_double(a.max_radius), b_radius = to_double(b.max_radius);
+            nk_f64_t const b_scale = to_double(b.scale);
+            nk_f64_t const spreads[3] = {to_double(a.spreads[0]), to_double(a.spreads[1]), to_double(a.spreads[2])};
+            // The copy's input rounding in normalized units, then each side's packing
+            nk_f64_t const displacement = std::sqrt(3.0) * half_ulp<scalar_t>(largest_input) / b_scale +
+                                          2 * std::sqrt(3.0) * half_ulp<scalar_t>(a_radius) +
+                                          64 * roundoff * (a_radius + 10);
+            nk_f64_t const gap = nk::min_of(spreads[0] - spreads[1], spreads[1] - spreads[2]);
+            nk_f64_t const turned = kind_ == chamfers_k || kind_ == hausdorffs_k ? 2 * a_radius * displacement / gap
+                                                                                 : 0;
+            nk_f64_t const rounding = (kind_ == gromovwassersteins_k ? 2 : 1) * displacement +
+                                      2 * shapes_distance_bound<scalar_t, kind_>(n, n, a_radius, b_radius, results[0],
+                                                                                 0);
+            stats.expect_true(std::fabs(to_double(results[0])) <= rounding + turned,
+                              "a grown copy scores above zero between normalized packs");
+            auto const plain_rows = pack_clouds(row_clouds, pack_size, pack, stats);
+            auto const plain_columns = pack_clouds(column_clouds, pack_size, pack, stats);
+            if (run(plain_rows, plain_columns, results, rotations))
+                stats.expect_true(to_double(results[0]) > rounding * b_scale,
+                                  "a grown copy scores within rounding of zero between plain packs");
+        }
+    }
+
+    std::size_t const row_points[] = {n, n / 2 + 2};
+    std::size_t const column_points[] = {n, 2 * n / 3 + 1, n / 4 + 3};
+    std::vector<reference_t> references, reference_rotations;
+    nk::vector<scalar_t> row_clouds[std::size(row_points)], column_clouds[std::size(column_points)];
+    bool far_from_origin = false;
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
+        nk_f64_t const offset = (far_from_origin = !far_from_origin) ? 64 : 0;
+        for (std::size_t index = 0; index != std::size(row_points); ++index)
+            random_cloud<scalar_t>(generator, row_points[index], offset, row_clouds[index]);
+        for (std::size_t index = 0; index != std::size(column_points); ++index)
+            random_cloud<scalar_t>(generator, column_points[index], offset, column_clouds[index]);
+        auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
+        if (!run(rows, columns, results, rotations)) continue;
+
+        std::array<std::span<scalar_t const>, std::size(row_points)> const row_spans = cloud_spans(row_clouds);
+        std::array<std::span<scalar_t const>, std::size(column_points)> const column_spans = cloud_spans(column_clouds);
+        std::vector<reference_cloud_t> const row_references = shapes_pack_references_<scalar_t, reference_t, pack_k>(
+            row_spans);
+        std::vector<reference_cloud_t> const column_references = shapes_pack_references_<scalar_t, reference_t, pack_k>(
+            column_spans);
+        references.assign(rows.size() * columns.size(), reference_t(0.0));
+        reference_rotations.assign(rows.size() * columns.size() * 9, reference_t(0.0));
+        stats.expect_status(
+            shapes_oracle<scalar_t, kind_>(row_spans, column_spans, references.data(), reference_rotations.data()));
+        nk_f64_t const entry_bound = shapes_rotation_bound<scalar_t, kind_>(0);
+        for (std::size_t row = 0; row != rows.size(); ++row)
+            for (std::size_t column = 0; column != columns.size(); ++column) {
+                std::size_t const cell = row * columns.size() + column;
+                reference_cloud_t const &row_reference = row_references[row],
+                                        &column_reference = column_references[column];
+                nk_f64_t const row_radius = to_double(row_reference.max_radius);
+                nk_f64_t const column_radius = to_double(column_reference.max_radius);
+                nk_f64_t const displacement = shapes_storage_bound<scalar_t, kind_>(row_reference) +
+                                              shapes_storage_bound<scalar_t, kind_>(column_reference);
+                nk_f32_t const *rotation = &rotations[cell * 9];
+                nk_f64_t const fit = rotation_fit<kind_>(row_reference, column_reference, rotation, scalar_t::dtype());
+                // Wasserstein-Procrustes may settle in another optimum, so judge it at its rotation
+                constexpr bool own_rotation_k = kind_ == wassersteinprocrustes_k;
+                reference_t const expected = own_rotation_k ? reference_t(fit) : references[cell];
+                nk_f64_t const bound = shapes_distance_bound<scalar_t, kind_>(row_points[row], column_points[column],
+                                                                              row_radius, column_radius,
+                                                                              to_double(expected), displacement) +
+                                       (own_rotation_k ? 3 * entry_bound * column_radius : 0);
+                stats.accumulate_bounded(distance_t::from_raw(results[cell]), expected, bound);
+
+                // Near-tied flips may pick another rotation than the oracle's, so a rotation counts
+                // by its fit, which may trail the oracle's by two distance bounds for the pick and
+                // by 3 × bound × r for entries a bound off
+                stats.expect_true(orthogonality(rotation) <= 4 * entry_bound, "a rotation is not orthogonal");
+                nk_f64_t const oracle_fit = rotation_fit<kind_>(row_reference, column_reference,
+                                                                &reference_rotations[cell * 9], scalar_t::dtype());
+                nk_f64_t const fit_displacement = shapes_storage_bound<scalar_t, fit_kind_k>(row_reference) +
+                                                  shapes_storage_bound<scalar_t, fit_kind_k>(column_reference);
+                nk_f64_t const fit_bound = shapes_distance_bound<scalar_t, fit_kind_k>(
+                    row_points[row], column_points[column], row_radius, column_radius, oracle_fit, fit_displacement);
+                stats.expect_true(fit <= oracle_fit + 2 * fit_bound + 3 * entry_bound * column_radius,
+                                  "a rotation fits the clouds worse than the oracle's");
+            }
+
+        // Swapping the sides transposes the distances and the rotations bit for bit
+        if (run(columns, rows, transposed_results, transposed_rotations)) {
+            bool symmetric = true;
+            for (std::size_t row = 0; row != rows.size(); ++row)
+                for (std::size_t column = 0; column != columns.size(); ++column) {
+                    std::size_t const cell = row * columns.size() + column, mirror = column * rows.size() + row;
+                    symmetric &= std::memcmp(&results[cell], &transposed_results[mirror], sizeof(raw_distance_t)) == 0;
+                    for (std::size_t i = 0; i != 3; ++i)
+                        for (std::size_t j = 0; j != 3; ++j)
+                            symmetric &= std::memcmp(&rotations[cell * 9 + i * 3 + j],
+                                                     &transposed_rotations[mirror * 9 + j * 3 + i],
+                                                     sizeof(nk_f32_t)) == 0;
+                }
+            stats.expect_true(symmetric, "swapping the sides changed a distance or a rotation's transpose");
+        }
+
+        // A cloud scores zero against itself, or within the roundings of the GW loss
+        if (run(rows, rows, transposed_results, transposed_rotations))
+            for (std::size_t row = 0; row != rows.size(); ++row) {
+                nk_f64_t const own_radius = radius(rows[row]);
+                nk_f64_t const bound = exact_identity_k
+                                           ? 0
+                                           : shapes_distance_bound<scalar_t, kind_>(row_points[row], row_points[row],
+                                                                                    own_radius, own_radius, 0, 0);
+                stats.expect_true(std::fabs(to_double(transposed_results[row * rows.size() + row])) <= bound,
+                                  "a cloud scores above zero against itself");
+            }
+    }
+    stats.merge(test_shapes_pack<scalar_t, pack_k>(pack_size, pack));
+    stats.merge(test_shapes_pack<scalar_t, pack_normalized_k>(pack_size, pack_normalized));
+    return stats;
+}
+
+/** Checks a Chamfer or Hausdorff kernel through @p score, then its limit: at or above the exact
+ *  distance it keeps the bits, below it reports something past the limit, on sizes around the edge
+ *  of every tile. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename pack_size_type_, typename pack_type_,
+          typename pack_normalized_type_, typename score_type_>
+error_stats_t test_shapes_packed(pack_size_type_ pack_size, pack_type_ pack, pack_normalized_type_ pack_normalized,
+                                 score_type_ const &score) {
+    using distance_t = typename scalar_type_::shapes_distance_t;
+    using raw_distance_t = typename distance_t::raw_t;
+    raw_distance_t const infinity = distance_t::positive_infinity().raw_;
+    auto const call = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
+                          raw_distance_t *results, nk_f32_t *rotations) {
+        return score(rows.data(), rows.size(), columns.data(), columns.size(), results, rotations, infinity,
+                     rows.max_points(), columns.max_points());
+    };
+    error_stats_t stats = test_shapes_kind<scalar_type_, kind_>(pack_size, pack, pack_normalized, call);
+
+    // A stream apart from the one the extended test draws
+    split_mix_generator_t generator(case_stream_key(1));
+    nk::vector<scalar_type_> clouds[2];
+    for (std::size_t points : {std::size_t(1), std::size_t(3), std::size_t(4), std::size_t(7), std::size_t(8),
+                               std::size_t(9), std::size_t(31), std::size_t(33), std::size_t(64)}) {
+        random_cloud<scalar_type_>(generator, points, 0, clouds[0]);
+        random_cloud<scalar_type_>(generator, points + 1, 0, clouds[1]);
+        auto const packs = pack_clouds(clouds, pack_size, pack, stats);
+        void const *const first = packs[0], *const second = packs[1];
+        raw_distance_t exact = 0, swapped = 0, bounded = 0;
+        stats.expect_true(score(&first, 1, &second, 1, &exact, nullptr, infinity, points, points + 1) == nk_success_k,
+                          "an unbounded pair failed");
+        stats.expect_true(score(&second, 1, &first, 1, &swapped, nullptr, infinity, points + 1, points) == nk_success_k,
+                          "a swapped pair failed");
+        stats.expect_true(exact == swapped, "swapping the sides changed a distance");
+        for (raw_distance_t limit : {raw_distance_t(0), exact / 4, exact / 2, exact, exact * 2}) {
+            stats.expect_true(
+                score(&first, 1, &second, 1, &bounded, nullptr, limit, points, points + 1) == nk_success_k,
+                "a bounded pair failed");
+            stats.expect_true(exact <= limit ? bounded == exact : bounded > limit,
+                              "a limit changed a distance within it or admitted one past it");
+        }
+    }
+    // A scaled copy puts the Hausdorff distance on the gap between radii, the header bound's edge
+    if constexpr (kind_ == hausdorffs_k)
+        for (std::size_t draw = 0; draw != 256; ++draw) {
+            std::size_t const points = 1 + draw % 33;
+            random_cloud<scalar_type_>(generator, points, 0, clouds[0]);
+            resize_vector(clouds[1], points * 3);
+            for (std::size_t i = 0; i != clouds[0].size_values(); ++i)
+                clouds[1][i] = narrow<scalar_type_>(to_double(clouds[0][i]) * 1.25);
+            auto const packs = pack_clouds(clouds, pack_size, pack, stats);
+            void const *const first = packs[0], *const second = packs[1];
+            raw_distance_t exact = 0, bounded = 0;
+            stats.expect_true(score(&first, 1, &second, 1, &exact, nullptr, infinity, points, points) == nk_success_k,
+                              "an unbounded pair failed");
+            stats.expect_true(score(&first, 1, &second, 1, &bounded, nullptr, exact, points, points) == nk_success_k,
+                              "a bounded pair failed");
+            stats.expect_true(bounded == exact, "a limit equal to the distance changed it");
+        }
+    return stats;
+}
+
+/** Checks a Hausdorff kernel through @ref test_shapes_packed. */
+template <typename scalar_type_, typename pack_size_type_, typename pack_type_, typename pack_normalized_type_,
+          typename kernel_type_>
+error_stats_t test_hausdorffs_packed(pack_size_type_ pack_size, pack_type_ pack, pack_normalized_type_ pack_normalized,
+                                     kernel_type_ kernel) {
+    using raw_distance_t = typename scalar_type_::shapes_distance_t::raw_t;
+    auto const score = [&](void const *const *rows, std::size_t rows_count, void const *const *columns,
+                           std::size_t columns_count, raw_distance_t *results, nk_f32_t *rotations,
+                           raw_distance_t limit, std::size_t, std::size_t) {
+        return kernel(rows, rows_count, columns, columns_count, results, columns_count * sizeof(raw_distance_t),
+                      rotations, &limit, nullptr);
+    };
+    return test_shapes_packed<scalar_type_, hausdorffs_k>(pack_size, pack, pack_normalized, score);
+}
+
+/** Checks a Chamfer kernel through @ref test_shapes_packed, on a workspace @p workspace_size
+ *  sizes, and its refusal of a short or misaligned one. */
+template <typename scalar_type_, typename pack_size_type_, typename pack_type_, typename pack_normalized_type_,
+          typename workspace_size_type_, typename kernel_type_>
+error_stats_t test_chamfers_packed(pack_size_type_ pack_size, pack_type_ pack, pack_normalized_type_ pack_normalized,
+                                   workspace_size_type_ workspace_size, kernel_type_ kernel) {
+    using distance_t = typename scalar_type_::shapes_distance_t;
+    using raw_distance_t = typename distance_t::raw_t;
+    auto const score = [&](void const *const *rows, std::size_t rows_count, void const *const *columns,
+                           std::size_t columns_count, raw_distance_t *results, nk_f32_t *rotations,
+                           raw_distance_t limit, std::size_t row_points, std::size_t column_points) {
+        nk_size_t bytes = 0;
+        if (nk_status_t const status = workspace_size(row_points, column_points, &bytes); status != nk_success_k)
+            return status;
+        auto workspace = make_vector<std::byte>(nk::max_of<nk_size_t>(bytes, 1));
+        return kernel(rows, rows_count, columns, columns_count, results, columns_count * sizeof(raw_distance_t),
+                      rotations, &limit, workspace.raw_values_data(), bytes, nullptr);
+    };
+    error_stats_t stats = test_shapes_packed<scalar_type_, chamfers_k>(pack_size, pack, pack_normalized, score);
+
+    // A stream apart from the one the extended test draws
+    split_mix_generator_t generator(case_stream_key(2));
+    nk::vector<scalar_type_> row_clouds[1], column_clouds[1];
+    random_cloud<scalar_type_>(generator, test_run.settings.shape_points, 0, row_clouds[0]);
+    random_cloud<scalar_type_>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
+    auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
+    auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
+    nk_size_t bytes = 0;
+    stats.expect_status(workspace_size(rows.max_points(), columns.max_points(), &bytes));
+    // The query sizes 11 strides for the kernels that widen a cloud, and all read at least 8
+    std::size_t const short_bytes = bytes / 11 * 8 - 1;
+    auto workspace = make_vector<std::byte>(bytes + nk_default_alignment_k);
+    raw_distance_t const limit = distance_t::positive_infinity().raw_;
+    raw_distance_t result;
+    nk_f32_t rotation[9];
+    stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, &result, sizeof(result), rotation, &limit,
+                             workspace.raw_values_data(), short_bytes, nullptr) == nk_unexpected_dimensions_k,
+                      "a short workspace was not refused");
+    stats.expect_true(kernel(rows.data(), 1, columns.data(), 1, &result, sizeof(result), rotation, &limit,
+                             workspace.raw_values_data() + 8, bytes, nullptr) == nk_misaligned_k,
+                      "a misaligned workspace was not refused");
+    return stats;
+}
+
+/** Checks a transport kernel, then that it refuses a workspace one byte short or misaligned. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename pack_size_type_, typename pack_type_,
+          typename pack_normalized_type_, typename workspace_size_type_, typename kernel_type_>
+error_stats_t test_shapes_packed_workspace(pack_size_type_ pack_size, pack_type_ pack,
+                                           pack_normalized_type_ pack_normalized, workspace_size_type_ workspace_size,
+                                           kernel_type_ kernel) {
+    using scalar_t = scalar_type_;
+    using raw_distance_t = typename scalar_t::shapes_distance_t::raw_t;
+    auto const call_with = [&](nk::shapes_packed<scalar_type_> const &rows,
+                               nk::shapes_packed<scalar_type_> const &columns, raw_distance_t *results,
+                               nk_f32_t *rotations, std::byte *workspace, nk_size_t bytes) {
+        return kernel(rows.data(), rows.size(), columns.data(), columns.size(), results,
+                      columns.size() * sizeof(raw_distance_t), rotations, workspace, bytes, nullptr);
+    };
+    auto const call = [&](nk::shapes_packed<scalar_type_> const &rows, nk::shapes_packed<scalar_type_> const &columns,
+                          raw_distance_t *results, nk_f32_t *rotations) {
+        nk_size_t bytes = 0;
+        if (nk_status_t const status = workspace_size(rows.max_points(), columns.max_points(), &bytes);
+            status != nk_success_k)
+            return status;
+        auto workspace = make_vector<std::byte>(nk::max_of<nk_size_t>(bytes, 1));
+        return call_with(rows, columns, results, rotations, workspace.raw_values_data(), bytes);
+    };
+    error_stats_t stats = test_shapes_kind<scalar_t, kind_>(pack_size, pack, pack_normalized, call);
+
+    // A stream apart from the one the extended test draws
+    split_mix_generator_t generator(case_stream_key(1));
+    nk::vector<scalar_t> row_clouds[1], column_clouds[1];
+    random_cloud<scalar_t>(generator, test_run.settings.shape_points, 0, row_clouds[0]);
+    random_cloud<scalar_t>(generator, test_run.settings.shape_points / 2 + 2, 0, column_clouds[0]);
+    auto const rows = pack_clouds(row_clouds, pack_size, pack, stats);
+    auto const columns = pack_clouds(column_clouds, pack_size, pack, stats);
+    nk_size_t bytes = 0;
+    stats.expect_status(workspace_size(rows.max_points(), columns.max_points(), &bytes));
+    auto workspace = make_vector<std::byte>(bytes + nk_default_alignment_k);
+    raw_distance_t result;
+    nk_f32_t rotation[9];
+    stats.expect_true(call_with(rows, columns, &result, rotation, workspace.raw_values_data(), bytes - 1) ==
+                          nk_unexpected_dimensions_k,
+                      "a workspace one byte short was not refused");
+    stats.expect_true(
+        call_with(rows, columns, &result, rotation, workspace.raw_values_data() + 8, bytes) == nk_misaligned_k,
+        "a misaligned workspace was not refused");
+    return stats;
+}
+
 /** Kabsch RMSD and rotation of @p b onto @p a, matched by index, in @p reference_type_. */
 template <typename reference_type_, typename scalar_type_>
 reference_type_ kabsch_reference(nk::vector<scalar_type_> const &a, nk::vector<scalar_type_> const &b,
@@ -783,9 +818,10 @@ reference_type_ kabsch_reference(nk::vector<scalar_type_> const &a, nk::vector<s
 /** Kabsch survives as the special case of Wasserstein-Procrustes: between a cloud and its rigid
  *  motion, with noise far below its closest pair distance, the identity plan is optimal, so the
  *  result is the Kabsch RMSD and rotation. */
-template <typename scalar_type_>
-error_stats_t test_shapes_kabsch(typename scalar_type_::shapes_workspace_size_kernel_t workspace_size,
-                                 typename scalar_type_::wassersteinprocrustes_packed_kernel_t kernel) {
+template <typename scalar_type_, typename pack_size_type_, typename pack_type_, typename workspace_size_type_,
+          typename kernel_type_>
+error_stats_t test_shapes_kabsch(pack_size_type_ pack_size, pack_type_ pack, workspace_size_type_ workspace_size,
+                                 kernel_type_ kernel) {
     using scalar_t = scalar_type_;
     using distance_t = typename scalar_t::shapes_distance_t;
     using reference_t = reference_for<scalar_t>;
@@ -832,7 +868,7 @@ error_stats_t test_shapes_kabsch(typename scalar_type_::shapes_workspace_size_ke
                 return image;
             },
             clouds[1]);
-        auto const packs = pack_clouds(clouds, stats);
+        auto const packs = pack_clouds(clouds, pack_size, pack, stats);
         nk_size_t bytes = 0;
         stats.expect_status(workspace_size(n, n, &bytes));
         auto workspace = make_vector<std::byte>(bytes);
@@ -906,14 +942,15 @@ template <typename scalar_type_>
 nk_f64_t rmsd_error_bound(std::size_t n, nk_f64_t rmsd, nk_f64_t spread, nk_f64_t largest) noexcept {
     nk_f64_t const input_roundoff = std::ldexp(1.0, -static_cast<int>(scalar_type_::mantissa_bits()) - 1);
     if constexpr (std::is_same_v<scalar_type_, f16_t>) {
-        nk_f64_t const ssd_error = n * nk_accumulation_error_bound(nk_f32_k) * spread * spread;
+        nk_f64_t const ssd_error = nk_rmsds_error_bound(nk_f16_k, n) * spread * spread;
         nk_f64_t const root_error = rmsd > 0 ? nk::min_of(std::sqrt(ssd_error), ssd_error / rmsd)
                                              : std::sqrt(ssd_error);
         return input_roundoff * spread + root_error;
     }
     else {
         nk_f64_t const wide_roundoff = std::ldexp(1.0, -53);
-        return input_roundoff * spread + (n + 2) * wide_roundoff * largest + 2 * (n + 16) * wide_roundoff * spread;
+        return input_roundoff * spread + (n + 2) * wide_roundoff * largest +
+               2 * nk_rmsds_error_bound(scalar_type_::dtype(), n) * spread;
     }
 }
 
@@ -924,8 +961,8 @@ nk_f64_t rmsd_error_bound(std::size_t n, nk_f64_t rmsd, nk_f64_t spread, nk_f64_
  *  noise compare within @ref rmsd_error_bound. Empty frames score zero, and the kernel refuses
  *  frames of other sizes.
  */
-template <typename scalar_type_>
-error_stats_t test_rmsds_packed(typename scalar_type_::rmsds_packed_kernel_t kernel) {
+template <typename scalar_type_, typename pack_size_type_, typename pack_type_, typename kernel_type_>
+error_stats_t test_rmsds_packed(pack_size_type_ pack_size, pack_type_ pack, kernel_type_ kernel) {
     using scalar_t = scalar_type_;
     using distance_t = typename scalar_t::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
@@ -959,8 +996,8 @@ error_stats_t test_rmsds_packed(typename scalar_type_::rmsds_packed_kernel_t ker
         nk::vector<scalar_t> empty[2], mixed[2];
         random_cloud<scalar_t>(generator, n, 0, mixed[0]);
         random_cloud<scalar_t>(generator, n + 1, 0, mixed[1]);
-        auto const empty_packs = pack_clouds(empty, stats);
-        auto const mixed_packs = pack_clouds(mixed, stats);
+        auto const empty_packs = pack_clouds(empty, pack_size, pack, stats);
+        auto const mixed_packs = pack_clouds(mixed, pack_size, pack, stats);
         if (stats.expect_status(run(empty_packs, empty_packs, results)))
             stats.expect_true(std::all_of(results.begin(), results.end(), [](raw_distance_t r) { return r == 0; }),
                               "empty frames score above zero");
@@ -988,8 +1025,8 @@ error_stats_t test_rmsds_packed(typename scalar_type_::rmsds_packed_kernel_t ker
         nk::vector<scalar_t> row_lines[1], column_lines[2];
         row_lines[0] = line(first, 0, steps);
         column_lines[0] = line(second, 64, steps), column_lines[1] = line(second, 3, fresh_steps);
-        auto const rows = pack_clouds(row_lines, stats);
-        auto const columns = pack_clouds(column_lines, stats);
+        auto const rows = pack_clouds(row_lines, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_lines, pack_size, pack, stats);
         if (stats.expect_status(run(rows, columns, results)))
             for (std::size_t column = 0; column != columns.size(); ++column)
                 check_pair(row_lines[0], column_lines[column], results[column]);
@@ -1001,8 +1038,8 @@ error_stats_t test_rmsds_packed(typename scalar_type_::rmsds_packed_kernel_t ker
         nk_f64_t const offset = (far_from_origin = !far_from_origin) ? 64 : 0;
         for (nk::vector<scalar_t> &frame : row_frames) random_cloud<scalar_t>(generator, n, offset, frame);
         for (nk::vector<scalar_t> &frame : column_frames) random_cloud<scalar_t>(generator, n, offset, frame);
-        auto const rows = pack_clouds(row_frames, stats);
-        auto const columns = pack_clouds(column_frames, stats);
+        auto const rows = pack_clouds(row_frames, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_frames, pack_size, pack, stats);
         if (!stats.expect_status(run(rows, columns, results))) continue;
         for (std::size_t row = 0; row != rows.size(); ++row)
             for (std::size_t column = 0; column != columns.size(); ++column)
@@ -1028,8 +1065,8 @@ error_stats_t test_rmsds_packed(typename scalar_type_::rmsds_packed_kernel_t ker
                 return image;
             },
             moved[0]);
-        auto const base_packs = pack_clouds(bases, stats);
-        auto const moved_packs = pack_clouds(moved, stats);
+        auto const base_packs = pack_clouds(bases, pack_size, pack, stats);
+        auto const moved_packs = pack_clouds(moved, pack_size, pack, stats);
         if (stats.expect_status(run(base_packs, moved_packs, results))) check_pair(bases[0], moved[0], results[0]);
     }
     return stats;
@@ -1215,56 +1252,56 @@ error_stats_t test_shapes_ties(typename scalar_type_::shapes_pack_size_kernel_t 
 void run_shapes_cases() {
     auto const serial = nk_cap_serial_k;
 
-    run_kernel_case("nk_shapes_pack_f64_serial", test_shapes_pack<f64_t, pack_k>, serial,
-                    nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial);
-    run_kernel_case("nk_shapes_pack_f32_serial", test_shapes_pack<f32_t, pack_k>, serial,
-                    nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial);
-    run_kernel_case("nk_shapes_pack_f16_serial", test_shapes_pack<f16_t, pack_k>, serial,
-                    nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial);
-    run_kernel_case("nk_shapes_pack_normalized_f64_serial", test_shapes_pack<f64_t, pack_normalized_k>, serial,
-                    nk_shapes_pack_size_f64_serial, nk_shapes_pack_normalized_f64_serial);
-    run_kernel_case("nk_shapes_pack_normalized_f32_serial", test_shapes_pack<f32_t, pack_normalized_k>, serial,
-                    nk_shapes_pack_size_f32_serial, nk_shapes_pack_normalized_f32_serial);
-    run_kernel_case("nk_shapes_pack_normalized_f16_serial", test_shapes_pack<f16_t, pack_normalized_k>, serial,
-                    nk_shapes_pack_size_f16_serial, nk_shapes_pack_normalized_f16_serial);
-    run_kernel_case("nk_hausdorffs_packed_f64_serial", test_shapes_packed<f64_t, hausdorffs_k>, serial,
+    run_kernel_case("nk_hausdorffs_packed_f64_serial", test_hausdorffs_packed<f64_t>, serial,
+                    nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial, nk_shapes_pack_normalized_f64_serial,
                     nk_hausdorffs_packed_f64_serial);
-    run_kernel_case("nk_hausdorffs_packed_f32_serial", test_shapes_packed<f32_t, hausdorffs_k>, serial,
+    run_kernel_case("nk_hausdorffs_packed_f32_serial", test_hausdorffs_packed<f32_t>, serial,
+                    nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial, nk_shapes_pack_normalized_f32_serial,
                     nk_hausdorffs_packed_f32_serial);
-    run_kernel_case("nk_hausdorffs_packed_f16_serial", test_shapes_packed<f16_t, hausdorffs_k>, serial,
+    run_kernel_case("nk_hausdorffs_packed_f16_serial", test_hausdorffs_packed<f16_t>, serial,
+                    nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial, nk_shapes_pack_normalized_f16_serial,
                     nk_hausdorffs_packed_f16_serial);
-    run_kernel_case("nk_chamfers_packed_f64_serial", test_shapes_packed<f64_t, chamfers_k>, serial,
-                    nk_chamfers_packed_f64_serial);
-    run_kernel_case("nk_chamfers_packed_f32_serial", test_shapes_packed<f32_t, chamfers_k>, serial,
-                    nk_chamfers_packed_f32_serial);
-    run_kernel_case("nk_chamfers_packed_f16_serial", test_shapes_packed<f16_t, chamfers_k>, serial,
-                    nk_chamfers_packed_f16_serial);
+    run_kernel_case("nk_chamfers_packed_f64_serial", test_chamfers_packed<f64_t>, serial,
+                    nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial, nk_shapes_pack_normalized_f64_serial,
+                    nk_chamfers_workspace_size_f64_serial, nk_chamfers_packed_f64_serial);
+    run_kernel_case("nk_chamfers_packed_f32_serial", test_chamfers_packed<f32_t>, serial,
+                    nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial, nk_shapes_pack_normalized_f32_serial,
+                    nk_chamfers_workspace_size_f32_serial, nk_chamfers_packed_f32_serial);
+    run_kernel_case("nk_chamfers_packed_f16_serial", test_chamfers_packed<f16_t>, serial,
+                    nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial, nk_shapes_pack_normalized_f16_serial,
+                    nk_chamfers_workspace_size_f16_serial, nk_chamfers_packed_f16_serial);
     run_kernel_case("nk_wassersteinprocrustes_packed_f64_serial",
                     test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, serial,
+                    nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial, nk_shapes_pack_normalized_f64_serial,
                     nk_wassersteinprocrustes_workspace_size_f64_serial, nk_wassersteinprocrustes_packed_f64_serial);
     run_kernel_case("nk_wassersteinprocrustes_packed_f32_serial",
                     test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, serial,
+                    nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial, nk_shapes_pack_normalized_f32_serial,
                     nk_wassersteinprocrustes_workspace_size_f32_serial, nk_wassersteinprocrustes_packed_f32_serial);
     run_kernel_case("nk_wassersteinprocrustes_packed_f16_serial",
                     test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, serial,
+                    nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial, nk_shapes_pack_normalized_f16_serial,
                     nk_wassersteinprocrustes_workspace_size_f16_serial, nk_wassersteinprocrustes_packed_f16_serial);
     run_kernel_case("test_shapes_kabsch<f64_t>(nk_wassersteinprocrustes_packed_f64_serial)", test_shapes_kabsch<f64_t>,
-                    serial, nk_wassersteinprocrustes_workspace_size_f64_serial,
-                    nk_wassersteinprocrustes_packed_f64_serial);
+                    serial, nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial,
+                    nk_wassersteinprocrustes_workspace_size_f64_serial, nk_wassersteinprocrustes_packed_f64_serial);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_serial)", test_shapes_kabsch<f32_t>,
-                    serial, nk_wassersteinprocrustes_workspace_size_f32_serial,
-                    nk_wassersteinprocrustes_packed_f32_serial);
+                    serial, nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial,
+                    nk_wassersteinprocrustes_workspace_size_f32_serial, nk_wassersteinprocrustes_packed_f32_serial);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_serial)", test_shapes_kabsch<f16_t>,
-                    serial, nk_wassersteinprocrustes_workspace_size_f16_serial,
-                    nk_wassersteinprocrustes_packed_f16_serial);
+                    serial, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
+                    nk_wassersteinprocrustes_workspace_size_f16_serial, nk_wassersteinprocrustes_packed_f16_serial);
     run_kernel_case("nk_gromovwassersteins_packed_f64_serial",
-                    test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, serial,
+                    test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, serial, nk_shapes_pack_size_f64_serial,
+                    nk_shapes_pack_f64_serial, nk_shapes_pack_normalized_f64_serial,
                     nk_gromovwassersteins_workspace_size_f64_serial, nk_gromovwassersteins_packed_f64_serial);
     run_kernel_case("nk_gromovwassersteins_packed_f32_serial",
-                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, serial,
+                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, serial, nk_shapes_pack_size_f32_serial,
+                    nk_shapes_pack_f32_serial, nk_shapes_pack_normalized_f32_serial,
                     nk_gromovwassersteins_workspace_size_f32_serial, nk_gromovwassersteins_packed_f32_serial);
     run_kernel_case("nk_gromovwassersteins_packed_f16_serial",
-                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, serial,
+                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, serial, nk_shapes_pack_size_f16_serial,
+                    nk_shapes_pack_f16_serial, nk_shapes_pack_normalized_f16_serial,
                     nk_gromovwassersteins_workspace_size_f16_serial, nk_gromovwassersteins_packed_f16_serial);
     run_kernel_case("test_shapes_ties<f64_t>(nk_shapes_pack_f64_serial)", test_shapes_ties<f64_t>, serial,
                     nk_shapes_pack_size_f64_serial, nk_shapes_pack_f64_serial, nk_rmsds_packed_f64_serial);
@@ -1272,354 +1309,402 @@ void run_shapes_cases() {
                     nk_shapes_pack_size_f32_serial, nk_shapes_pack_f32_serial, nk_rmsds_packed_f32_serial);
     run_kernel_case("test_shapes_ties<f16_t>(nk_shapes_pack_f16_serial)", test_shapes_ties<f16_t>, serial,
                     nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial, nk_rmsds_packed_f16_serial);
-    run_kernel_case("nk_rmsds_packed_f64_serial", test_rmsds_packed<f64_t>, serial, nk_rmsds_packed_f64_serial);
-    run_kernel_case("nk_rmsds_packed_f32_serial", test_rmsds_packed<f32_t>, serial, nk_rmsds_packed_f32_serial);
-    run_kernel_case("nk_rmsds_packed_f16_serial", test_rmsds_packed<f16_t>, serial, nk_rmsds_packed_f16_serial);
+    run_kernel_case("nk_rmsds_packed_f64_serial", test_rmsds_packed<f64_t>, serial, nk_shapes_pack_size_f64_serial,
+                    nk_shapes_pack_f64_serial, nk_rmsds_packed_f64_serial);
+    run_kernel_case("nk_rmsds_packed_f32_serial", test_rmsds_packed<f32_t>, serial, nk_shapes_pack_size_f32_serial,
+                    nk_shapes_pack_f32_serial, nk_rmsds_packed_f32_serial);
+    run_kernel_case("nk_rmsds_packed_f16_serial", test_rmsds_packed<f16_t>, serial, nk_shapes_pack_size_f16_serial,
+                    nk_shapes_pack_f16_serial, nk_rmsds_packed_f16_serial);
 
-    run_kernel_case("nk_shapes_pack_f64_best", test_shapes_pack<f64_t, pack_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>);
-    run_kernel_case("nk_shapes_pack_f32_best", test_shapes_pack<f32_t, pack_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>);
-    run_kernel_case("nk_shapes_pack_f16_best", test_shapes_pack<f16_t, pack_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>);
-    run_kernel_case("nk_shapes_pack_normalized_f64_best", test_shapes_pack<f64_t, pack_normalized_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_normalized_f64_best>);
-    run_kernel_case("nk_shapes_pack_normalized_f32_best", test_shapes_pack<f32_t, pack_normalized_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_normalized_f32_best>);
-    run_kernel_case("nk_shapes_pack_normalized_f16_best", test_shapes_pack<f16_t, pack_normalized_k>, serial,
-                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_normalized_f16_best>);
-    run_kernel_case("nk_rmsds_packed_f64_best", test_rmsds_packed<f64_t>, serial, cpu_best<nk_rmsds_packed_f64_best>);
-    run_kernel_case("nk_rmsds_packed_f32_best", test_rmsds_packed<f32_t>, serial, cpu_best<nk_rmsds_packed_f32_best>);
-    run_kernel_case("nk_rmsds_packed_f16_best", test_rmsds_packed<f16_t>, serial, cpu_best<nk_rmsds_packed_f16_best>);
-    run_kernel_case("nk_hausdorffs_packed_f64_best", test_shapes_packed<f64_t, hausdorffs_k>, serial,
-                    cpu_best<nk_hausdorffs_packed_f64_best>);
-    run_kernel_case("nk_hausdorffs_packed_f32_best", test_shapes_packed<f32_t, hausdorffs_k>, serial,
-                    cpu_best<nk_hausdorffs_packed_f32_best>);
-    run_kernel_case("nk_hausdorffs_packed_f16_best", test_shapes_packed<f16_t, hausdorffs_k>, serial,
-                    cpu_best<nk_hausdorffs_packed_f16_best>);
-    run_kernel_case("nk_chamfers_packed_f64_best", test_shapes_packed<f64_t, chamfers_k>, serial,
+    run_kernel_case("nk_rmsds_packed_f64_best", test_rmsds_packed<f64_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
+                    cpu_best<nk_rmsds_packed_f64_best>);
+    run_kernel_case("nk_rmsds_packed_f32_best", test_rmsds_packed<f32_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
+                    cpu_best<nk_rmsds_packed_f32_best>);
+    run_kernel_case("nk_rmsds_packed_f16_best", test_rmsds_packed<f16_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
+                    cpu_best<nk_rmsds_packed_f16_best>);
+    run_kernel_case("nk_hausdorffs_packed_f64_best", test_hausdorffs_packed<f64_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
+                    cpu_best<nk_shapes_pack_normalized_f64_best>, cpu_best<nk_hausdorffs_packed_f64_best>);
+    run_kernel_case("nk_hausdorffs_packed_f32_best", test_hausdorffs_packed<f32_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
+                    cpu_best<nk_shapes_pack_normalized_f32_best>, cpu_best<nk_hausdorffs_packed_f32_best>);
+    run_kernel_case("nk_hausdorffs_packed_f16_best", test_hausdorffs_packed<f16_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
+                    cpu_best<nk_shapes_pack_normalized_f16_best>, cpu_best<nk_hausdorffs_packed_f16_best>);
+    run_kernel_case("nk_chamfers_packed_f64_best", test_chamfers_packed<f64_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
+                    cpu_best<nk_shapes_pack_normalized_f64_best>, cpu_best<nk_chamfers_workspace_size_f64_best>,
                     cpu_best<nk_chamfers_packed_f64_best>);
-    run_kernel_case("nk_chamfers_packed_f32_best", test_shapes_packed<f32_t, chamfers_k>, serial,
+    run_kernel_case("nk_chamfers_packed_f32_best", test_chamfers_packed<f32_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
+                    cpu_best<nk_shapes_pack_normalized_f32_best>, cpu_best<nk_chamfers_workspace_size_f32_best>,
                     cpu_best<nk_chamfers_packed_f32_best>);
-    run_kernel_case("nk_chamfers_packed_f16_best", test_shapes_packed<f16_t, chamfers_k>, serial,
+    run_kernel_case("nk_chamfers_packed_f16_best", test_chamfers_packed<f16_t>, serial,
+                    cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
+                    cpu_best<nk_shapes_pack_normalized_f16_best>, cpu_best<nk_chamfers_workspace_size_f16_best>,
                     cpu_best<nk_chamfers_packed_f16_best>);
-    run_kernel_case("nk_wassersteinprocrustes_packed_f64_best",
-                    test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, serial,
-                    cpu_best<nk_wassersteinprocrustes_workspace_size_f64_best>,
-                    cpu_best<nk_wassersteinprocrustes_packed_f64_best>);
-    run_kernel_case("nk_wassersteinprocrustes_packed_f32_best",
-                    test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, serial,
-                    cpu_best<nk_wassersteinprocrustes_workspace_size_f32_best>,
-                    cpu_best<nk_wassersteinprocrustes_packed_f32_best>);
-    run_kernel_case("nk_wassersteinprocrustes_packed_f16_best",
-                    test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, serial,
-                    cpu_best<nk_wassersteinprocrustes_workspace_size_f16_best>,
-                    cpu_best<nk_wassersteinprocrustes_packed_f16_best>);
+    run_kernel_case(
+        "nk_wassersteinprocrustes_packed_f64_best", test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>,
+        serial, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
+        cpu_best<nk_shapes_pack_normalized_f64_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f64_best>,
+        cpu_best<nk_wassersteinprocrustes_packed_f64_best>);
+    run_kernel_case(
+        "nk_wassersteinprocrustes_packed_f32_best", test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>,
+        serial, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
+        cpu_best<nk_shapes_pack_normalized_f32_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f32_best>,
+        cpu_best<nk_wassersteinprocrustes_packed_f32_best>);
+    run_kernel_case(
+        "nk_wassersteinprocrustes_packed_f16_best", test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>,
+        serial, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
+        cpu_best<nk_shapes_pack_normalized_f16_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f16_best>,
+        cpu_best<nk_wassersteinprocrustes_packed_f16_best>);
     run_kernel_case("test_shapes_kabsch<f64_t>(cpu_best<nk_wassersteinprocrustes_packed_f64_best>)",
-                    test_shapes_kabsch<f64_t>, serial, cpu_best<nk_wassersteinprocrustes_workspace_size_f64_best>,
+                    test_shapes_kabsch<f64_t>, serial, cpu_best<nk_shapes_pack_size_f64_best>,
+                    cpu_best<nk_shapes_pack_f64_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f64_best>,
                     cpu_best<nk_wassersteinprocrustes_packed_f64_best>);
     run_kernel_case("test_shapes_kabsch<f32_t>(cpu_best<nk_wassersteinprocrustes_packed_f32_best>)",
-                    test_shapes_kabsch<f32_t>, serial, cpu_best<nk_wassersteinprocrustes_workspace_size_f32_best>,
+                    test_shapes_kabsch<f32_t>, serial, cpu_best<nk_shapes_pack_size_f32_best>,
+                    cpu_best<nk_shapes_pack_f32_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f32_best>,
                     cpu_best<nk_wassersteinprocrustes_packed_f32_best>);
     run_kernel_case("test_shapes_kabsch<f16_t>(cpu_best<nk_wassersteinprocrustes_packed_f16_best>)",
-                    test_shapes_kabsch<f16_t>, serial, cpu_best<nk_wassersteinprocrustes_workspace_size_f16_best>,
+                    test_shapes_kabsch<f16_t>, serial, cpu_best<nk_shapes_pack_size_f16_best>,
+                    cpu_best<nk_shapes_pack_f16_best>, cpu_best<nk_wassersteinprocrustes_workspace_size_f16_best>,
                     cpu_best<nk_wassersteinprocrustes_packed_f16_best>);
     run_kernel_case("nk_gromovwassersteins_packed_f64_best", test_shapes_packed_workspace<f64_t, gromovwassersteins_k>,
-                    serial, cpu_best<nk_gromovwassersteins_workspace_size_f64_best>,
+                    serial, cpu_best<nk_shapes_pack_size_f64_best>, cpu_best<nk_shapes_pack_f64_best>,
+                    cpu_best<nk_shapes_pack_normalized_f64_best>,
+                    cpu_best<nk_gromovwassersteins_workspace_size_f64_best>,
                     cpu_best<nk_gromovwassersteins_packed_f64_best>);
     run_kernel_case("nk_gromovwassersteins_packed_f32_best", test_shapes_packed_workspace<f32_t, gromovwassersteins_k>,
-                    serial, cpu_best<nk_gromovwassersteins_workspace_size_f32_best>,
+                    serial, cpu_best<nk_shapes_pack_size_f32_best>, cpu_best<nk_shapes_pack_f32_best>,
+                    cpu_best<nk_shapes_pack_normalized_f32_best>,
+                    cpu_best<nk_gromovwassersteins_workspace_size_f32_best>,
                     cpu_best<nk_gromovwassersteins_packed_f32_best>);
     run_kernel_case("nk_gromovwassersteins_packed_f16_best", test_shapes_packed_workspace<f16_t, gromovwassersteins_k>,
-                    serial, cpu_best<nk_gromovwassersteins_workspace_size_f16_best>,
+                    serial, cpu_best<nk_shapes_pack_size_f16_best>, cpu_best<nk_shapes_pack_f16_best>,
+                    cpu_best<nk_shapes_pack_normalized_f16_best>,
+                    cpu_best<nk_gromovwassersteins_workspace_size_f16_best>,
                     cpu_best<nk_gromovwassersteins_packed_f16_best>);
 
 #if NUMKONG_TARGET_NEON
     auto const neon = nk_cap_neon_k;
-    run_kernel_case("nk_shapes_pack_f32_neon", test_shapes_pack<f32_t, pack_k>, neon, nk_shapes_pack_size_f32_neon,
-                    nk_shapes_pack_f32_neon);
-    run_kernel_case("nk_shapes_pack_f16_neon", test_shapes_pack<f16_t, pack_k>, neon, nk_shapes_pack_size_f16_neon,
-                    nk_shapes_pack_f16_neon);
-    run_kernel_case("nk_shapes_pack_normalized_f32_neon", test_shapes_pack<f32_t, pack_normalized_k>, neon,
-                    nk_shapes_pack_size_f32_neon, nk_shapes_pack_normalized_f32_neon);
-    run_kernel_case("nk_shapes_pack_normalized_f16_neon", test_shapes_pack<f16_t, pack_normalized_k>, neon,
-                    nk_shapes_pack_size_f16_neon, nk_shapes_pack_normalized_f16_neon);
-    run_kernel_case("nk_rmsds_packed_f64_neon", test_rmsds_packed<f64_t>, neon, nk_rmsds_packed_f64_neon);
-    run_kernel_case("nk_rmsds_packed_f32_neon", test_rmsds_packed<f32_t>, neon, nk_rmsds_packed_f32_neon);
-    run_kernel_case("nk_rmsds_packed_f16_neon", test_rmsds_packed<f16_t>, neon, nk_rmsds_packed_f16_neon);
-    run_kernel_case("nk_hausdorffs_packed_f32_neon", test_shapes_packed<f32_t, hausdorffs_k>, neon,
-                    nk_hausdorffs_packed_f32_neon);
-    run_kernel_case("nk_hausdorffs_packed_f16_neon", test_shapes_packed<f16_t, hausdorffs_k>, neon,
-                    nk_hausdorffs_packed_f16_neon);
-    run_kernel_case("nk_chamfers_packed_f32_neon", test_chamfers_packed_workspace<f32_t>, neon,
+    run_kernel_case("nk_rmsds_packed_f64_neon", test_rmsds_packed<f64_t>, neon, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_neon);
+    run_kernel_case("nk_rmsds_packed_f32_neon", test_rmsds_packed<f32_t>, neon, nk_shapes_pack_size_f32_neon,
+                    nk_shapes_pack_f32_neon, nk_rmsds_packed_f32_neon);
+    run_kernel_case("nk_rmsds_packed_f16_neon", test_rmsds_packed<f16_t>, neon, nk_shapes_pack_size_f16_neon,
+                    nk_shapes_pack_f16_neon, nk_rmsds_packed_f16_neon);
+    run_kernel_case("nk_hausdorffs_packed_f32_neon", test_hausdorffs_packed<f32_t>, neon, nk_shapes_pack_size_f32_neon,
+                    nk_shapes_pack_f32_neon, nk_shapes_pack_normalized_f32_neon, nk_hausdorffs_packed_f32_neon);
+    run_kernel_case("nk_hausdorffs_packed_f16_neon", test_hausdorffs_packed<f16_t>, neon, nk_shapes_pack_size_f16_neon,
+                    nk_shapes_pack_f16_neon, nk_shapes_pack_normalized_f16_neon, nk_hausdorffs_packed_f16_neon);
+    run_kernel_case("nk_chamfers_packed_f32_neon", test_chamfers_packed<f32_t>, neon, nk_shapes_pack_size_f32_neon,
+                    nk_shapes_pack_f32_neon, nk_shapes_pack_normalized_f32_neon, nk_chamfers_workspace_size_f32_neon,
                     nk_chamfers_packed_f32_neon);
-    run_kernel_case("nk_chamfers_packed_f16_neon", test_chamfers_packed_workspace<f16_t>, neon,
+    run_kernel_case("nk_chamfers_packed_f16_neon", test_chamfers_packed<f16_t>, neon, nk_shapes_pack_size_f16_neon,
+                    nk_shapes_pack_f16_neon, nk_shapes_pack_normalized_f16_neon, nk_chamfers_workspace_size_f16_neon,
                     nk_chamfers_packed_f16_neon);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_neon)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, neon,
-        nk_wassersteinprocrustes_workspace_size_f32_neon, nk_wassersteinprocrustes_packed_f32_neon);
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, neon, nk_shapes_pack_size_f32_neon,
+        nk_shapes_pack_f32_neon, nk_shapes_pack_normalized_f32_neon, nk_wassersteinprocrustes_workspace_size_f32_neon,
+        nk_wassersteinprocrustes_packed_f32_neon);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_neon)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, neon,
-        nk_wassersteinprocrustes_workspace_size_f16_neon, nk_wassersteinprocrustes_packed_f16_neon);
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, neon, nk_shapes_pack_size_f16_neon,
+        nk_shapes_pack_f16_neon, nk_shapes_pack_normalized_f16_neon, nk_wassersteinprocrustes_workspace_size_f16_neon,
+        nk_wassersteinprocrustes_packed_f16_neon);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_neon)", test_shapes_kabsch<f32_t>,
-                    neon, nk_wassersteinprocrustes_workspace_size_f32_neon, nk_wassersteinprocrustes_packed_f32_neon);
+                    neon, nk_shapes_pack_size_f32_neon, nk_shapes_pack_f32_neon,
+                    nk_wassersteinprocrustes_workspace_size_f32_neon, nk_wassersteinprocrustes_packed_f32_neon);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_neon)", test_shapes_kabsch<f16_t>,
-                    neon, nk_wassersteinprocrustes_workspace_size_f16_neon, nk_wassersteinprocrustes_packed_f16_neon);
+                    neon, nk_shapes_pack_size_f16_neon, nk_shapes_pack_f16_neon,
+                    nk_wassersteinprocrustes_workspace_size_f16_neon, nk_wassersteinprocrustes_packed_f16_neon);
     run_kernel_case("test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_neon)",
-                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, neon,
+                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, neon, nk_shapes_pack_size_f32_neon,
+                    nk_shapes_pack_f32_neon, nk_shapes_pack_normalized_f32_neon,
                     nk_gromovwassersteins_workspace_size_f32_neon, nk_gromovwassersteins_packed_f32_neon);
     run_kernel_case("test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_neon)",
-                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, neon,
+                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, neon, nk_shapes_pack_size_f16_neon,
+                    nk_shapes_pack_f16_neon, nk_shapes_pack_normalized_f16_neon,
                     nk_gromovwassersteins_workspace_size_f16_neon, nk_gromovwassersteins_packed_f16_neon);
 #endif
 
 #if NUMKONG_TARGET_NEONFHM
     auto const neonfhm = nk_cap_neonfhm_k;
-    run_kernel_case("nk_rmsds_packed_f16_neonfhm", test_rmsds_packed<f16_t>, neonfhm, nk_rmsds_packed_f16_neonfhm);
-    run_kernel_case("nk_hausdorffs_packed_f16_neonfhm", test_shapes_packed<f16_t, hausdorffs_k>, neonfhm,
+    run_kernel_case("nk_rmsds_packed_f16_neonfhm", test_rmsds_packed<f16_t>, neonfhm, dispatched_pack_size<f16_t>,
+                    dispatched_pack<f16_t>, nk_rmsds_packed_f16_neonfhm);
+    run_kernel_case("nk_hausdorffs_packed_f16_neonfhm", test_hausdorffs_packed<f16_t>, neonfhm,
+                    dispatched_pack_size<f16_t>, dispatched_pack<f16_t>, dispatched_pack_normalized<f16_t>,
                     nk_hausdorffs_packed_f16_neonfhm);
-    run_kernel_case("nk_chamfers_packed_f16_neonfhm", test_chamfers_packed_workspace<f16_t>, neonfhm,
+    run_kernel_case("nk_chamfers_packed_f16_neonfhm", test_chamfers_packed<f16_t>, neonfhm, dispatched_pack_size<f16_t>,
+                    dispatched_pack<f16_t>, dispatched_pack_normalized<f16_t>, nk_chamfers_workspace_size_f16_neonfhm,
                     nk_chamfers_packed_f16_neonfhm);
 #endif
 
 #if NUMKONG_TARGET_HASWELL
     auto const haswell = nk_cap_haswell_k;
-    run_kernel_case("nk_shapes_pack_f32_haswell", test_shapes_pack<f32_t, pack_k>, haswell,
-                    nk_shapes_pack_size_f32_haswell, nk_shapes_pack_f32_haswell);
-    run_kernel_case("nk_shapes_pack_f16_haswell", test_shapes_pack<f16_t, pack_k>, haswell,
-                    nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell);
-    run_kernel_case("nk_shapes_pack_normalized_f32_haswell", test_shapes_pack<f32_t, pack_normalized_k>, haswell,
-                    nk_shapes_pack_size_f32_haswell, nk_shapes_pack_normalized_f32_haswell);
-    run_kernel_case("nk_shapes_pack_normalized_f16_haswell", test_shapes_pack<f16_t, pack_normalized_k>, haswell,
-                    nk_shapes_pack_size_f16_haswell, nk_shapes_pack_normalized_f16_haswell);
-    run_kernel_case("nk_rmsds_packed_f64_haswell", test_rmsds_packed<f64_t>, haswell, nk_rmsds_packed_f64_haswell);
-    run_kernel_case("nk_rmsds_packed_f32_haswell", test_rmsds_packed<f32_t>, haswell, nk_rmsds_packed_f32_haswell);
-    run_kernel_case("nk_rmsds_packed_f16_haswell", test_rmsds_packed<f16_t>, haswell, nk_rmsds_packed_f16_haswell);
-    run_kernel_case("nk_hausdorffs_packed_f32_haswell", test_shapes_packed<f32_t, hausdorffs_k>, haswell,
+    run_kernel_case("nk_rmsds_packed_f64_haswell", test_rmsds_packed<f64_t>, haswell, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_haswell);
+    run_kernel_case("nk_rmsds_packed_f32_haswell", test_rmsds_packed<f32_t>, haswell, nk_shapes_pack_size_f32_haswell,
+                    nk_shapes_pack_f32_haswell, nk_rmsds_packed_f32_haswell);
+    run_kernel_case("nk_rmsds_packed_f16_haswell", test_rmsds_packed<f16_t>, haswell, nk_shapes_pack_size_f16_haswell,
+                    nk_shapes_pack_f16_haswell, nk_rmsds_packed_f16_haswell);
+    run_kernel_case("nk_hausdorffs_packed_f32_haswell", test_hausdorffs_packed<f32_t>, haswell,
+                    nk_shapes_pack_size_f32_haswell, nk_shapes_pack_f32_haswell, nk_shapes_pack_normalized_f32_haswell,
                     nk_hausdorffs_packed_f32_haswell);
-    run_kernel_case("nk_hausdorffs_packed_f16_haswell", test_shapes_packed<f16_t, hausdorffs_k>, haswell,
+    run_kernel_case("nk_hausdorffs_packed_f16_haswell", test_hausdorffs_packed<f16_t>, haswell,
+                    nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell, nk_shapes_pack_normalized_f16_haswell,
                     nk_hausdorffs_packed_f16_haswell);
-    run_kernel_case("nk_chamfers_packed_f32_haswell", test_chamfers_packed_workspace<f32_t>, haswell,
-                    nk_chamfers_packed_f32_haswell);
-    run_kernel_case("nk_chamfers_packed_f16_haswell", test_chamfers_packed_workspace<f16_t>, haswell,
-                    nk_chamfers_packed_f16_haswell);
+    run_kernel_case("nk_chamfers_packed_f32_haswell", test_chamfers_packed<f32_t>, haswell,
+                    nk_shapes_pack_size_f32_haswell, nk_shapes_pack_f32_haswell, nk_shapes_pack_normalized_f32_haswell,
+                    nk_chamfers_workspace_size_f32_haswell, nk_chamfers_packed_f32_haswell);
+    run_kernel_case("nk_chamfers_packed_f16_haswell", test_chamfers_packed<f16_t>, haswell,
+                    nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell, nk_shapes_pack_normalized_f16_haswell,
+                    nk_chamfers_workspace_size_f16_haswell, nk_chamfers_packed_f16_haswell);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_haswell)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, haswell,
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, haswell, nk_shapes_pack_size_f32_haswell,
+        nk_shapes_pack_f32_haswell, nk_shapes_pack_normalized_f32_haswell,
         nk_wassersteinprocrustes_workspace_size_f32_haswell, nk_wassersteinprocrustes_packed_f32_haswell);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_haswell)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, haswell,
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, haswell, nk_shapes_pack_size_f16_haswell,
+        nk_shapes_pack_f16_haswell, nk_shapes_pack_normalized_f16_haswell,
         nk_wassersteinprocrustes_workspace_size_f16_haswell, nk_wassersteinprocrustes_packed_f16_haswell);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_haswell)", test_shapes_kabsch<f32_t>,
-                    haswell, nk_wassersteinprocrustes_workspace_size_f32_haswell,
-                    nk_wassersteinprocrustes_packed_f32_haswell);
+                    haswell, nk_shapes_pack_size_f32_haswell, nk_shapes_pack_f32_haswell,
+                    nk_wassersteinprocrustes_workspace_size_f32_haswell, nk_wassersteinprocrustes_packed_f32_haswell);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_haswell)", test_shapes_kabsch<f16_t>,
-                    haswell, nk_wassersteinprocrustes_workspace_size_f16_haswell,
-                    nk_wassersteinprocrustes_packed_f16_haswell);
+                    haswell, nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell,
+                    nk_wassersteinprocrustes_workspace_size_f16_haswell, nk_wassersteinprocrustes_packed_f16_haswell);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_haswell)",
-        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, haswell,
+        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, haswell, nk_shapes_pack_size_f32_haswell,
+        nk_shapes_pack_f32_haswell, nk_shapes_pack_normalized_f32_haswell,
         nk_gromovwassersteins_workspace_size_f32_haswell, nk_gromovwassersteins_packed_f32_haswell);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_haswell)",
-        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, haswell,
+        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, haswell, nk_shapes_pack_size_f16_haswell,
+        nk_shapes_pack_f16_haswell, nk_shapes_pack_normalized_f16_haswell,
         nk_gromovwassersteins_workspace_size_f16_haswell, nk_gromovwassersteins_packed_f16_haswell);
 #endif
 
 #if NUMKONG_TARGET_SKYLAKE
     auto const skylake = nk_cap_skylake_k;
-    run_kernel_case("nk_shapes_pack_f32_skylake", test_shapes_pack<f32_t, pack_k>, skylake,
-                    nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake);
-    run_kernel_case("nk_shapes_pack_f16_skylake", test_shapes_pack<f16_t, pack_k>, skylake,
-                    nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake);
-    run_kernel_case("nk_shapes_pack_normalized_f32_skylake", test_shapes_pack<f32_t, pack_normalized_k>, skylake,
-                    nk_shapes_pack_size_f32_skylake, nk_shapes_pack_normalized_f32_skylake);
-    run_kernel_case("nk_shapes_pack_normalized_f16_skylake", test_shapes_pack<f16_t, pack_normalized_k>, skylake,
-                    nk_shapes_pack_size_f16_skylake, nk_shapes_pack_normalized_f16_skylake);
-    run_kernel_case("nk_rmsds_packed_f64_skylake", test_rmsds_packed<f64_t>, skylake, nk_rmsds_packed_f64_skylake);
-    run_kernel_case("nk_rmsds_packed_f32_skylake", test_rmsds_packed<f32_t>, skylake, nk_rmsds_packed_f32_skylake);
-    run_kernel_case("nk_rmsds_packed_f16_skylake", test_rmsds_packed<f16_t>, skylake, nk_rmsds_packed_f16_skylake);
-    run_kernel_case("nk_hausdorffs_packed_f64_skylake", test_shapes_packed<f64_t, hausdorffs_k>, skylake,
+    run_kernel_case("nk_rmsds_packed_f64_skylake", test_rmsds_packed<f64_t>, skylake, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_skylake);
+    run_kernel_case("nk_rmsds_packed_f32_skylake", test_rmsds_packed<f32_t>, skylake, nk_shapes_pack_size_f32_skylake,
+                    nk_shapes_pack_f32_skylake, nk_rmsds_packed_f32_skylake);
+    run_kernel_case("nk_rmsds_packed_f16_skylake", test_rmsds_packed<f16_t>, skylake, nk_shapes_pack_size_f16_skylake,
+                    nk_shapes_pack_f16_skylake, nk_rmsds_packed_f16_skylake);
+    run_kernel_case("nk_hausdorffs_packed_f64_skylake", test_hausdorffs_packed<f64_t>, skylake,
+                    dispatched_pack_size<f64_t>, dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>,
                     nk_hausdorffs_packed_f64_skylake);
-    run_kernel_case("nk_hausdorffs_packed_f32_skylake", test_shapes_packed<f32_t, hausdorffs_k>, skylake,
+    run_kernel_case("nk_hausdorffs_packed_f32_skylake", test_hausdorffs_packed<f32_t>, skylake,
+                    nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
                     nk_hausdorffs_packed_f32_skylake);
-    run_kernel_case("nk_hausdorffs_packed_f16_skylake", test_shapes_packed<f16_t, hausdorffs_k>, skylake,
+    run_kernel_case("nk_hausdorffs_packed_f16_skylake", test_hausdorffs_packed<f16_t>, skylake,
+                    nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
                     nk_hausdorffs_packed_f16_skylake);
-    run_kernel_case("nk_chamfers_packed_f64_skylake", test_shapes_packed<f64_t, chamfers_k>, skylake,
+    run_kernel_case("nk_chamfers_packed_f64_skylake", test_chamfers_packed<f64_t>, skylake, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>, nk_chamfers_workspace_size_f64_skylake,
                     nk_chamfers_packed_f64_skylake);
-    run_kernel_case("nk_chamfers_packed_f32_skylake", test_chamfers_packed_workspace<f32_t>, skylake,
-                    nk_chamfers_packed_f32_skylake);
-    run_kernel_case("nk_chamfers_packed_f16_skylake", test_chamfers_packed_workspace<f16_t>, skylake,
-                    nk_chamfers_packed_f16_skylake);
+    run_kernel_case("nk_chamfers_packed_f32_skylake", test_chamfers_packed<f32_t>, skylake,
+                    nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
+                    nk_chamfers_workspace_size_f32_skylake, nk_chamfers_packed_f32_skylake);
+    run_kernel_case("nk_chamfers_packed_f16_skylake", test_chamfers_packed<f16_t>, skylake,
+                    nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
+                    nk_chamfers_workspace_size_f16_skylake, nk_chamfers_packed_f16_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f64_skylake)",
-        test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, skylake,
-        nk_wassersteinprocrustes_workspace_size_f64_skylake, nk_wassersteinprocrustes_packed_f64_skylake);
+        test_shapes_packed_workspace<f64_t, wassersteinprocrustes_k>, skylake, dispatched_pack_size<f64_t>,
+        dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>, nk_wassersteinprocrustes_workspace_size_f64_skylake,
+        nk_wassersteinprocrustes_packed_f64_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_skylake)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, skylake,
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, skylake, nk_shapes_pack_size_f32_skylake,
+        nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
         nk_wassersteinprocrustes_workspace_size_f32_skylake, nk_wassersteinprocrustes_packed_f32_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_skylake)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, skylake,
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, skylake, nk_shapes_pack_size_f16_skylake,
+        nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
         nk_wassersteinprocrustes_workspace_size_f16_skylake, nk_wassersteinprocrustes_packed_f16_skylake);
     run_kernel_case("test_shapes_kabsch<f64_t>(nk_wassersteinprocrustes_packed_f64_skylake)", test_shapes_kabsch<f64_t>,
-                    skylake, nk_wassersteinprocrustes_workspace_size_f64_skylake,
-                    nk_wassersteinprocrustes_packed_f64_skylake);
+                    skylake, dispatched_pack_size<f64_t>, dispatched_pack<f64_t>,
+                    nk_wassersteinprocrustes_workspace_size_f64_skylake, nk_wassersteinprocrustes_packed_f64_skylake);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_skylake)", test_shapes_kabsch<f32_t>,
-                    skylake, nk_wassersteinprocrustes_workspace_size_f32_skylake,
-                    nk_wassersteinprocrustes_packed_f32_skylake);
+                    skylake, nk_shapes_pack_size_f32_skylake, nk_shapes_pack_f32_skylake,
+                    nk_wassersteinprocrustes_workspace_size_f32_skylake, nk_wassersteinprocrustes_packed_f32_skylake);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_skylake)", test_shapes_kabsch<f16_t>,
-                    skylake, nk_wassersteinprocrustes_workspace_size_f16_skylake,
-                    nk_wassersteinprocrustes_packed_f16_skylake);
+                    skylake, nk_shapes_pack_size_f16_skylake, nk_shapes_pack_f16_skylake,
+                    nk_wassersteinprocrustes_workspace_size_f16_skylake, nk_wassersteinprocrustes_packed_f16_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f64_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f64_skylake)",
-        test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, skylake,
-        nk_gromovwassersteins_workspace_size_f64_skylake, nk_gromovwassersteins_packed_f64_skylake);
+        test_shapes_packed_workspace<f64_t, gromovwassersteins_k>, skylake, dispatched_pack_size<f64_t>,
+        dispatched_pack<f64_t>, dispatched_pack_normalized<f64_t>, nk_gromovwassersteins_workspace_size_f64_skylake,
+        nk_gromovwassersteins_packed_f64_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_skylake)",
-        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, skylake,
+        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, skylake, nk_shapes_pack_size_f32_skylake,
+        nk_shapes_pack_f32_skylake, nk_shapes_pack_normalized_f32_skylake,
         nk_gromovwassersteins_workspace_size_f32_skylake, nk_gromovwassersteins_packed_f32_skylake);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_skylake)",
-        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, skylake,
+        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, skylake, nk_shapes_pack_size_f16_skylake,
+        nk_shapes_pack_f16_skylake, nk_shapes_pack_normalized_f16_skylake,
         nk_gromovwassersteins_workspace_size_f16_skylake, nk_gromovwassersteins_packed_f16_skylake);
 #endif
 
 #if NUMKONG_TARGET_RVV
     auto const rvv = nk_cap_rvv_k;
-    run_kernel_case("nk_shapes_pack_f32_rvv", test_shapes_pack<f32_t, pack_k>, rvv, nk_shapes_pack_size_f32_rvv,
-                    nk_shapes_pack_f32_rvv);
-    run_kernel_case("nk_shapes_pack_f16_rvv", test_shapes_pack<f16_t, pack_k>, rvv, nk_shapes_pack_size_f16_rvv,
-                    nk_shapes_pack_f16_rvv);
-    run_kernel_case("nk_shapes_pack_normalized_f32_rvv", test_shapes_pack<f32_t, pack_normalized_k>, rvv,
-                    nk_shapes_pack_size_f32_rvv, nk_shapes_pack_normalized_f32_rvv);
-    run_kernel_case("nk_shapes_pack_normalized_f16_rvv", test_shapes_pack<f16_t, pack_normalized_k>, rvv,
-                    nk_shapes_pack_size_f16_rvv, nk_shapes_pack_normalized_f16_rvv);
-    run_kernel_case("nk_rmsds_packed_f64_rvv", test_rmsds_packed<f64_t>, rvv, nk_rmsds_packed_f64_rvv);
-    run_kernel_case("nk_rmsds_packed_f32_rvv", test_rmsds_packed<f32_t>, rvv, nk_rmsds_packed_f32_rvv);
-    run_kernel_case("nk_rmsds_packed_f16_rvv", test_rmsds_packed<f16_t>, rvv, nk_rmsds_packed_f16_rvv);
-    run_kernel_case("nk_hausdorffs_packed_f32_rvv", test_shapes_packed<f32_t, hausdorffs_k>, rvv,
-                    nk_hausdorffs_packed_f32_rvv);
-    run_kernel_case("nk_hausdorffs_packed_f16_rvv", test_shapes_packed<f16_t, hausdorffs_k>, rvv,
-                    nk_hausdorffs_packed_f16_rvv);
-    run_kernel_case("nk_chamfers_packed_f32_rvv", test_chamfers_packed_workspace<f32_t>, rvv,
+    run_kernel_case("nk_rmsds_packed_f64_rvv", test_rmsds_packed<f64_t>, rvv, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_rvv);
+    run_kernel_case("nk_rmsds_packed_f32_rvv", test_rmsds_packed<f32_t>, rvv, nk_shapes_pack_size_f32_rvv,
+                    nk_shapes_pack_f32_rvv, nk_rmsds_packed_f32_rvv);
+    run_kernel_case("nk_rmsds_packed_f16_rvv", test_rmsds_packed<f16_t>, rvv, nk_shapes_pack_size_f16_rvv,
+                    nk_shapes_pack_f16_rvv, nk_rmsds_packed_f16_rvv);
+    run_kernel_case("nk_hausdorffs_packed_f32_rvv", test_hausdorffs_packed<f32_t>, rvv, nk_shapes_pack_size_f32_rvv,
+                    nk_shapes_pack_f32_rvv, nk_shapes_pack_normalized_f32_rvv, nk_hausdorffs_packed_f32_rvv);
+    run_kernel_case("nk_hausdorffs_packed_f16_rvv", test_hausdorffs_packed<f16_t>, rvv, nk_shapes_pack_size_f16_rvv,
+                    nk_shapes_pack_f16_rvv, nk_shapes_pack_normalized_f16_rvv, nk_hausdorffs_packed_f16_rvv);
+    run_kernel_case("nk_chamfers_packed_f32_rvv", test_chamfers_packed<f32_t>, rvv, nk_shapes_pack_size_f32_rvv,
+                    nk_shapes_pack_f32_rvv, nk_shapes_pack_normalized_f32_rvv, nk_chamfers_workspace_size_f32_rvv,
                     nk_chamfers_packed_f32_rvv);
-    run_kernel_case("nk_chamfers_packed_f16_rvv", test_chamfers_packed_workspace<f16_t>, rvv,
+    run_kernel_case("nk_chamfers_packed_f16_rvv", test_chamfers_packed<f16_t>, rvv, nk_shapes_pack_size_f16_rvv,
+                    nk_shapes_pack_f16_rvv, nk_shapes_pack_normalized_f16_rvv, nk_chamfers_workspace_size_f16_rvv,
                     nk_chamfers_packed_f16_rvv);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_rvv)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, rvv,
-        nk_wassersteinprocrustes_workspace_size_f32_rvv, nk_wassersteinprocrustes_packed_f32_rvv);
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, rvv, nk_shapes_pack_size_f32_rvv,
+        nk_shapes_pack_f32_rvv, nk_shapes_pack_normalized_f32_rvv, nk_wassersteinprocrustes_workspace_size_f32_rvv,
+        nk_wassersteinprocrustes_packed_f32_rvv);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_rvv)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, rvv,
-        nk_wassersteinprocrustes_workspace_size_f16_rvv, nk_wassersteinprocrustes_packed_f16_rvv);
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, rvv, nk_shapes_pack_size_f16_rvv,
+        nk_shapes_pack_f16_rvv, nk_shapes_pack_normalized_f16_rvv, nk_wassersteinprocrustes_workspace_size_f16_rvv,
+        nk_wassersteinprocrustes_packed_f16_rvv);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_rvv)", test_shapes_kabsch<f32_t>,
-                    rvv, nk_wassersteinprocrustes_workspace_size_f32_rvv, nk_wassersteinprocrustes_packed_f32_rvv);
+                    rvv, nk_shapes_pack_size_f32_rvv, nk_shapes_pack_f32_rvv,
+                    nk_wassersteinprocrustes_workspace_size_f32_rvv, nk_wassersteinprocrustes_packed_f32_rvv);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_rvv)", test_shapes_kabsch<f16_t>,
-                    rvv, nk_wassersteinprocrustes_workspace_size_f16_rvv, nk_wassersteinprocrustes_packed_f16_rvv);
+                    rvv, nk_shapes_pack_size_f16_rvv, nk_shapes_pack_f16_rvv,
+                    nk_wassersteinprocrustes_workspace_size_f16_rvv, nk_wassersteinprocrustes_packed_f16_rvv);
     run_kernel_case("test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_rvv)",
-                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, rvv,
+                    test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, rvv, nk_shapes_pack_size_f32_rvv,
+                    nk_shapes_pack_f32_rvv, nk_shapes_pack_normalized_f32_rvv,
                     nk_gromovwassersteins_workspace_size_f32_rvv, nk_gromovwassersteins_packed_f32_rvv);
     run_kernel_case("test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_rvv)",
-                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, rvv,
+                    test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, rvv, nk_shapes_pack_size_f16_rvv,
+                    nk_shapes_pack_f16_rvv, nk_shapes_pack_normalized_f16_rvv,
                     nk_gromovwassersteins_workspace_size_f16_rvv, nk_gromovwassersteins_packed_f16_rvv);
 #endif
 
 #if NUMKONG_TARGET_V128RELAXED
     auto const v128relaxed = nk_cap_v128relaxed_k;
-    run_kernel_case("nk_shapes_pack_f32_v128relaxed", test_shapes_pack<f32_t, pack_k>, v128relaxed,
-                    nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed);
-    run_kernel_case("nk_shapes_pack_f16_v128relaxed", test_shapes_pack<f16_t, pack_k>, v128relaxed,
-                    nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_f16_v128relaxed);
-    run_kernel_case("nk_shapes_pack_normalized_f32_v128relaxed", test_shapes_pack<f32_t, pack_normalized_k>,
-                    v128relaxed, nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_normalized_f32_v128relaxed);
-    run_kernel_case("nk_shapes_pack_normalized_f16_v128relaxed", test_shapes_pack<f16_t, pack_normalized_k>,
-                    v128relaxed, nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_normalized_f16_v128relaxed);
     run_kernel_case("nk_rmsds_packed_f64_v128relaxed", test_rmsds_packed<f64_t>, v128relaxed,
-                    nk_rmsds_packed_f64_v128relaxed);
+                    dispatched_pack_size<f64_t>, dispatched_pack<f64_t>, nk_rmsds_packed_f64_v128relaxed);
     run_kernel_case("nk_rmsds_packed_f32_v128relaxed", test_rmsds_packed<f32_t>, v128relaxed,
+                    nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed,
                     nk_rmsds_packed_f32_v128relaxed);
     run_kernel_case("nk_rmsds_packed_f16_v128relaxed", test_rmsds_packed<f16_t>, v128relaxed,
+                    nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_f16_v128relaxed,
                     nk_rmsds_packed_f16_v128relaxed);
-    run_kernel_case("nk_hausdorffs_packed_f32_v128relaxed", test_shapes_packed<f32_t, hausdorffs_k>, v128relaxed,
-                    nk_hausdorffs_packed_f32_v128relaxed);
-    run_kernel_case("nk_hausdorffs_packed_f16_v128relaxed", test_shapes_packed<f16_t, hausdorffs_k>, v128relaxed,
-                    nk_hausdorffs_packed_f16_v128relaxed);
-    run_kernel_case("nk_chamfers_packed_f32_v128relaxed", test_chamfers_packed_workspace<f32_t>, v128relaxed,
+    run_kernel_case("nk_hausdorffs_packed_f32_v128relaxed", test_hausdorffs_packed<f32_t>, v128relaxed,
+                    nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed,
+                    nk_shapes_pack_normalized_f32_v128relaxed, nk_hausdorffs_packed_f32_v128relaxed);
+    run_kernel_case("nk_hausdorffs_packed_f16_v128relaxed", test_hausdorffs_packed<f16_t>, v128relaxed,
+                    nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_f16_v128relaxed,
+                    nk_shapes_pack_normalized_f16_v128relaxed, nk_hausdorffs_packed_f16_v128relaxed);
+    run_kernel_case("nk_chamfers_packed_f32_v128relaxed", test_chamfers_packed<f32_t>, v128relaxed,
+                    nk_shapes_pack_size_f32_v128relaxed, nk_shapes_pack_f32_v128relaxed,
+                    nk_shapes_pack_normalized_f32_v128relaxed, nk_chamfers_workspace_size_f32_v128relaxed,
                     nk_chamfers_packed_f32_v128relaxed);
-    run_kernel_case("nk_chamfers_packed_f16_v128relaxed", test_chamfers_packed_workspace<f16_t>, v128relaxed,
+    run_kernel_case("nk_chamfers_packed_f16_v128relaxed", test_chamfers_packed<f16_t>, v128relaxed,
+                    nk_shapes_pack_size_f16_v128relaxed, nk_shapes_pack_f16_v128relaxed,
+                    nk_shapes_pack_normalized_f16_v128relaxed, nk_chamfers_workspace_size_f16_v128relaxed,
                     nk_chamfers_packed_f16_v128relaxed);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_v128relaxed)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, v128relaxed,
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, v128relaxed, nk_shapes_pack_size_f32_v128relaxed,
+        nk_shapes_pack_f32_v128relaxed, nk_shapes_pack_normalized_f32_v128relaxed,
         nk_wassersteinprocrustes_workspace_size_f32_v128relaxed, nk_wassersteinprocrustes_packed_f32_v128relaxed);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_v128relaxed)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, v128relaxed,
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, v128relaxed, nk_shapes_pack_size_f16_v128relaxed,
+        nk_shapes_pack_f16_v128relaxed, nk_shapes_pack_normalized_f16_v128relaxed,
         nk_wassersteinprocrustes_workspace_size_f16_v128relaxed, nk_wassersteinprocrustes_packed_f16_v128relaxed);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_v128relaxed)",
-                    test_shapes_kabsch<f32_t>, v128relaxed, nk_wassersteinprocrustes_workspace_size_f32_v128relaxed,
+                    test_shapes_kabsch<f32_t>, v128relaxed, nk_shapes_pack_size_f32_v128relaxed,
+                    nk_shapes_pack_f32_v128relaxed, nk_wassersteinprocrustes_workspace_size_f32_v128relaxed,
                     nk_wassersteinprocrustes_packed_f32_v128relaxed);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_v128relaxed)",
-                    test_shapes_kabsch<f16_t>, v128relaxed, nk_wassersteinprocrustes_workspace_size_f16_v128relaxed,
+                    test_shapes_kabsch<f16_t>, v128relaxed, nk_shapes_pack_size_f16_v128relaxed,
+                    nk_shapes_pack_f16_v128relaxed, nk_wassersteinprocrustes_workspace_size_f16_v128relaxed,
                     nk_wassersteinprocrustes_packed_f16_v128relaxed);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_v128relaxed)",
-        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, v128relaxed,
+        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, v128relaxed, nk_shapes_pack_size_f32_v128relaxed,
+        nk_shapes_pack_f32_v128relaxed, nk_shapes_pack_normalized_f32_v128relaxed,
         nk_gromovwassersteins_workspace_size_f32_v128relaxed, nk_gromovwassersteins_packed_f32_v128relaxed);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_v128relaxed)",
-        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, v128relaxed,
+        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, v128relaxed, nk_shapes_pack_size_f16_v128relaxed,
+        nk_shapes_pack_f16_v128relaxed, nk_shapes_pack_normalized_f16_v128relaxed,
         nk_gromovwassersteins_workspace_size_f16_v128relaxed, nk_gromovwassersteins_packed_f16_v128relaxed);
 #endif
 
 #if NUMKONG_TARGET_POWERVSX
     auto const powervsx = nk_cap_powervsx_k;
-    run_kernel_case("nk_shapes_pack_f32_powervsx", test_shapes_pack<f32_t, pack_k>, powervsx,
-                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx);
-    run_kernel_case("nk_shapes_pack_f16_powervsx", test_shapes_pack<f16_t, pack_k>, powervsx,
-                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx);
-    run_kernel_case("nk_shapes_pack_normalized_f32_powervsx", test_shapes_pack<f32_t, pack_normalized_k>, powervsx,
-                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_normalized_f32_powervsx);
-    run_kernel_case("nk_shapes_pack_normalized_f16_powervsx", test_shapes_pack<f16_t, pack_normalized_k>, powervsx,
-                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_normalized_f16_powervsx);
-    run_kernel_case("nk_rmsds_packed_f64_powervsx", test_rmsds_packed<f64_t>, powervsx, nk_rmsds_packed_f64_powervsx);
-    run_kernel_case("nk_rmsds_packed_f32_powervsx", test_rmsds_packed<f32_t>, powervsx, nk_rmsds_packed_f32_powervsx);
-    run_kernel_case("nk_rmsds_packed_f16_powervsx", test_rmsds_packed<f16_t>, powervsx, nk_rmsds_packed_f16_powervsx);
-    run_kernel_case("nk_hausdorffs_packed_f32_powervsx", test_shapes_packed<f32_t, hausdorffs_k>, powervsx,
-                    nk_hausdorffs_packed_f32_powervsx);
-    run_kernel_case("nk_hausdorffs_packed_f16_powervsx", test_shapes_packed<f16_t, hausdorffs_k>, powervsx,
-                    nk_hausdorffs_packed_f16_powervsx);
-    run_kernel_case("nk_chamfers_packed_f32_powervsx", test_chamfers_packed_workspace<f32_t>, powervsx,
+    run_kernel_case("nk_rmsds_packed_f64_powervsx", test_rmsds_packed<f64_t>, powervsx, dispatched_pack_size<f64_t>,
+                    dispatched_pack<f64_t>, nk_rmsds_packed_f64_powervsx);
+    run_kernel_case("nk_rmsds_packed_f32_powervsx", test_rmsds_packed<f32_t>, powervsx,
+                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx, nk_rmsds_packed_f32_powervsx);
+    run_kernel_case("nk_rmsds_packed_f16_powervsx", test_rmsds_packed<f16_t>, powervsx,
+                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx, nk_rmsds_packed_f16_powervsx);
+    run_kernel_case("nk_hausdorffs_packed_f32_powervsx", test_hausdorffs_packed<f32_t>, powervsx,
+                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx,
+                    nk_shapes_pack_normalized_f32_powervsx, nk_hausdorffs_packed_f32_powervsx);
+    run_kernel_case("nk_hausdorffs_packed_f16_powervsx", test_hausdorffs_packed<f16_t>, powervsx,
+                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx,
+                    nk_shapes_pack_normalized_f16_powervsx, nk_hausdorffs_packed_f16_powervsx);
+    run_kernel_case("nk_chamfers_packed_f32_powervsx", test_chamfers_packed<f32_t>, powervsx,
+                    nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx,
+                    nk_shapes_pack_normalized_f32_powervsx, nk_chamfers_workspace_size_f32_powervsx,
                     nk_chamfers_packed_f32_powervsx);
-    run_kernel_case("nk_chamfers_packed_f16_powervsx", test_chamfers_packed_workspace<f16_t>, powervsx,
+    run_kernel_case("nk_chamfers_packed_f16_powervsx", test_chamfers_packed<f16_t>, powervsx,
+                    nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx,
+                    nk_shapes_pack_normalized_f16_powervsx, nk_chamfers_workspace_size_f16_powervsx,
                     nk_chamfers_packed_f16_powervsx);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f32_powervsx)",
-        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, powervsx,
+        test_shapes_packed_workspace<f32_t, wassersteinprocrustes_k>, powervsx, nk_shapes_pack_size_f32_powervsx,
+        nk_shapes_pack_f32_powervsx, nk_shapes_pack_normalized_f32_powervsx,
         nk_wassersteinprocrustes_workspace_size_f32_powervsx, nk_wassersteinprocrustes_packed_f32_powervsx);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>(nk_wassersteinprocrustes_packed_f16_powervsx)",
-        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, powervsx,
+        test_shapes_packed_workspace<f16_t, wassersteinprocrustes_k>, powervsx, nk_shapes_pack_size_f16_powervsx,
+        nk_shapes_pack_f16_powervsx, nk_shapes_pack_normalized_f16_powervsx,
         nk_wassersteinprocrustes_workspace_size_f16_powervsx, nk_wassersteinprocrustes_packed_f16_powervsx);
     run_kernel_case("test_shapes_kabsch<f32_t>(nk_wassersteinprocrustes_packed_f32_powervsx)",
-                    test_shapes_kabsch<f32_t>, powervsx, nk_wassersteinprocrustes_workspace_size_f32_powervsx,
-                    nk_wassersteinprocrustes_packed_f32_powervsx);
+                    test_shapes_kabsch<f32_t>, powervsx, nk_shapes_pack_size_f32_powervsx, nk_shapes_pack_f32_powervsx,
+                    nk_wassersteinprocrustes_workspace_size_f32_powervsx, nk_wassersteinprocrustes_packed_f32_powervsx);
     run_kernel_case("test_shapes_kabsch<f16_t>(nk_wassersteinprocrustes_packed_f16_powervsx)",
-                    test_shapes_kabsch<f16_t>, powervsx, nk_wassersteinprocrustes_workspace_size_f16_powervsx,
-                    nk_wassersteinprocrustes_packed_f16_powervsx);
+                    test_shapes_kabsch<f16_t>, powervsx, nk_shapes_pack_size_f16_powervsx, nk_shapes_pack_f16_powervsx,
+                    nk_wassersteinprocrustes_workspace_size_f16_powervsx, nk_wassersteinprocrustes_packed_f16_powervsx);
     run_kernel_case(
         "test_shapes_packed_workspace<f32_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f32_powervsx)",
-        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, powervsx,
+        test_shapes_packed_workspace<f32_t, gromovwassersteins_k>, powervsx, nk_shapes_pack_size_f32_powervsx,
+        nk_shapes_pack_f32_powervsx, nk_shapes_pack_normalized_f32_powervsx,
         nk_gromovwassersteins_workspace_size_f32_powervsx, nk_gromovwassersteins_packed_f32_powervsx);
     run_kernel_case(
         "test_shapes_packed_workspace<f16_t, gromovwassersteins_k>(nk_gromovwassersteins_packed_f16_powervsx)",
-        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, powervsx,
+        test_shapes_packed_workspace<f16_t, gromovwassersteins_k>, powervsx, nk_shapes_pack_size_f16_powervsx,
+        nk_shapes_pack_f16_powervsx, nk_shapes_pack_normalized_f16_powervsx,
         nk_gromovwassersteins_workspace_size_f16_powervsx, nk_gromovwassersteins_packed_f16_powervsx);
 #endif
 }

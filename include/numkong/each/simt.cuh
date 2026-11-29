@@ -133,10 +133,10 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f32_simt_(nk_f32_t sum, nk_size_t count,
 }
 
 /** The unit @p scale and the F32 inverse RMS @p factor of @p count 32-bit integers from the merged
- *  F32 sum of their squares, whose mean rounds once from F64 to F32 before adding @p epsilon. */
+ *  F32 sum of their squares, whose mean divides in F32 before adding @p epsilon. */
 NUMKONG_DEVICE void nk_each_inverse_rms_integer_simt_(nk_f32_t sum, nk_size_t count, nk_f32_t epsilon, nk_f32_t *scale,
                                                       nk_f32_t *factor) {
-    nk_f32_t const mean_square = (nk_f32_t)((nk_f64_t)sum / (nk_f64_t)count);
+    nk_f32_t const mean_square = sum / (nk_f32_t)count;
     *scale = 1.0f, *factor = 1.0f / sqrtf(mean_square + epsilon);
 }
 

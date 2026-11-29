@@ -36,8 +36,8 @@
  *
  *  e4m3 GEMM gathers from an f32 LUT, mapping a 7-bit magnitude to an f32 bit pattern across 128
  *  entries. B is pre-packed as f32, and A is converted on-the-fly via a @c vluxei32 gather with
- *  sign injection, bit 7 to bit 31. It uses @c vfwmacc_vv_f64m4 for f64 accumulation and processes
- *  2 rows per tile via rows_per_tile=2, a u32m2 gather plus f64m4 accumulator being register-heavy.
+ *  sign injection, bit 7 to bit 31. It accumulates in f32 via @c vfmacc_vv_f32m2 and processes 2
+ *  rows per tile via rows_per_tile=2, as the u32m2 gather indices are register-heavy.
  *
  *  e5m2 GEMM reuses e4m3's f32 LUT gather with different contents; its 5 exponent bits trade range
  *  for precision versus e4m3, at 2 rows/tile via rows_per_tile=2.
@@ -941,12 +941,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e3m2_rvv_(nk_e3m2_t const *vectors, 
 #pragma region BF16 Floats
 
 /**
- *  @brief bf16 packed GEMM kernel: C += A * B_packed^T with f64 widened accumulation.
+ *  @brief bf16 packed GEMM kernel: C += A * B_packed^T with f32 accumulation.
  *
  *  Vectorizes over the depth dimension (k). For each (row, column) pair:
  *    - Load A as u16m1 and convert to f32m2 via @c nk_bf16m1_to_f32m2_rvv_
  *    - Load B as f32m2 directly (pre-packed)
- *    - Accumulate via @c vfwmacc_vv_f64m4 which widens both f32 operands to f64
+ *    - Accumulate in f32 via @c vfmacc_vv_f32m2
  *    - Horizontal reduce and narrow to f32 on store
  *
  *  Register tile: process 4 rows per iteration (rows_per_tile=4).
@@ -980,10 +980,10 @@ NUMKONG_INLINE void nk_dots_packed_aligned_bf16_rvv_(nk_bf16_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_0_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_1_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_2_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_3_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_0_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_1_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_2_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_3_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
 
             nk_size_t remaining = depth;
             nk_size_t k = 0;
@@ -999,26 +999,26 @@ NUMKONG_INLINE void nk_dots_packed_aligned_bf16_rvv_(nk_bf16_t const *a_matrix, 
                 vfloat32m2_t a_vector_2_f32m2 = nk_bf16m1_to_f32m2_rvv_(a_raw_2_u16m1, vector_length);
                 vuint16m1_t a_raw_3_u16m1 = __riscv_vle16_v_u16m1(a_row_3 + k, vector_length);
                 vfloat32m2_t a_vector_3_f32m2 = nk_bf16m1_to_f32m2_rvv_(a_raw_3_u16m1, vector_length);
-                accumulator_0_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_0_f64m4, a_vector_0_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_1_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_1_f64m4, a_vector_1_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_2_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_2_f64m4, a_vector_2_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_3_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_3_f64m4, a_vector_3_f32m2, b_vector_f32m2,
-                                                                  vector_length);
+                accumulator_0_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_0_f32m2, a_vector_0_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_1_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_1_f32m2, a_vector_1_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_2_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_2_f32m2, a_vector_2_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_3_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_3_f32m2, a_vector_3_f32m2, b_vector_f32m2,
+                                                                 vector_length);
             }
 
             // Horizontal reduce and narrow to f32
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row_0[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_0_f64m4, zero_f64m1, max_vector_length));
-            c_row_1[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_1_f64m4, zero_f64m1, max_vector_length));
-            c_row_2[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_2_f64m4, zero_f64m1, max_vector_length));
-            c_row_3[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_3_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row_0[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_0_f32m2, zero_f32m1, max_vector_length));
+            c_row_1[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_1_f32m2, zero_f32m1, max_vector_length));
+            c_row_2[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_2_f32m2, zero_f32m1, max_vector_length));
+            c_row_3[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_3_f32m2, zero_f32m1, max_vector_length));
         }
     }
     // Remainder rows (mr < 4)
@@ -1028,7 +1028,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_bf16_rvv_(nk_bf16_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1036,12 +1036,12 @@ NUMKONG_INLINE void nk_dots_packed_aligned_bf16_rvv_(nk_bf16_t const *a_matrix, 
                 vfloat32m2_t b_vector_f32m2 = __riscv_vle32_v_f32m2(b_column + k, vector_length);
                 vuint16m1_t a_raw_u16m1 = __riscv_vle16_v_u16m1(a_row + k, vector_length);
                 vfloat32m2_t a_vector_f32m2 = nk_bf16m1_to_f32m2_rvv_(a_raw_u16m1, vector_length);
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
         }
     }
 }
@@ -1059,7 +1059,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1068,12 +1068,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
                 vfloat32m2_t a_vector_f32m2 = nk_bf16m1_to_f32m2_rvv_(a_raw_u16m1, vector_length);
                 vuint16m1_t b_raw_u16m1 = __riscv_vle16_v_u16m1(a_j + k, vector_length);
                 vfloat32m2_t b_vector_f32m2 = nk_bf16m1_to_f32m2_rvv_(b_raw_u16m1, vector_length);
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            nk_f32_t dot = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
             result[i * result_stride_elements + j] = dot;
         }
     }
@@ -1084,12 +1084,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
 #pragma region F16 Floats
 
 /**
- *  @brief f16 packed GEMM kernel: C += A * B_packed^T with f64 widened accumulation.
+ *  @brief f16 packed GEMM kernel: C += A * B_packed^T with f32 accumulation.
  *
  *  Vectorizes over the depth dimension (k). For each (row, column) pair:
  *    - Load A as u16m1 and convert to f32m2 via @c nk_f16m1_to_f32m2_rvv_
  *    - Load B as f32m2 directly (pre-packed)
- *    - Accumulate via @c vfwmacc_vv_f64m4 which widens both f32 operands to f64
+ *    - Accumulate in f32 via @c vfmacc_vv_f32m2
  *    - Horizontal reduce and narrow to f32 on store
  *
  *  Register tile: process 4 rows per iteration (rows_per_tile=4).
@@ -1123,10 +1123,10 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f16_rvv_(nk_f16_t const *a_matrix, vo
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_0_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_1_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_2_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_3_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_0_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_1_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_2_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_3_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
 
             nk_size_t remaining = depth;
             nk_size_t k = 0;
@@ -1142,26 +1142,26 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f16_rvv_(nk_f16_t const *a_matrix, vo
                 vfloat32m2_t a_vector_2_f32m2 = nk_f16m1_to_f32m2_rvv_(a_raw_2_u16m1, vector_length);
                 vuint16m1_t a_raw_3_u16m1 = __riscv_vle16_v_u16m1(a_row_3 + k, vector_length);
                 vfloat32m2_t a_vector_3_f32m2 = nk_f16m1_to_f32m2_rvv_(a_raw_3_u16m1, vector_length);
-                accumulator_0_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_0_f64m4, a_vector_0_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_1_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_1_f64m4, a_vector_1_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_2_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_2_f64m4, a_vector_2_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_3_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_3_f64m4, a_vector_3_f32m2, b_vector_f32m2,
-                                                                  vector_length);
+                accumulator_0_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_0_f32m2, a_vector_0_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_1_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_1_f32m2, a_vector_1_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_2_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_2_f32m2, a_vector_2_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_3_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_3_f32m2, a_vector_3_f32m2, b_vector_f32m2,
+                                                                 vector_length);
             }
 
             // Horizontal reduce and narrow to f32
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row_0[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_0_f64m4, zero_f64m1, max_vector_length));
-            c_row_1[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_1_f64m4, zero_f64m1, max_vector_length));
-            c_row_2[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_2_f64m4, zero_f64m1, max_vector_length));
-            c_row_3[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_3_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row_0[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_0_f32m2, zero_f32m1, max_vector_length));
+            c_row_1[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_1_f32m2, zero_f32m1, max_vector_length));
+            c_row_2[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_2_f32m2, zero_f32m1, max_vector_length));
+            c_row_3[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_3_f32m2, zero_f32m1, max_vector_length));
         }
     }
     // Remainder rows (mr < 4)
@@ -1171,7 +1171,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f16_rvv_(nk_f16_t const *a_matrix, vo
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1179,12 +1179,12 @@ NUMKONG_INLINE void nk_dots_packed_aligned_f16_rvv_(nk_f16_t const *a_matrix, vo
                 vfloat32m2_t b_vector_f32m2 = __riscv_vle32_v_f32m2(b_column + k, vector_length);
                 vuint16m1_t a_raw_u16m1 = __riscv_vle16_v_u16m1(a_row + k, vector_length);
                 vfloat32m2_t a_vector_f32m2 = nk_f16m1_to_f32m2_rvv_(a_raw_u16m1, vector_length);
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
         }
     }
 }
@@ -1202,7 +1202,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f16_rvv_(nk_f16_t const *vectors, nk
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1211,12 +1211,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f16_rvv_(nk_f16_t const *vectors, nk
                 vfloat32m2_t a_vector_f32m2 = nk_f16m1_to_f32m2_rvv_(a_raw_u16m1, vector_length);
                 vuint16m1_t b_raw_u16m1 = __riscv_vle16_v_u16m1(a_j + k, vector_length);
                 vfloat32m2_t b_vector_f32m2 = nk_f16m1_to_f32m2_rvv_(b_raw_u16m1, vector_length);
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            nk_f32_t dot = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
             result[i * result_stride_elements + j] = dot;
         }
     }
@@ -1549,17 +1549,16 @@ static nk_u32_t const nk_e4m3_magnitude_lut_rvv_[128] = {
 };
 
 /**
- *  @brief e4m3 packed GEMM kernel: C += A * B_packed^T with f64 widened accumulation.
+ *  @brief e4m3 packed GEMM kernel: C += A * B_packed^T with f32 accumulation.
  *
  *  Vectorizes over the depth dimension (k). For each (row, column) pair:
  *    - Load pre-packed f32 values from B
  *    - Load raw e4m3 bytes from A, convert on-the-fly via 128-entry f32 LUT gather: extract
  *      7-bit magnitude, zero-extend to u32, compute byte offsets (x4), gather f32 bit patterns,
  *      inject sign bit from bit 7 (<<24), reinterpret as f32
- *    - Widening FMA: f32 × f32 → f64 via @c vfwmacc_vv_f64m4
+ *    - FMA in f32 via @c vfmacc_vv_f32m2
  *
- *  Register tile: process 2 rows per iteration, rows_per_tile = 2, as the u32m2 gather and the
- *  f64m4 accumulator are register-heavy.
+ *  Register tile: rows_per_tile = 2 rows a step, as the u32m2 gather indices are register-heavy.
  */
 NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, void const *b_packed_buffer,
                                                      nk_f32_t *c_matrix, nk_size_t rows, nk_size_t column_count,
@@ -1586,8 +1585,8 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_0_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_1_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_0_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_1_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
 
             nk_size_t remaining = depth;
             nk_size_t k = 0;
@@ -1630,19 +1629,18 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, 
                 vfloat32m2_t a_vector_1_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits1_u32m2, sign1_u32m2, vector_length));
 
-                // Widening FMA: f32xf32 → f64
-                accumulator_0_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_0_f64m4, a_vector_0_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_1_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_1_f64m4, a_vector_1_f32m2, b_vector_f32m2,
-                                                                  vector_length);
+                accumulator_0_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_0_f32m2, a_vector_0_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_1_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_1_f32m2, a_vector_1_f32m2, b_vector_f32m2,
+                                                                 vector_length);
             }
 
             // Horizontal reduce and narrow to f32
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row_0[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_0_f64m4, zero_f64m1, max_vector_length));
-            c_row_1[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_1_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row_0[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_0_f32m2, zero_f32m1, max_vector_length));
+            c_row_1[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_1_f32m2, zero_f32m1, max_vector_length));
         }
     }
     // Remainder rows
@@ -1652,7 +1650,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1669,12 +1667,12 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e4m3_rvv_(nk_e4m3_t const *a_matrix, 
                                                                  24, vector_length);
                 vfloat32m2_t a_vector_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits_a_u32m2, sign_a_u32m2, vector_length));
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
         }
     }
 }
@@ -1692,7 +1690,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e4m3_rvv_(nk_e4m3_t const *vectors, 
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1724,13 +1722,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e4m3_rvv_(nk_e4m3_t const *vectors, 
                 vfloat32m2_t value_j_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits_j_u32m2, sign_j_u32m2, vector_length));
 
-                // Widening FMA: f32xf32 → f64
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, value_i_f32m2, value_j_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, value_i_f32m2, value_j_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            nk_f32_t dot = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
             result[i * result_stride_elements + j] = dot;
         }
     }
@@ -1779,17 +1776,16 @@ static nk_u32_t const nk_e5m2_magnitude_lut_rvv_[128] = {
 };
 
 /**
- *  @brief e5m2 packed GEMM kernel: C += A * B_packed^T with f64 widened accumulation.
+ *  @brief e5m2 packed GEMM kernel: C += A * B_packed^T with f32 accumulation.
  *
  *  Vectorizes over the depth dimension (k). For each (row, column) pair:
  *    - Load pre-packed f32 values from B
  *    - Load raw e5m2 bytes from A, convert on-the-fly via 128-entry f32 LUT gather: extract
  *      7-bit magnitude, zero-extend to u32, compute byte offsets (x4), gather f32 bit patterns,
  *      inject sign bit from bit 7 (<<24), reinterpret as f32
- *    - Widening FMA: f32 × f32 → f64 via @c vfwmacc_vv_f64m4
+ *    - FMA in f32 via @c vfmacc_vv_f32m2
  *
- *  Register tile: process 2 rows per iteration, rows_per_tile = 2, as the u32m2 gather and the
- *  f64m4 accumulator are register-heavy.
+ *  Register tile: rows_per_tile = 2 rows a step, as the u32m2 gather indices are register-heavy.
  */
 NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, void const *b_packed_buffer,
                                                      nk_f32_t *c_matrix, nk_size_t rows, nk_size_t column_count,
@@ -1816,8 +1812,8 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_0_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
-            vfloat64m4_t accumulator_1_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_0_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
+            vfloat32m2_t accumulator_1_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
 
             nk_size_t remaining = depth;
             nk_size_t k = 0;
@@ -1860,19 +1856,18 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, 
                 vfloat32m2_t a_vector_1_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits1_u32m2, sign1_u32m2, vector_length));
 
-                // Widening FMA: f32xf32 → f64
-                accumulator_0_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_0_f64m4, a_vector_0_f32m2, b_vector_f32m2,
-                                                                  vector_length);
-                accumulator_1_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_1_f64m4, a_vector_1_f32m2, b_vector_f32m2,
-                                                                  vector_length);
+                accumulator_0_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_0_f32m2, a_vector_0_f32m2, b_vector_f32m2,
+                                                                 vector_length);
+                accumulator_1_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_1_f32m2, a_vector_1_f32m2, b_vector_f32m2,
+                                                                 vector_length);
             }
 
             // Horizontal reduce and narrow to f32
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row_0[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_0_f64m4, zero_f64m1, max_vector_length));
-            c_row_1[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_1_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row_0[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_0_f32m2, zero_f32m1, max_vector_length));
+            c_row_1[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_1_f32m2, zero_f32m1, max_vector_length));
         }
     }
     // Remainder rows
@@ -1882,7 +1877,7 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, 
         for (nk_size_t column = 0; column < column_count; ++column) {
             nk_f32_t const *b_column = packed_data + column * depth_padded;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1899,12 +1894,12 @@ NUMKONG_INLINE void nk_dots_packed_aligned_e5m2_rvv_(nk_e5m2_t const *a_matrix, 
                                                                  24, vector_length);
                 vfloat32m2_t a_vector_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits_a_u32m2, sign_a_u32m2, vector_length));
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, a_vector_f32m2, b_vector_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, a_vector_f32m2, b_vector_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            c_row[column] = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            c_row[column] = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
         }
     }
 }
@@ -1922,7 +1917,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e5m2_rvv_(nk_e5m2_t const *vectors, 
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
             nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-            vfloat64m4_t accumulator_f64m4 = __riscv_vfmv_v_f_f64m4(0.0, max_vector_length);
+            vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
             nk_size_t remaining = depth;
             nk_size_t k = 0;
             for (nk_size_t vector_length = 0; remaining > 0; remaining -= vector_length, k += vector_length) {
@@ -1954,13 +1949,12 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e5m2_rvv_(nk_e5m2_t const *vectors, 
                 vfloat32m2_t value_j_f32m2 = __riscv_vreinterpret_v_u32m2_f32m2(
                     __riscv_vor_vv_u32m2(bits_j_u32m2, sign_j_u32m2, vector_length));
 
-                // Widening FMA: f32xf32 → f64
-                accumulator_f64m4 = __riscv_vfwmacc_vv_f64m4_tu(accumulator_f64m4, value_i_f32m2, value_j_f32m2,
-                                                                vector_length);
+                accumulator_f32m2 = __riscv_vfmacc_vv_f32m2_tu(accumulator_f32m2, value_i_f32m2, value_j_f32m2,
+                                                               vector_length);
             }
-            vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
-            nk_f32_t dot = (nk_f32_t)__riscv_vfmv_f_s_f64m1_f64(
-                __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
+            vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
+            nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
+                __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
             result[i * result_stride_elements + j] = dot;
         }
     }

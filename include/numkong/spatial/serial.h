@@ -367,8 +367,8 @@ NUMKONG_INLINE void nk_euclidean_through_f64_from_dot_serial_(nk_b256_vec_t cons
 /** Angular from_dot for i32 dots d against u32 norms a, b, with the rules of the f32 variant.
  *  With s = √(ab), a positive dot takes 1 − d / s as (ab − d²) / (ab + d · s), whose
  *  numerator is an exact integer by Cauchy–Schwarz, so equal vectors give exactly 0. A native
- *  64-bit multiply forms each product exactly, and an F64 tail, costing scalar code what F32
- *  would, keeps results within half an F32 ulp. */
+ *  64-bit multiply forms each product exactly, each rounds once into F32, and an F32 tail with
+ *  one FMA keeps results within 3 F32 ulps. */
 NUMKONG_INLINE void nk_angular_through_i32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                             nk_b128_vec_t const *target_sumsqs_vec,
                                                             nk_b128_vec_t *result_vec) {
@@ -376,24 +376,26 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_serial_(nk_b128_vec_t const 
         nk_i64_t const dot = dots_vec->i32s[i];
         nk_u32_t const target_sumsq = target_sumsqs_vec->u32s[i];
         nk_u64_t const product = (nk_u64_t)query_sumsq * target_sumsq;
-        nk_f64_t const product_f64 = (nk_f64_t)product, root = nk_sqrt_f64_serial_(product_f64);
-        nk_f64_t angular;
+        nk_f32_t const product_f32 = (nk_f32_t)product, root_f32 = nk_sqrt_f32_serial_(product_f32);
+        nk_f32_t angular;
         if (product == 0) angular = (query_sumsq | target_sumsq) != 0;
-        else if (dot > 0) angular = (nk_f64_t)(product - (nk_u64_t)(dot * dot)) / (product_f64 + dot * root);
-        else angular = 1 - dot / root;
-        result_vec->f32s[i] = (nk_f32_t)angular;
+        else if (dot > 0)
+            angular = (nk_f32_t)(product - (nk_u64_t)(dot * dot)) /
+                      nk_fma_f32_serial_((nk_f32_t)dot, root_f32, product_f32);
+        else angular = 1 + (nk_f32_t)(-dot) / root_f32;
+        result_vec->f32s[i] = angular;
     }
 }
 
 /** Euclidean from_dot for i32 dots d against u32 norms a, b: a + b − 2d is the exact squared
- *  distance, below 2³⁵ and so exact in F64, and its root rounds once into F32. */
+ *  distance, below 2³⁵, and rounds once into F32 before its root. */
 NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                               nk_b128_vec_t const *target_sumsqs_vec,
                                                               nk_b128_vec_t *result_vec) {
     for (int i = 0; i < 4; ++i) {
         nk_i64_t const distance_sq = (nk_i64_t)query_sumsq + target_sumsqs_vec->u32s[i] -
                                      2 * (nk_i64_t)dots_vec->i32s[i];
-        result_vec->f32s[i] = (nk_f32_t)nk_sqrt_f64_serial_((nk_f64_t)distance_sq);
+        result_vec->f32s[i] = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
     }
 }
 
@@ -406,24 +408,25 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_serial_(nk_b128_vec_t const 
         nk_u64_t const dot = dots_vec->u32s[i];
         nk_u32_t const target_sumsq = target_sumsqs_vec->u32s[i];
         nk_u64_t const product = (nk_u64_t)query_sumsq * target_sumsq;
-        nk_f64_t const product_f64 = (nk_f64_t)product;
-        nk_f64_t angular;
+        nk_f32_t const product_f32 = (nk_f32_t)product;
+        nk_f32_t angular;
         if (product == 0) angular = (query_sumsq | target_sumsq) != 0;
         else
-            angular = (nk_f64_t)(product - dot * dot) /
-                      (product_f64 + (nk_f64_t)dot * nk_sqrt_f64_serial_(product_f64));
-        result_vec->f32s[i] = (nk_f32_t)angular;
+            angular = (nk_f32_t)(product - dot * dot) /
+                      nk_fma_f32_serial_((nk_f32_t)dot, nk_sqrt_f32_serial_(product_f32), product_f32);
+        result_vec->f32s[i] = angular;
     }
 }
 
-/** Euclidean from_dot for u32 dots d and norms a, b: a + b − 2d is exact in 64 bits. */
+/** Euclidean from_dot for u32 dots d and norms a, b: a + b − 2d is exact in 64 bits and rounds
+ *  once into F32 before its root. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                               nk_b128_vec_t const *target_sumsqs_vec,
                                                               nk_b128_vec_t *result_vec) {
     for (int i = 0; i < 4; ++i) {
         nk_u64_t const distance_sq = (nk_u64_t)query_sumsq + target_sumsqs_vec->u32s[i] -
                                      2 * (nk_u64_t)dots_vec->u32s[i];
-        result_vec->f32s[i] = (nk_f32_t)nk_sqrt_f64_serial_((nk_f64_t)distance_sq);
+        result_vec->f32s[i] = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
     }
 }
 

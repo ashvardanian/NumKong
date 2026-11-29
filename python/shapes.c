@@ -670,10 +670,10 @@ static int shapes_output_buffer(PyObject *object, nk_dtype_t dtype, int rank, Py
     return 0;
 }
 
-/** The windows a call cuts @p rows row clouds into, as there are no more windows than workers. */
-static nk_size_t shapes_windows(nk_size_t threads, nk_size_t rows) {
+/** The windows a call cuts @p pairs cloud pairs into, as there are no more windows than workers. */
+static nk_size_t shapes_windows(nk_size_t threads, nk_size_t pairs) {
     if (threads == 0) threads = nk_parallel_concurrency();
-    return threads < rows ? threads : rows;
+    return threads < pairs ? threads : pairs;
 }
 
 /** Sizes one window's workspace of @p workspace_kind for the largest clouds of @p a and @p b. */
@@ -698,9 +698,10 @@ static nk_size_t shapes_workspace_span(nk_size_t workspace_bytes, nk_size_t wind
            1;
 }
 
-/** A many-to-many shape call cut into windows of row clouds, named as in @c nk_*_packed_*: window
- *  @c w scores rows from w × rows ÷ windows up to (w + 1) × rows ÷ windows, in its own
- *  @c workspace_stride bytes of @c workspace, all within @c limit where the kind takes one. */
+/** A many-to-many shape call cut into windows of cloud pairs, named as in @c nk_*_packed_*: window
+ *  @c w scores the row-major pairs from w × pairs ÷ windows up to (w + 1) × pairs ÷ windows, so one
+ *  row against many columns still fills every worker, in its own @c workspace_stride bytes of
+ *  @c workspace, all within @c limit where the kind takes one. */
 typedef struct shapes_packed_task_t {
     nk_kernel_punned_t kernel;
     nk_kernel_kind_t kind;
@@ -719,28 +720,44 @@ typedef struct shapes_packed_task_t {
     nk_stream_t stream;
 } shapes_packed_task_t;
 
-static nk_status_t shapes_packed_tile_(nk_size_t tile_index, void *context) {
-    shapes_packed_task_t const *task = (shapes_packed_task_t const *)context;
-    nk_size_t const rows_begin = tile_index * task->rows / task->windows;
-    nk_size_t const rows = (tile_index + 1) * task->rows / task->windows - rows_begin;
-    void const *const *a_packed = task->a_packed + rows_begin;
-    char *results = task->results + rows_begin * task->results_stride;
-    nk_f32_t *rotations = task->rotations ? task->rotations + rows_begin * task->columns * 9 : NULL;
-    void *workspace = task->workspace + tile_index * task->workspace_stride;
+/** Scores @p rows row clouds from @p row against @p columns column clouds from @p first. */
+static nk_status_t shapes_packed_block_(shapes_packed_task_t const *task, nk_size_t row, nk_size_t rows,
+                                        nk_size_t first, nk_size_t columns, void *workspace) {
+    void const *const *a_packed = task->a_packed + row;
+    void const *const *b_packed = task->b_packed + first;
+    char *results = task->results + row * task->results_stride + first * (task->results_stride / task->columns);
+    nk_f32_t *rotations = task->rotations ? task->rotations + (row * task->columns + first) * 9 : NULL;
     if (task->kind == nk_kernel_rmsds_packed_k)
-        return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, task->b_packed, task->columns, results,
+        return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
                                                         task->results_stride, task->stream);
     if (task->kind == nk_kernel_hausdorffs_packed_k)
-        return ((nk_hausdorffs_packed_punned_t)task->kernel)(a_packed, rows, task->b_packed, task->columns, results,
-                                                             task->results_stride, rotations, &task->limit,
-                                                             task->stream);
+        return ((nk_hausdorffs_packed_punned_t)task->kernel)(
+            a_packed, rows, b_packed, columns, results, task->results_stride, rotations, &task->limit, task->stream);
     if (task->kind == nk_kernel_chamfers_packed_k)
-        return ((nk_chamfers_packed_punned_t)task->kernel)(a_packed, rows, task->b_packed, task->columns, results,
+        return ((nk_chamfers_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
                                                            task->results_stride, rotations, &task->limit, workspace,
                                                            task->workspace_bytes, task->stream);
-    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(a_packed, rows, task->b_packed, task->columns,
-                                                                    results, task->results_stride, rotations, workspace,
+    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
+                                                                    task->results_stride, rotations, workspace,
                                                                     task->workspace_bytes, task->stream);
+}
+
+static nk_status_t shapes_packed_tile_(nk_size_t tile_index, void *context) {
+    shapes_packed_task_t const *task = (shapes_packed_task_t const *)context;
+    nk_size_t const pairs = task->rows * task->columns;
+    nk_size_t pair = tile_index * pairs / task->windows;
+    nk_size_t const pairs_end = (tile_index + 1) * pairs / task->windows;
+    void *workspace = task->workspace + tile_index * task->workspace_stride;
+    // A partial first row, then the full rows in one call, then a partial last row
+    while (pair < pairs_end) {
+        nk_size_t const row = pair / task->columns, first = pair % task->columns;
+        nk_size_t rows = 1, columns = nk_min_of_two(task->columns - first, pairs_end - pair);
+        if (!first && pairs_end - pair >= task->columns) rows = (pairs_end - pair) / task->columns;
+        nk_status_t const status = shapes_packed_block_(task, row, rows, first, columns, workspace);
+        if (status != nk_success_k) return status;
+        pair += rows * columns;
+    }
+    return nk_success_k;
 }
 
 /** Scores every row cloud against every column cloud with the many-to-many kernel of @p kind, in a
@@ -841,8 +858,8 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     if (!out_object && !distances) goto cleanup;
 
     // Each window solves in its own workspace, so there are no more windows than workers, and a
-    // GPU parallelizes every row itself in one launch rather than the thread pool
-    nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds);
+    // GPU parallelizes every pair itself in one launch rather than the thread pool
+    nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds * b->clouds);
     nk_size_t const workspace_stride = nk_size_round_up_to_multiple_(workspace_bytes, nk_default_alignment_k);
     nk_size_t const workspace_span = shapes_workspace_span(workspace_bytes, windows);
     if (workspace_object) {
@@ -851,8 +868,10 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
             goto cleanup;
         }
         if (!PyBuffer_IsContiguous(&workspace_view, 'C') || (nk_size_t)workspace_view.len < workspace_span) {
-            PyErr_Format(PyExc_ValueError, "workspace must be a writable contiguous buffer of at least %zu bytes",
-                         (size_t)workspace_span);
+            PyErr_Format(PyExc_ValueError,
+                         "workspace must be a writable contiguous buffer of at least %zu bytes, one aligned " //
+                         "workspace for each of min(threads, rows * columns) = %zu windows",
+                         (size_t)workspace_span, (size_t)windows);
             goto cleanup;
         }
         if (workspace_span) aligned_workspace = (char *)workspace_view.buf;
@@ -907,7 +926,7 @@ cleanup:
 }
 
 /** Answers how many bytes a @c workspace= needs between the clouds of two packed sets, across the
- *  windows @c threads= cuts the rows into. */
+ *  min(threads, rows × columns) windows @c threads= cuts the cloud pairs into. */
 static PyObject *shapes_workspace_size_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                               nk_kernel_kind_t workspace_kind) {
     if (nargs != 2) {
@@ -947,7 +966,7 @@ static PyObject *shapes_workspace_size_common(PyObject *const *args, Py_ssize_t 
     }
     nk_size_t workspace_bytes = 0;
     if (!shapes_workspace_bytes(workspace_kind, a, b, capabilities, &workspace_bytes)) return NULL;
-    nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, a->clouds);
+    nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, a->clouds * b->clouds);
     return PyLong_FromSize_t(shapes_workspace_span(workspace_bytes, windows));
 }
 

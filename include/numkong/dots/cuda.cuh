@@ -75,9 +75,6 @@ enum {
     nk_cross_tile_mxfp8e5m2_cuda_k = nk_cross_tile_simt_k,
 };
 
-/** Adds a × b into a running F64 sum with one FMA. */
-NUMKONG_DEVICE void nk_cross_step_fma_f64_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) { *sum = __fma_rn(a, b, *sum); }
-
 /** Adds a × b into a running sum through Dot2's TwoProd and TwoSum, with both errors kept apart. */
 NUMKONG_DEVICE void nk_cross_step_dot2_f64_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum, nk_f64_t *compensation) {
     nk_f64_t const product = nk_f64_mul_rn_cuda_(a, b), product_error = __fma_rn(a, b, -product);
@@ -97,28 +94,6 @@ NUMKONG_DEVICE void nk_cross_merge_lanes_dot2_f64_cuda_(unsigned offset, nk_f64_
     nk_f64_t const sum_error = nk_f64_add_rn_cuda_(augend_error, nk_f64_sub_rn_cuda_(other_sum, virtual_addend));
     *sum = total;
     *compensation = nk_f64_add_rn_cuda_(nk_f64_add_rn_cuda_(*compensation, other_compensation), sum_error);
-}
-
-/** Folds one staged slab into this thread's grid of F64 sums, one FMA per product. */
-NUMKONG_DEVICE void nk_cross_fold_slab_fma_f64_cuda_(
-    nk_f64_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
-        nk_f64_t a_values[nk_cross_thread_tile_simt_k], b_values[nk_cross_thread_tile_simt_k];
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_thread_tile_simt_k; ++step)
-            a_values[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
-            b_values[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
-                nk_cross_step_fma_f64_cuda_(a_values[row_step], b_values[column_step], &sums[row_step][column_step]);
-    }
 }
 
 /** Folds one staged slab into this thread's grid of F64 sums and their Dot2 compensations. */
@@ -178,6 +153,19 @@ NUMKONG_DEVICE void nk_cross_round_norms_f64_cuda_(nk_diagonal_band_t band, nk_f
     }
 }
 
+/** Merges the F64 norms of the threads staging each row across its lanes. */
+NUMKONG_DEVICE void nk_cross_merge_norms_f64_cuda_(nk_diagonal_band_t band, nk_f64_t a_norms[nk_cross_loads_simt_k],
+                                                   nk_f64_t b_norms[nk_cross_loads_simt_k]) {
+#pragma unroll
+    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
+#pragma unroll
+        for (unsigned offset = nk_cross_slab_simt_k / 2; offset != 0; offset >>= 1) {
+            a_norms[step] = nk_f64_add_rn_cuda_(a_norms[step], nk_shuffle_xor_f64_cuda_(a_norms[step], offset));
+            if (nk_cross_symmetric_simt_(band))
+                b_norms[step] = nk_f64_add_rn_cuda_(b_norms[step], nk_shuffle_xor_f64_cuda_(b_norms[step], offset));
+        }
+}
+
 /**
  *  @brief The GEMM of one 64 × 64 output tile of F64 inputs, in Dot2.
  *
@@ -224,13 +212,16 @@ NUMKONG_DEVICE void nk_cross_tile_f64_cuda_(nk_cross_metric_t metric, nk_diagona
     }
 }
 
-/** The GEMM of one 64 × 64 output tile of F32 inputs, in F64 FMAs, with Dot2 norms. */
+/** The GEMM of one 64 × 64 output tile of F32 inputs: exact mantissa products summed in anchored
+ *  I64 and flushed into F64 every 128 terms, norms alike, while a tile holding Inf or NaN refolds
+ *  in plain F64. */
 NUMKONG_DEVICE void nk_cross_tile_f32_cuda_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                             nk_cross_tile_arguments_t const *arguments) {
     // One extra column breaks the 64-element stride that would put a slab's stores on one bank.
-    __shared__ nk_f64_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
-    __shared__ nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
+    __shared__ nk_cross_f32_parts_simt_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
+    __shared__ nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
     __shared__ nk_f64_t norms[2][nk_cross_tile_simt_k];
+    nk_size_t const flush_slabs = (nk_size_t)nk_cross_anchored_flush_terms_simt_k / nk_cross_slab_simt_k;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
@@ -238,22 +229,32 @@ NUMKONG_DEVICE void nk_cross_tile_f32_cuda_(nk_cross_metric_t metric, nk_diagona
         if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
                                                  nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
             continue;
+        nk_cross_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
+        nk_cross_anchored_i64_simt_t a_anchored_norms[nk_cross_loads_simt_k] = {{0}};
+        nk_cross_anchored_i64_simt_t b_anchored_norms[nk_cross_loads_simt_k] = {{0}};
         nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{0}};
-        nk_f64_t a_norms[nk_cross_loads_simt_k][2] = {{0}}, b_norms[nk_cross_loads_simt_k][2] = {{0}};
+        nk_f64_t a_norms[nk_cross_loads_simt_k] = {0}, b_norms[nk_cross_loads_simt_k] = {0};
+        int nonfinite = 0;
         for (nk_size_t slab = 0; slab < arguments->depth; slab += nk_cross_slab_simt_k) {
-            nk_f64_t a_values[nk_cross_loads_simt_k], b_values[nk_cross_loads_simt_k];
-            nk_cross_stage_slab_f32_simt_(arguments, first_row, first_column, slab, a_slab, b_slab, a_values, b_values);
+            nk_cross_f32_parts_simt_t a_parts[nk_cross_loads_simt_k], b_parts[nk_cross_loads_simt_k];
+            nk_cross_stage_slab_f32_parts_simt_(arguments, first_row, first_column, slab, a_slab, b_slab, a_parts,
+                                                b_parts, &nonfinite);
             if (metric != nk_cross_metric_dot_k)
-                nk_cross_accumulate_norms_f64_cuda_(band, a_values, b_values, a_norms, b_norms);
+                nk_cross_accumulate_norms_anchored_f32_simt_(band, a_parts, b_parts, a_anchored_norms,
+                                                             b_anchored_norms);
             __syncthreads();
-            nk_cross_fold_slab_fma_f64_cuda_(a_slab, b_slab, sums);
+            nk_cross_fold_slab_anchored_f32_simt_(a_slab, b_slab, anchored);
             __syncthreads();
+            if (slab / nk_cross_slab_simt_k % flush_slabs == flush_slabs - 1)
+                nk_cross_flush_tile_anchored_i64_simt_(anchored, sums, a_anchored_norms, b_anchored_norms, a_norms,
+                                                       b_norms);
         }
-        if (metric != nk_cross_metric_dot_k) {
-            nk_f64_t a_rounded[nk_cross_loads_simt_k], b_rounded[nk_cross_loads_simt_k];
-            nk_cross_round_norms_f64_cuda_(band, a_norms, b_norms, a_rounded, b_rounded);
-            nk_cross_publish_norms_f64_simt_(band, arguments, first_column, a_rounded, b_rounded, norms);
-        }
+        nk_cross_flush_tile_anchored_i64_simt_(anchored, sums, a_anchored_norms, b_anchored_norms, a_norms, b_norms);
+        if (metric != nk_cross_metric_dot_k) nk_cross_merge_norms_f64_cuda_(band, a_norms, b_norms);
+        if (__syncthreads_or(nonfinite))
+            nk_cross_refold_tile_f32_simt_(band, arguments, first_row, first_column, sums, a_norms, b_norms);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_publish_norms_f64_simt_(band, arguments, first_column, a_norms, b_norms, norms);
         nk_cross_store_tile_f64_simt_(band, metric, arguments, first_row, first_column, sums, norms);
     }
 }

@@ -54,6 +54,15 @@ NUMKONG_INLINE nk_f64_t nk_angular_normalize_f64_v128_(nk_f64_t ab, nk_f64_t a2,
     return result < 0.0 ? 0.0 : result;
 }
 
+NUMKONG_INLINE nk_f32_t nk_angular_normalize_f32_v128_(nk_f32_t ab, nk_f32_t a2, nk_f32_t b2) {
+    if (a2 == 0 && b2 == 0) return 0;
+    if (ab == 0) return 1;
+    v128_t const sqrts_f32x4 = wasm_f32x4_sqrt(wasm_f32x4_make(a2, b2, 0, 0));
+    nk_f32_t const result = 1 -
+                            ab / (wasm_f32x4_extract_lane(sqrts_f32x4, 0) * wasm_f32x4_extract_lane(sqrts_f32x4, 1));
+    return result < 0 ? 0 : result;
+}
+
 #pragma region BF16 Floats
 
 /** Squared Euclidean distance between @p n BF16 values of @p a and @p b, accumulated in F32. */
@@ -297,7 +306,7 @@ nk_angular_bf16_v128_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)ab, (nk_f64_t)a2, (nk_f64_t)b2);
+    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
     return nk_success_k;
 }
 
@@ -434,8 +443,7 @@ NUMKONG_API nk_status_t nk_angular_u8_v128(nk_u8_t const *a, nk_u8_t const *b, n
         dot_bb_total += (nk_u32_t)b[i] * (nk_u32_t)b[i];
     }
 
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)dot_ab_total, (nk_f64_t)dot_aa_total,
-                                                       (nk_f64_t)dot_bb_total);
+    *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab_total, (nk_f32_t)dot_aa_total, (nk_f32_t)dot_bb_total);
     return nk_success_k;
 }
 
@@ -497,8 +505,7 @@ NUMKONG_API nk_status_t nk_angular_i8_v128(nk_i8_t const *a, nk_i8_t const *b, n
         dot_bb_total += (nk_i32_t)b[i] * (nk_i32_t)b[i];
     }
 
-    *result = (nk_f32_t)nk_angular_normalize_f64_v128_((nk_f64_t)dot_ab_total, (nk_f64_t)dot_aa_total,
-                                                       (nk_f64_t)dot_bb_total);
+    *result = nk_angular_normalize_f32_v128_((nk_f32_t)dot_ab_total, (nk_f32_t)dot_aa_total, (nk_f32_t)dot_bb_total);
     return nk_success_k;
 }
 #endif // NUMKONG_TARGET_V128

@@ -73,8 +73,8 @@ typedef struct {
 
 nk_static_assert_(sizeof(nk_maxsim_packed_header_t) == 64, nk_maxsim_packed_header_must_be_64_bytes);
 
-/** Per-vector quantization metadata, 16 bytes, stored once per vector in the packed buffer's
- *  metadata region. */
+/** Per-vector quantization metadata of f32 packs, 16 bytes, stored once per vector in the packed
+ *  buffer's metadata region. */
 typedef struct {
 
     /** Screening weight scale / ‖v‖ for scale absmax / range_limit, so an i8 dot times it ranks
@@ -85,10 +85,30 @@ typedef struct {
     nk_i32_t sum_i8_i32;
 
     /** Inverse norm 1 / ‖v‖ for angular scores, from an f64 sum of squares; 0 for a zero vector. */
-    nk_f64_t inverse_norm_f64;
-} nk_maxsim_vector_metadata_t;
+    nk_f64_t inverse_norm;
+} nk_maxsim_vector_metadata_f64_t;
 
-nk_static_assert_(sizeof(nk_maxsim_vector_metadata_t) == 16, nk_maxsim_vector_metadata_must_be_16_bytes);
+nk_static_assert_(sizeof(nk_maxsim_vector_metadata_f64_t) == 16, nk_maxsim_vector_metadata_f64_must_be_16_bytes);
+
+/** Per-vector quantization metadata of bf16 and f16 packs, 16 bytes, stored once per vector in the
+ *  packed buffer's metadata region. */
+typedef struct {
+
+    /** Screening weight scale / ‖v‖ for scale absmax / range_limit, so an i8 dot times it ranks
+     *  by cosine; 0 for a zero vector. */
+    nk_f32_t screen_weight_f32;
+
+    /** Sum of all i8 quantized elements (for VPDPBUSD/VPMADDUBSW bias correction). */
+    nk_i32_t sum_i8_i32;
+
+    /** Inverse norm 1 / ‖v‖ for angular scores, from an f32 sum of squares; 0 for a zero vector. */
+    nk_f32_t inverse_norm;
+
+    /** Padding to 16 bytes. */
+    nk_u32_t reserved;
+} nk_maxsim_vector_metadata_f32_t;
+
+nk_static_assert_(sizeof(nk_maxsim_vector_metadata_f32_t) == 16, nk_maxsim_vector_metadata_f32_must_be_16_bytes);
 
 /** Fills the packed buffer header, recording the packing @p capability, and returns the padded
  *  i8 depth. Consolidates header/offset computation duplicated in every pack function. */
@@ -101,8 +121,9 @@ NUMKONG_INLINE nk_size_t nk_maxsim_packed_header_setup_serial_( //
 
     nk_size_t const header_size = sizeof(nk_maxsim_packed_header_t);
     nk_size_t const i8_region_size = nk_size_round_up_to_multiple_(vector_count * depth_i8_padded, 64);
+    // Both metadata layouts span 16 bytes
     nk_size_t const metadata_region_size = nk_size_round_up_to_multiple_(
-        vector_count * sizeof(nk_maxsim_vector_metadata_t), 64);
+        vector_count * sizeof(nk_maxsim_vector_metadata_f32_t), 64);
     nk_size_t const original_stride = nk_size_round_up_to_multiple_(depth * original_element_bytes, 64);
 
     // Zero the whole buffer up front so the alignment slack between the i8 / metadata / originals
@@ -143,28 +164,41 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_scale_f32_serial_(nk_f32_t absmax, nk_f32_t li
     return scale == 0.0f ? 1.0f : scale;
 }
 
-/** Fills @p metadata from a vector's @p scale, F64 sum of squares and sum of I8 codes; a NaN sum of
- *  squares keeps a NaN inverse norm, which marks the vector for @c nk_maxsim_nan_poison_serial_. */
-NUMKONG_INLINE void nk_maxsim_vector_metadata_serial_(nk_f32_t scale, nk_f64_t norm_squared, nk_i32_t sum,
-                                                      nk_maxsim_vector_metadata_t *metadata) {
-    metadata->inverse_norm_f64 = norm_squared > 0.0    ? nk_rsqrt_f64_serial_(norm_squared)
-                                 : norm_squared == 0.0 ? 0.0
-                                                       : norm_squared;
-    metadata->screen_weight_f32 = scale * (nk_f32_t)metadata->inverse_norm_f64;
+/** Fills @p metadata from a vector's @p scale, F32 sum of squares and sum of I8 codes; a NaN sum
+ *  of squares keeps a NaN inverse norm, which marks the vector for
+ *  @c nk_maxsim_nan_poison_f32_serial_ . */
+NUMKONG_INLINE void nk_maxsim_vector_metadata_f32_serial_(nk_f32_t scale, nk_f32_t norm_squared, nk_i32_t sum,
+                                                          nk_maxsim_vector_metadata_f32_t *metadata) {
+    metadata->inverse_norm = norm_squared > 0.0f    ? nk_rsqrt_f32_serial_(norm_squared)
+                             : norm_squared == 0.0f ? 0.0f
+                                                    : norm_squared;
+    metadata->screen_weight_f32 = scale * metadata->inverse_norm;
+    metadata->sum_i8_i32 = sum;
+    metadata->reserved = 0;
+}
+
+/** Fills @p metadata from a vector's @p scale, F64 sum of squares and sum of I8 codes; a NaN sum
+ *  of squares keeps a NaN inverse norm, which marks the vector for
+ *  @c nk_maxsim_nan_poison_f64_serial_ . */
+NUMKONG_INLINE void nk_maxsim_vector_metadata_f64_serial_(nk_f32_t scale, nk_f64_t norm_squared, nk_i32_t sum,
+                                                          nk_maxsim_vector_metadata_f64_t *metadata) {
+    metadata->inverse_norm = norm_squared > 0.0    ? nk_rsqrt_f64_serial_(norm_squared)
+                             : norm_squared == 0.0 ? 0.0
+                                                   : norm_squared;
+    metadata->screen_weight_f32 = scale * (nk_f32_t)metadata->inverse_norm;
     metadata->sum_i8_i32 = sum;
 }
 
 /** Packs one contiguous BF16 vector of @p depth values: copies it into
  *  @p original while measuring it, then quantizes the copy into @p quantized. */
 NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_serial_(nk_bf16_t const *source, nk_size_t depth, nk_bf16_t *original,
-                                                       nk_i8_t *quantized, nk_maxsim_vector_metadata_t *metadata) {
-    nk_f32_t absmax = 0, value;
-    nk_f64_t norm_squared = 0;
+                                                       nk_i8_t *quantized, nk_maxsim_vector_metadata_f32_t *metadata) {
+    nk_f32_t absmax = 0, value, norm_squared = 0;
     for (nk_size_t index = 0; index != depth; ++index) {
         original[index] = source[index];
         nk_bf16_to_f32_serial_(original + index, &value);
         if (nk_f32_abs_(value) > absmax) absmax = nk_f32_abs_(value);
-        norm_squared += (nk_f64_t)value * value;
+        norm_squared += value * value;
     }
     nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 127.0f);
     nk_i32_t sum = 0;
@@ -174,20 +208,19 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_bf16_serial_(nk_bf16_t const *source, 
         quantized[index] = (nk_i8_t)code;
         sum += code;
     }
-    nk_maxsim_vector_metadata_serial_(scale, norm_squared, sum, metadata);
+    nk_maxsim_vector_metadata_f32_serial_(scale, norm_squared, sum, metadata);
 }
 
 /** Packs one contiguous F16 vector of @p depth values: copies it into
  *  @p original while measuring it, then quantizes the copy into @p quantized. */
 NUMKONG_INLINE void nk_maxsim_pack_vector_f16_serial_(nk_f16_t const *source, nk_size_t depth, nk_f16_t *original,
-                                                      nk_i8_t *quantized, nk_maxsim_vector_metadata_t *metadata) {
-    nk_f32_t absmax = 0, value;
-    nk_f64_t norm_squared = 0;
+                                                      nk_i8_t *quantized, nk_maxsim_vector_metadata_f32_t *metadata) {
+    nk_f32_t absmax = 0, value, norm_squared = 0;
     for (nk_size_t index = 0; index != depth; ++index) {
         original[index] = source[index];
         nk_f16_to_f32_serial_(original + index, &value);
         if (nk_f32_abs_(value) > absmax) absmax = nk_f32_abs_(value);
-        norm_squared += (nk_f64_t)value * value;
+        norm_squared += value * value;
     }
     nk_f32_t const scale = nk_maxsim_scale_f32_serial_(absmax, 127.0f);
     nk_i32_t sum = 0;
@@ -197,13 +230,13 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_f16_serial_(nk_f16_t const *source, nk
         quantized[index] = (nk_i8_t)code;
         sum += code;
     }
-    nk_maxsim_vector_metadata_serial_(scale, norm_squared, sum, metadata);
+    nk_maxsim_vector_metadata_f32_serial_(scale, norm_squared, sum, metadata);
 }
 
 /** Packs one contiguous F32 vector of @p depth values: copies it into
  *  @p original while measuring it, then quantizes the copy into @p quantized. */
 NUMKONG_INLINE void nk_maxsim_pack_vector_f32_serial_(nk_f32_t const *source, nk_size_t depth, nk_f32_t *original,
-                                                      nk_i8_t *quantized, nk_maxsim_vector_metadata_t *metadata) {
+                                                      nk_i8_t *quantized, nk_maxsim_vector_metadata_f64_t *metadata) {
     nk_f32_t absmax = 0;
     nk_f64_t norm_squared = 0;
     for (nk_size_t index = 0; index != depth; ++index) {
@@ -218,37 +251,70 @@ NUMKONG_INLINE void nk_maxsim_pack_vector_f32_serial_(nk_f32_t const *source, nk
         quantized[index] = (nk_i8_t)code;
         sum += code;
     }
-    nk_maxsim_vector_metadata_serial_(scale, norm_squared, sum, metadata);
+    nk_maxsim_vector_metadata_f64_serial_(scale, norm_squared, sum, metadata);
 }
 
-/** Region pointers extracted from two packed buffers. Eliminates ~15 lines of boilerplate per
- *  compute function. */
+/** Region pointers of two f32 packs. */
 typedef struct {
     nk_size_t depth_i8_padded;
     nk_i8_t const *query_quantized;
     nk_i8_t const *document_quantized;
-    nk_maxsim_vector_metadata_t const *query_metadata;
-    nk_maxsim_vector_metadata_t const *document_metadata;
+    nk_maxsim_vector_metadata_f64_t const *query_metadata;
+    nk_maxsim_vector_metadata_f64_t const *document_metadata;
     char const *query_originals;
     char const *document_originals;
     nk_size_t query_original_stride;
     nk_size_t document_original_stride;
-} nk_maxsim_packed_regions_t;
+} nk_maxsim_packed_regions_f64_t;
 
-NUMKONG_INLINE nk_maxsim_packed_regions_t nk_maxsim_extract_packed_regions_serial_( //
+NUMKONG_INLINE nk_maxsim_packed_regions_f64_t nk_maxsim_extract_packed_regions_f64_serial_( //
     void const *query_packed, void const *document_packed) {
 
     nk_maxsim_packed_header_t const *query_header = (nk_maxsim_packed_header_t const *)query_packed;
     nk_maxsim_packed_header_t const *document_header = (nk_maxsim_packed_header_t const *)document_packed;
 
-    nk_maxsim_packed_regions_t regions;
+    nk_maxsim_packed_regions_f64_t regions;
     regions.depth_i8_padded = query_header->depth_i8_padded;
     regions.query_quantized = (nk_i8_t const *)((char const *)query_packed + query_header->offset_i8_data);
     regions.document_quantized = (nk_i8_t const *)((char const *)document_packed + document_header->offset_i8_data);
-    regions.query_metadata = (nk_maxsim_vector_metadata_t const *)((char const *)query_packed +
-                                                                   query_header->offset_metadata);
-    regions.document_metadata = (nk_maxsim_vector_metadata_t const *)((char const *)document_packed +
-                                                                      document_header->offset_metadata);
+    regions.query_metadata = (nk_maxsim_vector_metadata_f64_t const *)((char const *)query_packed +
+                                                                       query_header->offset_metadata);
+    regions.document_metadata = (nk_maxsim_vector_metadata_f64_t const *)((char const *)document_packed +
+                                                                          document_header->offset_metadata);
+    regions.query_originals = (char const *)query_packed + query_header->offset_original_data;
+    regions.document_originals = (char const *)document_packed + document_header->offset_original_data;
+    regions.query_original_stride = query_header->original_stride;
+    regions.document_original_stride = document_header->original_stride;
+    return regions;
+}
+
+/** Region pointers of two bf16 or f16 packs. */
+typedef struct {
+    nk_size_t depth_i8_padded;
+    nk_i8_t const *query_quantized;
+    nk_i8_t const *document_quantized;
+    nk_maxsim_vector_metadata_f32_t const *query_metadata;
+    nk_maxsim_vector_metadata_f32_t const *document_metadata;
+    char const *query_originals;
+    char const *document_originals;
+    nk_size_t query_original_stride;
+    nk_size_t document_original_stride;
+} nk_maxsim_packed_regions_f32_t;
+
+NUMKONG_INLINE nk_maxsim_packed_regions_f32_t nk_maxsim_extract_packed_regions_f32_serial_( //
+    void const *query_packed, void const *document_packed) {
+
+    nk_maxsim_packed_header_t const *query_header = (nk_maxsim_packed_header_t const *)query_packed;
+    nk_maxsim_packed_header_t const *document_header = (nk_maxsim_packed_header_t const *)document_packed;
+
+    nk_maxsim_packed_regions_f32_t regions;
+    regions.depth_i8_padded = query_header->depth_i8_padded;
+    regions.query_quantized = (nk_i8_t const *)((char const *)query_packed + query_header->offset_i8_data);
+    regions.document_quantized = (nk_i8_t const *)((char const *)document_packed + document_header->offset_i8_data);
+    regions.query_metadata = (nk_maxsim_vector_metadata_f32_t const *)((char const *)query_packed +
+                                                                       query_header->offset_metadata);
+    regions.document_metadata = (nk_maxsim_vector_metadata_f32_t const *)((char const *)document_packed +
+                                                                          document_header->offset_metadata);
     regions.query_originals = (char const *)query_packed + query_header->offset_original_data;
     regions.document_originals = (char const *)document_packed + document_header->offset_original_data;
     regions.query_original_stride = query_header->original_stride;
@@ -279,8 +345,9 @@ NUMKONG_INLINE nk_size_t nk_maxsim_pack_size_serial_( //
     // Calculate region sizes
     nk_size_t const header_size = sizeof(nk_maxsim_packed_header_t);
     nk_size_t const i8_region_size = nk_size_round_up_to_multiple_(vector_count * depth_i8_padded, 64);
+    // Both metadata layouts span 16 bytes
     nk_size_t const metadata_region_size = nk_size_round_up_to_multiple_(
-        vector_count * sizeof(nk_maxsim_vector_metadata_t), 64);
+        vector_count * sizeof(nk_maxsim_vector_metadata_f32_t), 64);
     nk_size_t const original_stride = nk_size_round_up_to_multiple_(depth * original_element_bytes, 64);
     nk_size_t const originals_region_size = vector_count * original_stride;
 
@@ -350,25 +417,57 @@ NUMKONG_INLINE nk_size_t nk_maxsim_screen_candidates_serial_(                   
 
 /** Zero, or NaN when one of @p count vectors' @p metadata holds a NaN inverse norm: a NaN element
  *  makes every angle of its vector NaN, and so every minimum it enters. */
-NUMKONG_INLINE nk_f64_t nk_maxsim_nan_poison_serial_(nk_maxsim_vector_metadata_t const *metadata, nk_size_t count) {
+NUMKONG_INLINE nk_f32_t nk_maxsim_nan_poison_f32_serial_(nk_maxsim_vector_metadata_f32_t const *metadata,
+                                                         nk_size_t count) {
+    nk_f32_t poison = 0;
+    for (nk_size_t index = 0; index < count; index++) poison += metadata[index].inverse_norm * 0;
+    return poison;
+}
+
+/** Zero, or NaN when one of @p count vectors' @p metadata holds a NaN inverse norm, as
+ *  @c nk_maxsim_nan_poison_f32_serial_ does. */
+NUMKONG_INLINE nk_f64_t nk_maxsim_nan_poison_f64_serial_(nk_maxsim_vector_metadata_f64_t const *metadata,
+                                                         nk_size_t count) {
     nk_f64_t poison = 0;
-    for (nk_size_t index = 0; index < count; index++) poison += metadata[index].inverse_norm_f64 * 0;
+    for (nk_size_t index = 0; index < count; index++) poison += metadata[index].inverse_norm * 0;
     return poison;
 }
 
 /** Zero, or NaN when a NaN vector is present: the screen cannot rank those, so
  *  they answer first. */
-NUMKONG_INLINE nk_f64_t nk_maxsim_packed_poison_serial_(nk_maxsim_packed_regions_t const *regions,
-                                                        nk_size_t query_count, nk_size_t document_count) {
-    return nk_maxsim_nan_poison_serial_(regions->query_metadata, query_count) +
-           nk_maxsim_nan_poison_serial_(regions->document_metadata, document_count);
+NUMKONG_INLINE nk_f32_t nk_maxsim_packed_poison_f32_serial_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                            nk_size_t query_count, nk_size_t document_count) {
+    return nk_maxsim_nan_poison_f32_serial_(regions->query_metadata, query_count) +
+           nk_maxsim_nan_poison_f32_serial_(regions->document_metadata, document_count);
+}
+
+/** Zero, or NaN when a NaN vector is present, as @c nk_maxsim_packed_poison_f32_serial_ does. */
+NUMKONG_INLINE nk_f64_t nk_maxsim_packed_poison_f64_serial_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                            nk_size_t query_count, nk_size_t document_count) {
+    return nk_maxsim_nan_poison_f64_serial_(regions->query_metadata, query_count) +
+           nk_maxsim_nan_poison_f64_serial_(regions->document_metadata, document_count);
 }
 
 /** Resets the screening errors, lower bounds and best cosines of @p query_tile queries
  *  from @p query_start. */
-NUMKONG_INLINE void nk_maxsim_query_tile_begin_serial_(                                                       //
-    nk_maxsim_packed_regions_t const *regions, nk_size_t query_start, nk_size_t query_tile, nk_f32_t residue, //
-    nk_size_t depth, nk_maxsim_screen_error_t *errors, nk_f32_t *lower_bounds, nk_f64_t *best_cosines) {
+NUMKONG_INLINE void nk_maxsim_query_tile_begin_f32_serial_(                                      //
+    nk_maxsim_packed_regions_f32_t const *regions, nk_size_t query_start, nk_size_t query_tile,  //
+    nk_f32_t residue, nk_size_t depth, nk_maxsim_screen_error_t *errors, nk_f32_t *lower_bounds, //
+    nk_f32_t *best_cosines) {
+    for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
+        errors[query_index] = nk_maxsim_screen_error_serial_(
+            regions->query_metadata[query_start + query_index].screen_weight_f32, residue, depth);
+        lower_bounds[query_index] = NUMKONG_F32_MIN;
+        best_cosines[query_index] = NUMKONG_F32_MIN;
+    }
+}
+
+/** Resets the screening errors, lower bounds and best cosines of @p query_tile queries
+ *  from @p query_start, as @c nk_maxsim_query_tile_begin_f32_serial_ does. */
+NUMKONG_INLINE void nk_maxsim_query_tile_begin_f64_serial_(                                      //
+    nk_maxsim_packed_regions_f64_t const *regions, nk_size_t query_start, nk_size_t query_tile,  //
+    nk_f32_t residue, nk_size_t depth, nk_maxsim_screen_error_t *errors, nk_f32_t *lower_bounds, //
+    nk_f64_t *best_cosines) {
     for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
         errors[query_index] = nk_maxsim_screen_error_serial_(
             regions->query_metadata[query_start + query_index].screen_weight_f32, residue, depth);
@@ -388,18 +487,37 @@ NUMKONG_INLINE nk_size_t nk_maxsim_screen_query_serial_(                        
 }
 
 /** Raises @p best_cosine to the cosine of a refined @p dot, given the vectors' inverse norms. */
-NUMKONG_INLINE void nk_maxsim_best_cosine_update_serial_(nk_f64_t dot, nk_f64_t query_inverse_norm,
-                                                         nk_f64_t document_inverse_norm, nk_f64_t *best_cosine) {
+NUMKONG_INLINE void nk_maxsim_best_cosine_update_f32_serial_(nk_f32_t dot, nk_f32_t query_inverse_norm,
+                                                             nk_f32_t document_inverse_norm, nk_f32_t *best_cosine) {
+    nk_f32_t cosine = dot * query_inverse_norm * document_inverse_norm;
+    // Two zero vectors are 0 apart, as in `spatials.h`
+    if (query_inverse_norm == 0 && document_inverse_norm == 0) cosine = 1;
+    if (cosine > *best_cosine) *best_cosine = cosine;
+}
+
+/** Raises @p best_cosine to the cosine of a refined @p dot, given the vectors' inverse norms. */
+NUMKONG_INLINE void nk_maxsim_best_cosine_update_f64_serial_(nk_f64_t dot, nk_f64_t query_inverse_norm,
+                                                             nk_f64_t document_inverse_norm, nk_f64_t *best_cosine) {
     nk_f64_t cosine = dot * query_inverse_norm * document_inverse_norm;
     // Two zero vectors are 0 apart, as in `spatials.h`
     if (query_inverse_norm == 0 && document_inverse_norm == 0) cosine = 1;
     if (cosine > *best_cosine) *best_cosine = cosine;
 }
 
+/** Adds angular distances 1 - cosine of @p query_count best cosines to the total. */
+NUMKONG_INLINE void nk_maxsim_angular_accumulate_f32_serial_(nk_f32_t const *best_cosines, nk_size_t query_count,
+                                                             nk_f32_t *total_angular_distance) {
+    for (nk_size_t query_index = 0; query_index < query_count; query_index++) {
+        nk_f32_t angular = 1.0f - best_cosines[query_index];
+        if (angular < 0.0f) angular = 0.0f;
+        *total_angular_distance += angular;
+    }
+}
+
 /** Adds angular distances 1 - cosine of @p query_count best cosines to the compensated total. */
-NUMKONG_INLINE void nk_maxsim_angular_accumulate_serial_(nk_f64_t const *best_cosines, nk_size_t query_count,
-                                                         nk_f64_t *total_angular_distance,
-                                                         nk_f64_t *total_compensation) {
+NUMKONG_INLINE void nk_maxsim_angular_accumulate_f64_serial_(nk_f64_t const *best_cosines, nk_size_t query_count,
+                                                             nk_f64_t *total_angular_distance,
+                                                             nk_f64_t *total_compensation) {
     for (nk_size_t query_index = 0; query_index < query_count; query_index++) {
         nk_f64_t angular = 1.0 - best_cosines[query_index];
         if (angular < 0.0) angular = 0.0;
@@ -468,7 +586,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_serial( //
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
@@ -490,7 +609,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_serial( //
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
@@ -525,7 +645,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_serial( //
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)((char *)packed + header->offset_i8_data);
-    nk_maxsim_vector_metadata_t *metadata = (nk_maxsim_vector_metadata_t *)((char *)packed + header->offset_metadata);
+    nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)((char *)packed +
+                                                                                    header->offset_metadata);
     char *originals = (char *)packed + header->offset_original_data;
     nk_size_t const original_stride = header->original_stride;
 
@@ -546,13 +667,10 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_serial( //
 
 /** DType-agnostic coarse i8 kernel for the serial backend, writing the signed i8 × i8 dot products,
  *  which need no bias correction here. */
-NUMKONG_INLINE void nk_maxsim_coarse_dots_serial_(        //
-    nk_i8_t const *query_i8, nk_i8_t const *document_i8,  //
-    nk_maxsim_vector_metadata_t const *document_metadata, //
-    nk_size_t query_count, nk_size_t document_count,      //
+NUMKONG_INLINE void nk_maxsim_coarse_dots_serial_(       //
+    nk_i8_t const *query_i8, nk_i8_t const *document_i8, //
+    nk_size_t query_count, nk_size_t document_count,     //
     nk_size_t depth_i8_padded, nk_i32_t *dots) {
-    nk_unused_(document_metadata);
-
     // Primary path: 4-query grouping
     nk_size_t query_block_start_index = 0;
     for (; query_block_start_index + 4 <= query_count; query_block_start_index += 4) {
@@ -594,7 +712,7 @@ NUMKONG_INLINE void nk_maxsim_coarse_dots_serial_(        //
     }
 }
 
-NUMKONG_INLINE nk_f64_t nk_maxsim_refine_bf16_serial_(void const *query, void const *document, nk_size_t depth) {
+NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_serial_(void const *query, void const *document, nk_size_t depth) {
     nk_f32_t dot;
     nk_dot_bf16_serial_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
     return dot;
@@ -606,7 +724,7 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_refine_f32_serial_(void const *query, void con
     return dot;
 }
 
-NUMKONG_INLINE nk_f64_t nk_maxsim_refine_f16_serial_(void const *query, void const *document, nk_size_t depth) {
+NUMKONG_INLINE nk_f32_t nk_maxsim_refine_f16_serial_(void const *query, void const *document, nk_size_t depth) {
     nk_f32_t dot;
     nk_dot_f16_serial_((nk_f16_t const *)query, (nk_f16_t const *)document, depth, &dot);
     return dot;
@@ -621,6 +739,22 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_refine_f16_serial_(void const *query, void con
 #pragma GCC optimize("no-tree-vectorize", "no-tree-slp-vectorize", "no-ipa-cp-clone", "no-inline")
 #endif
 
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their BF16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                             nk_size_t query_index, nk_size_t document_start,
+                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                             nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_bf16_serial_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
+}
+
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_serial( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
@@ -631,56 +765,65 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_serial( //
 
     nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
                nk_packed_shape_matches_serial_(document_packed, document_count, depth));
-    nk_maxsim_packed_regions_t regions = nk_maxsim_extract_packed_regions_serial_(query_packed, document_packed);
-    nk_f64_t const poison = nk_maxsim_packed_poison_serial_(&regions, query_count, document_count);
+    nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
+                                                                                          document_packed);
+    nk_f32_t const poison = nk_maxsim_packed_poison_f32_serial_(&regions, query_count, document_count);
     if (poison != 0) {
-        *result = (nk_f32_t)poison;
+        *result = poison;
         return nk_success_k;
     }
-    nk_size_t const weights_stride = sizeof(nk_maxsim_vector_metadata_t) / sizeof(nk_f32_t);
+    nk_size_t const metadata_stride = sizeof(nk_maxsim_vector_metadata_f32_t) / sizeof(nk_f32_t);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     nk_i32_t dots[32 * 128];
     nk_u32_t candidates[128];
-    nk_f64_t total_angular_distance = 0.0, total_compensation = 0.0;
+    nk_f32_t total_angular_distance = 0.0f;
 
     for (nk_size_t query_start = 0; query_start < query_count; query_start += 32) {
         nk_size_t const query_tile = query_count - query_start < 32 ? query_count - query_start : 32;
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
-        nk_f64_t best_cosines[32];
-        nk_maxsim_query_tile_begin_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                           best_cosines);
+        nk_f32_t best_cosines[32];
+        nk_maxsim_query_tile_begin_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                               best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
                                                                                   : 128;
             nk_maxsim_coarse_dots_serial_(regions.query_quantized + query_start * regions.depth_i8_padded,
                                           regions.document_quantized + document_start * regions.depth_i8_padded,
-                                          regions.document_metadata + document_start, query_tile, document_tile,
-                                          regions.depth_i8_padded, dots);
+                                          query_tile, document_tile, regions.depth_i8_padded, dots);
             nk_f32_t const *weights = &regions.document_metadata[document_start].screen_weight_f32;
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
-                    dots + query_index * document_tile, weights, weights_stride, document_tile, errors[query_index],
+                    dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);
-                for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-                    nk_size_t const document_index = document_start + candidates[candidate_index];
-                    nk_f64_t const dot = nk_maxsim_refine_bf16_serial_(
-                        regions.query_originals + query_global_index * regions.query_original_stride,
-                        regions.document_originals + document_index * regions.document_original_stride, depth);
-                    nk_maxsim_best_cosine_update_serial_(
-                        dot, regions.query_metadata[query_global_index].inverse_norm_f64,
-                        regions.document_metadata[document_index].inverse_norm_f64, &best_cosines[query_index]);
-                }
+                nk_maxsim_refine_candidates_bf16_serial_(&regions, query_global_index, document_start, candidates,
+                                                         candidate_count, depth, &best_cosines[query_index]);
             }
         }
 
-        nk_maxsim_angular_accumulate_serial_(best_cosines, query_tile, &total_angular_distance, &total_compensation);
+        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
-    *result = (nk_f32_t)(total_angular_distance + total_compensation);
+    *result = total_angular_distance;
     return nk_success_k;
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F32 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_serial_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                            nk_size_t query_index, nk_size_t document_start,
+                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                            nk_size_t depth, nk_f64_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f64_t const dot = nk_maxsim_refine_f32_serial_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f64_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial( //
@@ -693,13 +836,14 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial( //
 
     nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
                nk_packed_shape_matches_serial_(document_packed, document_count, depth));
-    nk_maxsim_packed_regions_t regions = nk_maxsim_extract_packed_regions_serial_(query_packed, document_packed);
-    nk_f64_t const poison = nk_maxsim_packed_poison_serial_(&regions, query_count, document_count);
+    nk_maxsim_packed_regions_f64_t regions = nk_maxsim_extract_packed_regions_f64_serial_(query_packed,
+                                                                                          document_packed);
+    nk_f64_t const poison = nk_maxsim_packed_poison_f64_serial_(&regions, query_count, document_count);
     if (poison != 0) {
         *result = poison;
         return nk_success_k;
     }
-    nk_size_t const weights_stride = sizeof(nk_maxsim_vector_metadata_t) / sizeof(nk_f32_t);
+    nk_size_t const metadata_stride = sizeof(nk_maxsim_vector_metadata_f64_t) / sizeof(nk_f32_t);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     nk_i32_t dots[32 * 128];
     nk_u32_t candidates[128];
@@ -710,39 +854,48 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial( //
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
         nk_f64_t best_cosines[32];
-        nk_maxsim_query_tile_begin_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                           best_cosines);
+        nk_maxsim_query_tile_begin_f64_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                               best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
                                                                                   : 128;
             nk_maxsim_coarse_dots_serial_(regions.query_quantized + query_start * regions.depth_i8_padded,
                                           regions.document_quantized + document_start * regions.depth_i8_padded,
-                                          regions.document_metadata + document_start, query_tile, document_tile,
-                                          regions.depth_i8_padded, dots);
+                                          query_tile, document_tile, regions.depth_i8_padded, dots);
             nk_f32_t const *weights = &regions.document_metadata[document_start].screen_weight_f32;
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
-                    dots + query_index * document_tile, weights, weights_stride, document_tile, errors[query_index],
+                    dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);
-                for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-                    nk_size_t const document_index = document_start + candidates[candidate_index];
-                    nk_f64_t const dot = nk_maxsim_refine_f32_serial_(
-                        regions.query_originals + query_global_index * regions.query_original_stride,
-                        regions.document_originals + document_index * regions.document_original_stride, depth);
-                    nk_maxsim_best_cosine_update_serial_(
-                        dot, regions.query_metadata[query_global_index].inverse_norm_f64,
-                        regions.document_metadata[document_index].inverse_norm_f64, &best_cosines[query_index]);
-                }
+                nk_maxsim_refine_candidates_f32_serial_(&regions, query_global_index, document_start, candidates,
+                                                        candidate_count, depth, &best_cosines[query_index]);
             }
         }
 
-        nk_maxsim_angular_accumulate_serial_(best_cosines, query_tile, &total_angular_distance, &total_compensation);
+        nk_maxsim_angular_accumulate_f64_serial_(best_cosines, query_tile, &total_angular_distance,
+                                                 &total_compensation);
     }
     *result = (total_angular_distance + total_compensation);
     return nk_success_k;
+}
+
+/** Refines the screened @p candidates of one query, numbered from @p document_start , against
+ *  their F16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                            nk_size_t query_index, nk_size_t document_start,
+                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                            nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = document_start + candidates[candidate_index];
+        nk_f32_t const dot = nk_maxsim_refine_f16_serial_(
+            regions->query_originals + query_index * regions->query_original_stride,
+            regions->document_originals + document_index * regions->document_original_stride, depth);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, regions->query_metadata[query_index].inverse_norm,
+                                                 regions->document_metadata[document_index].inverse_norm, best_cosine);
+    }
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_serial( //
@@ -755,55 +908,48 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_serial( //
 
     nk_assert_(nk_packed_shape_matches_serial_(query_packed, query_count, depth) &&
                nk_packed_shape_matches_serial_(document_packed, document_count, depth));
-    nk_maxsim_packed_regions_t regions = nk_maxsim_extract_packed_regions_serial_(query_packed, document_packed);
-    nk_f64_t const poison = nk_maxsim_packed_poison_serial_(&regions, query_count, document_count);
+    nk_maxsim_packed_regions_f32_t regions = nk_maxsim_extract_packed_regions_f32_serial_(query_packed,
+                                                                                          document_packed);
+    nk_f32_t const poison = nk_maxsim_packed_poison_f32_serial_(&regions, query_count, document_count);
     if (poison != 0) {
-        *result = (nk_f32_t)poison;
+        *result = poison;
         return nk_success_k;
     }
-    nk_size_t const weights_stride = sizeof(nk_maxsim_vector_metadata_t) / sizeof(nk_f32_t);
+    nk_size_t const metadata_stride = sizeof(nk_maxsim_vector_metadata_f32_t) / sizeof(nk_f32_t);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     nk_i32_t dots[32 * 128];
     nk_u32_t candidates[128];
-    nk_f64_t total_angular_distance = 0.0, total_compensation = 0.0;
+    nk_f32_t total_angular_distance = 0.0f;
 
     for (nk_size_t query_start = 0; query_start < query_count; query_start += 32) {
         nk_size_t const query_tile = query_count - query_start < 32 ? query_count - query_start : 32;
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
-        nk_f64_t best_cosines[32];
-        nk_maxsim_query_tile_begin_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                           best_cosines);
+        nk_f32_t best_cosines[32];
+        nk_maxsim_query_tile_begin_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                               best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
                                                                                   : 128;
             nk_maxsim_coarse_dots_serial_(regions.query_quantized + query_start * regions.depth_i8_padded,
                                           regions.document_quantized + document_start * regions.depth_i8_padded,
-                                          regions.document_metadata + document_start, query_tile, document_tile,
-                                          regions.depth_i8_padded, dots);
+                                          query_tile, document_tile, regions.depth_i8_padded, dots);
             nk_f32_t const *weights = &regions.document_metadata[document_start].screen_weight_f32;
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
-                    dots + query_index * document_tile, weights, weights_stride, document_tile, errors[query_index],
+                    dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);
-                for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-                    nk_size_t const document_index = document_start + candidates[candidate_index];
-                    nk_f64_t const dot = nk_maxsim_refine_f16_serial_(
-                        regions.query_originals + query_global_index * regions.query_original_stride,
-                        regions.document_originals + document_index * regions.document_original_stride, depth);
-                    nk_maxsim_best_cosine_update_serial_(
-                        dot, regions.query_metadata[query_global_index].inverse_norm_f64,
-                        regions.document_metadata[document_index].inverse_norm_f64, &best_cosines[query_index]);
-                }
+                nk_maxsim_refine_candidates_f16_serial_(&regions, query_global_index, document_start, candidates,
+                                                        candidate_count, depth, &best_cosines[query_index]);
             }
         }
 
-        nk_maxsim_angular_accumulate_serial_(best_cosines, query_tile, &total_angular_distance, &total_compensation);
+        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
-    *result = (nk_f32_t)(total_angular_distance + total_compensation);
+    *result = total_angular_distance;
     return nk_success_k;
 }
 

@@ -2015,8 +2015,8 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// Runs `kernel` on one row cloud of `self` against every cloud of `columns` per task, each
-    /// thread on its own `workspace_bytes` from `self`'s allocator.
+    /// Runs `kernel` on one row cloud of `self` against one tile of `columns` per task, sized so
+    /// one row fills the pool, each thread on its own `workspace_bytes` from `self`'s allocator.
     fn rows_parallel<OtherAlloc: Allocator>(
         &self,
         columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
@@ -2043,28 +2043,32 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         let rotations = fu::SyncMutPtr::new(rotations);
         let workspace_stride = workspace_bytes.next_multiple_of(DEFAULT_ALIGNMENT);
         let threads = pool.threads_count().max(1);
+        let tile = column_count.div_ceil(threads).max(1);
+        let tiles_per_row = column_count.div_ceil(tile);
         with_workspace(self.allocator(), threads * workspace_stride, |workspace| {
             let workspace = fu::SyncMutPtr::new(workspace);
             let kernel = &kernel;
             let failure = WorkerStatus::default();
             let failure = &failure;
-            failure.record_dispatch(fu::for_n_dynamic(pool, rows, move |row, thread| {
+            failure.record_dispatch(fu::for_n_dynamic(pool, rows * tiles_per_row, move |task, thread| {
                 if let Err(error) = crate::capabilities::configure_cpu_thread() {
                     failure.record(Err(error));
                     return;
                 }
-                let rotations_row = match rotations.as_ptr().is_null() {
+                let (row, first) = (task / tiles_per_row, task % tiles_per_row * tile);
+                let count = tile.min(column_count - first);
+                let rotations_tile = match rotations.as_ptr().is_null() {
                     true => null_mut(),
-                    false => unsafe { rotations.get(row * column_count * 9) },
+                    false => unsafe { rotations.get((row * column_count + first) * 9) },
                 };
                 failure.record(unsafe {
                     kernel(
                         row_packs.as_ptr().add(row),
-                        column_packs.as_ptr(),
-                        column_count,
-                        results.as_ptr().cast::<u8>().add(row * results_stride).cast(),
+                        column_packs.as_ptr().add(first),
+                        count,
+                        results.as_ptr().cast::<u8>().add(row * results_stride).cast::<Scalar::Distance>().add(first),
                         results_stride,
-                        rotations_row,
+                        rotations_tile,
                         workspace.get(thread.thread * workspace_stride),
                     )
                 });

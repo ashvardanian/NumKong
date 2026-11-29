@@ -84,8 +84,9 @@ target_link_libraries(my_target PRIVATE numkong::header) # or numkong::abi, numk
 Each target names what it reaches:
 
 - `numkong::abi` is the C headers of `c/`, with nothing to link.
+- `numkong::types` is the containers of `include/numkong/*.hpp`, calling nothing the library exports.
 - `numkong::cpp` is the [C++ SDK](../cpp/README.md) of `cpp/`, linking `numkong::abi` and `numkong::static`.
-- `numkong::header` is the whole library header-only: the C headers, the kernels of `include/` and the C++ SDK of `cpp/`, compiled into your own translation units.
+- `numkong::header` is the whole library header-only: the C headers, the kernels of `include/` and the containers of `numkong::types`, compiled into your own translation units; the C++ SDK links the library, so it stays out.
 - `numkong::static` and `numkong::shared` are the compiled library.
 
 `numkong::static` and `numkong::shared` are always declared, except that WASI and Emscripten have no shared library.

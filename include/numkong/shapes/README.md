@@ -80,6 +80,33 @@ Rotations are `f32` for every input type, row-major 3 × 3, taking each column c
 `f64` inputs sum the pack's moments, Chamfer's roots, each plan's cost and cross-covariance, and every Gromov-Wasserstein reduction with TwoProd and TwoSum, as the one-to-one `f64` kernels do.
 The transport solver keeps its duals and Gromov-Wasserstein its line search in `f64` for every input type, since a near-tie between two plans otherwise lands the search in a different local optimum.
 
+## Guarantees
+
+Every capability reduces each input type the same way, so the bounds below hold on all of them, between clouds of n and m points with largest norms rₐ and rᵦ:
+
+| Kernel                 | Inputs | Bound                       | Helper                                 | Relative to          |
+| :--------------------- | :----- | :-------------------------- | :------------------------------------- | :------------------- |
+| Chamfer                | `f64`  | 16 · 2⁻⁵¹                   | `nk_chamfers_error_bound`              | the distance         |
+| Chamfer                | `f32`  | (n + m + 16) · 2⁻⁵¹         | `nk_chamfers_error_bound`              | the distance         |
+| Chamfer                | `f16`  | (n + m + 16) · 2⁻²²         | `nk_chamfers_error_bound`              | the distance         |
+| Hausdorff              | `f64`  | 8 · 2⁻⁵¹                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Hausdorff              | `f32`  | 8 · 2⁻⁵¹                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Hausdorff              | `f16`  | 8 · 2⁻²²                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Wasserstein-Procrustes | `f64`  | 56 · 2⁻⁵¹                   | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Wasserstein-Procrustes | `f32`  | (3 · (n + m) + 40) · 2⁻⁵¹   | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Wasserstein-Procrustes | `f16`  | (n + m + 40) · 2⁻²²         | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Gromov-Wasserstein     | `f64`  | 384 · 2⁻⁵¹                  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Gromov-Wasserstein     | `f32`  | (16 · (n + m) + 288) · 2⁻⁵¹ | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Gromov-Wasserstein     | `f16`  | (4 · (n + m) + 288) · 2⁻²²  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Superposed RMSD        | `f64`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
+| Superposed RMSD        | `f32`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
+| Superposed RMSD        | `f16`  | (n + 16) · 2⁻²²             | `nk_rmsds_error_bound`                 | n × spread², squared |
+
+The squared bounds become the distance's through its root, as either the bound's own root or its ratio to the distance, whichever is smaller.
+Packing moves each point by up to `nk_shapes_pack_error_bound` of its cloud's radius, which the bounds leave out, as kernels on the same packs move no points.
+A rotation entry holds within `nk_shapes_rotation_error_bound`.
+`f64` inputs keep the transport potentials and reduced costs compensated, and every solve ends on a sweep from potentials walked afresh from its plan, so the pricing tolerance in the transport bounds is 16 · 2⁻⁵¹ for `f64` and 2 · (n + m) · 2⁻⁵¹ otherwise, as the transport state is `f64` for every input, which the `f16` rows leave out as far below their `f32` sums.
+
 ## Superposed RMSD
 
 RMSD is the one kind that needs a correspondence, as between the frames of one molecular dynamics trajectory, where every frame holds the same atoms in the same order.

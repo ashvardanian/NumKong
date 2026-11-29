@@ -472,20 +472,20 @@ NUMKONG_DEVICE nk_f32_t nk_f32_euclidean_simt_(nk_f32_t dot, nk_f32_t row_norm, 
 
 /** The angular or euclidean distance of an integer pair from its exact @p dot bits, I32 or U32 as
  *  @p norm says, and wrapping U32 norms, as the serial backends finish it: ab − d² and a + b − 2d
- *  stay exact in 64 bits, so equal rows are exactly 0 apart, and one F64 tail rounds into F32. */
+ *  stay exact in 64 bits, so equal rows are exactly 0 apart, and each rounds once into F32. */
 NUMKONG_DEVICE nk_f32_t nk_cross_integer_metric_simt_(nk_cross_metric_t metric, nk_cross_norm_t norm, nk_u32_t dot_bits,
                                                       nk_u32_t row_norm, nk_u32_t column_norm) {
     nk_i64_t const dot = norm == nk_cross_norm_u32_k ? (nk_i64_t)dot_bits : (nk_i64_t)(nk_i32_t)dot_bits;
     if (metric == nk_cross_metric_euclidean_k) {
         nk_i64_t const distance_sq = (nk_i64_t)row_norm + column_norm - 2 * dot;
-        return distance_sq > 0 ? (nk_f32_t)sqrt((nk_f64_t)distance_sq) : 0.0f;
+        return distance_sq > 0 ? sqrtf((nk_f32_t)distance_sq) : 0.0f;
     }
     nk_u64_t const product = (nk_u64_t)row_norm * column_norm;
     if (product == 0) return (row_norm | column_norm) != 0 ? 1.0f : 0.0f;
-    nk_f64_t const product_f64 = (nk_f64_t)product, root = sqrt(product_f64);
-    if (dot <= 0) return (nk_f32_t)(1.0 - (nk_f64_t)dot / root);
+    nk_f32_t const product_f32 = (nk_f32_t)product, root = sqrtf(product_f32);
+    if (dot <= 0) return 1.0f + (nk_f32_t)(-dot) / root;
     nk_u64_t const dot_sq = (nk_u64_t)dot * (nk_u64_t)dot;
-    return (nk_f32_t)((nk_f64_t)(product - dot_sq) / (product_f64 + (nk_f64_t)dot * root));
+    return (nk_f32_t)(product - dot_sq) / fmaf((nk_f32_t)dot, root, product_f32);
 }
 
 /** A tensor-core dot product of a floating type as F32: F32 sums, or integer sums of its scaled
@@ -550,21 +550,191 @@ NUMKONG_DEVICE void nk_cross_stage_slab_f64_simt_(nk_cross_tile_arguments_t cons
     }
 }
 
-/** @c nk_cross_stage_slab_f64_simt_ for F32 rows, widened to F64. */
-NUMKONG_DEVICE void nk_cross_stage_slab_f32_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                  nk_size_t first_column, nk_size_t slab,
-                                                  nk_f64_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                  nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                  nk_f64_t a_values[nk_cross_loads_simt_k],
-                                                  nk_f64_t b_values[nk_cross_loads_simt_k]) {
+enum {
+
+    /** Bits A's mantissas shift left by, so a floor stays under 2⁻⁵³ of the anchor product. */
+    nk_cross_anchored_shift_simt_k = 7,
+
+    /** Products between flushes: each stays under 2⁵⁵, so 128 of them stay under 2⁶². */
+    nk_cross_anchored_flush_terms_simt_k = 128,
+
+    /** Exponents carry this bias, so a zeroed anchor sits below every F32 product, 2⁻²⁹⁸ and up. */
+    nk_cross_anchored_bias_simt_k = 160,
+
+    /** The biased exponent of a zero, below which no product of it can raise an anchor. */
+    nk_cross_anchored_zero_exponent_simt_k = -4096,
+};
+
+/** An F32 value as the signed integer @c mantissa times 2^(exponent − bias − 23), its leading bit
+ *  at bit 23 for every nonzero value, subnormals included. */
+typedef struct {
+    nk_i32_t mantissa;
+    nk_i32_t exponent;
+} nk_cross_f32_parts_simt_t;
+
+/** A running sum of exact F32 products as @c sum times 2^(anchor − 2 · bias − 53), where
+ *  @c anchor is the largest product exponent since the last flush; zeroed, it holds nothing. */
+typedef struct {
+    nk_i64_t sum;
+    nk_i32_t anchor;
+} nk_cross_anchored_i64_simt_t;
+
+/** Splits the F32 @p bits into its parts, the mantissa shifted left by @p shift, and flags Inf and
+ *  NaN in @p nonfinite, whose parts read as zero. */
+NUMKONG_DEVICE nk_cross_f32_parts_simt_t nk_cross_f32_parts_simt_(nk_u32_t bits, unsigned shift, int *nonfinite) {
+    nk_u32_t const field = (bits >> 23) & 0xFF;
+    nk_u32_t const mantissa = field == 0xFF ? 0 : (bits & 0x7FFFFF) | (field ? 0x800000u : 0);
+    int const normalization = nk_u32_clz_simt_(mantissa) - 8;
+    nk_i32_t const magnitude = (nk_i32_t)((mantissa << normalization) << shift);
+    nk_cross_f32_parts_simt_t parts;
+    parts.mantissa = bits >> 31 ? -magnitude : magnitude;
+    parts.exponent = mantissa ? (nk_i32_t)(field ? field : 1) - 127 - normalization + nk_cross_anchored_bias_simt_k
+                              : nk_cross_anchored_zero_exponent_simt_k;
+    *nonfinite |= field == 0xFF;
+    return parts;
+}
+
+/** Adds the exact product a × b into @p anchored, raising its anchor to a larger product exponent,
+ *  and drops the sum or the product to zero once it falls 64 binades or more below the anchor.
+ *  Each shift floors by under one unit, 2⁻⁵³ of the anchor product, which the n/4 term absorbs. */
+NUMKONG_DEVICE void nk_cross_step_anchored_f32_simt_(nk_cross_f32_parts_simt_t a, nk_cross_f32_parts_simt_t b,
+                                                     nk_cross_anchored_i64_simt_t *anchored) {
+    nk_i32_t const exponent = a.exponent + b.exponent;
+    nk_i32_t const anchor = anchored->anchor > exponent ? anchored->anchor : exponent;
+    nk_i32_t const raise = anchor - anchored->anchor, lag = anchor - exponent;
+    nk_i64_t const product = (nk_i64_t)a.mantissa * b.mantissa;
+    // The masks keep both shifts defined, so the selects stay and the far lags read as zero
+    anchored->sum = (raise < 64 ? anchored->sum >> (raise & 63) : 0) + (lag < 64 ? product >> (lag & 63) : 0);
+    anchored->anchor = anchor;
+}
+
+/** Adds @p anchored into the F64 @p sum and clears it, anchor included. */
+NUMKONG_DEVICE void nk_cross_flush_anchored_i64_simt_(nk_cross_anchored_i64_simt_t *anchored, nk_f64_t *sum) {
+    nk_i64_t const unit_exponent = 1023 + anchored->anchor - 2 * nk_cross_anchored_bias_simt_k - 46 -
+                                   nk_cross_anchored_shift_simt_k;
+    *sum += (nk_f64_t)anchored->sum * __longlong_as_double((long long)(unit_exponent << 52));
+    anchored->sum = 0, anchored->anchor = 0;
+}
+
+/** Stages one slab of F32 rows for the tile at @p first_row and @p first_column as parts, A's
+ *  mantissas shifted by @c nk_cross_anchored_shift_simt_k , returning the parts this thread staged
+ *  for a metric's norms and flagging Inf and NaN in @p nonfinite. */
+NUMKONG_DEVICE void nk_cross_stage_slab_f32_parts_simt_(
+    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
+    nk_cross_f32_parts_simt_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+    nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+    nk_cross_f32_parts_simt_t a_parts[nk_cross_loads_simt_k], nk_cross_f32_parts_simt_t b_parts[nk_cross_loads_simt_k],
+    int *nonfinite) {
 #pragma unroll
     for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab,
                                                               arguments->depth, step);
-        nk_f64_t const a_value = cell.a_row ? nk_f32_load_f64_simt_(cell.a_row, cell.word) : 0;
-        nk_f64_t const b_value = cell.b_row ? nk_f32_load_f64_simt_(cell.b_row, cell.word) : 0;
-        a_slab[cell.offset][cell.tile_row] = a_value, b_slab[cell.offset][cell.tile_row] = b_value;
-        a_values[step] = a_value, b_values[step] = b_value;
+        nk_u32_t const *a_words = (nk_u32_t const *)cell.a_row, *b_words = (nk_u32_t const *)cell.b_row;
+        nk_u32_t const a_bits = a_words ? a_words[cell.word] : 0, b_bits = b_words ? b_words[cell.word] : 0;
+        a_parts[step] = nk_cross_f32_parts_simt_(a_bits, nk_cross_anchored_shift_simt_k, nonfinite);
+        b_parts[step] = nk_cross_f32_parts_simt_(b_bits, 0, nonfinite);
+        a_slab[cell.offset][cell.tile_row] = a_parts[step], b_slab[cell.offset][cell.tile_row] = b_parts[step];
+    }
+}
+
+/** Folds one staged slab of F32 parts into this thread's grid of anchored I64 sums, one exact
+ *  integer product each. */
+NUMKONG_DEVICE void nk_cross_fold_slab_anchored_f32_simt_(
+    nk_cross_f32_parts_simt_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+    nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+    nk_cross_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
+#pragma unroll
+    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+        nk_cross_f32_parts_simt_t a_values[nk_cross_thread_tile_simt_k], b_values[nk_cross_thread_tile_simt_k];
+#pragma unroll
+        for (unsigned step = 0; step < nk_cross_thread_tile_simt_k; ++step)
+            a_values[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
+            b_values[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
+#pragma unroll
+        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll
+            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+                nk_cross_step_anchored_f32_simt_(a_values[row_step], b_values[column_step],
+                                                 &anchored[row_step][column_step]);
+    }
+}
+
+/** Squares the parts this thread staged into the anchored norms of its rows, and for a Gram matrix
+ *  of its columns too. */
+NUMKONG_DEVICE void nk_cross_accumulate_norms_anchored_f32_simt_(
+    nk_diagonal_band_t band, nk_cross_f32_parts_simt_t const a_parts[nk_cross_loads_simt_k],
+    nk_cross_f32_parts_simt_t const b_parts[nk_cross_loads_simt_k],
+    nk_cross_anchored_i64_simt_t a_norms[nk_cross_loads_simt_k],
+    nk_cross_anchored_i64_simt_t b_norms[nk_cross_loads_simt_k]) {
+#pragma unroll
+    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+        nk_cross_f32_parts_simt_t a_unshifted = a_parts[step], b_shifted = b_parts[step];
+        a_unshifted.mantissa >>= nk_cross_anchored_shift_simt_k;
+        b_shifted.mantissa = (nk_i32_t)((nk_u32_t)b_shifted.mantissa << nk_cross_anchored_shift_simt_k);
+        nk_cross_step_anchored_f32_simt_(a_parts[step], a_unshifted, &a_norms[step]);
+        if (nk_cross_symmetric_simt_(band)) nk_cross_step_anchored_f32_simt_(b_shifted, b_parts[step], &b_norms[step]);
+    }
+}
+
+/** Flushes this thread's anchored dots and norms into their F64 sums. */
+NUMKONG_DEVICE void nk_cross_flush_tile_anchored_i64_simt_(
+    nk_cross_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_cross_anchored_i64_simt_t a_anchored_norms[nk_cross_loads_simt_k],
+    nk_cross_anchored_i64_simt_t b_anchored_norms[nk_cross_loads_simt_k], nk_f64_t a_norms[nk_cross_loads_simt_k],
+    nk_f64_t b_norms[nk_cross_loads_simt_k]) {
+#pragma unroll
+    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll
+        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+            nk_cross_flush_anchored_i64_simt_(&anchored[row_step][column_step], &sums[row_step][column_step]);
+#pragma unroll
+    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
+        nk_cross_flush_anchored_i64_simt_(&a_anchored_norms[step], &a_norms[step]),
+            nk_cross_flush_anchored_i64_simt_(&b_anchored_norms[step], &b_norms[step]);
+}
+
+/** Recomputes in plain F64, straight from the rows, this thread's dots of a tile holding Inf or
+ *  NaN, where IEEE rules decide the specials, and the full norms of the rows it publishes. */
+NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
+    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column,
+    nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k], nk_f64_t a_norms[nk_cross_loads_simt_k],
+    nk_f64_t b_norms[nk_cross_loads_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
+#pragma unroll
+    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll
+        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step) {
+            nk_size_t const row = first_row + thread_row + nk_cross_grid_side_simt_k * row_step;
+            nk_size_t const column = first_column + thread_column + nk_cross_grid_side_simt_k * column_step;
+            if (row >= arguments->rows_end || column >= arguments->column_count) continue;
+            unsigned char const *a_row = arguments->a + row * arguments->a_stride;
+            unsigned char const *b_row = arguments->b + column * arguments->b_stride;
+            nk_f64_t sum = 0;
+            for (nk_size_t index = 0; index < arguments->depth; ++index)
+                sum = fma(nk_f32_load_f64_simt_(a_row, index), nk_f32_load_f64_simt_(b_row, index), sum);
+            sums[row_step][column_step] = sum;
+        }
+    if (threadIdx.x % nk_cross_slab_simt_k) return;
+#pragma unroll
+    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+        nk_size_t const tile_row = threadIdx.x / nk_cross_slab_simt_k +
+                                   step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+        nk_f64_t a_sum = 0, b_sum = 0;
+        for (nk_size_t index = 0; row < arguments->rows_end && index < arguments->depth; ++index) {
+            nk_f64_t const value = nk_f32_load_f64_simt_(arguments->a + row * arguments->a_stride, index);
+            a_sum = fma(value, value, a_sum);
+        }
+        for (nk_size_t index = 0;
+             nk_cross_symmetric_simt_(band) && column < arguments->column_count && index < arguments->depth; ++index) {
+            nk_f64_t const value = nk_f32_load_f64_simt_(arguments->b + column * arguments->b_stride, index);
+            b_sum = fma(value, value, b_sum);
+        }
+        a_norms[step] = a_sum, b_norms[step] = b_sum;
     }
 }
 

@@ -62,11 +62,12 @@ typedef struct {
     nk_u32_t blocks, rotations;
     nk_f32_t limit;
     nk_u32_t largest;
+    nk_f32_t tolerance;
     nk_u64_t pair_begin, pair_end, slot_bytes;
     nk_shapes_block_metal_t block_list[nk_shapes_blocks_metal_k];
 } nk_shapes_arguments_metal_t;
 
-nk_static_assert_(sizeof(nk_shapes_arguments_metal_t) == 64 + 24 * nk_shapes_blocks_metal_k,
+nk_static_assert_(sizeof(nk_shapes_arguments_metal_t) == 72 + 24 * nk_shapes_blocks_metal_k,
                   nk_shapes_arguments_metal_must_match_the_kernels);
 
 /**
@@ -110,18 +111,18 @@ NUMKONG_INLINE nk_status_t nk_shapes_resolve_packs_metal_(nk_metal_call_t *call,
 
 /** Bytes of a Wasserstein-Procrustes pair slot for clouds of up to @p largest points: the
  *  potentials, the 6 tree arrays and the rotated column points. */
-NUMKONG_INLINE nk_size_t nk_wassersteinprocrustes_slot_bytes_metal_(nk_size_t largest) {
+NUMKONG_INLINE nk_size_t nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(nk_size_t largest) {
     return nk_size_round_up_to_multiple_(
         2 * largest * (sizeof(nk_i64_t) + 6 * sizeof(nk_u32_t)) + 3 * largest * sizeof(nk_f32_t), sizeof(nk_i64_t));
 }
 
 /** Bytes of a Gromov-Wasserstein pair slot: past the transport state, 3 fixed-point matrices, the
  *  distances within both clouds, the dense plan, and the best proper and improper plans. */
-NUMKONG_INLINE nk_size_t nk_gromovwassersteins_slot_bytes_metal_(nk_size_t largest) {
+NUMKONG_INLINE nk_size_t nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(nk_size_t largest) {
     nk_size_t const cells = largest * largest;
     nk_size_t const matrices_bytes = cells * (3 * sizeof(nk_i64_t) + 3 * sizeof(nk_u32_t));
     nk_size_t const plans_bytes = 6 * 2 * largest * sizeof(nk_u32_t);
-    return nk_wassersteinprocrustes_slot_bytes_metal_(largest) +
+    return nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest) +
            nk_size_round_up_to_multiple_(matrices_bytes + plans_bytes, sizeof(nk_i64_t));
 }
 
@@ -166,6 +167,8 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(char const *source, nk_size_t
     arguments.rows = rows, arguments.columns = columns, arguments.results_stride = results_stride;
     arguments.blocks = 0, arguments.rotations = rotations != NULL;
     arguments.limit = limit, arguments.largest = (nk_u32_t)largest, arguments.slot_bytes = slot_bytes;
+    // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹, which each pair scales up
+    arguments.tolerance = 0x1p-50f;
     status = nk_shapes_resolve_packs_metal_(&call, a_packed, rows, points, &arguments);
     if (status == nk_success_k) status = nk_shapes_resolve_packs_metal_(&call, b_packed, columns, points, &arguments);
     if (status != nk_success_k) return nk_abort_metal_(&call, status);
@@ -248,14 +251,15 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_metal(void const *const *a_packed, n
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                           nk_size_t *bytes) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
-    *bytes = nk_shapes_slots_metal_k * nk_wassersteinprocrustes_slot_bytes_metal_(largest ? largest : 1);
+    *bytes = nk_shapes_slots_metal_k *
+             nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest ? largest : 1);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                        nk_size_t *bytes) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
-    nk_size_t const slot_bytes = nk_gromovwassersteins_slot_bytes_metal_(largest ? largest : 1);
+    nk_size_t const slot_bytes = nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest ? largest : 1);
     nk_size_t slots = nk_gromov_budget_metal_k / slot_bytes;
     slots = slots < nk_shapes_least_slots_metal_k ? nk_shapes_least_slots_metal_k : slots;
     *bytes = (slots < nk_shapes_slots_metal_k ? slots : nk_shapes_slots_metal_k) * slot_bytes;
@@ -269,10 +273,11 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_metal(void const *co
                                                                   nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     nk_size_t const largest = nk_shapes_largest_points_metal_(a_packed, rows, b_packed, columns);
-    return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_", 0,
-        NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
-        workspace, workspace_bytes, largest, nk_wassersteinprocrustes_slot_bytes_metal_(largest), stream);
+    return nk_shapes_launch_metal_(nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_,
+                                   "nk_wassersteinprocrustes_packed_f16_metal_kernel_", 0, NUMKONG_SIZE_MAX, a_packed,
+                                   rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
+                                   workspace, workspace_bytes, largest,
+                                   nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest), stream);
 }
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const *a_packed, nk_size_t rows,
@@ -285,7 +290,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const
     return nk_shapes_launch_metal_(
         nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_gromovwassersteins_packed_f16_metal_kernel_", 0,
         NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
-        workspace, workspace_bytes, largest, nk_gromovwassersteins_slot_bytes_metal_(largest), stream);
+        workspace, workspace_bytes, largest, nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest), stream);
 }
 
 #endif // NUMKONG_TARGET_METAL

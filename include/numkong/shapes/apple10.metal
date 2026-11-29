@@ -174,18 +174,51 @@ inline void nk_shapes_point_f16_apple10_(device half const *axes, uint axis_stri
     norm_high = half(norm), norm_low = half(norm - float(norm_high));
 }
 
-/** Per flip, adds the mean of one direction's nearest distances to @p means and raises @p maxima to
- *  the largest of them, over the threadgroup, in every thread. Each slab of outer points ends in
- *  reductions read from threadgroup memory, so past @p limit all threads leave together, stopping
- *  with per-flip lower bounds and returning true. */
-template <bool hausdorff_>
-inline bool nk_shapes_direction_f16_apple10_(device uchar const *outer_packed, device uchar const *inner_packed,
-                                             float scale, float limit, uint thread_index, uint simdgroup, uint lane,
-                                             threadgroup half (*outer_stage)[nk_shapes_depth_apple10_k],
-                                             threadgroup half (*inner_stage)[nk_shapes_depth_apple10_k],
-                                             threadgroup float (*products)[nk_shapes_points_apple10_k],
-                                             threadgroup float (*partials)[16], thread float *means,
-                                             thread float *maxima) {
+/** Stages one inner point under @p flip as the operand row [∓2b, 1, 1, ‖b‖²_high, ‖b‖²_low]. */
+inline void nk_shapes_stage_inner_f16_apple10_(thread half const *coordinates, half norm_high, half norm_low, uint flip,
+                                               threadgroup half *stage_row) {
+    // A flip negates an inner axis, and doubling a half is exact
+    half const column_values[nk_shapes_depth_apple10_k] = {
+        (flip & 1) ? half(2) * coordinates[0] : half(-2) * coordinates[0],
+        (flip & 2) ? half(2) * coordinates[1] : half(-2) * coordinates[1],
+        (flip & 4) ? half(2) * coordinates[2] : half(-2) * coordinates[2],
+        1,
+        1,
+        norm_high,
+        norm_low};
+    for (uint value = 0; value != nk_shapes_depth_apple10_k; ++value) stage_row[value] = column_values[value];
+}
+
+/** Keeps, over one product's half row of @p valid columns, the least clamped expanded value, the
+ *  group of 8 inner points holding it and the least of all other groups. */
+inline void nk_shapes_nearest_groups_f16_apple10_(threadgroup float const *product_row, uint half_index, uint valid,
+                                                  uint inner_first, thread float &least, thread float &others,
+                                                  thread uint &group) {
+    constexpr uint side = nk_shapes_points_apple10_k, group_points = nk_shapes_group_points_apple10_k;
+    for (uint local = 0; local != side / 2 / group_points; ++local) {
+        uint const first_column = half_index * (side / 2) + local * group_points;
+        float group_least = INFINITY;
+        for (uint point = 0; point != group_points; ++point)
+            if (first_column + point < valid)
+                group_least = fmin(fmax(product_row[first_column + point], 0.0f), group_least);
+        bool const below = group_least < least;
+        others = fmin(below ? least : group_least, others);
+        group = below ? (inner_first + first_column) / group_points : group;
+        least = below ? group_least : least;
+    }
+}
+
+/** Each flip's nearest distance from the outer point @p outer_first plus this thread's row, for the
+ *  flips of @p live_flips this thread finishes, and 0 for the others and past the cloud. The
+ *  products only search; the pair of threads sharing the point recomputes the nearest group in the
+ *  difference form of the CPU capabilities, rescanning every inner point when another group comes
+ *  within the expansion's rounding. Every thread of the threadgroup calls it. */
+inline void nk_shapes_nearest_distances_f16_apple10_(device uchar const *outer_packed, device uchar const *inner_packed,
+                                                     float scale, uint outer_first, uint live_flips, uint thread_index,
+                                                     threadgroup half (*outer_stage)[nk_shapes_depth_apple10_k],
+                                                     threadgroup half (*inner_stage)[nk_shapes_depth_apple10_k],
+                                                     threadgroup float (*products)[nk_shapes_points_apple10_k],
+                                                     thread float *distances) {
 #pragma clang fp contract(off) reassociate(off)
     constexpr uint side = nk_shapes_points_apple10_k, depth = nk_shapes_depth_apple10_k;
     constexpr uint group_points = nk_shapes_group_points_apple10_k;
@@ -209,124 +242,186 @@ inline bool nk_shapes_direction_f16_apple10_(device uchar const *outer_packed, d
     auto product =
         multiply.template get_destination_cooperative_tensor<decltype(outer_tile), decltype(inner_tile), float>();
 
-    float const count = float(outer_count);
-    float sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    bool stopped = false;
-    for (uint outer_first = 0; outer_first < outer_count && !stopped; outer_first += side) {
-        float flip_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, flip_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-        half coordinates[3], norm_high, norm_low;
-        float norm;
-        if (thread_index < side) {
-            nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + thread_index, outer_count, scale,
-                                         coordinates, norm, norm_high, norm_low);
-            half const row_values[depth] = {coordinates[0], coordinates[1], coordinates[2], norm_high, norm_low, 1, 1};
-            for (uint value = 0; value != depth; ++value) outer_stage[thread_index][value] = row_values[value];
-        }
-        // Each thread's tolerance follows the norm of the row it scans, not the one it staged
-        nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + row, outer_count, scale, coordinates, norm,
-                                     norm_high, norm_low);
-        // Rounding of the 7-term expansion and the split norms, with room for the accelerators
-        float const tolerance = 0x1p-19f * (norm + inner_reach * inner_reach);
-        float least[8], others[8];
-        uint groups[8];
-        for (uint flip = 0; flip != 8; ++flip) least[flip] = INFINITY, others[flip] = INFINITY, groups[flip] = 0;
-
-        for (uint inner_first = 0; inner_first < inner_count; inner_first += side) {
-            half inner_coordinates[3], inner_high, inner_low;
-            float inner_norm;
-            if (thread_index < side)
-                nk_shapes_point_f16_apple10_(inner_axes, inner_stride, inner_first + thread_index, inner_count, scale,
-                                             inner_coordinates, inner_norm, inner_high, inner_low);
-            uint const valid = min(inner_count - inner_first, side);
-            for (uint flip = 0; flip != 8; ++flip) {
-                if (thread_index < side) {
-                    // A flip negates an inner axis, and doubling a half is exact
-                    half const column_values[depth] = {
-                        (flip & 1) ? half(2) * inner_coordinates[0] : half(-2) * inner_coordinates[0],
-                        (flip & 2) ? half(2) * inner_coordinates[1] : half(-2) * inner_coordinates[1],
-                        (flip & 4) ? half(2) * inner_coordinates[2] : half(-2) * inner_coordinates[2],
-                        1,
-                        1,
-                        inner_high,
-                        inner_low};
-                    for (uint value = 0; value != depth; ++value)
-                        inner_stage[thread_index][value] = column_values[value];
-                }
-                threadgroup_barrier(mem_flags::mem_threadgroup);
-                multiply.run(outer_tile, inner_tile, product);
-                product.store(products_tile);
-                threadgroup_barrier(mem_flags::mem_threadgroup);
-                for (uint local = 0; local != side / 2 / group_points; ++local) {
-                    uint const first_column = half_index * (side / 2) + local * group_points;
-                    float group_least = INFINITY;
-                    for (uint point = 0; point != group_points; ++point)
-                        if (first_column + point < valid)
-                            group_least = fmin(fmax(products[row][first_column + point], 0.0f), group_least);
-                    bool const below = group_least < least[flip];
-                    others[flip] = fmin(below ? least[flip] : group_least, others[flip]);
-                    groups[flip] = below ? (inner_first + first_column) / group_points : groups[flip];
-                    least[flip] = below ? group_least : least[flip];
-                }
-                threadgroup_barrier(mem_flags::mem_threadgroup);
-            }
-        }
-
-        // The two halves of a row meet: the losing half's least becomes one of the other groups
-        for (uint flip = 0; flip != 8; ++flip) {
-            float const partner_least = simd_shuffle_xor(least[flip], 1);
-            float const partner_others = simd_shuffle_xor(others[flip], 1);
-            uint const partner_group = simd_shuffle_xor(groups[flip], 1);
-            bool const kept = least[flip] < partner_least || (least[flip] == partner_least && half_index == 0);
-            others[flip] = fmin(fmin(others[flip], partner_others), kept ? partner_least : least[flip]);
-            groups[flip] = kept ? groups[flip] : partner_group;
-            least[flip] = kept ? least[flip] : partner_least;
-        }
-        uint const point = outer_first + row;
-        if (point < outer_count) {
-            float const outer_x = outer_axes[point], outer_y = outer_axes[outer_stride + point],
-                        outer_z = outer_axes[2 * outer_stride + point];
-            // Each half finishes four flips, in the difference form of the CPU capabilities
-            for (uint flip = half_index * 4; flip != half_index * 4 + 4; ++flip) {
-                bool const rescan = others[flip] <= least[flip] + 2 * tolerance;
-                uint const begin = rescan ? 0 : groups[flip] * group_points;
-                uint const end = rescan ? inner_count : min(begin + group_points, inner_count);
-                float const distance = precise::sqrt(nk_shapes_nearest_square_f16_metal_(
-                    outer_x, outer_y, outer_z, inner_axes, inner_stride, begin, end, flip));
-                flip_sums[flip] += distance, flip_maxima[flip] = fmax(distance, flip_maxima[flip]);
-            }
-        }
-
-        for (uint flip = 0; flip != 8; ++flip) {
-            float const simdgroup_sum = simd_sum(flip_sums[flip]), simdgroup_maximum = simd_max(flip_maxima[flip]);
-            if (lane == 0) partials[simdgroup][flip] = simdgroup_sum, partials[simdgroup][8 + flip] = simdgroup_maximum;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float reached = INFINITY;
-        for (uint flip = 0; flip != 8; ++flip) {
-            sums[flip] += ((partials[0][flip] + partials[1][flip]) + partials[2][flip]) + partials[3][flip];
-            maxima[flip] = fmax(fmax(maxima[flip], fmax(partials[0][8 + flip], partials[1][8 + flip])),
-                                fmax(partials[2][8 + flip], partials[3][8 + flip]));
-            float const mean = (means[flip] + precise::divide(sums[flip], count)) / 2;
-            reached = fmin(hausdorff_ ? maxima[flip] : mean, reached);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        stopped = reached > limit;
+    for (uint flip = 0; flip != 8; ++flip) distances[flip] = 0;
+    half coordinates[3], norm_high, norm_low;
+    float norm;
+    if (thread_index < side) {
+        nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + thread_index, outer_count, scale,
+                                     coordinates, norm, norm_high, norm_low);
+        half const row_values[depth] = {coordinates[0], coordinates[1], coordinates[2], norm_high, norm_low, 1, 1};
+        for (uint value = 0; value != depth; ++value) outer_stage[thread_index][value] = row_values[value];
     }
-    for (uint flip = 0; flip != 8; ++flip) means[flip] += precise::divide(sums[flip], count);
-    return stopped;
+    // Each thread's tolerance follows the norm of the row it scans, not the one it staged
+    nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + row, outer_count, scale, coordinates, norm,
+                                 norm_high, norm_low);
+    // Rounding of the 7-term expansion and the split norms, with room for the accelerators
+    float const tolerance = 0x1p-19f * (norm + inner_reach * inner_reach);
+    float least[8], others[8];
+    uint groups[8];
+    for (uint flip = 0; flip != 8; ++flip) least[flip] = INFINITY, others[flip] = INFINITY, groups[flip] = 0;
+
+    for (uint inner_first = 0; inner_first < inner_count; inner_first += side) {
+        half inner_coordinates[3], inner_high, inner_low;
+        float inner_norm;
+        if (thread_index < side)
+            nk_shapes_point_f16_apple10_(inner_axes, inner_stride, inner_first + thread_index, inner_count, scale,
+                                         inner_coordinates, inner_norm, inner_high, inner_low);
+        uint const valid = min(inner_count - inner_first, side);
+        for (uint flips = live_flips; flips; flips &= flips - 1) {
+            uint const flip = ctz(flips);
+            if (thread_index < side)
+                nk_shapes_stage_inner_f16_apple10_(inner_coordinates, inner_high, inner_low, flip,
+                                                   inner_stage[thread_index]);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            multiply.run(outer_tile, inner_tile, product);
+            product.store(products_tile);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            nk_shapes_nearest_groups_f16_apple10_(products[row], half_index, valid, inner_first, least[flip],
+                                                  others[flip], groups[flip]);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+
+    // The two halves of a row meet: the losing half's least becomes one of the other groups
+    for (uint flip = 0; flip != 8; ++flip) {
+        float const partner_least = simd_shuffle_xor(least[flip], 1);
+        float const partner_others = simd_shuffle_xor(others[flip], 1);
+        uint const partner_group = simd_shuffle_xor(groups[flip], 1);
+        bool const kept = least[flip] < partner_least || (least[flip] == partner_least && half_index == 0);
+        others[flip] = fmin(fmin(others[flip], partner_others), kept ? partner_least : least[flip]);
+        groups[flip] = kept ? groups[flip] : partner_group;
+        least[flip] = kept ? least[flip] : partner_least;
+    }
+    uint const point = outer_first + row;
+    if (point < outer_count) {
+        float const outer_x = outer_axes[point], outer_y = outer_axes[outer_stride + point],
+                    outer_z = outer_axes[2 * outer_stride + point];
+        // Each half finishes four flips
+        for (uint flips = live_flips & (0xFu << (half_index * 4)); flips; flips &= flips - 1) {
+            uint const flip = ctz(flips);
+            bool const rescan = others[flip] <= least[flip] + 2 * tolerance;
+            uint const begin = rescan ? 0 : groups[flip] * group_points;
+            uint const end = rescan ? inner_count : min(begin + group_points, inner_count);
+            distances[flip] = precise::sqrt(nk_shapes_nearest_square_f16_metal_(outer_x, outer_y, outer_z, inner_axes,
+                                                                                inner_stride, begin, end, flip));
+        }
+    }
 }
 
-/** One threadgroup's pair of a many-to-many launch, numbered row-major. */
-template <bool hausdorff_>
-inline void nk_shapes_packed_f16_apple10_(device ulong const *a_table, device ulong const *b_table,
-                                          device uchar *results, device float *rotations,
-                                          constant nk_shapes_arguments_metal_t &arguments, ulong pair,
-                                          uint thread_index, uint simdgroup, uint lane,
-                                          threadgroup half (*outer_stage)[nk_shapes_depth_apple10_k],
-                                          threadgroup half (*inner_stage)[nk_shapes_depth_apple10_k],
-                                          threadgroup float (*products)[nk_shapes_points_apple10_k],
-                                          threadgroup float (*partials)[16]) {
+/** Adds each flip's mean nearest distance of one direction to @p means over the threadgroup, in
+ *  every thread. Each slab of outer points ends in sums read from threadgroup memory, so all
+ *  threads agree when a flip's mean passes @p limit : it leaves @p live_flips at a lower bound, and
+ *  all stop once none is live. */
+inline void nk_chamfer_direction_f16_apple10_(device uchar const *outer_packed, device uchar const *inner_packed,
+                                              float scale, float limit, uint thread_index, uint simdgroup, uint lane,
+                                              threadgroup half (*outer_stage)[nk_shapes_depth_apple10_k],
+                                              threadgroup half (*inner_stage)[nk_shapes_depth_apple10_k],
+                                              threadgroup float (*products)[nk_shapes_points_apple10_k],
+                                              threadgroup float (*partials)[8], thread uint &live_flips,
+                                              thread float *means) {
 #pragma clang fp contract(off) reassociate(off)
+    uint const outer_count = nk_shapes_packed_header_f16_metal_(outer_packed)->points;
+    float const count = float(outer_count);
+    float sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    for (uint outer_first = 0; outer_first < outer_count && live_flips; outer_first += nk_shapes_points_apple10_k) {
+        float distances[8];
+        nk_shapes_nearest_distances_f16_apple10_(outer_packed, inner_packed, scale, outer_first, live_flips,
+                                                 thread_index, outer_stage, inner_stage, products, distances);
+        for (uint flip = 0; flip != 8; ++flip) {
+            float const simdgroup_sum = simd_sum(distances[flip]);
+            if (lane == 0) partials[simdgroup][flip] = simdgroup_sum;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint flip = 0; flip != 8; ++flip) {
+            sums[flip] += ((partials[0][flip] + partials[1][flip]) + partials[2][flip]) + partials[3][flip];
+            // Rounded as the result is, so a flip ending within the limit never leaves
+            live_flips &= ~(uint((means[flip] + precise::divide(sums[flip], count)) / 2 > limit) << flip);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint flip = 0; flip != 8; ++flip) means[flip] += precise::divide(sums[flip], count);
+}
+
+/** Raises each flip's @p maxima to the largest nearest distance of one direction over the
+ *  threadgroup, in every thread. Each slab of outer points ends in maxima read from threadgroup
+ *  memory, so all threads agree when a flip's maximum passes @p limit : it leaves @p live_flips at
+ *  a lower bound, and all stop once none is live. */
+inline void nk_hausdorff_direction_f16_apple10_(device uchar const *outer_packed, device uchar const *inner_packed,
+                                                float scale, float limit, uint thread_index, uint simdgroup, uint lane,
+                                                threadgroup half (*outer_stage)[nk_shapes_depth_apple10_k],
+                                                threadgroup half (*inner_stage)[nk_shapes_depth_apple10_k],
+                                                threadgroup float (*products)[nk_shapes_points_apple10_k],
+                                                threadgroup float (*partials)[8], thread uint &live_flips,
+                                                thread float *maxima) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const outer_count = nk_shapes_packed_header_f16_metal_(outer_packed)->points;
+    for (uint outer_first = 0; outer_first < outer_count && live_flips; outer_first += nk_shapes_points_apple10_k) {
+        float distances[8];
+        nk_shapes_nearest_distances_f16_apple10_(outer_packed, inner_packed, scale, outer_first, live_flips,
+                                                 thread_index, outer_stage, inner_stage, products, distances);
+        for (uint flip = 0; flip != 8; ++flip) {
+            float const simdgroup_maximum = simd_max(distances[flip]);
+            if (lane == 0) partials[simdgroup][flip] = simdgroup_maximum;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint flip = 0; flip != 8; ++flip) {
+            maxima[flip] = fmax(fmax(maxima[flip], fmax(partials[0][flip], partials[1][flip])),
+                                fmax(partials[2][flip], partials[3][flip]));
+            live_flips &= ~(uint(maxima[flip] > limit) << flip);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+kernel void nk_chamfers_packed_f16_apple10_kernel_(
+    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
+    device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
+    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
+    uint2 groups [[threadgroups_per_grid]], uint thread_index [[thread_index_in_threadgroup]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+#pragma clang fp contract(off) reassociate(off)
+    threadgroup half outer_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
+    threadgroup half inner_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
+    threadgroup float products[nk_shapes_points_apple10_k][nk_shapes_points_apple10_k];
+    threadgroup float partials[4][8];
+    ulong const pair = ulong(group.y) * groups.x + group.x;
+    if (pair >= arguments.rows * arguments.columns) return;
+    ulong const row = pair / arguments.columns, column = pair % arguments.columns;
+    device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
+    device uchar const *column_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+    device nk_shapes_packed_header_f32_metal_t const *row_header = nk_shapes_packed_header_f16_metal_(row_packed);
+    device nk_shapes_packed_header_f32_metal_t const *column_header = nk_shapes_packed_header_f16_metal_(column_packed);
+    uint const rows = row_header->points, columns = column_header->points;
+    float flip_distances[8];
+    if (!rows || !columns)
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
+    else {
+        float const scale = nk_shapes_scale_apple10_(fmax(row_header->max_radius, column_header->max_radius));
+        float means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        uint live_flips = 0xFF; // Flips that may still end within the limit, alike on every thread
+        nk_chamfer_direction_f16_apple10_(row_packed, column_packed, scale, arguments.limit, thread_index, simdgroup,
+                                          lane, outer_stage, inner_stage, products, partials, live_flips, means);
+        nk_chamfer_direction_f16_apple10_(column_packed, row_packed, scale, arguments.limit, thread_index, simdgroup,
+                                          lane, outer_stage, inner_stage, products, partials, live_flips, means);
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = means[flip] / 2;
+    }
+    if (thread_index == 0)
+        nk_shapes_write_best_flip_metal_(results, rotations, arguments, row, column, row_packed, column_packed,
+                                         flip_distances);
+}
+
+kernel void nk_hausdorffs_packed_f16_apple10_kernel_(
+    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
+    device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
+    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
+    uint2 groups [[threadgroups_per_grid]], uint thread_index [[thread_index_in_threadgroup]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+#pragma clang fp contract(off) reassociate(off)
+    threadgroup half outer_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
+    threadgroup half inner_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
+    threadgroup float products[nk_shapes_points_apple10_k][nk_shapes_points_apple10_k];
+    threadgroup float partials[4][8];
+    ulong const pair = ulong(group.y) * groups.x + group.x;
     if (pair >= arguments.rows * arguments.columns) return;
     ulong const row = pair / arguments.columns, column = pair % arguments.columns;
     device uchar const *row_packed = nk_shapes_pack_metal_(a_table[row], arguments);
@@ -338,52 +433,21 @@ inline void nk_shapes_packed_f16_apple10_(device ulong const *a_table, device ul
     float flip_distances[8];
     if (!rows || !columns)
         for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
-    else if (hausdorff_ && gap > arguments.limit)
+    else if (gap > arguments.limit)
         for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = gap;
     else {
         float const scale = nk_shapes_scale_apple10_(fmax(row_header->max_radius, column_header->max_radius));
-        float means[8] = {0, 0, 0, 0, 0, 0, 0, 0}, maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-        if (!nk_shapes_direction_f16_apple10_<hausdorff_>(row_packed, column_packed, scale, arguments.limit,
-                                                          thread_index, simdgroup, lane, outer_stage, inner_stage,
-                                                          products, partials, means, maxima))
-            nk_shapes_direction_f16_apple10_<hausdorff_>(column_packed, row_packed, scale, arguments.limit,
-                                                         thread_index, simdgroup, lane, outer_stage, inner_stage,
-                                                         products, partials, means, maxima);
-        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = hausdorff_ ? maxima[flip] : means[flip] / 2;
+        float maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        uint live_flips = 0xFF; // Flips that may still end within the limit, alike on every thread
+        nk_hausdorff_direction_f16_apple10_(row_packed, column_packed, scale, arguments.limit, thread_index, simdgroup,
+                                            lane, outer_stage, inner_stage, products, partials, live_flips, maxima);
+        nk_hausdorff_direction_f16_apple10_(column_packed, row_packed, scale, arguments.limit, thread_index, simdgroup,
+                                            lane, outer_stage, inner_stage, products, partials, live_flips, maxima);
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = maxima[flip];
     }
     if (thread_index == 0)
         nk_shapes_write_best_flip_metal_(results, rotations, arguments, row, column, row_packed, column_packed,
                                          flip_distances);
-}
-
-kernel void nk_chamfers_packed_f16_apple10_kernel_(
-    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
-    device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
-    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
-    uint2 groups [[threadgroups_per_grid]], uint thread_index [[thread_index_in_threadgroup]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup half outer_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
-    threadgroup half inner_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
-    threadgroup float products[nk_shapes_points_apple10_k][nk_shapes_points_apple10_k];
-    threadgroup float partials[4][16];
-    nk_shapes_packed_f16_apple10_<false>(a_table, b_table, results, rotations, arguments,
-                                         ulong(group.y) * groups.x + group.x, thread_index, simdgroup, lane,
-                                         outer_stage, inner_stage, products, partials);
-}
-
-kernel void nk_hausdorffs_packed_f16_apple10_kernel_(
-    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
-    device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
-    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
-    uint2 groups [[threadgroups_per_grid]], uint thread_index [[thread_index_in_threadgroup]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup half outer_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
-    threadgroup half inner_stage[nk_shapes_points_apple10_k][nk_shapes_depth_apple10_k];
-    threadgroup float products[nk_shapes_points_apple10_k][nk_shapes_points_apple10_k];
-    threadgroup float partials[4][16];
-    nk_shapes_packed_f16_apple10_<true>(a_table, b_table, results, rotations, arguments,
-                                        ulong(group.y) * groups.x + group.x, thread_index, simdgroup, lane, outer_stage,
-                                        inner_stage, products, partials);
 }
 
 #pragma endregion Chamfer and Hausdorff

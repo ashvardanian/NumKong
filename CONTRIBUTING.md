@@ -514,7 +514,7 @@ A unit compiled once per vendor, like `test/shapes_cuda.cu`, which ROCm compiles
 
 These tests reach past the public surface:
 
-- `test/shapes_metal.cpp` includes `numkong/shapes/metal.h` for `nk_wassersteinprocrustes_slot_bytes_metal_` and the transport slot helpers, which the C ABI does not export.
+- `test/shapes_metal.cpp` includes `numkong/shapes/metal.h` for `nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_` and the transport scratch helpers, which the C ABI does not export.
 - `rust/cast.rs` calls `nk_cast_best` through FFI in `check_byte_match_c`, to hold the block-scaled casts' bytes against the C kernel fed a hand-built descriptor, which no public call exposes.
 - `rust/capabilities.rs` calls the crate-private `nk_status_t::check` in `statuses_read_their_c_codes`, as the C status codes reach the public API only through the errors they become.
 
@@ -733,7 +733,8 @@ To add a new operation family, for example `foo`:
    Each dtype on each capability has its own body, calling typed helpers directly: never a function pointer, whether a parameter, a typedef or a struct field.
    Compilers inline a pointer argument but not one stored in a struct whose address escapes, which then costs an indirect call per element.
    The public punned kernel types and the `_best` capability lists are the only function pointers.
-   Block-scaled kernels rebase into F32 and fall back to the exact F32 path, never F64.
+   Kernels for types narrower than F32, and every helper and struct they reach, compute in F32 or exact integers, never F64.
+   Block-scaled kernels rebase into F32 and fall back to the exact F32 path.
    Block-scaled kernels meet `nk_accumulation_error_bound` over Σ|aᵢ · bᵢ|, the element products after their scales.
    A reduction accumulates one tier above the narrowest type it reads or writes, F32 for anything narrower than F32 and F64 for F32, and compensates only when input and output are both F64.
    Its element-wise steps run at their input's working precision, and family headers state the reduction type in a `nk_<family>_*_dtype` helper.

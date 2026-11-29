@@ -149,18 +149,16 @@ NUMKONG_INLINE int nk_maxsim_any_nan_f64_sme_streaming_(nk_f64_t const *inverse_
     return svptest_any(svptrue_b64(), nans_b64x);
 }
 
-/** Turns @p count f32 squared norms into inverse norms in place through f64, zero for zero vectors
- *  and NaN for vectors holding a NaN. */
+/** Turns @p count f32 squared norms into inverse norms in place, zero for zero vectors and NaN for
+ *  vectors holding a NaN. */
 NUMKONG_OUTLINED void nk_maxsim_inverse_norms_f32_sme_streaming_(nk_f32_t *norms, nk_size_t count) NUMKONG_STREAMING_ {
-    for (nk_size_t index = 0; index < count; index += svcntd()) {
-        svbool_t const predicate_b64x = svwhilelt_b64_u64(index, count);
-        svfloat64_t const sumsq_f64x = svcvt_f64_f32_x(
-            predicate_b64x, svreinterpret_f32_u64(svld1uw_u64(predicate_b64x, (nk_u32_t const *)norms + index)));
-        svfloat64_t const inverse_f64x = svsel_f64(
-            svcmpeq_n_f64(predicate_b64x, sumsq_f64x, 0), svdup_n_f64(0),
-            svdiv_f64_x(predicate_b64x, svdup_n_f64(1), svsqrt_f64_x(predicate_b64x, sumsq_f64x)));
-        svst1w_u64(predicate_b64x, (nk_u32_t *)norms + index,
-                   svreinterpret_u64_f32(svcvt_f32_f64_x(predicate_b64x, inverse_f64x)));
+    for (nk_size_t index = 0; index < count; index += svcntw()) {
+        svbool_t const predicate_b32x = svwhilelt_b32_u64(index, count);
+        svfloat32_t const sumsq_f32x = svld1_f32(predicate_b32x, norms + index);
+        svfloat32_t const inverse_f32x = svsel_f32(
+            svcmpeq_n_f32(predicate_b32x, sumsq_f32x, 0), svdup_n_f32(0),
+            svdiv_f32_x(predicate_b32x, svdup_n_f32(1), svsqrt_f32_x(predicate_b32x, sumsq_f32x)));
+        svst1_f32(predicate_b32x, norms + index, inverse_f32x);
     }
 }
 

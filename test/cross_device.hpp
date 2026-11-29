@@ -12,7 +12,7 @@
 
 #include "backend_device.hpp" // `device_backend`
 #include "cross.hpp"          // `test_dots_packed`, `attention_weights_t`
-#include "numkong/shapes.hpp" // `nk::shapes_packed`
+#include "numkong/shapes.hpp" // `nk::shapes_pack`
 #include "shapes.hpp"         // `shapes_nearest_reference`, `shapes_storage_bound`
 
 namespace ashvardanian::numkong::test {
@@ -35,8 +35,7 @@ auto device_random_packed(backend_type_ const &backend, split_mix_generator_t &g
     coordinates = make_vector<scalar_type_>(count * points * 3);
     fill_random(generator, coordinates);
     std::vector<std::span<scalar_type_ const>> const clouds = back_to_back_clouds(coordinates, count, points);
-    using packs_t = nk::shapes_packed<scalar_type_, typename backend_type_::template allocator<char>>;
-    auto packs = packs_t::make(clouds, allocator_of<char>(backend));
+    auto packs = nk::shapes_pack<scalar_type_>(clouds, allocator_of<char>(backend));
     stats.expect_status(packs.status);
     return std::move(packs.value);
 }
@@ -244,23 +243,23 @@ auto device_transport_packs(backend_type_ const &backend, split_mix_generator_t 
         for (std::size_t point = 0; point != points; ++point) {
             float const shift = float(index % 3);
             if (layout == transport_layout_t::lattice_k)
-                values[point * 3] = float(point % 4) + shift, values[point * 3 + 1] = 0.5f * float(point / 4 % 4),
-                               values[point * 3 + 2] = 0.25f * float(point / 16);
+                values[point * 3] = narrow<scalar_type_>(float(point % 4) + shift),
+                               values[point * 3 + 1] = narrow<scalar_type_>(0.5f * float(point / 4 % 4)),
+                               values[point * 3 + 2] = narrow<scalar_type_>(0.25f * float(point / 16));
             else if (layout == transport_layout_t::repeated_k)
                 for (std::size_t axis = 0; axis != 3; ++axis)
                     values[point * 3 + axis] = values[(point - point % 4) * 3 + axis];
             else if (layout == transport_layout_t::ring_k) {
                 double const angle = 6.283185307179586 * double(point) / double(corners);
                 bool const corner = point < corners;
-                values[point * 3] = float(corner ? std::cos(angle) : 0.0) + shift;
-                values[point * 3 + 1] = float(corner ? std::sin(angle) : 0.0);
-                values[point * 3 + 2] = corner ? 0.0f : 0.5f * float(point - corners);
+                values[point * 3] = narrow<scalar_type_>(float(corner ? std::cos(angle) : 0.0) + shift);
+                values[point * 3 + 1] = narrow<scalar_type_>(float(corner ? std::sin(angle) : 0.0));
+                values[point * 3 + 2] = narrow<scalar_type_>(corner ? 0.0f : 0.5f * float(point - corners));
             }
         }
     }
     std::vector<std::span<scalar_type_ const>> const clouds = back_to_back_clouds(coordinates, count, points);
-    using packs_t = nk::shapes_packed<scalar_type_, typename backend_type_::template allocator<char>>;
-    auto packs = packs_t::make(clouds, allocator_of<char>(backend));
+    auto packs = nk::shapes_pack<scalar_type_>(clouds, allocator_of<char>(backend));
     stats.expect_status(packs.status);
     return std::move(packs.value);
 }
@@ -290,7 +289,7 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
     auto rotations = make_vector<f32_t>(backend, rows * columns * 9);
     std::vector<reference_t> expected(rows * columns);
     nk::vector<scalar_type_> row_coordinates, column_coordinates;
-    nk_f64_t const roundoff = half_ulp<distance_t>(1.0), terms = to_double(points + largest);
+    nk_dtype_t const dtype = scalar_type_::dtype();
     for (transport_layout_t const layout : {transport_layout_t::random_k, transport_layout_t::lattice_k,
                                             transport_layout_t::repeated_k, transport_layout_t::ring_k}) {
         auto const row_packs = device_transport_packs<scalar_type_>(backend, generator, layout, rows, points,
@@ -317,17 +316,16 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
             for (std::size_t column = 0; column != columns; ++column) {
                 auto const radius = [](void const *packed) { return shapes_packed_radius<scalar_type_>(packed); };
                 nk_f64_t const reach = radius(row_packs[row]) + radius(column_packs[column]);
-                nk_f64_t const scale = reach * reach, tolerance = shapes_transport_epsilon_k * scale;
+                nk_f64_t const scale = reach * reach;
                 nk_f64_t const reference = to_double(expected[row * columns + column]);
-                bool const rooted = std::is_same_v<scalar_type_, f16_t> && layout == transport_layout_t::ring_k;
                 nk_f64_t bound;
                 if constexpr (procrustes_k) {
-                    nk_f64_t const squared = (terms + 32) * roundoff * scale + tolerance;
+                    bool const rooted = std::is_same_v<scalar_type_, f16_t> && layout == transport_layout_t::ring_k;
+                    nk_f64_t const squared = nk_wassersteinprocrustes_error_bound(dtype, points + largest) * scale;
                     bound = rooted ? std::sqrt(squared) : nk::min_of(std::sqrt(squared), squared / reference);
                 }
                 else {
-                    nk_f64_t const tie_roundoff = rooted ? nk::max_of(roundoff, half_ulp<f32_t>(1.0)) : roundoff;
-                    nk_f64_t const loss = 4 * ((terms + 64) * tie_roundoff * scale + tolerance);
+                    nk_f64_t const loss = nk_gromovwassersteins_error_bound(dtype, points + largest) * scale;
                     bound = nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference));
                 }
                 nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +

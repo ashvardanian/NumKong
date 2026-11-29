@@ -687,7 +687,7 @@ Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair pa
 Chamfer, Wasserstein-Procrustes and Gromov-Wasserstein allocate their workspace inside the call, or take a writable `workspace=` of `nk.chamfers_workspace_size(a, b, threads=threads)` bytes, with its `wassersteinprocrustes` and `gromovwassersteins` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
 Every kind takes `out=`, a writable `[rows, columns]` buffer of its output dtype.
-Every kind takes `threads=`, splitting the row clouds with a workspace per worker, and both packing functions take it to split the clouds.
+Every kind takes `threads=`, splitting the cloud pairs into min(threads, rows × columns) windows with a workspace each, so one query against many clouds fills every worker, and both packing functions take it to split the clouds.
 
 Packs need no GPU kernel: the host gathers them, and `copy` places the table and every pack in one block of unified memory on the GPU the mask names.
 Every shape function then runs that mask in one launch on `stream=`, ignoring `threads=`, so it needs `out=` and, where the workspace size is not zero, a single window of `workspace=`.
