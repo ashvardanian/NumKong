@@ -150,6 +150,8 @@ void run_reduce_cases() {
                     cpu_best<nk_reduce_moments_e2m3_best>);
     run_kernel_case("nk_reduce_moments_e3m2_best", test_reduce_moments<e3m2_t>, serial,
                     cpu_best<nk_reduce_moments_e3m2_best>);
+    run_kernel_case("nk_reduce_moments_e2m1_best", test_reduce_moments<e2m1x2_t>, serial,
+                    cpu_best<nk_reduce_moments_e2m1_best>);
     run_kernel_case("nk_reduce_moments_i4_best", test_reduce_moments<i4x2_t>, serial,
                     cpu_best<nk_reduce_moments_i4_best>);
     run_kernel_case("nk_reduce_moments_u4_best", test_reduce_moments<u4x2_t>, serial,

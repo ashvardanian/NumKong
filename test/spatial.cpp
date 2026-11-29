@@ -227,8 +227,22 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e3m2_best", test_angular<e3m2_t>, serial, cpu_best<nk_angular_e3m2_best>);
     run_kernel_case("nk_sqeuclidean_i4_best", test_sqeuclidean<i4x2_t>, serial, cpu_best<nk_sqeuclidean_i4_best>);
     run_kernel_case("nk_sqeuclidean_u4_best", test_sqeuclidean<u4x2_t>, serial, cpu_best<nk_sqeuclidean_u4_best>);
+    run_kernel_case("nk_euclidean_i4_best", test_euclidean<i4x2_t>, serial, cpu_best<nk_euclidean_i4_best>);
+    run_kernel_case("nk_euclidean_u4_best", test_euclidean<u4x2_t>, serial, cpu_best<nk_euclidean_u4_best>);
     run_kernel_case("nk_angular_i4_best", test_angular<i4x2_t>, serial, cpu_best<nk_angular_i4_best>);
     run_kernel_case("nk_angular_u4_best", test_angular<u4x2_t>, serial, cpu_best<nk_angular_u4_best>);
+    run_kernel_case("nk_angular_e4m3_best", test_angular<e4m3_t>, serial, cpu_best<nk_angular_e4m3_best>);
+    run_kernel_case("nk_sqeuclidean_e4m3_best", test_sqeuclidean<e4m3_t>, serial, cpu_best<nk_sqeuclidean_e4m3_best>);
+    run_kernel_case("nk_euclidean_e4m3_best", test_euclidean<e4m3_t>, serial, cpu_best<nk_euclidean_e4m3_best>);
+    run_kernel_case("nk_angular_e5m2_best", test_angular<e5m2_t>, serial, cpu_best<nk_angular_e5m2_best>);
+    run_kernel_case("nk_sqeuclidean_e5m2_best", test_sqeuclidean<e5m2_t>, serial, cpu_best<nk_sqeuclidean_e5m2_best>);
+    run_kernel_case("nk_euclidean_e5m2_best", test_euclidean<e5m2_t>, serial, cpu_best<nk_euclidean_e5m2_best>);
+    run_kernel_case("nk_angular_i8_best", test_angular<i8_t>, serial, cpu_best<nk_angular_i8_best>);
+    run_kernel_case("nk_sqeuclidean_i8_best", test_sqeuclidean<i8_t>, serial, cpu_best<nk_sqeuclidean_i8_best>);
+    run_kernel_case("nk_euclidean_i8_best", test_euclidean<i8_t>, serial, cpu_best<nk_euclidean_i8_best>);
+    run_kernel_case("nk_angular_u8_best", test_angular<u8_t>, serial, cpu_best<nk_angular_u8_best>);
+    run_kernel_case("nk_sqeuclidean_u8_best", test_sqeuclidean<u8_t>, serial, cpu_best<nk_sqeuclidean_u8_best>);
+    run_kernel_case("nk_euclidean_u8_best", test_euclidean<u8_t>, serial, cpu_best<nk_euclidean_u8_best>);
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_sqeuclidean_f64_neon", test_sqeuclidean<f64_t>, nk_cap_neon_k, nk_sqeuclidean_f64_neon);

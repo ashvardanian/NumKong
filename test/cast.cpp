@@ -43,6 +43,8 @@ void run_cast_cases() {
     run_kernel_case("test_cast_block_scaled<>(nk_cast_serial)", test_cast_block_scaled<>, serial, nk_cast_serial);
 
     run_kernel_case("test_cast_pairs<>(cpu_best<nk_cast_best>)", test_cast_pairs<>, serial, cpu_best<nk_cast_best>);
+    run_kernel_case("test_cast_block_scaled<>(cpu_best<nk_cast_best>)", test_cast_block_scaled<>, serial,
+                    cpu_best<nk_cast_best>);
     run_kernel_case("test_cast<f32_t, f16_t>(cpu_best<nk_cast_best>)", test_cast<f32_t, f16_t>, serial,
                     cpu_best<nk_cast_best>);
     run_kernel_case("test_cast<f16_t, f32_t>(cpu_best<nk_cast_best>)", test_cast<f16_t, f32_t>, serial,

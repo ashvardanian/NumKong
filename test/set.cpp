@@ -101,6 +101,9 @@ void run_set_cases() {
 
     run_kernel_case("nk_hamming_u1_best", test_hamming<u1x8_t>, nk_cap_serial_k, cpu_best<nk_hamming_u1_best>);
     run_kernel_case("nk_jaccard_u1_best", test_jaccard<u1x8_t>, nk_cap_serial_k, cpu_best<nk_jaccard_u1_best>);
+    run_kernel_case("nk_hamming_u8_best", test_hamming<u8_t>, nk_cap_serial_k, cpu_best<nk_hamming_u8_best>);
+    run_kernel_case("nk_jaccard_u16_best", test_jaccard<u16_t>, nk_cap_serial_k, cpu_best<nk_jaccard_u16_best>);
+    run_kernel_case("nk_jaccard_u32_best", test_jaccard<u32_t>, nk_cap_serial_k, cpu_best<nk_jaccard_u32_best>);
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_hamming_u1_neon", test_hamming<u1x8_t>, nk_cap_neon_k, nk_hamming_u1_neon);

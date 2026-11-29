@@ -107,7 +107,8 @@ class device_t {
 };
 
 /** The mask every verb dispatches over by default: the CPU's enabled capabilities, as
- *  @c device_t::cpu().capabilities_enabled() reports them. */
+ *  @c device_t::cpu().capabilities_enabled() reports them. A monoversioned build keeps only its
+ *  best capability, so a mask narrowed below it answers @c missing_kernel_k. */
 inline nk_capability_t default_capabilities() noexcept {
     nk_capability_t capabilities = 0;
     [[maybe_unused]] nk_status_t const status = nk_capabilities_enabled_cpu(&capabilities); // A failure leaves none

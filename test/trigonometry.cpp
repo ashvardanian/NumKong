@@ -146,6 +146,9 @@ void run_trigonometry_cases() {
     run_kernel_case("nk_trig_sin_f64_best", test_sin<f64_t>, nk_cap_serial_k, cpu_best<nk_trig_sin_f64_best>);
     run_kernel_case("nk_trig_cos_f64_best", test_cos<f64_t>, nk_cap_serial_k, cpu_best<nk_trig_cos_f64_best>);
     run_kernel_case("nk_trig_atan_f64_best", test_atan<f64_t>, nk_cap_serial_k, cpu_best<nk_trig_atan_f64_best>);
+    run_kernel_case("nk_trig_sin_f16_best", test_sin<f16_t>, nk_cap_serial_k, cpu_best<nk_trig_sin_f16_best>);
+    run_kernel_case("nk_trig_cos_f16_best", test_cos<f16_t>, nk_cap_serial_k, cpu_best<nk_trig_cos_f16_best>);
+    run_kernel_case("nk_trig_atan_f16_best", test_atan<f16_t>, nk_cap_serial_k, cpu_best<nk_trig_atan_f16_best>);
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_trig_sin_f32_neon", test_sin<f32_t>, nk_cap_neon_k, nk_trig_sin_f32_neon);

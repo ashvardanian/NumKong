@@ -149,6 +149,12 @@ void run_curved_cases() {
     run_kernel_case("nk_bilinear_f64c_best", test_bilinear<f64c_t>, serial, cpu_best<nk_bilinear_f64c_best>);
     run_kernel_case("nk_mahalanobis_f32_best", test_mahalanobis<f32_t>, serial, cpu_best<nk_mahalanobis_f32_best>);
     run_kernel_case("nk_mahalanobis_f64_best", test_mahalanobis<f64_t>, serial, cpu_best<nk_mahalanobis_f64_best>);
+    run_kernel_case("nk_bilinear_f16_best", test_bilinear<f16_t>, serial, cpu_best<nk_bilinear_f16_best>);
+    run_kernel_case("nk_bilinear_f16c_best", test_bilinear<f16c_t>, serial, cpu_best<nk_bilinear_f16c_best>);
+    run_kernel_case("nk_mahalanobis_f16_best", test_mahalanobis<f16_t>, serial, cpu_best<nk_mahalanobis_f16_best>);
+    run_kernel_case("nk_bilinear_bf16_best", test_bilinear<bf16_t>, serial, cpu_best<nk_bilinear_bf16_best>);
+    run_kernel_case("nk_bilinear_bf16c_best", test_bilinear<bf16c_t>, serial, cpu_best<nk_bilinear_bf16c_best>);
+    run_kernel_case("nk_mahalanobis_bf16_best", test_mahalanobis<bf16_t>, serial, cpu_best<nk_mahalanobis_bf16_best>);
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_bilinear_f64_neon", test_bilinear<f64_t>, nk_cap_neon_k, nk_bilinear_f64_neon);

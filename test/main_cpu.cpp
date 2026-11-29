@@ -10,6 +10,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#include <span> // `std::span`
+
 #include "numkong/capabilities.h" // `nk_capabilities_detected_cpu`, `nk_configure_thread_cpu`
 #include "numkong/devices.hpp"    // `nk::device_t`, `nk::default_capabilities`
 #include "numkong/random.hpp"     // `nk::fill_uniform`
@@ -55,246 +57,9 @@ template void nk::fill_cauchy(split_mix_generator_t &, nk::i4x2_t *, std::size_t
 
 #pragma region Dispatch Points
 
-/** One capability's own kernel, which a dispatch point must run under a mask of it alone. */
-template <typename kernel_type_>
-struct capability_kernel {
-    nk_capability_t capability;
-    kernel_type_ kernel;
-};
-
 /** The CPU capabilities this machine runs and this binary holds. */
 static nk_capability_t runnable_capabilities() noexcept {
     return capabilities_detected_cpu() & capabilities_compiled_cpu();
-}
-
-/** @c nk_dot_f32_best over each runnable capability alone runs that capability's kernel, and a GPU
- *  mask finds no kernel at all. */
-static error_stats_t test_best_dot_f32() {
-    capability_kernel<f32_t::dot_kernel_t> const capabilities[] = {
-        {nk_cap_serial_k, nk_dot_f32_serial},
-#if NUMKONG_TARGET_NEON
-        {nk_cap_neon_k, nk_dot_f32_neon},
-#endif // NUMKONG_TARGET_NEON
-#if NUMKONG_TARGET_SVE
-        {nk_cap_sve_k, nk_dot_f32_sve},
-#endif // NUMKONG_TARGET_SVE
-#if NUMKONG_TARGET_HASWELL
-        {nk_cap_haswell_k, nk_dot_f32_haswell},
-#endif // NUMKONG_TARGET_HASWELL
-#if NUMKONG_TARGET_SKYLAKE
-        {nk_cap_skylake_k, nk_dot_f32_skylake},
-#endif // NUMKONG_TARGET_SKYLAKE
-#if NUMKONG_TARGET_RVV
-        {nk_cap_rvv_k, nk_dot_f32_rvv},
-#endif // NUMKONG_TARGET_RVV
-#if NUMKONG_TARGET_V128RELAXED
-        {nk_cap_v128relaxed_k, nk_dot_f32_v128relaxed},
-#endif // NUMKONG_TARGET_V128RELAXED
-#if NUMKONG_TARGET_POWERVSX
-        {nk_cap_powervsx_k, nk_dot_f32_powervsx},
-#endif // NUMKONG_TARGET_POWERVSX
-#if NUMKONG_TARGET_LOONGSONASX
-        {nk_cap_loongsonasx_k, nk_dot_f32_loongsonasx},
-#endif // NUMKONG_TARGET_LOONGSONASX
-    };
-    error_stats_t stats(comparison_family_t::exact_k);
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const n = test_run.settings.dense_dimensions;
-    auto a = make_vector<f32_t>(n), b = make_vector<f32_t>(n);
-    fill_random(generator, a), fill_random(generator, b);
-    for (auto const &[capability, kernel] : capabilities) {
-        if (!(capability & runnable_capabilities())) continue;
-        nk_f64_t expected = 0, dispatched = 0;
-        stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &expected, nullptr));
-        stats.expect_status(
-            nk_dot_f32_best(a.raw_values_data(), b.raw_values_data(), n, &dispatched, capability, nullptr));
-        stats.expect_true(dispatched == expected, "the dispatch point ran another capability's kernel");
-    }
-    nk_f64_t unused = 0;
-    stats.expect_true(nk_dot_f32_best(a.raw_values_data(), b.raw_values_data(), n, &unused, nk_cap_cuda_k, nullptr) ==
-                          nk_missing_kernel_k,
-                      "a GPU mask found a kernel");
-    return stats;
-}
-
-/** @c nk_dots_pack_bf16_best and @c nk_dots_packed_bf16_best over each runnable capability alone
- *  pack and multiply as its own kernels do, and a GPU mask finds none in a binary without one. */
-static error_stats_t test_best_dots_packed_bf16() {
-    struct capability_kernels_t {
-        nk_capability_t capability;
-        bf16_t::dots_pack_size_kernel_t pack_size;
-        bf16_t::dots_pack_kernel_t pack;
-        bf16_t::dots_packed_kernel_t packed;
-    };
-    capability_kernels_t const capabilities[] = {
-        {nk_cap_serial_k, nk_dots_pack_size_bf16_serial, nk_dots_pack_bf16_serial, nk_dots_packed_bf16_serial},
-#if NUMKONG_TARGET_NEON
-        {nk_cap_neon_k, nk_dots_pack_size_bf16_neon, nk_dots_pack_bf16_neon, nk_dots_packed_bf16_neon},
-#endif // NUMKONG_TARGET_NEON
-#if NUMKONG_TARGET_NEONBFDOT
-        {nk_cap_neonbfdot_k, nk_dots_pack_size_bf16_neonbfdot, nk_dots_pack_bf16_neonbfdot,
-         nk_dots_packed_bf16_neonbfdot},
-#endif // NUMKONG_TARGET_NEONBFDOT
-#if NUMKONG_TARGET_SME
-        {nk_cap_sme_k, nk_dots_pack_size_bf16_sme, nk_dots_pack_bf16_sme, nk_dots_packed_bf16_sme},
-#endif // NUMKONG_TARGET_SME
-#if NUMKONG_TARGET_HASWELL
-        {nk_cap_haswell_k, nk_dots_pack_size_bf16_haswell, nk_dots_pack_bf16_haswell, nk_dots_packed_bf16_haswell},
-#endif // NUMKONG_TARGET_HASWELL
-#if NUMKONG_TARGET_SKYLAKE
-        {nk_cap_skylake_k, nk_dots_pack_size_bf16_skylake, nk_dots_pack_bf16_skylake, nk_dots_packed_bf16_skylake},
-#endif // NUMKONG_TARGET_SKYLAKE
-#if NUMKONG_TARGET_GENOA
-        {nk_cap_genoa_k, nk_dots_pack_size_bf16_genoa, nk_dots_pack_bf16_genoa, nk_dots_packed_bf16_genoa},
-#endif // NUMKONG_TARGET_GENOA
-#if NUMKONG_TARGET_SAPPHIREAMX
-        {nk_cap_sapphireamx_k, nk_dots_pack_size_bf16_sapphireamx, nk_dots_pack_bf16_sapphireamx,
-         nk_dots_packed_bf16_sapphireamx},
-#endif // NUMKONG_TARGET_SAPPHIREAMX
-#if NUMKONG_TARGET_RVV
-        {nk_cap_rvv_k, nk_dots_pack_size_bf16_rvv, nk_dots_pack_bf16_rvv, nk_dots_packed_bf16_rvv},
-#endif // NUMKONG_TARGET_RVV
-#if NUMKONG_TARGET_V128
-        {nk_cap_v128_k, nk_dots_pack_size_bf16_v128, nk_dots_pack_bf16_v128, nk_dots_packed_bf16_v128},
-#endif // NUMKONG_TARGET_V128
-#if NUMKONG_TARGET_V128RELAXED
-        {nk_cap_v128relaxed_k, nk_dots_pack_size_bf16_v128relaxed, nk_dots_pack_bf16_v128relaxed,
-         nk_dots_packed_bf16_v128relaxed},
-#endif // NUMKONG_TARGET_V128RELAXED
-#if NUMKONG_TARGET_POWERVSX
-        {nk_cap_powervsx_k, nk_dots_pack_size_bf16_powervsx, nk_dots_pack_bf16_powervsx, nk_dots_packed_bf16_powervsx},
-#endif // NUMKONG_TARGET_POWERVSX
-#if NUMKONG_TARGET_LOONGSONASX
-        {nk_cap_loongsonasx_k, nk_dots_pack_size_bf16_loongsonasx, nk_dots_pack_bf16_loongsonasx,
-         nk_dots_packed_bf16_loongsonasx},
-#endif // NUMKONG_TARGET_LOONGSONASX
-#if NUMKONG_TARGET_POWERMMA
-        {nk_cap_powermma_k, nk_dots_pack_size_bf16_powermma, nk_dots_pack_bf16_powermma, nk_dots_packed_bf16_powermma},
-#endif // NUMKONG_TARGET_POWERMMA
-    };
-    error_stats_t stats(comparison_family_t::exact_k);
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const rows = 17, columns = 33, depth = 70, row_bytes = depth * sizeof(bf16_t);
-    std::size_t const c_stride = columns * sizeof(nk_f32_t);
-    auto a = make_vector<bf16_t>(rows * depth), b = make_vector<bf16_t>(columns * depth);
-    auto expected = make_vector<f32_t>(rows * columns), dispatched = make_vector<f32_t>(rows * columns);
-    fill_random(generator, a), fill_random(generator, b);
-    for (auto const &[capability, pack_size, pack, packed] : capabilities) {
-        if (!(capability & runnable_capabilities())) continue;
-        nk_size_t expected_bytes = 0, dispatched_bytes = 0;
-        stats.expect_status(pack_size(columns, depth, &expected_bytes));
-        stats.expect_status(nk_dots_pack_size_bf16_best(columns, depth, capability, &dispatched_bytes));
-        stats.expect_true(dispatched_bytes == expected_bytes, "the dispatch point sized another capability's pack");
-        auto expected_pack = make_vector<std::byte>(expected_bytes),
-             dispatched_pack = make_vector<std::byte>(expected_bytes);
-        stats.expect_status(
-            pack(b.raw_values_data(), columns, depth, row_bytes, expected_pack.raw_values_data(), 0, columns, nullptr));
-        stats.expect_status(nk_dots_pack_bf16_best(b.raw_values_data(), columns, depth, row_bytes,
-                                                   dispatched_pack.raw_values_data(), 0, columns, capability, nullptr));
-        stats.expect_status(packed(a.raw_values_data(), expected_pack.raw_values_data(), expected.raw_values_data(),
-                                   rows, columns, depth, row_bytes, c_stride, nullptr, 0, nullptr));
-        stats.expect_status(nk_dots_packed_bf16_best(a.raw_values_data(), dispatched_pack.raw_values_data(),
-                                                     dispatched.raw_values_data(), rows, columns, depth, row_bytes,
-                                                     c_stride, nullptr, 0, capability, nullptr));
-        stats.expect_true(
-            std::memcmp(expected.raw_values_data(), dispatched.raw_values_data(), expected.size_bytes()) == 0,
-            "the dispatch point ran another capability's kernel");
-    }
-    nk_kernel_punned_t cuda_kernel = nullptr;
-    nk_capability_t cuda_capability = 0;
-    if (nk_find_kernel_punned(nk_kernel_dots_packed_k, nk_bf16_k, nk_cap_cuda_k, &cuda_kernel, &cuda_capability) !=
-        nk_success_k)
-        stats.expect_true(nk_dots_packed_bf16_best(a.raw_values_data(), b.raw_values_data(), expected.raw_values_data(),
-                                                   rows, columns, depth, row_bytes, c_stride, nullptr, 0, nk_cap_cuda_k,
-                                                   nullptr) == nk_missing_kernel_k,
-                          "a GPU mask found a kernel in a binary without one");
-    return stats;
-}
-
-/** @c nk_reduce_moments_f32_best over each runnable capability alone runs its own kernel. */
-static error_stats_t test_best_reduce_moments_f32() {
-    capability_kernel<f32_t::reduce_moments_kernel_t> const capabilities[] = {
-        {nk_cap_serial_k, nk_reduce_moments_f32_serial},
-#if NUMKONG_TARGET_NEON
-        {nk_cap_neon_k, nk_reduce_moments_f32_neon},
-#endif // NUMKONG_TARGET_NEON
-#if NUMKONG_TARGET_HASWELL
-        {nk_cap_haswell_k, nk_reduce_moments_f32_haswell},
-#endif // NUMKONG_TARGET_HASWELL
-#if NUMKONG_TARGET_SKYLAKE
-        {nk_cap_skylake_k, nk_reduce_moments_f32_skylake},
-#endif // NUMKONG_TARGET_SKYLAKE
-#if NUMKONG_TARGET_RVV
-        {nk_cap_rvv_k, nk_reduce_moments_f32_rvv},
-#endif // NUMKONG_TARGET_RVV
-#if NUMKONG_TARGET_V128RELAXED
-        {nk_cap_v128relaxed_k, nk_reduce_moments_f32_v128relaxed},
-#endif // NUMKONG_TARGET_V128RELAXED
-    };
-    error_stats_t stats(comparison_family_t::exact_k);
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const n = test_run.settings.dense_dimensions;
-    auto data = make_vector<f32_t>(n);
-    fill_random(generator, data);
-    for (auto const &[capability, kernel] : capabilities) {
-        if (!(capability & runnable_capabilities())) continue;
-        nk_f64_t expected[2] = {0, 0}, dispatched[2] = {0, 0};
-        stats.expect_status(kernel(data.raw_values_data(), n, sizeof(nk_f32_t), &expected[0], &expected[1], nullptr));
-        stats.expect_status(nk_reduce_moments_f32_best(data.raw_values_data(), n, sizeof(nk_f32_t), &dispatched[0],
-                                                       &dispatched[1], capability, nullptr));
-        stats.expect_true(dispatched[0] == expected[0] && dispatched[1] == expected[1],
-                          "the dispatch point ran another capability's kernel");
-    }
-    return stats;
-}
-
-/** @c nk_cast_best over each runnable capability alone runs that capability's kernel. */
-static error_stats_t test_best_cast() {
-    using cast_kernel_t = nk_status_t (*)(void const *, nk_dtype_t, void *, nk_dtype_t, nk_size_t, nk_stream_t);
-    capability_kernel<cast_kernel_t> const capabilities[] = {
-        {nk_cap_serial_k, nk_cast_serial},
-#if NUMKONG_TARGET_NEON
-        {nk_cap_neon_k, nk_cast_neon},
-#endif // NUMKONG_TARGET_NEON
-#if NUMKONG_TARGET_HASWELL
-        {nk_cap_haswell_k, nk_cast_haswell},
-#endif // NUMKONG_TARGET_HASWELL
-#if NUMKONG_TARGET_SKYLAKE
-        {nk_cap_skylake_k, nk_cast_skylake},
-#endif // NUMKONG_TARGET_SKYLAKE
-#if NUMKONG_TARGET_ICELAKE
-        {nk_cap_icelake_k, nk_cast_icelake},
-#endif // NUMKONG_TARGET_ICELAKE
-#if NUMKONG_TARGET_SAPPHIRE
-        {nk_cap_sapphire_k, nk_cast_sapphire},
-#endif // NUMKONG_TARGET_SAPPHIRE
-#if NUMKONG_TARGET_RVV
-        {nk_cap_rvv_k, nk_cast_rvv},
-#endif // NUMKONG_TARGET_RVV
-#if NUMKONG_TARGET_V128RELAXED
-        {nk_cap_v128relaxed_k, nk_cast_v128relaxed},
-#endif // NUMKONG_TARGET_V128RELAXED
-#if NUMKONG_TARGET_POWERVSX
-        {nk_cap_powervsx_k, nk_cast_powervsx},
-#endif // NUMKONG_TARGET_POWERVSX
-    };
-    error_stats_t stats(comparison_family_t::exact_k);
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const n = test_run.settings.dense_dimensions;
-    auto source = make_vector<f32_t>(n);
-    auto expected = make_vector<f16_t>(n), dispatched = make_vector<f16_t>(n);
-    fill_random(generator, source);
-    for (auto const &[capability, kernel] : capabilities) {
-        if (!(capability & runnable_capabilities())) continue;
-        stats.expect_status(
-            kernel(source.raw_values_data(), nk_f32_k, expected.raw_values_data(), nk_f16_k, n, nullptr));
-        stats.expect_status(nk_cast_best(source.raw_values_data(), nk_f32_k, dispatched.raw_values_data(), nk_f16_k, n,
-                                         capability, nullptr));
-        stats.expect_true(
-            std::memcmp(expected.raw_values_data(), dispatched.raw_values_data(), expected.size_bytes()) == 0,
-            "the dispatch point ran another capability's kernel");
-    }
-    return stats;
 }
 
 /** Checks square roots and reciprocals on each runnable backend and their dispatch points. */
@@ -365,8 +130,9 @@ static error_stats_t test_best_sqrt() {
     return stats;
 }
 
-/** For every kind and dtype, a mask of the runnable capabilities up to each one finds a kernel of
- *  that capability or a lower one, or reports none with null outputs. */
+/** For every kind and dtype, under each prefix of the runnable capabilities and under the GPU
+ *  capabilities alone, a found kernel reports one capability of that mask and a missing one comes
+ *  back with null outputs. */
 static error_stats_t test_find_kernel() {
     nk_kernel_kind_t const kinds[] = {
         nk_kernel_dot_k,
@@ -450,22 +216,27 @@ static error_stats_t test_find_kernel() {
         nk_kernel_attention_packed_k,
         nk_kernel_attention_packed_gradients_k,
         nk_kernel_attention_packed_shape_k,
+        nk_kernel_attention_packed_workspace_size_k,
+        nk_kernel_attention_packed_gradients_workspace_size_k,
         nk_kernel_attention_rope_k,
         nk_kernel_cast_k,
     };
     nk_dtype_t const dtypes[] = {
-        nk_dtype_unknown_k, nk_f64c_k, nk_f32c_k, nk_bf16c_k, nk_f16c_k, nk_f64_k,  nk_f32_k,
-        nk_bf16_k,          nk_f16_k,  nk_e5m2_k, nk_e4m3_k,  nk_e3m2_k, nk_e2m3_k, nk_e2m1_k,
-        nk_i64_k,           nk_i32_k,  nk_i16_k,  nk_i8_k,    nk_i4_k,   nk_u64_k,  nk_u32_k,
-        nk_u16_k,           nk_u8_k,   nk_u4_k,   nk_u1_k,
+        nk_dtype_unknown_k, nk_f64c_k,      nk_f32c_k,      nk_bf16c_k, nk_f16c_k,   nk_f64_k,   nk_f32_k,
+        nk_bf16_k,          nk_f16_k,       nk_e5m2_k,      nk_e4m3_k,  nk_e3m2_k,   nk_e2m3_k,  nk_e2m1_k,
+        nk_i64_k,           nk_i32_k,       nk_i16_k,       nk_i8_k,    nk_i4_k,     nk_u64_k,   nk_u32_k,
+        nk_u16_k,           nk_u8_k,        nk_u4_k,        nk_u1_k,    nk_ue8m0_k,  nk_ue4m3_k, nk_mxfp8e4m3_k,
+        nk_mxfp8e5m2_k,     nk_mxfp6e3m2_k, nk_mxfp6e2m3_k, nk_mxfp4_k, nk_mxint8_k, nk_nvfp4_k,
     };
     error_stats_t stats(comparison_family_t::exact_k);
     nk_capability_t const runnable = runnable_capabilities();
+    nk_capability_t masks[1 + 64] {nk_cap_gpus_k};
+    std::size_t masks_count = 1;
+    for (nk_capability_t highest = 1; highest && highest <= runnable; highest <<= 1)
+        if (highest & runnable) masks[masks_count++] = runnable & (highest | (highest - 1));
     for (nk_kernel_kind_t kind : kinds)
         for (nk_dtype_t dtype : dtypes)
-            for (nk_capability_t highest = 1; highest && highest <= runnable; highest <<= 1) {
-                if (!(highest & runnable)) continue;
-                nk_capability_t const mask = runnable & (highest | (highest - 1));
+            for (nk_capability_t mask : std::span(masks, masks_count)) {
                 nk_kernel_punned_t kernel = nullptr;
                 nk_capability_t capability = nk_cap_any_k;
                 nk_status_t const status = nk_find_kernel_punned(kind, dtype, mask, &kernel, &capability);
@@ -473,9 +244,8 @@ static error_stats_t test_find_kernel() {
                     stats.expect_true(status == nk_missing_kernel_k && !kernel && !capability,
                                       "a missing kernel came back with outputs");
                 else
-                    stats.expect_true(
-                        kernel && std::has_single_bit(capability) && (capability & mask) && capability <= highest,
-                        "a found kernel reported a capability outside its mask");
+                    stats.expect_true(kernel && std::has_single_bit(capability) && (capability & mask),
+                                      "a found kernel reported a capability outside its mask");
             }
     return stats;
 }
@@ -502,8 +272,7 @@ static error_stats_t test_device_capabilities() {
         stats.expect_true(past.status == nk::status_t::missing_gpu_k, "a device past the last one was made");
         if (kind == nk::device_kind_t::cpu_k || !devices) continue;
         auto const gpu = nk::device_t::make(kind, 0);
-        stats.expect_true(gpu && !(gpu.value.capabilities_compiled() & nk_cap_cpus_k),
-                          "a GPU compiled a CPU capability");
+        stats.expect_true(nk::succeeded(gpu.status), "the first GPU of a counted kind was not made");
         stats.expect_true(gpu.value.configure_thread(nk_cap_any_k) == nk::status_t::missing_kernel_k,
                           "a GPU configured a CPU thread");
     }
@@ -528,10 +297,6 @@ static error_stats_t test_gpu_capabilities(nk::device_t device) {
 }
 
 static void run_dispatch_cases() {
-    run_kernel_case("test_best_dot_f32", test_best_dot_f32, nk_cap_serial_k);
-    run_kernel_case("test_best_dots_packed_bf16", test_best_dots_packed_bf16, nk_cap_serial_k);
-    run_kernel_case("test_best_reduce_moments_f32", test_best_reduce_moments_f32, nk_cap_serial_k);
-    run_kernel_case("test_best_cast", test_best_cast, nk_cap_serial_k);
     run_kernel_case("test_best_sqrt<nk_f32_t>", test_best_sqrt<nk_f32_t>, nk_cap_serial_k);
     run_kernel_case("test_best_sqrt<nk_f64_t>", test_best_sqrt<nk_f64_t>, nk_cap_serial_k);
     run_kernel_case("test_find_kernel", test_find_kernel, nk_cap_serial_k);

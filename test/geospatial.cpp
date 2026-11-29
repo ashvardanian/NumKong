@@ -115,12 +115,21 @@ void run_geospatial_cases() {
     run_kernel_case("nk_haversines_packed_f64_best", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>,
                     serial, nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial,
                     cpu_best<nk_haversines_packed_f64_best>);
+    run_kernel_case("nk_haversines_pack_f64_best", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>, serial,
+                    cpu_best<nk_haversines_pack_size_f64_best>, cpu_best<nk_haversines_pack_f64_best>,
+                    cpu_best<nk_haversines_packed_f64_best>);
     run_kernel_case("nk_vincentys_packed_f64_best", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, serial,
                     nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial,
+                    cpu_best<nk_vincentys_packed_f64_best>);
+    run_kernel_case("nk_vincentys_pack_f64_best", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, serial,
+                    cpu_best<nk_vincentys_pack_size_f64_best>, cpu_best<nk_vincentys_pack_f64_best>,
                     cpu_best<nk_vincentys_packed_f64_best>);
     run_kernel_case("nk_clearances_packed_f32_best", test_terrain_packed<f32_t>, serial,
                     nk_terrain_pack_size_f32_serial, nk_terrain_pack_f32_serial, nk_terrain_heights_packed_f32_serial,
                     cpu_best<nk_clearances_packed_f32_best>);
+    run_kernel_case("nk_terrain_pack_f32_best", test_terrain_packed<f32_t>, serial,
+                    cpu_best<nk_terrain_pack_size_f32_best>, cpu_best<nk_terrain_pack_f32_best>,
+                    cpu_best<nk_terrain_heights_packed_f32_best>, cpu_best<nk_clearances_packed_f32_best>);
 
 #if NUMKONG_TARGET_NEON
     auto const neon = nk_cap_neon_k;
