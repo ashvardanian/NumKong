@@ -1589,26 +1589,33 @@ NUMKONG_CONSTEXPR nk_u64_t nk_rint_even_f64_to_u64_serial_(nk_f64_t x) {
     return integer;
 }
 
+/*  The F32 twin for values within ±2²⁴, whose integer part and fraction are exact in F32. */
+NUMKONG_CONSTEXPR nk_i32_t nk_rint_even_f32_to_i32_serial_(nk_f32_t x) {
+    nk_i32_t integer = (nk_i32_t)x;
+    nk_f32_t fraction = x - (nk_f32_t)integer;
+    if (fraction > 0.5f || (fraction == 0.5f && (integer & 1))) ++integer;
+    else if (fraction < -0.5f || (fraction == -0.5f && (integer & 1))) --integer;
+    return integer;
+}
+
 NUMKONG_INLINE void nk_f32_to_i8_serial_(nk_f32_t const *x, nk_i8_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_i8_t)nk_rint_even_f64_to_i64_serial_(*x > 127.0f ? 127.0 : (*x < -128.0f ? -128.0 : (nk_f64_t)*x));
+    else *y = (nk_i8_t)nk_rint_even_f32_to_i32_serial_(*x > 127.0f ? 127.0f : (*x < -128.0f ? -128.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_u8_serial_(nk_f32_t const *x, nk_u8_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_u8_t)nk_rint_even_f64_to_u64_serial_(*x > 255.0f ? 255.0 : (*x < 0 ? 0.0 : (nk_f64_t)*x));
+    else *y = (nk_u8_t)nk_rint_even_f32_to_i32_serial_(*x > 255.0f ? 255.0f : (*x < 0 ? 0.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_i16_serial_(nk_f32_t const *x, nk_i16_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else
-        *y = (nk_i16_t)nk_rint_even_f64_to_i64_serial_(*x > 32767.0f ? 32767.0
-                                                                     : (*x < -32768.0f ? -32768.0 : (nk_f64_t)*x));
+    else *y = (nk_i16_t)nk_rint_even_f32_to_i32_serial_(*x > 32767.0f ? 32767.0f : (*x < -32768.0f ? -32768.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_u16_serial_(nk_f32_t const *x, nk_u16_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_u16_t)nk_rint_even_f64_to_u64_serial_(*x > 65535.0f ? 65535.0 : (*x < 0 ? 0.0 : (nk_f64_t)*x));
+    else *y = (nk_u16_t)nk_rint_even_f32_to_i32_serial_(*x > 65535.0f ? 65535.0f : (*x < 0 ? 0.0f : *x));
 }
 
 NUMKONG_CONSTEXPR void nk_f64_to_i8_serial_(nk_f64_t const *x, nk_i8_t *y) {
