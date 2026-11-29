@@ -52,36 +52,6 @@ static_assert(sizeof(nk_each_swiglu_arguments_metal_t) == 64, "mirrors the C rec
 static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 48, "mirrors the C record in each/metal.h");
 static_assert(sizeof(nk_each_sum_arguments_metal_t) == 32, "mirrors the C record in each/metal.h");
 
-/** SwiGLU multiplying SiLU of the gate by the up row. */
-struct nk_each_gated_metal_t {};
-
-/** SwiGLU without an up row, which is plain SiLU. */
-struct nk_each_ungated_metal_t {};
-
-/** RMSNorm multiplying every column by its gain. */
-struct nk_each_scaled_metal_t {};
-
-/** RMSNorm without gains. */
-struct nk_each_unscaled_metal_t {};
-
-/** The up value multiplying @p column of a gated row, or one without an up row. */
-template <typename dtype_>
-inline float nk_each_up_metal_(nk_each_gated_metal_t, device uchar const *up, uint column) {
-    return dtype_::load(up, column);
-}
-
-template <typename dtype_>
-inline float nk_each_up_metal_(nk_each_ungated_metal_t, device uchar const *, uint) {
-    return 1.0f;
-}
-
-/** The gain multiplying @p column of a scaled vector, or one without gains. */
-inline float nk_each_gain_metal_(nk_each_scaled_metal_t, device float const *gamma, uint column) {
-    return gamma[column];
-}
-
-inline float nk_each_gain_metal_(nk_each_unscaled_metal_t, device float const *, uint) { return 1.0f; }
-
 /** SiLU of @p value, x / (1 + e^-x), through @c precise::exp, within a few ULP as CUDA's @c expf
  *  is, keeping the subnormal precision of tiny reciprocals. */
 inline float nk_each_silu_metal_(float value) {
@@ -93,36 +63,11 @@ inline float nk_each_silu_metal_(float value) {
                : value * precise::divide(1.0f, denominator);
 }
 
-/** The sum of one 16-byte @p chunk of @p a and @p b, widened to F32 and rounded once on store. */
-template <typename dtype_>
-void nk_each_sum_metal_(device uchar const *a, device uchar const *b, device uchar *result,
-                        constant nk_each_sum_arguments_metal_t &arguments, uint chunk) {
-    // Fast math may flush subnormal operands and sums, which the serial sum keeps
-#pragma METAL fp math_mode(safe)
-    ulong const first = ulong(chunk) * dtype_::chunk_values;
-    if (first >= arguments.count) return;
-    ulong const end = min(arguments.count, first + dtype_::chunk_values);
-    // A row pointer per chunk keeps every index within the 32 bits `load` and `store` take
-    ulong const offset = first * sizeof(typename dtype_::raw_t);
-    a += offset, b += offset, result += offset;
-    for (uint index = 0; index != uint(end - first); ++index)
-        dtype_::store(result, index, dtype_::load(a, index) + dtype_::load(b, index));
-}
-
-/** SwiGLU of one 16-byte chunk of one row, @p position holding the chunk and the row. */
-template <typename dtype_, typename gating_>
-void nk_each_swiglu_metal_(device uchar const *gate, device uchar const *up, device uchar *y,
-                           constant nk_each_swiglu_arguments_metal_t &arguments, uint2 position) {
-#pragma clang fp contract(off) reassociate(off)
-    uint const columns = arguments.columns;
-    if (position.x >= nk::divide_round_up(columns, dtype_::chunk_values)) return;
-    uint const first = position.x * dtype_::chunk_values, end = first + min(columns - first, dtype_::chunk_values);
-    gate += position.y * arguments.gate_stride, up += position.y * arguments.up_stride;
-    y += position.y * arguments.y_stride;
-    for (uint column = first; column != end; ++column) {
-        float const silu = nk_each_silu_metal_(dtype_::load(gate, column) * arguments.gate_scale);
-        dtype_::store(y, column, silu * nk_each_up_metal_<dtype_>(gating_(), up, column) * arguments.output_scale);
-    }
+/** The columns of chunk @p chunk, @p chunk_values wide, of a row of @p columns, or none past it. */
+inline uint2 nk_each_chunk_columns_metal_(uint columns, uint chunk, uint chunk_values) {
+    if (chunk >= nk::divide_round_up(columns, chunk_values)) return uint2(0);
+    uint const first = chunk * chunk_values;
+    return uint2(first, first + min(columns - first, chunk_values));
 }
 
 /** The inverse RMS of @p count values from each thread's sum of their squares, the same in every
@@ -143,407 +88,134 @@ inline float nk_each_inverse_rms_metal_(float sum, uint count, float epsilon, ui
     return precise::divide(1.0f, precise::sqrt(partials[0] + epsilon));
 }
 
-/** RMSNorm of one vector of @p input_ values into @p output_ ones, @p vector holding its group and
- *  its row, each of the @p threads taking chunks of the output a threadgroup apart. */
-template <typename input_, typename output_, typename scaling_>
-void nk_each_rmsnorm_metal_(device uchar const *x, device float const *gamma, device uchar *y,
-                            constant nk_each_rmsnorm_arguments_metal_t &arguments, uint2 vector, uint lane,
-                            uint threads, threadgroup float *partials) {
-#pragma clang fp contract(off) reassociate(off)
-    uint const columns = arguments.columns, chunks = nk::divide_round_up(columns, output_::chunk_values);
-    ulong const first = ulong(vector.x) * columns;
-    x += vector.y * arguments.x_stride + first * sizeof(typename input_::raw_t);
-    y += vector.y * arguments.y_stride + first * sizeof(typename output_::raw_t);
-    float sum = 0;
-    for (uint chunk = lane; chunk < chunks; chunk += threads) {
-        uint const begin = chunk * output_::chunk_values;
-        uint const end = begin + min(columns - begin, output_::chunk_values);
-        for (uint column = begin; column != end; ++column) {
-            float const value = input_::load(x, column);
-            sum += value * value;
-        }
+/** The first value of vector @p vector, its group and its row, in the RMSNorm operand at GPU
+ *  address @p address, of @p columns values of @p value_bytes each per group. */
+inline ulong nk_each_rmsnorm_vector_metal_(ulong address, ulong stride, uint2 vector, uint columns, uint value_bytes) {
+    return address + vector.y * stride + ulong(vector.x) * columns * value_bytes;
+}
+
+/** a + b rounded once with subnormals, which Apple GPUs flush from every F32 operand. */
+inline float nk_each_add_metal_(float a, float b) {
+    uint const a_bits = as_type<uint>(a), b_bits = as_type<uint>(b);
+    bool const tiny = (a_bits & 0x7f800000) < 0x0d000000 && (b_bits & 0x7f800000) < 0x0d000000;
+    if (!tiny || ((a_bits | b_bits) & 0x7fffffff) == 0) return a + b;
+    int a_exponent, b_exponent;
+    float const a_mantissa = nk_cross_float_mantissa_metal_(a, a_exponent);
+    float const b_mantissa = nk_cross_float_mantissa_metal_(b, b_exponent);
+    nk_cross_scaled_sum_metal_t state = {float2(0), 0};
+    nk_cross_scaled_add_metal_(state, a_mantissa, a_exponent);
+    nk_cross_scaled_add_metal_(state, b_mantissa, b_exponent);
+    return as_type<float>(nk_cross_scaled_bits_metal_(state.sum, state.exponent));
+}
+
+/** Stamps the sum of @p input_type on the Metal capability @p isa_suffix, as
+ *  @c nk_define_each_sum_cuda_ stamps CUDA's: each thread adds one 16-byte chunk, widened to F32
+ *  and rounded once on store, in safe math, as fast math may flush the subnormal operands and
+ *  sums that the serial sum keeps. */
+#define nk_define_each_sum_metal_(input_type, isa_suffix)                                                          \
+    kernel void nk_each_sum_##input_type##_##isa_suffix##_kernel_(                                                 \
+        constant nk_each_sum_arguments_metal_t &arguments [[buffer(0)]], uint chunk [[thread_position_in_grid]]) { \
+        _Pragma("METAL fp math_mode(safe)") ulong const first = ulong(chunk) * nk::input_type##_t::chunk_values;   \
+        if (first >= arguments.count) return;                                                                      \
+        uint const count = uint(min(arguments.count, first + nk::input_type##_t::chunk_values) - first);           \
+        ulong const offset = first * sizeof(nk::input_type##_t::raw_t);                                            \
+        device uchar const *a = (device uchar const *)arguments.a + offset;                                        \
+        device uchar const *b = (device uchar const *)arguments.b + offset;                                        \
+        device uchar *result = (device uchar *)arguments.result + offset;                                          \
+        for (uint index = 0; index != count; ++index)                                                              \
+            nk::input_type##_t::store(                                                                             \
+                result, index,                                                                                     \
+                nk_each_add_metal_(nk::input_type##_t::load(a, index), nk::input_type##_t::load(b, index)));       \
     }
-    float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads, partials);
-    for (uint chunk = lane; chunk < chunks; chunk += threads) {
-        uint const begin = chunk * output_::chunk_values;
-        uint const end = begin + min(columns - begin, output_::chunk_values);
-        for (uint column = begin; column != end; ++column) {
-            float const value = input_::load(x, column);
-            output_::store(y, column, value * inverse_rms * nk_each_gain_metal_(scaling_(), gamma, column));
-        }
+
+/** Stamps the SwiGLU of @p input_type named @p gating on the Metal capability @p isa_suffix, as
+ *  @c nk_define_each_swiglu_cuda_ stamps CUDA's: each thread takes one 16-byte chunk of one row
+ *  and multiplies SiLU of the scaled gate by @p up_value and the output scale. The host picks the
+ *  gated kernel or the ungated one, whose @p up_value is 1, so no thread branches on @c up. */
+#define nk_define_each_swiglu_metal_(input_type, isa_suffix, gating, up_value)                                     \
+    kernel void nk_each_swiglu_##input_type##_##gating##_##isa_suffix##_kernel_(                                   \
+        constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                                        \
+        uint2 position [[thread_position_in_grid]]) {                                                              \
+        _Pragma("clang fp contract(off) reassociate(off)")                                                         \
+            device uchar const *gate = (device uchar const *)arguments.gate + position.y * arguments.gate_stride;  \
+        device uchar const *up = (device uchar const *)arguments.up + position.y * arguments.up_stride;            \
+        device uchar *y = (device uchar *)arguments.y + position.y * arguments.y_stride;                           \
+        uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x,                             \
+                                                        nk::input_type##_t::chunk_values);                         \
+        for (uint column = span.x; column != span.y; ++column) {                                                   \
+            float const silu = nk_each_silu_metal_(nk::input_type##_t::load(gate, column) * arguments.gate_scale); \
+            nk::input_type##_t::store(y, column, silu * (up_value) * arguments.output_scale);                      \
+        }                                                                                                          \
     }
-}
 
-kernel void nk_each_sum_f32_metal_kernel_(constant nk_each_sum_arguments_metal_t &arguments [[buffer(0)]],
-                                          uint chunk [[thread_position_in_grid]]) {
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
-    device uchar *result = (device uchar *)arguments.result;
-    nk_each_sum_metal_<nk::f32_t>(a, b, result, arguments, chunk);
-}
+/** Stamps the RMSNorm @p verb of @p input_type vectors into @p output_type ones named @p scaling
+ *  on the Metal capability @p isa_suffix, as @c nk_define_each_rmsnorm_simt_ stamps CUDA's: one
+ *  threadgroup per vector, whose threads take chunks of the output a threadgroup apart and read
+ *  the input twice rather than keeping it, scaling every value by @p gain, its column's gamma or
+ *  1 without gains. */
+#define nk_define_each_rmsnorm_metal_(verb, input_type, output_type, isa_suffix, scaling, gain)                       \
+    kernel void nk_each_##verb##_##output_type##_##scaling##_##isa_suffix##_kernel_(                                  \
+        constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                          \
+        uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                     \
+        uint2 threads [[threads_per_threadgroup]]) {                                                                  \
+        _Pragma("clang fp contract(off) reassociate(off)") uint const columns = arguments.columns;                    \
+        uint const chunk_values = nk::output_type##_t::chunk_values;                                                  \
+        uint const chunks = nk::divide_round_up(columns, chunk_values);                                               \
+        device uchar const *x = (device uchar const *)nk_each_rmsnorm_vector_metal_(                                  \
+            arguments.x, arguments.x_stride, vector, columns, sizeof(nk::input_type##_t::raw_t));                     \
+        device uchar *y = (device uchar *)nk_each_rmsnorm_vector_metal_(arguments.y, arguments.y_stride, vector,      \
+                                                                        columns, sizeof(nk::output_type##_t::raw_t)); \
+        device float const *gamma = (device float const *)arguments.gamma;                                            \
+        threadgroup float partials[8];                                                                                \
+        float sum = 0;                                                                                                \
+        for (uint chunk = lane; chunk < chunks; chunk += threads.x) {                                                 \
+            uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);                            \
+            for (uint column = span.x; column != span.y; ++column) {                                                  \
+                float const value = nk::input_type##_t::load(x, column);                                              \
+                sum += value * value;                                                                                 \
+            }                                                                                                         \
+        }                                                                                                             \
+        float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads.x,        \
+                                                             partials);                                               \
+        for (uint chunk = lane; chunk < chunks; chunk += threads.x) {                                                 \
+            uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);                            \
+            for (uint column = span.x; column != span.y; ++column) {                                                  \
+                float const value = nk::input_type##_t::load(x, column);                                              \
+                nk::output_type##_t::store(y, column, value * inverse_rms * (gain));                                  \
+            }                                                                                                         \
+        }                                                                                                             \
+    }
 
-kernel void nk_each_sum_f16_metal_kernel_(constant nk_each_sum_arguments_metal_t &arguments [[buffer(0)]],
-                                          uint chunk [[thread_position_in_grid]]) {
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
-    device uchar *result = (device uchar *)arguments.result;
-    nk_each_sum_metal_<nk::f16_t>(a, b, result, arguments, chunk);
-}
-
-kernel void nk_each_sum_bf16_metal_kernel_(constant nk_each_sum_arguments_metal_t &arguments [[buffer(0)]],
-                                           uint chunk [[thread_position_in_grid]]) {
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
-    device uchar *result = (device uchar *)arguments.result;
-    nk_each_sum_metal_<nk::bf16_t>(a, b, result, arguments, chunk);
-}
-
-kernel void nk_each_swiglu_f32_gated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                   uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::f32_t, nk_each_gated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_f32_ungated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                     uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::f32_t, nk_each_ungated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_f16_gated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                   uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::f16_t, nk_each_gated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_f16_ungated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                     uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::f16_t, nk_each_ungated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_bf16_gated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::bf16_t, nk_each_gated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_bf16_ungated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::bf16_t, nk_each_ungated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_e4m3_gated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::e4m3_t, nk_each_gated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_swiglu_e4m3_ungated_metal_kernel_(constant nk_each_swiglu_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 position [[thread_position_in_grid]]) {
-    device uchar const *gate = (device uchar const *)arguments.gate;
-    device uchar const *up = (device uchar const *)arguments.up;
-    device uchar *y = (device uchar *)arguments.y;
-    nk_each_swiglu_metal_<nk::e4m3_t, nk_each_ungated_metal_t>(gate, up, y, arguments, position);
-}
-
-kernel void nk_each_rmsnorm_f16_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                     [[buffer(0)]],
-                                                     uint2 vector [[threadgroup_position_in_grid]],
-                                                     uint lane [[thread_index_in_threadgroup]],
-                                                     uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f16_t, nk::f16_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                         threads.x, partials);
-}
-
-kernel void nk_each_rmsnorm_f16_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                       [[buffer(0)]],
-                                                       uint2 vector [[threadgroup_position_in_grid]],
-                                                       uint lane [[thread_index_in_threadgroup]],
-                                                       uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f16_t, nk::f16_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                           threads.x, partials);
-}
-
-kernel void nk_each_rmsnorm_bf16_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::bf16_t, nk::bf16_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                           threads.x, partials);
-}
-
-kernel void nk_each_rmsnorm_bf16_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::bf16_t, nk::bf16_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                             threads.x, partials);
-}
-
-kernel void nk_each_rmsnorm_e4m3_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::e4m3_t, nk::e4m3_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                           threads.x, partials);
-}
-
-kernel void nk_each_rmsnorm_e4m3_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::e4m3_t, nk::e4m3_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                             threads.x, partials);
-}
-
-kernel void nk_each_rmscast_bf16_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::bf16_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_bf16_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::bf16_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                            threads.x, partials);
-}
-
-kernel void nk_each_rmscast_f16_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                     [[buffer(0)]],
-                                                     uint2 vector [[threadgroup_position_in_grid]],
-                                                     uint lane [[thread_index_in_threadgroup]],
-                                                     uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::f16_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                         threads.x, partials);
-}
-
-kernel void nk_each_rmscast_f16_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                       [[buffer(0)]],
-                                                       uint2 vector [[threadgroup_position_in_grid]],
-                                                       uint lane [[thread_index_in_threadgroup]],
-                                                       uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::f16_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                           threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e4m3_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e4m3_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e4m3_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e4m3_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                            threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e5m2_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e5m2_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e5m2_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e5m2_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                            threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e2m3_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e2m3_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e2m3_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e2m3_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                            threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e3m2_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e3m2_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_e3m2_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                        [[buffer(0)]],
-                                                        uint2 vector [[threadgroup_position_in_grid]],
-                                                        uint lane [[thread_index_in_threadgroup]],
-                                                        uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::f32_t, nk::e3m2_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                            threads.x, partials);
-}
-
-kernel void nk_each_rmscast_i8_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 vector [[threadgroup_position_in_grid]],
-                                                    uint lane [[thread_index_in_threadgroup]],
-                                                    uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::i32_t, nk::i8_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane, threads.x,
-                                                                        partials);
-}
-
-kernel void nk_each_rmscast_i8_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::i32_t, nk::i8_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
-
-kernel void nk_each_rmscast_u8_scaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 vector [[threadgroup_position_in_grid]],
-                                                    uint lane [[thread_index_in_threadgroup]],
-                                                    uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::u32_t, nk::u8_t, nk_each_scaled_metal_t>(x, gamma, y, arguments, vector, lane, threads.x,
-                                                                        partials);
-}
-
-kernel void nk_each_rmscast_u8_unscaled_metal_kernel_(constant nk_each_rmsnorm_arguments_metal_t &arguments
-                                                      [[buffer(0)]],
-                                                      uint2 vector [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]],
-                                                      uint2 threads [[threads_per_threadgroup]]) {
-    device uchar const *x = (device uchar const *)arguments.x;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *y = (device uchar *)arguments.y;
-    threadgroup float partials[8];
-    nk_each_rmsnorm_metal_<nk::u32_t, nk::u8_t, nk_each_unscaled_metal_t>(x, gamma, y, arguments, vector, lane,
-                                                                          threads.x, partials);
-}
+nk_define_each_sum_metal_(f32, metal)
+nk_define_each_sum_metal_(f16, metal)
+nk_define_each_sum_metal_(bf16, metal)
+nk_define_each_swiglu_metal_(f32, metal, gated, nk::f32_t::load(up, column))
+nk_define_each_swiglu_metal_(f32, metal, ungated, 1.0f)
+nk_define_each_swiglu_metal_(f16, metal, gated, nk::f16_t::load(up, column))
+nk_define_each_swiglu_metal_(f16, metal, ungated, 1.0f)
+nk_define_each_swiglu_metal_(bf16, metal, gated, nk::bf16_t::load(up, column))
+nk_define_each_swiglu_metal_(bf16, metal, ungated, 1.0f)
+nk_define_each_swiglu_metal_(e4m3, metal, gated, nk::e4m3_t::load(up, column))
+nk_define_each_swiglu_metal_(e4m3, metal, ungated, 1.0f)
+nk_define_each_rmsnorm_metal_(rmsnorm, f16, f16, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmsnorm, f16, f16, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmsnorm, bf16, bf16, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmsnorm, bf16, bf16, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmsnorm, e4m3, e4m3, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmsnorm, e4m3, e4m3, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, bf16, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, bf16, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, f16, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, f16, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, e4m3, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, e4m3, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, e5m2, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, e5m2, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, e2m3, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, e2m3, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, f32, e3m2, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, f32, e3m2, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, unscaled, 1.0f)
+nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, scaled, gamma[column])
+nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, unscaled, 1.0f)

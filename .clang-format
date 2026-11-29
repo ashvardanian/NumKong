@@ -154,7 +154,16 @@ StatementMacros:
   - nk_define_cross_metal_
   - nk_define_spatials_metal_
   - nk_define_cross_tile_metal_
+  - nk_define_lane_sumsq_metal_
+  - nk_define_cross_pack_rows_metal_
+  - nk_define_each_sum_metal_
+  - nk_define_each_swiglu_metal_
+  - nk_define_each_rmsnorm_metal_
   - nk_define_attention_packed_metal_
+  - nk_define_attention_rope_metal_
+  - nk_define_attention_pack_metal_
+  - nk_define_attention_baseline_metal_
+  - nk_define_attention_backward_metal_
   - nk_define_lane_sumsq_simt_
   - nk_define_each_sum_cuda_
   - nk_define_each_sum_rocm_

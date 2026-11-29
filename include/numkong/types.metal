@@ -492,37 +492,38 @@ float nk_cross_scaled_dot_metal_(nk_cross_scaled_sum_metal_t state, uint tensor_
         float2(product, isfinite(product) ? fma(dot, tensor, -product) : 0), dot_exponent + tensor_exponent));
 }
 
-/** The block scales of the block-scaled formats: UE4M3 for NVFP4, UE8M0 for the MX formats. */
-enum nk_cross_scale_metal_t { nk_cross_scale_e4m3_metal_k, nk_cross_scale_e8m0_metal_k };
-
-/** The product of the block scale codes @p a and @p b as a mantissa and a power of two in
- *  @p exponent: UE4M3 values multiply, UE8M0 exponents add, 0xFF giving a NaN and 0x00 a zero. */
-template <nk_cross_scale_metal_t scale_>
-float nk_cross_block_scale_metal_(uchar a, uchar b, thread int &exponent) {
+/** The product of the UE4M3 block scale codes @p a and @p b, the NVFP4 block scales, which
+ *  multiply. UE4M3 is unsigned, so the top bit is ignored as the serial decoders do. */
+float nk_cross_block_scale_ue4m3_metal_(uchar a, uchar b) {
 #pragma clang fp contract(off) reassociate(off)
-    exponent = 0;
-    // UE4M3 is unsigned, so the top bit is ignored as the serial decoders do
-    if (scale_ == nk_cross_scale_e4m3_metal_k)
-        return as_type<float>(nk_e4m3_to_f32_metal_(a & 0x7F)) * as_type<float>(nk_e4m3_to_f32_metal_(b & 0x7F));
+    return as_type<float>(nk_e4m3_to_f32_metal_(a & 0x7F)) * as_type<float>(nk_e4m3_to_f32_metal_(b & 0x7F));
+}
+
+/** The product of the UE8M0 block scale codes @p a and @p b, the MX block scales, as a mantissa
+ *  and a power of two in @p exponent: exponents add, 0xFF giving a NaN and 0x00 a zero. */
+float nk_cross_block_scale_ue8m0_metal_(uchar a, uchar b, thread int &exponent) {
     exponent = int(a) + int(b) - 254;
     return a == 255 || b == 255 ? NAN : a == 0 || b == 0 ? 0.0f : 1.0f;
 }
 
-/** Adds a block's F32 @p dot times its two scales into @p state. */
-template <nk_cross_scale_metal_t scale_>
-void nk_cross_scaled_block_add_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
-                                      uchar b_scale) {
+/** Adds an NVFP4 block's F32 @p dot times its two UE4M3 scales into @p state. Block products fit
+ *  in 20 significant bits and cannot overflow F32, so a plain compensated sum carries them. */
+void nk_cross_scaled_block_add_ue4m3_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
+                                            uchar b_scale) {
+#pragma clang fp contract(off) reassociate(off)
+    float const product = dot * nk_cross_block_scale_ue4m3_metal_(a_scale, b_scale);
+    float const sum = state.sum.x + product, split = sum - state.sum.x;
+    float const error = (state.sum.x - (sum - split)) + (product - split) + state.sum.y;
+    float const rounded = sum + error;
+    state.sum = isfinite(product) && isfinite(state.sum.x) ? float2(rounded, error - (rounded - sum))
+                                                           : float2(state.sum.x + product, 0);
+}
+
+/** Adds an MX block's F32 @p dot times its two UE8M0 scales into @p state. */
+void nk_cross_scaled_block_add_ue8m0_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
+                                            uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
     int exponent;
-    float const scale = nk_cross_block_scale_metal_<scale_>(a_scale, b_scale, exponent);
-    float const product = dot * scale;
-    if (scale_ == nk_cross_scale_e4m3_metal_k) {
-        // NVFP4 block products fit in 20 significant bits and cannot overflow F32.
-        float const sum = state.sum.x + product, split = sum - state.sum.x;
-        float const error = (state.sum.x - (sum - split)) + (product - split) + state.sum.y;
-        float const rounded = sum + error;
-        state.sum = isfinite(product) && isfinite(state.sum.x) ? float2(rounded, error - (rounded - sum))
-                                                               : float2(state.sum.x + product, 0);
-    }
-    else nk_cross_scaled_add_metal_(state, product, exponent);
+    float const scale = nk_cross_block_scale_ue8m0_metal_(a_scale, b_scale, exponent);
+    nk_cross_scaled_add_metal_(state, dot * scale, exponent);
 }
