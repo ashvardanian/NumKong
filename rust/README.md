@@ -82,8 +82,9 @@ Setting `NUMKONG_LIBRARY_DIR` to the exact directory holding a `numkong_static` 
 
 The two CPU features are `std`, which enables standard library support, and `parallel`, which adds host-side orchestration via ForkUnion and implies `std`.
 
-The `cuda` and `rocm` features add the NVIDIA and AMD GPU kernels, and may be combined.
-They need `nvcc` or `hipcc` on the build machine, and the binary then links `libcudart` or `libamdhip64` from the toolkit CMake found.
+The `cuda`, `rocm` and `metal` features add the NVIDIA, AMD and Apple GPU kernels, imply `std`, and may be combined.
+The first two need `nvcc` or `hipcc` on the build machine, and the binary then links `libcudart` or `libamdhip64` from the toolkit CMake found.
+Metal compiles its kernels on the device at first use, and the binary links the Metal framework.
 
 ```toml
 [dependencies]

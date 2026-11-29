@@ -870,29 +870,39 @@ if (NUMKONG_CUDA_ARCH)
         numkong_blackwellultra_unit_codes_ "${numkong_cuda_resolved_architectures_}"
         "${numkong_target_blackwellultra_architectures}"
     )
+    # The runtime CMake's own `CMAKE_CUDA_RUNTIME_LIBRARY` names, so a consumer keeping the runtime inside its shared
+    # library sets it to Static before adding this directory and inherits the static archive.
+    set(numkong_cuda_runtime_ CUDA::cudart)
+    if (CMAKE_CUDA_RUNTIME_LIBRARY STREQUAL "Static")
+        set(numkong_cuda_runtime_ CUDA::cudart_static)
+    endif ()
     numkong_add_gpu_unit(
-        src/capabilities/cuda.cu "${numkong_cuda_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/cuda.cu "${numkong_cuda_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/ampere.cu "${numkong_ampere_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/ampere.cu "${numkong_ampere_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/ada.cu "${numkong_ada_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/ada.cu "${numkong_ada_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/hopper.cu "${numkong_hopper_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/hopper.cu "${numkong_hopper_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwell.cu "${numkong_blackwell_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwellrtx.cu "${numkong_blackwellrtx_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwellultra.cu "${numkong_blackwellultra_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     foreach (library_ ${numkong_libraries_})
         target_link_libraries(${library_} PRIVATE $<BUILD_INTERFACE:numkong_cuda_capabilities_compiled_>)
@@ -953,8 +963,6 @@ if (NUMKONG_METAL_ARCH)
             ${library_} PRIVATE $<BUILD_INTERFACE:numkong_metal_capabilities_compiled_> PUBLIC "-framework Metal"
                                                                                                "-framework Foundation"
         )
-        # Consumers see the Metal entries and the queue they take.
-        target_compile_definitions(${library_} INTERFACE NUMKONG_ARCH_METAL_=1)
         target_compile_options(${library_} INTERFACE ${numkong_embed_options_})
     endforeach ()
 endif ()
@@ -1054,7 +1062,7 @@ void ashvardanian::numkong::test::run_shapes_rocm_cases() {}
     endforeach ()
     if (NUMKONG_CUDA_ARCH)
         numkong_configure_cuda_suite(numkong_test_cuda "${numkong_cuda_resolved_architectures_}")
-        target_link_libraries(numkong_test_cuda PRIVATE CUDA::cudart)
+        target_link_libraries(numkong_test_cuda PRIVATE ${numkong_cuda_runtime_})
     endif ()
     if (NUMKONG_ROCM_ARCH)
         numkong_configure_rocm_test(numkong_test_rocm "${numkong_rocm_resolved_architectures_}")
@@ -1087,8 +1095,8 @@ if (NUMKONG_BUILD_BENCH AND NUMKONG_CUDA_ARCH)
                 NUMKONG_COMPARE_TO_CUDNN=$<BOOL:${NUMKONG_COMPARE_TO_CUDNN}>
                 NUMKONG_COMPARE_TO_CUVS=$<BOOL:${NUMKONG_COMPARE_TO_CUVS}>
     )
-    target_link_libraries(numkong_bench CUDA::cudart)
-    target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cudart)
+    target_link_libraries(numkong_bench ${numkong_cuda_runtime_})
+    target_link_libraries(numkong_bench_cuda PRIVATE ${numkong_cuda_runtime_})
     if (NUMKONG_COMPARE_TO_CUBLAS)
         target_link_libraries(numkong_bench CUDA::cublas CUDA::cublasLt)
         target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cublas CUDA::cublasLt)

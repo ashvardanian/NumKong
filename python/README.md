@@ -850,7 +850,7 @@ For Python, the intended user-facing story is external partitioning around the G
 
 ## GPU Tensors through DLPack
 
-Builds configured with `-C cmake.define.NUMKONG_CUDA_ARCH=all` or `-C cmake.define.NUMKONG_ROCM_ARCH=all` also carry the CUDA or ROCm kernels.
+Builds with `NUMKONG_CUDA_ARCH=all`, `NUMKONG_ROCM_ARCH=all` or `NUMKONG_METAL_ARCH=all` in the environment also carry the CUDA, ROCm or Metal kernels.
 `nk.count_devices_cuda()` counts the devices this process sees, zero without the runtime or its kernels, and `nk.capabilities_enabled_cuda(0)` reports the mask device 0 dispatches with, raising `ValueError` past the last.
 `nk.capabilities_detected_cuda` and `nk.capabilities_compiled_cuda` answer per device as their CPU twins do for the CPU, the `_rocm` and `_metal` functions do the same for the other vendors, and `configure_thread_cpu` is CPU only.
 `nk.from_dlpack` imports a CUDA or ROCm tensor without a copy and records its device.

@@ -10,6 +10,9 @@ if (NOT "@NUMKONG_ROCM_ARCH@" STREQUAL "")
     find_dependency(hip)
     set(numkong_rocm_FOUND TRUE)
 endif ()
+if (NOT "@NUMKONG_METAL_ARCH@" STREQUAL "")
+    set(numkong_metal_FOUND TRUE)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/numkongTargets.cmake")
 

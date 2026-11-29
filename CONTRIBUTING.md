@@ -101,7 +101,7 @@ Each binding hands CMake its options its own way:
 | Binding | Builds                                            | Passing another option                                           |
 | :------ | :------------------------------------------------ | :--------------------------------------------------------------- |
 | Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all`            |
-| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` for `NUMKONG_ROCM_ARCH` |
+| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` or `metal`              |
 | Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`               |
 | Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static`  |
 | Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                   |

@@ -38,7 +38,7 @@ name = "numkong"
 path = "rust/numkong.rs"
 
 [package.metadata.docs.rs]
-features = ["parallel"] # Every feature but `cuda` and `rocm`, which need a GPU toolkit
+features = ["parallel"] # Every feature but `cuda`, `rocm` and `metal`, which need a GPU toolkit
 rustdoc-args = ["--cfg", "docsrs"]
 
 [build-dependencies]
@@ -53,8 +53,9 @@ rpath = false     # On some systems, setting this to false can help with optimiz
 [features]
 default = ["alloc"]
 alloc = []
-cuda = []
-rocm = []
+cuda = ["std"]
+metal = ["std"]
+rocm = ["std"]
 parallel = ["dep:forkunion", "std"]
 std = ["alloc"]
 

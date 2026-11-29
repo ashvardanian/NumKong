@@ -2511,6 +2511,7 @@ mod tests {
         for (count_devices, vendor) in [
             (Capabilities::count_devices_cuda as fn() -> Result<usize, Error>, Capability::Cuda),
             (Capabilities::count_devices_rocm, Capability::Rocm),
+            (Capabilities::count_devices_metal, Capability::Metal),
         ] {
             if count_devices().unwrap() != 0 {
                 continue;
