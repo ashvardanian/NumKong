@@ -1289,108 +1289,303 @@ NUMKONG_INLINE nk_f32_t nk_block_amax_f32_neon_(nk_f32_t const *block, nk_size_t
     return result;
 }
 
-NUMKONG_INLINE void nk_cast_block_scaled_neon_(void const *from, nk_u8_t const *from_scales,
-                                               nk_f32_t const *from_tensor_scale,           //
-                                               nk_block_scaled_format_t const *from_format, //
-                                               void *to, nk_u8_t *to_scales, nk_f32_t *to_tensor_scale,
-                                               nk_block_scaled_format_t const *to_format, //
-                                               nk_size_t count) {
+/** Multiplies @p count @p values by @p scale in place. */
+NUMKONG_INLINE void nk_block_scale_f32_neon_(nk_f32_t *values, nk_size_t count, nk_f32_t scale) {
+    float32x4_t const scale_f32x4 = vdupq_n_f32(scale);
+    nk_size_t index = 0;
+    for (; index + 4 <= count; index += 4) vst1q_f32(values + index, vmulq_f32(vld1q_f32(values + index), scale_f32x4));
+    for (; index < count; ++index) values[index] *= scale;
+}
 
-    int from_plain = (from_format->scale_dtype == nk_dtype_unknown_k || from_format->block_size == 0);
-    int to_plain = (to_format->scale_dtype == nk_dtype_unknown_k || to_format->block_size == 0);
+/** Writes @p count @p values times @p multiplier into @p saturated, clamped to @p limit in
+ *  magnitude, and NaN stays NaN. */
+NUMKONG_INLINE void nk_block_saturate_f32_neon_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
+                                                nk_f32_t limit, nk_f32_t *saturated) {
+    float32x4_t const multiplier_f32x4 = vdupq_n_f32(multiplier);
+    nk_size_t index = 0;
+    for (; index + 4 <= count; index += 4)
+        vst1q_f32(saturated + index, vmulq_f32(vld1q_f32(values + index), multiplier_f32x4));
+    for (; index < count; ++index) saturated[index] = values[index] * multiplier;
+    for (index = 0; index < count; ++index)
+        saturated[index] = saturated[index] > limit ? limit : (saturated[index] < -limit ? -limit : saturated[index]);
+}
 
-    if (from_plain && to_plain) {
-        nk_cast_elementwise_neon_(from, from_format->element_dtype, count, to, to_format->element_dtype);
-        return;
+/** Multiplies @p count values of one MX block by its UE8M0 @p scale. */
+NUMKONG_INLINE void nk_mx_block_to_f32_neon_(nk_f32_t *values, nk_size_t count, nk_u8_t const *scale) {
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scale, &multiplier);
+    nk_block_scale_f32_neon_(values, count, multiplier);
+}
+
+/** Multiplies @p count values, at most two NVFP4 blocks, by each block's UE4M3 scale from @p scales
+ *  and by @p tensor_scale. */
+NUMKONG_INLINE void nk_nvfp4_blocks_to_f32_neon_(nk_f32_t *values, nk_size_t count, nk_u8_t const *scales,
+                                                 nk_f32_t tensor_scale) {
+    for (nk_size_t block = 0; block < count; block += 16) {
+        nk_f32_t multiplier;
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &multiplier);
+        nk_block_scale_f32_neon_(values + block, count - block < 16 ? count - block : 16, multiplier * tensor_scale);
     }
+}
 
-    nk_size_t from_block = from_plain ? 1u : from_format->block_size;
-    nk_size_t to_block = to_plain ? 1u : to_format->block_size;
-    nk_size_t chunk = from_block > to_block ? from_block : to_block;
+/** Picks the UE8M0 @p scale of one MX block from its amax and @p element_max, then writes the
+ *  values over that scale into @p saturated, clamped to @p element_max in magnitude. */
+NUMKONG_INLINE void nk_f32_to_mx_block_neon_(nk_f32_t const *values, nk_size_t count, nk_f32_t element_max,
+                                             nk_u8_t *scale, nk_f32_t *saturated) {
+    nk_f32_t effective_scale;
+    *scale = nk_f32_block_amax_to_ue8m0_serial_(nk_block_amax_f32_neon_(values, count), element_max);
+    nk_ue8m0_to_f32_serial_(scale, &effective_scale);
+    nk_block_saturate_f32_neon_(values, count, effective_scale > 0 ? 1.0f / effective_scale : 0.0f, element_max,
+                                saturated);
+}
 
-    nk_f32_t from_tensor_scale_f32 = 1.0f;
-    if (from_tensor_scale != NUMKONG_NULL && !from_plain && from_format->tensor_scale_dtype == nk_f32_k)
-        from_tensor_scale_f32 = *from_tensor_scale;
-
-    nk_f32_t to_tensor_scale_f32 = 1.0f;
-    int to_has_tensor_scale = (!to_plain && to_tensor_scale != NUMKONG_NULL &&
-                               to_format->tensor_scale_dtype == nk_f32_k);
-    if (to_has_tensor_scale) {
-        to_tensor_scale_f32 = *to_tensor_scale;
-        if (to_tensor_scale_f32 == 0.0f) {
-            nk_cast_block_scaled_through_f32_serial_(from, from_scales, from_tensor_scale, from_format, to, to_scales,
-                                                     to_tensor_scale, to_format, count);
-            return;
-        }
+/** Picks the UE4M3 scale of each of at most two NVFP4 blocks from its amax and @p tensor_scale,
+ *  then writes the values over both scales into @p saturated, clamped to 6 in magnitude. */
+NUMKONG_INLINE void nk_f32_to_nvfp4_blocks_neon_(nk_f32_t const *values, nk_size_t count, nk_f32_t tensor_scale,
+                                                 nk_u8_t *scales, nk_f32_t *saturated) {
+    for (nk_size_t block = 0; block < count; block += 16) {
+        nk_size_t const block_count = count - block < 16 ? count - block : 16;
+        nk_f32_t const target = nk_block_amax_f32_neon_(values + block, block_count) / 6.0f / tensor_scale;
+        nk_f32_t effective_scale;
+        nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
+        effective_scale *= tensor_scale;
+        nk_block_saturate_f32_neon_(values + block, block_count, effective_scale > 0 ? 1.0f / effective_scale : 0.0f,
+                                    6.0f, saturated + block);
     }
+}
 
-    nk_f32_t scratch[32];
-    nk_size_t from_bits_per_element = nk_dtype_bits(from_format->element_dtype);
-    nk_size_t to_bits_per_element = nk_dtype_bits(to_format->element_dtype);
-
-    for (nk_size_t chunk_start = 0; chunk_start < count; chunk_start += chunk) {
-        nk_size_t chunk_count = (chunk_start + chunk <= count) ? chunk : (count - chunk_start);
-
-        if (from_plain) {
-            void const *src = (nk_u8_t const *)from + (chunk_start * from_bits_per_element / NUMKONG_BITS_PER_BYTE);
-            nk_cast_elementwise_neon_(src, from_format->element_dtype, chunk_count, scratch, nk_f32_k);
-        }
-        else {
-            for (nk_size_t b = 0; b < chunk_count; b += from_block) {
-                nk_size_t valid = (chunk_count - b) < from_block ? (chunk_count - b) : from_block;
-                nk_size_t block_idx = (chunk_start + b) / from_block;
-                nk_u8_t raw = from_scales[block_idx];
-                nk_f32_t scale_f32 = nk_block_scaled_decode_scale_serial_(raw, from_format->scale_dtype) *
-                                     from_tensor_scale_f32;
-                void const *src = (nk_u8_t const *)from +
-                                  ((chunk_start + b) * from_bits_per_element / NUMKONG_BITS_PER_BYTE);
-                nk_cast_elementwise_neon_(src, from_format->element_dtype, valid, scratch + b, nk_f32_k);
-                float32x4_t scale_bcast_vec = vdupq_n_f32(scale_f32);
-                nk_size_t k = 0;
-                for (; k + 4 <= valid; k += 4) {
-                    float32x4_t values_vec = vld1q_f32(scratch + b + k);
-                    vst1q_f32(scratch + b + k, vmulq_f32(values_vec, scale_bcast_vec));
-                }
-                for (; k < valid; ++k) scratch[b + k] *= scale_f32;
-            }
-        }
-
-        if (to_plain) {
-            void *dst = (nk_u8_t *)to + (chunk_start * to_bits_per_element / NUMKONG_BITS_PER_BYTE);
-            nk_cast_elementwise_neon_(scratch, nk_f32_k, chunk_count, dst, to_format->element_dtype);
-        }
-        else {
-            nk_f32_t element_max = nk_element_max_representable_serial_(to_format->element_dtype);
-            for (nk_size_t b = 0; b < chunk_count; b += to_block) {
-                nk_size_t valid = (chunk_count - b) < to_block ? (chunk_count - b) : to_block;
-                nk_f32_t block_amax = nk_block_amax_f32_neon_(scratch + b, valid);
-                nk_u8_t raw = nk_block_scaled_encode_scale_serial_(block_amax, element_max, to_tensor_scale_f32,
-                                                                   to_format->scale_dtype);
-                nk_size_t block_idx = (chunk_start + b) / to_block;
-                to_scales[block_idx] = raw;
-                nk_f32_t effective_scale = nk_block_scaled_decode_scale_serial_(raw, to_format->scale_dtype) *
-                                           to_tensor_scale_f32;
-                nk_f32_t reciprocal = effective_scale > 0 ? (1.0f / effective_scale) : 0.0f;
-                float32x4_t reciprocal_bcast_vec = vdupq_n_f32(reciprocal);
-                nk_f32_t encoded_scratch[32];
-                nk_size_t k = 0;
-                for (; k + 4 <= valid; k += 4) {
-                    float32x4_t values_vec = vld1q_f32(scratch + b + k);
-                    vst1q_f32(encoded_scratch + k, vmulq_f32(values_vec, reciprocal_bcast_vec));
-                }
-                for (; k < valid; ++k) encoded_scratch[k] = scratch[b + k] * reciprocal;
-                void *dst = (nk_u8_t *)to + ((chunk_start + b) * to_bits_per_element / NUMKONG_BITS_PER_BYTE);
-                // Write only valid elements: dst is sized for `count` (bytes), not whole blocks.
-                /* Saturate to element_max: finite inputs must not overflow to +/-inf (E5M2 has inf; OCP SAT). */
-                for (nk_size_t saturate_index = 0; saturate_index < valid; ++saturate_index) {
-                    if (encoded_scratch[saturate_index] > element_max) encoded_scratch[saturate_index] = element_max;
-                    else if (encoded_scratch[saturate_index] < -element_max)
-                        encoded_scratch[saturate_index] = -element_max;
-                }
-                nk_cast_elementwise_neon_(encoded_scratch, nk_f32_k, valid, dst, to_format->element_dtype);
-            }
-        }
+NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                    nk_size_t valid, nk_f32_t *values) {
+    nk_e2m3_t const *elements = (nk_e2m3_t const *)codes + start;
+    nk_size_t index = 0;
+    for (; index + 8 <= valid; index += 8) {
+        float16x8_t const values_f16x8 = nk_e2m3x8_to_f16x8_neon_(vld1_u8(elements + index));
+        vst1q_f32(values + index, vcvt_f32_f16(vget_low_f16(values_f16x8)));
+        vst1q_f32(values + index + 4, vcvt_high_f32_f16(values_f16x8));
     }
+    if (index < valid) {
+        nk_b64_vec_t codes_vec;
+        nk_b256_vec_t tail_vec;
+        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        float16x8_t const tail_f16x8 = nk_e2m3x8_to_f16x8_neon_(codes_vec.u8x8);
+        tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
+        tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
+        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+    }
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                    void *codes, nk_u8_t *scales) {
+    nk_e2m3_t *elements = (nk_e2m3_t *)codes + start;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 7.5f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e2m3x4_neon_(vld1q_f32(saturated + index));
+        vst1_lane_u32((nk_u32_t *)(elements + index), vdup_n_u32(codes_vec.u32), 0);
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e2m3x4_neon_(tail_vec.f32x4);
+        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                    nk_size_t valid, nk_f32_t *values) {
+    nk_e3m2_t const *elements = (nk_e3m2_t const *)codes + start;
+    nk_size_t index = 0;
+    for (; index + 8 <= valid; index += 8) {
+        float16x8_t const values_f16x8 = nk_e3m2x8_to_f16x8_neon_(vld1_u8(elements + index));
+        vst1q_f32(values + index, vcvt_f32_f16(vget_low_f16(values_f16x8)));
+        vst1q_f32(values + index + 4, vcvt_high_f32_f16(values_f16x8));
+    }
+    if (index < valid) {
+        nk_b64_vec_t codes_vec;
+        nk_b256_vec_t tail_vec;
+        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        float16x8_t const tail_f16x8 = nk_e3m2x8_to_f16x8_neon_(codes_vec.u8x8);
+        tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
+        tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
+        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+    }
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                    void *codes, nk_u8_t *scales) {
+    nk_e3m2_t *elements = (nk_e3m2_t *)codes + start;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 28.0f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e3m2x4_neon_(vld1q_f32(saturated + index));
+        vst1_lane_u32((nk_u32_t *)(elements + index), vdup_n_u32(codes_vec.u32), 0);
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e3m2x4_neon_(tail_vec.f32x4);
+        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                    nk_size_t valid, nk_f32_t *values) {
+    nk_e4m3_t const *elements = (nk_e4m3_t const *)codes + start;
+    nk_size_t index = 0;
+    for (; index + 8 <= valid; index += 8) {
+        float16x8_t const values_f16x8 = nk_e4m3x8_to_f16x8_neon_(vld1_u8(elements + index));
+        vst1q_f32(values + index, vcvt_f32_f16(vget_low_f16(values_f16x8)));
+        vst1q_f32(values + index + 4, vcvt_high_f32_f16(values_f16x8));
+    }
+    if (index < valid) {
+        nk_b64_vec_t codes_vec;
+        nk_b256_vec_t tail_vec;
+        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        float16x8_t const tail_f16x8 = nk_e4m3x8_to_f16x8_neon_(codes_vec.u8x8);
+        tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
+        tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
+        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+    }
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                    void *codes, nk_u8_t *scales) {
+    nk_e4m3_t *elements = (nk_e4m3_t *)codes + start;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 448.0f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e4m3x4_neon_(vld1q_f32(saturated + index));
+        vst1_lane_u32((nk_u32_t *)(elements + index), vdup_n_u32(codes_vec.u32), 0);
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e4m3x4_neon_(tail_vec.f32x4);
+        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                    nk_size_t valid, nk_f32_t *values) {
+    nk_e5m2_t const *elements = (nk_e5m2_t const *)codes + start;
+    nk_size_t index = 0;
+    for (; index + 8 <= valid; index += 8) {
+        float16x8_t const values_f16x8 = nk_e5m2x8_to_f16x8_neon_(vld1_u8(elements + index));
+        vst1q_f32(values + index, vcvt_f32_f16(vget_low_f16(values_f16x8)));
+        vst1q_f32(values + index + 4, vcvt_high_f32_f16(values_f16x8));
+    }
+    if (index < valid) {
+        nk_b64_vec_t codes_vec;
+        nk_b256_vec_t tail_vec;
+        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        float16x8_t const tail_f16x8 = nk_e5m2x8_to_f16x8_neon_(codes_vec.u8x8);
+        tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
+        tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
+        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+    }
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                    void *codes, nk_u8_t *scales) {
+    nk_e5m2_t *elements = (nk_e5m2_t *)codes + start;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 57344.0f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e5m2x4_neon_(vld1q_f32(saturated + index));
+        vst1_lane_u32((nk_u32_t *)(elements + index), vdup_n_u32(codes_vec.u32), 0);
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_e5m2x4_neon_(tail_vec.f32x4);
+        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+    }
+}
+
+NUMKONG_INLINE void nk_mxint8_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                 nk_size_t valid, nk_f32_t *values) {
+    nk_i8_t const *elements = (nk_i8_t const *)codes + start;
+    nk_size_t index = 0;
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t codes_vec;
+        codes_vec.u32 = vget_lane_u32(vld1_dup_u32((nk_u32_t const *)(elements + index)), 0);
+        vst1q_f32(values + index, nk_i8x4_to_f32x4_neon_(codes_vec));
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        tail_vec.f32x4 = nk_i8x4_to_f32x4_neon_(nk_partial_load_b8x4_serial_(elements + index, valid - index));
+        nk_partial_store_b32x4_serial_(&tail_vec, values + index, valid - index);
+    }
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxint8_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                 nk_u8_t *scales) {
+    nk_i8_t *elements = (nk_i8_t *)codes + start;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 127.0f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4) {
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_i8x4_neon_(vld1q_f32(saturated + index));
+        vst1_lane_u32((nk_u32_t *)(elements + index), vdup_n_u32(codes_vec.u32), 0);
+    }
+    if (index < valid) {
+        nk_b128_vec_t tail_vec;
+        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_b32_vec_t const codes_vec = nk_f32x4_to_i8x4_neon_(tail_vec.f32x4);
+        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+    }
+}
+
+NUMKONG_INLINE void nk_nvfp4_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_f32_t tensor_scale,
+                                                nk_size_t start, nk_size_t valid, nk_f32_t *values) {
+    nk_e2m1x2_t const *pairs = (nk_e2m1x2_t const *)codes + start / 2;
+    nk_size_t index = 0;
+    for (; index + 4 <= valid; index += 4)
+        vst1q_f32(values + index, nk_e2m1x4_to_f32x4_neon_(nk_load_u4x4_as_u32_neon_(pairs + index / 2)));
+    for (; index + 2 <= valid; index += 2) nk_e2m1x2_to_f32x2_serial_(pairs + index / 2, values + index);
+    nk_nvfp4_blocks_to_f32_neon_(values, valid, scales + start / 16, tensor_scale);
+}
+
+NUMKONG_INLINE void nk_f32_to_nvfp4_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_e2m1x2_t *pairs = (nk_e2m1x2_t *)codes + start / 2;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_nvfp4_blocks_neon_(values, valid, tensor_scale, scales + start / 16, saturated);
+    for (; index + 4 <= valid; index += 4)
+        nk_store_u32x4_as_u4_neon_(pairs + index / 2, nk_f32x4_to_e2m1x4_neon_(vld1q_f32(saturated + index)));
+    for (; index + 2 <= valid; index += 2) nk_f32x2_to_e2m1x2_serial_(saturated + index, pairs + index / 2);
+}
+
+NUMKONG_INLINE void nk_mxfp4_codes_to_f32_neon_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                nk_size_t valid, nk_f32_t *values) {
+    nk_e2m1x2_t const *pairs = (nk_e2m1x2_t const *)codes + start / 2;
+    nk_size_t index = 0;
+    for (; index + 4 <= valid; index += 4)
+        vst1q_f32(values + index, nk_e2m1x4_to_f32x4_neon_(nk_load_u4x4_as_u32_neon_(pairs + index / 2)));
+    for (; index + 2 <= valid; index += 2) nk_e2m1x2_to_f32x2_serial_(pairs + index / 2, values + index);
+    nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp4_codes_neon_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                nk_u8_t *scales) {
+    nk_e2m1x2_t *pairs = (nk_e2m1x2_t *)codes + start / 2;
+    nk_f32_t saturated[32];
+    nk_size_t index = 0;
+    nk_f32_to_mx_block_neon_(values, valid, 6.0f, scales + start / 32, saturated);
+    for (; index + 4 <= valid; index += 4)
+        nk_store_u32x4_as_u4_neon_(pairs + index / 2, nk_f32x4_to_e2m1x4_neon_(vld1q_f32(saturated + index)));
+    for (; index + 2 <= valid; index += 2) nk_f32x2_to_e2m1x2_serial_(saturated + index, pairs + index / 2);
 }
 
 #if NUMKONG_TARGET_NEON
@@ -1410,12 +1605,74 @@ NUMKONG_API void nk_f32_to_f16_neon(nk_f32_t const *src, nk_f16_t *dest) {
 NUMKONG_API nk_status_t nk_cast_neon(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                      nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_block_scaled_format_t from_format = nk_block_scaled_format_of_dtype(from_dtype);
-    nk_block_scaled_format_t to_format = nk_block_scaled_format_of_dtype(to_dtype);
+    if (!nk_dtype_is_block_scaled(from_dtype) && !nk_dtype_is_block_scaled(to_dtype)) {
+        nk_cast_elementwise_neon_(from, from_dtype, count, to, to_dtype);
+        return nk_success_k;
+    }
     nk_cast_operand_t const source = nk_cast_operand_serial_(from_dtype, from),
                             target = nk_cast_operand_serial_(to_dtype, to);
-    nk_cast_block_scaled_neon_(source.codes, source.scales, source.tensor_scale, &from_format, target.codes,
-                               target.scales, target.tensor_scale, &to_format, count);
+    nk_f32_t const from_tensor_scale = source.tensor_scale != NUMKONG_NULL ? *source.tensor_scale : 1.0f;
+    nk_f32_t to_tensor_scale = target.tensor_scale != NUMKONG_NULL ? *target.tensor_scale : 1.0f;
+    nk_f32_t values[32], tensor_amax = 0.0f;
+    // A zero NVFP4 tensor scale is derived first: the source amax over E2M1's 6 times UE4M3's 448
+    for (int measuring = to_tensor_scale == 0.0f; measuring >= 0; --measuring) {
+        for (nk_size_t start = 0; start < count; start += 32) {
+            nk_size_t const valid = count - start < 32 ? count - start : 32;
+            switch (from_dtype) {
+            case nk_nvfp4_k:
+                nk_nvfp4_codes_to_f32_neon_(source.codes, source.scales, from_tensor_scale, start, valid, values);
+                break;
+            case nk_mxfp4_k: nk_mxfp4_codes_to_f32_neon_(source.codes, source.scales, start, valid, values); break;
+            case nk_mxfp6e2m3_k:
+                nk_mxfp6e2m3_codes_to_f32_neon_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_mxfp6e3m2_codes_to_f32_neon_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_mxfp8e4m3_codes_to_f32_neon_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_mxfp8e5m2_codes_to_f32_neon_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxint8_k: nk_mxint8_codes_to_f32_neon_(source.codes, source.scales, start, valid, values); break;
+            default:
+                nk_cast_elementwise_neon_(
+                    (nk_u8_t const *)from + start * nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE, from_dtype,
+                    valid, values, nk_f32_k);
+                break;
+            }
+            if (measuring) {
+                tensor_amax = nk_tensor_amax_f32_serial_(values, valid, tensor_amax);
+                continue;
+            }
+            switch (to_dtype) {
+            case nk_nvfp4_k:
+                nk_f32_to_nvfp4_codes_neon_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
+            case nk_mxfp4_k: nk_f32_to_mxfp4_codes_neon_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxfp6e2m3_k:
+                nk_f32_to_mxfp6e2m3_codes_neon_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_f32_to_mxfp6e3m2_codes_neon_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_f32_to_mxfp8e4m3_codes_neon_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_f32_to_mxfp8e5m2_codes_neon_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxint8_k: nk_f32_to_mxint8_codes_neon_(values, start, valid, target.codes, target.scales); break;
+            default:
+                nk_cast_elementwise_neon_(values, nk_f32_k, valid,
+                                          (nk_u8_t *)to + start * nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE,
+                                          to_dtype);
+                break;
+            }
+        }
+        if (measuring) to_tensor_scale = *target.tensor_scale = tensor_amax > 0 ? tensor_amax / (6.0f * 448.0f) : 1.0f;
+    }
     return nk_success_k;
 }
 
