@@ -4,12 +4,12 @@
  *  @date November 27, 2026
  *  @brief Devices, their capability masks and streams, and the allocators over their memory.
  */
+#ifndef NUMKONG_DEVICES_HPP
+#define NUMKONG_DEVICES_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_DEVICES_HPP
-#define NUMKONG_DEVICES_HPP
 
 #include <cstddef> // `std::size_t`
 

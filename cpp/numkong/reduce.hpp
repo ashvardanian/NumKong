@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief Reduction kernels: reduce_moments (sum, sum-of-squares), reduce_minmax (min/max/indices).
  */
+#ifndef NUMKONG_REDUCE_HPP
+#define NUMKONG_REDUCE_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_REDUCE_HPP
-#define NUMKONG_REDUCE_HPP
 
 #include <cstddef> // `std::byte`, `std::size_t`
 #include <cstdint> // `std::uint32_t`

@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief C++ wrappers for SIMD-accelerated elementwise arithmetic.
  */
+#ifndef NUMKONG_EACH_HPP
+#define NUMKONG_EACH_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_EACH_HPP
-#define NUMKONG_EACH_HPP
 
 #include <cstdint>
 #include <type_traits>

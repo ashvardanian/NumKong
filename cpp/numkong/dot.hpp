@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief C++ bindings for dot-product kernels: ⟨a,b⟩ = Σ aᵢ × bᵢ
  */
+#ifndef NUMKONG_DOT_HPP
+#define NUMKONG_DOT_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_DOT_HPP
-#define NUMKONG_DOT_HPP
 
 #include <cstdint>
 #include <type_traits>

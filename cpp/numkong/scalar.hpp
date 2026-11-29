@@ -16,12 +16,12 @@
  *  nk::i8_t clamped = nk::saturating_add(nk::i8_t {100}, nk::i8_t {100}); // 127
  *  @endcode
  */
+#ifndef NUMKONG_SCALAR_HPP
+#define NUMKONG_SCALAR_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_SCALAR_HPP
-#define NUMKONG_SCALAR_HPP
 
 #include <type_traits> // `std::is_same_v`
 

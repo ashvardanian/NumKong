@@ -4,12 +4,12 @@
  *  @date February 28, 2026
  *  @brief C++ bindings for multi-target MaxSim, ColBERT late-interaction kernels.
  */
+#ifndef NUMKONG_MAXSIM_HPP
+#define NUMKONG_MAXSIM_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_MAXSIM_HPP
-#define NUMKONG_MAXSIM_HPP
 
 #include <cstddef>
 #include <type_traits>

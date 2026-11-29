@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief C++ wrappers for SIMD-accelerated similarity measures for probability distributions.
  */
+#ifndef NUMKONG_PROBABILITY_HPP
+#define NUMKONG_PROBABILITY_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_PROBABILITY_HPP
-#define NUMKONG_PROBABILITY_HPP
 
 #include <cstdint>
 #include <type_traits>

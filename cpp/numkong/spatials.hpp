@@ -4,12 +4,12 @@
  *  @date March 6, 2026
  *  @brief C++ wrappers for SIMD-accelerated batched spatial distance matrices.
  */
+#ifndef NUMKONG_SPATIALS_HPP
+#define NUMKONG_SPATIALS_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_SPATIALS_HPP
-#define NUMKONG_SPATIALS_HPP
 
 #include <cstdint>
 

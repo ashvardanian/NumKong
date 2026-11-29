@@ -56,12 +56,12 @@
  *  higher-level API for NumKong.
  */
 
+#ifndef NUMKONG_NUMKONG_HPP
+#define NUMKONG_NUMKONG_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_NUMKONG_HPP
-#define NUMKONG_NUMKONG_HPP
 
 #include "numkong/devices.hpp"
 #include "numkong/random.hpp"

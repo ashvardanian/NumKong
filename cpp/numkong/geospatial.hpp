@@ -6,12 +6,12 @@
  *
  *  Every wrapper dispatches to the best kernel of the capabilities it is given.
  */
+#ifndef NUMKONG_GEOSPATIAL_HPP
+#define NUMKONG_GEOSPATIAL_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_GEOSPATIAL_HPP
-#define NUMKONG_GEOSPATIAL_HPP
 
 #include <cstddef> // `std::size_t`
 

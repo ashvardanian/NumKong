@@ -14,12 +14,12 @@
  *  auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(wide, nk::default_capabilities(), nullptr);
  *  @endcode
  */
+#ifndef NUMKONG_CAST_HPP
+#define NUMKONG_CAST_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_CAST_HPP
-#define NUMKONG_CAST_HPP
 
 #include <cstddef> // `std::size_t`
 

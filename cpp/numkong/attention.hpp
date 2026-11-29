@@ -16,12 +16,12 @@
  *  auto [fresh, fresh_status] = nk::attention_packed<nk::bf16_t>(queries, packed, scale);
  *  @endcode
  */
+#ifndef NUMKONG_ATTENTION_HPP
+#define NUMKONG_ATTENTION_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_ATTENTION_HPP
-#define NUMKONG_ATTENTION_HPP
 
 #include <cstddef>
 #include <limits>

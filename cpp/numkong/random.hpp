@@ -7,12 +7,12 @@
  *  Lightweight header with random fill functions for testing and benchmarking. Narrow floats take
  *  their values through @c nk::cast, so this header links the library.
  */
+#ifndef NUMKONG_RANDOM_HPP
+#define NUMKONG_RANDOM_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_RANDOM_HPP
-#define NUMKONG_RANDOM_HPP
 
 #include <algorithm> // `std::sort`
 #include <random>    // `std::uniform_int_distribution`

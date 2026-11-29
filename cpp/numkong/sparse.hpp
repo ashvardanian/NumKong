@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief C++ bindings for sparse-vector kernels.
  */
+#ifndef NUMKONG_SPARSE_HPP
+#define NUMKONG_SPARSE_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_SPARSE_HPP
-#define NUMKONG_SPARSE_HPP
 
 #include <cstdint>
 #include <type_traits>

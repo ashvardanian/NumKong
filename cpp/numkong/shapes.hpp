@@ -14,12 +14,12 @@
  *                                            nullptr, nk::f64_t::positive_infinity());
  *  @endcode
  */
+#ifndef NUMKONG_SHAPES_HPP
+#define NUMKONG_SHAPES_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_SHAPES_HPP
-#define NUMKONG_SHAPES_HPP
 
 #include <cstddef> // `std::byte`
 

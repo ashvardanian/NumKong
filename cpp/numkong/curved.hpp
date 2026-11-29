@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief Curved-space kernels: bilinear, mahalanobis.
  */
+#ifndef NUMKONG_CURVED_HPP
+#define NUMKONG_CURVED_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_CURVED_HPP
-#define NUMKONG_CURVED_HPP
 
 #include <cstdint>     // `std::uint32_t`
 #include <type_traits> // `std::is_same_v`

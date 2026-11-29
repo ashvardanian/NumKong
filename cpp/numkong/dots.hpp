@@ -4,12 +4,12 @@
  *  @date February 5, 2026
  *  @brief C++ bindings for multi-target dot-product kernels.
  */
+#ifndef NUMKONG_DOTS_HPP
+#define NUMKONG_DOTS_HPP
+
 #if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
 #error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
 #endif
-
-#ifndef NUMKONG_DOTS_HPP
-#define NUMKONG_DOTS_HPP
 
 #include <cstdint>
 
