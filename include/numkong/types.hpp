@@ -2694,16 +2694,18 @@ struct f118_t {
     /** Construct from unsigned int. */
     constexpr f118_t(unsigned int v) noexcept : high_(v), low_(0) {}
 
-    /** Construct from int64_t, capturing precision beyond double's 53-bit mantissa. */
-    constexpr f118_t(std::int64_t v) noexcept : high_(static_cast<double>(v)), low_(0) {
-        if (v != 0 && (v > (1LL << 53) || v < -(1LL << 53)))
-            low_ = static_cast<double>(v - static_cast<std::int64_t>(high_));
-    }
+    /** Construct from a signed 64-bit integer, split exactly into high and low parts. */
+    constexpr f118_t(std::int64_t v) noexcept
+        : f118_t(two_sum_(static_cast<double>(v >> 32) * 0x1p32, static_cast<double>(static_cast<std::uint32_t>(v)))) {}
 
-    /** Construct from uint64_t, capturing precision beyond double's 53-bit mantissa. */
-    constexpr f118_t(std::uint64_t v) noexcept : high_(static_cast<double>(v)), low_(0) {
-        if (v > (1ULL << 53)) low_ = static_cast<double>(v - static_cast<std::uint64_t>(high_));
-    }
+    /** Construct from an unsigned 64-bit integer, split exactly into high and low parts. */
+    constexpr f118_t(std::uint64_t v) noexcept
+        : f118_t(two_sum_(static_cast<double>(v >> 32) * 0x1p32, static_cast<double>(static_cast<std::uint32_t>(v)))) {}
+
+    /** Construct from any other integer spelling, such as <tt>long long</tt>, through its 64-bit twin. */
+    template <std::integral integer_type_>
+    constexpr f118_t(integer_type_ v) noexcept
+        : f118_t(static_cast<std::conditional_t<std::is_signed_v<integer_type_>, std::int64_t, std::uint64_t>>(v)) {}
 
 #ifdef __SIZEOF_FLOAT128__
 
