@@ -72,11 +72,17 @@ NUMKONG_INLINE void *nk_string_metal_(char const *text) {
                                                                 sel_registerName("stringWithUTF8String:"), text);
 }
 
-/** @c MTLLanguageVersion3_1, the first with @c bfloat. */
-#define NUMKONG_METAL_LANGUAGE_3_1_ ((3u << 16) | 1u)
-
-/** @c MTLLanguageVersion4_0, the first with tensor operations. */
+/** @c MTLLanguageVersion4_0, the first with tensor operations, which every Apple GPU runs from
+ *  macOS 26. */
 #define NUMKONG_METAL_LANGUAGE_4_0_ ((4u << 16) | 0u)
+
+/** @c MTLMathModeSafe: no unsafe floating-point optimizations, though contraction still needs
+ *  @c fp contract(off). */
+#define NUMKONG_METAL_MATH_MODE_SAFE_ 0
+
+/** @c MTLMathFloatingPointFunctionsPrecise: the precise library functions, unless a kernel names
+ *  @c fast::. */
+#define NUMKONG_METAL_MATH_FUNCTIONS_PRECISE_ 1
 
 /** How many Metal devices the system lists: every GPU on macOS, the default one elsewhere. */
 NUMKONG_INLINE nk_size_t nk_list_devices_metal_(void) {
@@ -247,7 +253,7 @@ NUMKONG_INLINE nk_status_t nk_abort_metal_(nk_metal_call_t *call, nk_status_t st
 
 /**
  *  @brief Kernel @p name's pipeline from the library built out of @p source, built on first use.
- *  @param[in] language_version An @c MTLLanguageVersion, like <tt>(3 << 16) | 1</tt> for Metal 3.1.
+ *  @param[in] language_version An @c MTLLanguageVersion, like <tt>(4 << 16) | 0</tt> for Metal 4.0.
  *  @return The pipeline, or null when it fails to build.
  */
 NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const *source, char const *name,
@@ -277,6 +283,10 @@ NUMKONG_INLINE void *nk_pipeline_metal_(nk_metal_context_t *context, char const 
         void *const options = nk_get_metal_(nk_get_metal_(nk_class_metal_("MTLCompileOptions"), "alloc"), "init");
         ((void (*)(void *, SEL, nk_size_t))objc_msgSend)(options, sel_registerName("setLanguageVersion:"),
                                                          language_version);
+        ((void (*)(void *, SEL, nk_ssize_t))objc_msgSend)(options, sel_registerName("setMathMode:"),
+                                                          NUMKONG_METAL_MATH_MODE_SAFE_);
+        ((void (*)(void *, SEL, nk_ssize_t))objc_msgSend)(options, sel_registerName("setMathFloatingPointFunctions:"),
+                                                          NUMKONG_METAL_MATH_FUNCTIONS_PRECISE_);
         void *error = NULL;
         library = ((void *(*)(void *, SEL, void *, void *, void **))objc_msgSend)(
             context->device, sel_registerName("newLibraryWithSource:options:error:"), nk_string_metal_(source), options,

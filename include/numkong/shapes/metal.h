@@ -218,7 +218,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_metal(void const *const *a_packed
                                                      nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                      nk_stream_t stream) {
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    return nk_shapes_launch_metal_(nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_,
+    return nk_shapes_launch_metal_(nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_,
                                    "nk_chamfers_packed_f16_metal_kernel_", nk_size_divide_round_up_(rows * columns, 4),
                                    NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride,
                                    rotations, *limit, NUMKONG_NULL, 0, 0, 0, stream);
@@ -229,7 +229,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_metal(void const *const *a_pack
                                                        nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f32_t const *limit, nk_stream_t stream) {
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, "nk_hausdorffs_packed_f16_metal_kernel_",
+        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_hausdorffs_packed_f16_metal_kernel_",
         nk_size_divide_round_up_(rows * columns, 4), NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results,
         results_stride, rotations, *limit, NUMKONG_NULL, 0, 0, 0, stream);
 }
@@ -238,7 +238,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_metal(void const *const *a_packed, n
                                                   void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
                                                   nk_size_t results_stride, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
-    return nk_shapes_launch_metal_(nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_,
+    return nk_shapes_launch_metal_(nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_,
                                    "nk_rmsds_packed_f16_metal_kernel_", nk_size_divide_round_up_(rows * columns, 4),
                                    ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points, a_packed, rows,
                                    b_packed, columns, results, results_stride, NUMKONG_NULL, NUMKONG_F32_INF,
@@ -270,7 +270,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_metal(void const *co
     if (!rows || !columns) return nk_success_k;
     nk_size_t const largest = nk_shapes_largest_points_metal_(a_packed, rows, b_packed, columns);
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_", 0,
+        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_wassersteinprocrustes_packed_f16_metal_kernel_", 0,
         NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
         workspace, workspace_bytes, largest, nk_wassersteinprocrustes_slot_bytes_metal_(largest), stream);
 }
@@ -283,7 +283,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const
     if (!rows || !columns) return nk_success_k;
     nk_size_t const largest = nk_shapes_largest_points_metal_(a_packed, rows, b_packed, columns);
     return nk_shapes_launch_metal_(
-        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, "nk_gromovwassersteins_packed_f16_metal_kernel_", 0,
+        nk_shapes_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, "nk_gromovwassersteins_packed_f16_metal_kernel_", 0,
         NUMKONG_SIZE_MAX, a_packed, rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
         workspace, workspace_bytes, largest, nk_gromovwassersteins_slot_bytes_metal_(largest), stream);
 }

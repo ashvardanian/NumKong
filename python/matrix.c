@@ -1123,6 +1123,9 @@ char const doc_dots_symmetric[] =                                               
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                    //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                   //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                     //
+    "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"         //
+    "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"             //
+    "    and needs out= there too.\n"                                                                     //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0. A GPU call\n"          //
     "    returns before the kernel finishes.\n\n"                                                         //
     "Returns:\n"                                                                                          //
@@ -1215,6 +1218,9 @@ char const doc_angulars_symmetric[] =                                           
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                     //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                    //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                      //
+    "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"          //
+    "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"              //
+    "    and needs out= there too.\n"                                                                      //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0. A GPU call\n"           //
     "    returns before the kernel finishes.\n\n"                                                          //
     "Returns:\n"                                                                                           //
@@ -1247,6 +1253,9 @@ char const doc_euclideans_symmetric[] =                                         
     "  rows_end (int, optional): One-past-last row to compute, defaulting to count.\n"                   //
     "    Only the upper triangle overlapping with the specified row range is filled.\n"                  //
     "  threads (int, optional): Worker threads, defaulting to 1; ignored on a GPU.\n"                    //
+    "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"        //
+    "    runs on that GPU from memory it reaches, such as a Tensor.copy(capabilities=...),\n"            //
+    "    and needs out= there too.\n"                                                                    //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0. A GPU call\n"         //
     "    returns before the kernel finishes.\n\n"                                                        //
     "Returns:\n"                                                                                         //

@@ -120,7 +120,7 @@ inline ulong nk_f64_from_f32_metal_(uint bits) {
 
 /** Narrows the F64 of @p bits to F32 bits, ties to even, quieting a NaN and keeping the top of its
  *  payload. */
-inline uint nk_f32_from_f64_metal_(ulong bits) {
+inline uint nk_f64_to_f32_metal_(ulong bits) {
     uint const sign = uint(bits >> 32) & 0x80000000u, exponent = uint(bits >> 52) & 0x7FFu;
     ulong const mantissa = bits & 0xFFFFFFFFFFFFFul;
     if (exponent == 0x7FF) return sign | (mantissa ? 0x7FC00000u | (uint(bits >> 29) & 0x7FFFFFu) : 0x7F800000u);
@@ -272,19 +272,19 @@ inline uint2 nk_cast_load_f32c_metal_(device uchar const *bytes, uint dtype, ulo
     switch (dtype) {
     case nk_f32_k: real = u32s[index]; break;
     case nk_f32c_k: real = u32s[index * 2], imaginary = u32s[index * 2 + 1]; break;
-    case nk_f16_k: real = nk_f32_from_f16_metal_(u16s[index]); break;
+    case nk_f16_k: real = nk_f16_to_f32_metal_(u16s[index]); break;
     case nk_f16c_k:
-        real = nk_f32_from_f16_metal_(u16s[index * 2]), imaginary = nk_f32_from_f16_metal_(u16s[index * 2 + 1]);
+        real = nk_f16_to_f32_metal_(u16s[index * 2]), imaginary = nk_f16_to_f32_metal_(u16s[index * 2 + 1]);
         break;
     case nk_bf16_k: real = uint(u16s[index]) << 16; break;
     case nk_bf16c_k: real = uint(u16s[index * 2]) << 16, imaginary = uint(u16s[index * 2 + 1]) << 16; break;
-    case nk_e4m3_k: real = nk_f32_from_e4m3_metal_(bytes[index]); break;
-    case nk_e5m2_k: real = nk_f32_from_e5m2_metal_(bytes[index]); break;
-    case nk_e2m3_k: real = nk_f32_from_e2m3_metal_(bytes[index]); break;
-    case nk_e3m2_k: real = nk_f32_from_e3m2_metal_(bytes[index]); break;
-    case nk_e2m1_k: real = nk_f32_from_e2m1_metal_(nk_cast_nibble_metal_(bytes, index)); break;
-    case nk_ue8m0_k: real = nk_f32_from_ue8m0_metal_(bytes[index]); break;
-    case nk_ue4m3_k: real = nk_f32_from_e4m3_metal_(bytes[index] & 0x7Fu); break;
+    case nk_e4m3_k: real = nk_e4m3_to_f32_metal_(bytes[index]); break;
+    case nk_e5m2_k: real = nk_e5m2_to_f32_metal_(bytes[index]); break;
+    case nk_e2m3_k: real = nk_e2m3_to_f32_metal_(bytes[index]); break;
+    case nk_e3m2_k: real = nk_e3m2_to_f32_metal_(bytes[index]); break;
+    case nk_e2m1_k: real = nk_e2m1_nibble_to_f32_metal_(nk_cast_nibble_metal_(bytes, index)); break;
+    case nk_ue8m0_k: real = nk_ue8m0_to_f32_metal_(bytes[index]); break;
+    case nk_ue4m3_k: real = nk_e4m3_to_f32_metal_(bytes[index] & 0x7Fu); break;
     case nk_i8_k: {
         int const value = (char)bytes[index];
         real = (value < 0 ? 0x80000000u : 0) | nk_f32_from_scaled_integer_metal_(uint(abs(value)), 0);
@@ -440,7 +440,7 @@ inline void nk_cast_store_f64c_metal_(ulong2 value, device uchar *bytes, uint dt
                                      dtype, index);
         break;
     default:
-        nk_cast_store_f32c_metal_(uint2(nk_f32_from_f64_metal_(value.x), nk_f32_from_f64_metal_(value.y)), bytes, dtype,
+        nk_cast_store_f32c_metal_(uint2(nk_f64_to_f32_metal_(value.x), nk_f64_to_f32_metal_(value.y)), bytes, dtype,
                                   index);
         break;
     }
@@ -453,7 +453,7 @@ inline uint nk_cast_code_f64_metal_(ulong bits, uint dtype) {
     case nk_i4_k: return uint(nk_f64_to_integer_metal_(bits, ulong2(8, 7))) & 0xFu;
     case nk_u4_k: return uint(nk_f64_to_integer_metal_(bits, ulong2(0, 15)));
     case nk_u1_k: return (bits << 1) != 0;
-    default: return nk_f32_to_e2m1_metal_(nk_f32_from_f64_metal_(bits));
+    default: return nk_f32_to_e2m1_metal_(nk_f64_to_f32_metal_(bits));
     }
 }
 
@@ -641,7 +641,7 @@ inline uint nk_cast_element_max_metal_(uint dtype) {
 
 /** Decodes one scale byte of @p scale_dtype to F32 bits. */
 inline uint nk_cast_decode_scale_metal_(uint code, uint scale_dtype) {
-    return scale_dtype == nk_ue8m0_k ? nk_f32_from_ue8m0_metal_(code) : nk_f32_from_e4m3_metal_(code & 0x7Fu);
+    return scale_dtype == nk_ue8m0_k ? nk_ue8m0_to_f32_metal_(code) : nk_e4m3_to_f32_metal_(code & 0x7Fu);
 }
 
 /** Reads value @p index of @p dtype as F32 bits, like @c nk_cast_elementwise_serial_ into F32. */
@@ -654,7 +654,7 @@ inline uint nk_cast_decode_f32_metal_(device uchar const *bytes, uint dtype, ulo
     case nk_i32_k:
     case nk_u32_k:
     case nk_i64_k:
-    case nk_u64_k: return nk_f32_from_f64_metal_(nk_cast_load_f64c_metal_(bytes, dtype, index).x);
+    case nk_u64_k: return nk_f64_to_f32_metal_(nk_cast_load_f64c_metal_(bytes, dtype, index).x);
     default: return nk_cast_load_f32c_metal_(bytes, dtype, index).x;
     }
 }

@@ -604,7 +604,12 @@ kernel void nk_attention_pack_mxfp8e5m2_metal_kernel_(constant nk_attention_pack
 /** Whether @p element_type_ quantizes its softmax weights to U8, as the serial I8 kernel does. */
 template <typename element_type_>
 constexpr bool nk_attention_quantized_metal_() {
-    return is_same<element_type_, nk::i8_t>::value;
+    return false;
+}
+
+template <>
+constexpr bool nk_attention_quantized_metal_<nk::i8_t>() {
+    return true;
 }
 
 /** Softmax weight of a probability of one: 255 for U8 weights, one for floats. */
@@ -1751,8 +1756,8 @@ kernel void nk_attention_merge_mxfp8e5m2_metal_kernel_(constant nk_attention_arg
  *  past every edge. */
 template <typename stage_type_, uint step_, typename element_type_, typename queries_type_>
 inline void nk_attention_stage_qk_metal_(queries_type_ queries, thread nk_attention_work_metal_t const &work,
-                                         constant nk_attention_arguments_metal_t &a, ulong head, ulong row_first,
-                                         ulong key_first, ulong depth_first, threadgroup stage_type_ *left,
+                                         constant nk_attention_arguments_metal_t &a, uint head, uint row_first,
+                                         uint key_first, uint depth_first, threadgroup stage_type_ *left,
                                          threadgroup stage_type_ *right, threadgroup int const *bases,
                                          uint thread_index) {
     constexpr uint step = step_;
@@ -1761,7 +1766,7 @@ inline void nk_attention_stage_qk_metal_(queries_type_ queries, thread nk_attent
         uint const row = cell / step, channel = cell % step;
         float value = 0;
         if (row < 32) {
-            ulong const local = row_first + row;
+            uint const local = row_first + row;
             if (local < work.queries && depth_first + channel < a.depth) {
                 auto query = nk_attention_query_row_metal_<element_type_>(queries, a, work.query_first + local, head);
                 query.base = bases[row];
@@ -1770,7 +1775,7 @@ inline void nk_attention_stage_qk_metal_(queries_type_ queries, thread nk_attent
             left[cell] = stage_type_(value);
         }
         else {
-            ulong const position = key_first + row - 32;
+            uint const position = key_first + row - 32;
             if (position < work.length && depth_first + channel < a.depth)
                 value = float(element_type_::load(work.keys + position * row_bytes, depth_first + channel));
             right[cell - 32 * step] = stage_type_(value);
@@ -1781,73 +1786,147 @@ inline void nk_attention_stage_qk_metal_(queries_type_ queries, thread nk_attent
 /** Stages a 64-key panel of the work's values, 32 channels from @p depth_first, into @p right. */
 template <typename stage_type_, typename element_type_>
 inline void nk_attention_stage_v_metal_(thread nk_attention_work_metal_t const &work,
-                                        constant nk_attention_arguments_metal_t &a, ulong key_first, ulong depth_first,
+                                        constant nk_attention_arguments_metal_t &a, uint key_first, uint depth_first,
                                         threadgroup stage_type_ *right, uint thread_index) {
     ulong const row_bytes = a.depth * sizeof(typename element_type_::raw_t);
     for (uint cell = thread_index; cell < 64 * 32; cell += 128) {
-        uint const position = cell / 32, channel = cell % 32;
-        float const value = key_first + position < work.length && depth_first + channel < a.depth
-                                ? float(element_type_::load(work.values + (key_first + position) * row_bytes,
-                                                            depth_first + channel))
+        uint const position = key_first + cell / 32, channel = depth_first + cell % 32;
+        float const value = position < work.length && channel < a.depth
+                                ? float(element_type_::load(work.values + position * row_bytes, channel))
                                 : 0;
         right[cell] = stage_type_(value);
     }
 }
 
 /** Folds a panel of scores, each row under its multiplier from @p multipliers, into each tile row's
- *  running maximum, recording its correction, over the keys the band shows to the row. */
-inline void nk_attention_maximum_metal_(threadgroup float const *scores, threadgroup float *maximum,
-                                        threadgroup float *corrections, threadgroup float const *multipliers,
-                                        thread nk_attention_work_metal_t const &work,
-                                        constant nk_attention_arguments_metal_t &a, ulong row_first, ulong key_first,
-                                        uint thread_index) {
+ *  running maximum, recording its correction, over the keys from @p keys_begin to @p keys_end that
+ *  the band shows to the thread's row, none for rows past the queries, and returns the new maximum
+ *  to the four threads of the row. */
+inline float nk_attention_maximum_metal_(threadgroup float const *scores, threadgroup float *maximum,
+                                         threadgroup float *corrections, threadgroup float const *multipliers,
+                                         uint key_first, uint keys_begin, uint keys_end, uint thread_index) {
     uint const row = thread_index / 4, lane = thread_index % 4;
-    ulong begin, end;
-    nk_attention_row_range_metal_(a, work.first_position + long(row_first + row), work.length, begin, end);
     float value = -INFINITY;
     for (uint column = lane; column < 64; column += 4)
-        if (row_first + row < work.queries && key_first + column >= begin && key_first + column < end)
+        if (key_first + column >= keys_begin && key_first + column < keys_end)
             value = max(value, scores[row * 64 + column] * multipliers[row]);
     value = max(value, simd_shuffle_xor(value, 1));
     value = max(value, simd_shuffle_xor(value, 2));
-    if (!lane) {
-        float const previous = maximum[row], next = max(previous, value);
-        corrections[row] = previous == next ? 1 : nk_exp2_metal_(previous - next);
-        maximum[row] = next;
-    }
+    float const previous = maximum[row], next = max(previous, value);
+    // The row's four threads read the old maximum before its first thread overwrites it
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (!lane) corrections[row] = previous == next ? 1 : fast::exp2(previous - next), maximum[row] = next;
+    return next;
 }
 
-/** Turns a panel of scores, each row under its multiplier from @p multipliers, into staged weights,
- *  U8 ones offset by −128 into @c int8_t, and folds their sum into each tile row's running sum. */
+/** Folds a panel of scores into each tile row's maximum, then turns them into F16 or BF16 weights,
+ *  and folds the sum of the staged weights into each tile row's running sum, over the keys from
+ *  @p keys_begin to @p keys_end that the band shows to the thread's row. The tiles' softmax takes
+ *  the hardware @c fast::exp2, measured faster than @c nk_exp2_metal_ and as close. */
 template <typename stage_type_>
 inline void nk_attention_weights_metal_(threadgroup float const *scores, threadgroup stage_type_ *weights,
-                                        threadgroup float const *maximum, threadgroup float const *corrections,
-                                        threadgroup float *sums, threadgroup float const *multipliers,
-                                        thread nk_attention_work_metal_t const &work,
-                                        constant nk_attention_arguments_metal_t &a, ulong row_first, ulong key_first,
-                                        uint thread_index) {
+                                        threadgroup float *maximum, threadgroup float *corrections,
+                                        threadgroup float *sums, threadgroup float const *multipliers, uint key_first,
+                                        uint keys_begin, uint keys_end, uint thread_index) {
 #pragma clang fp contract(off) reassociate(off)
     uint const row = thread_index / 4, lane = thread_index % 4;
-    ulong begin, end;
-    nk_attention_row_range_metal_(a, work.first_position + long(row_first + row), work.length, begin, end);
+    float const next = nk_attention_maximum_metal_(scores, maximum, corrections, multipliers, key_first, keys_begin,
+                                                   keys_end, thread_index);
     float sum = 0;
     for (uint column = lane; column < 64; column += 4) {
-        float const probability = row_first + row < work.queries && key_first + column >= begin &&
-                                          key_first + column < end
-                                      ? nk_exp2_metal_(scores[row * 64 + column] * multipliers[row] - maximum[row])
+        float const probability = key_first + column >= keys_begin && key_first + column < keys_end
+                                      ? fast::exp2(scores[row * 64 + column] * multipliers[row] - next)
                                       : 0;
-        if (sizeof(stage_type_) == 1) {
-            int const weight = int(floor(probability * 255.0f + 0.5f));
-            weights[row * 64 + column] = stage_type_(weight - 128), sum += float(weight);
-        }
-        else {
-            stage_type_ const weight = stage_type_(probability);
-            weights[row * 64 + column] = weight, sum += float(weight);
-        }
+        stage_type_ const weight = stage_type_(probability);
+        weights[row * 64 + column] = weight, sum += float(weight);
     }
     sum += simd_shuffle_xor(sum, 1);
     sum += simd_shuffle_xor(sum, 2);
     if (!lane) sums[row] = sums[row] * corrections[row] + sum;
+}
+
+/** @c nk_attention_weights_metal_ for U8 weights, round(255 · p) offset by −128 into @c int8_t. */
+inline void nk_attention_weights_metal_(threadgroup float const *scores, threadgroup int8_t *weights,
+                                        threadgroup float *maximum, threadgroup float *corrections,
+                                        threadgroup float *sums, threadgroup float const *multipliers, uint key_first,
+                                        uint keys_begin, uint keys_end, uint thread_index) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const row = thread_index / 4, lane = thread_index % 4;
+    float const next = nk_attention_maximum_metal_(scores, maximum, corrections, multipliers, key_first, keys_begin,
+                                                   keys_end, thread_index);
+    float sum = 0;
+    for (uint column = lane; column < 64; column += 4) {
+        float const probability = key_first + column >= keys_begin && key_first + column < keys_end
+                                      ? fast::exp2(scores[row * 64 + column] * multipliers[row] - next)
+                                      : 0;
+        int const weight = int(floor(probability * 255.0f + 0.5f));
+        weights[row * 64 + column] = int8_t(weight - 128), sum += float(weight);
+    }
+    sum += simd_shuffle_xor(sum, 1);
+    sum += simd_shuffle_xor(sum, 2);
+    if (!lane) sums[row] = sums[row] * corrections[row] + sum;
+}
+
+/** Rescales a tile's outputs by each row's correction and adds a panel's P · V through
+ *  @p scores, 32 channels at a time, slot @c 8c+i of each thread holding the cell that
+ *  @c nk_attention_cell_metal_ names. */
+template <typename operations_type_, typename element_type_, typename stage_type_>
+inline void nk_attention_accumulate_metal_(thread float *output, thread nk_attention_work_metal_t const &work,
+                                           constant nk_attention_arguments_metal_t &a, uint key_first,
+                                           threadgroup stage_type_ *left, threadgroup stage_type_ *right,
+                                           threadgroup float *scores, threadgroup float const *corrections,
+                                           uint thread_index, uint warp) {
+#pragma unroll
+    for (uint depth_first = 0; depth_first < 128; depth_first += 32) {
+        if (depth_first >= a.depth) continue;
+        operations_type_::pv(element_type_ {}, work, a, key_first, depth_first, left, right, scores, thread_index,
+                             warp);
+#pragma unroll
+        for (uint index = 0; index < 8; ++index) {
+            uint const cell = thread_index + index * 128, slot = depth_first / 32 * 8 + index;
+            output[slot] = output[slot] * corrections[cell / 32] + scores[cell];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+/** The row and channel of output slot @p slot of thread @p thread_index, as
+ *  @c nk_attention_accumulate_metal_ lays them out. */
+inline bool nk_attention_cell_metal_(uint slot, uint thread_index, thread uint &row, thread uint &channel) {
+    uint const cell = thread_index + slot % 8 * 128;
+    row = cell / 32, channel = slot / 8 * 32 + cell % 32;
+    return true;
+}
+
+/** Zeroes the window's rows of a tile's outputs, @p outputs holding its first row, for the panels
+ *  to accumulate into. */
+inline void nk_attention_zero_outputs_metal_(device float *outputs, thread nk_attention_work_metal_t const &work,
+                                             uint row_first, uint depth, uint output_stride, uint thread_index) {
+    for (uint cell = thread_index; cell < 32 * depth; cell += 128) {
+        uint const local = row_first + cell / depth, channel = cell % depth;
+        if (local >= work.row_begin && local < work.row_end) outputs[(cell / depth) * output_stride + channel] = 0;
+    }
+}
+
+/** Folds every panel of a tile into each row's maximum before any weight, as U8 weights need, and
+ *  resets the corrections those folds record. */
+template <typename operations_type_, typename element_type_, typename queries_type_, typename stage_type_>
+inline void nk_attention_maximum_panels_metal_(queries_type_ queries, thread nk_attention_work_metal_t const &work,
+                                               constant nk_attention_arguments_metal_t &a, uint head, uint row_first,
+                                               uint panel_begin, uint panel_end, uint keys_begin, uint keys_end,
+                                               threadgroup stage_type_ *left, threadgroup stage_type_ *right,
+                                               threadgroup float *scores, threadgroup float *maximum,
+                                               threadgroup float *corrections, threadgroup float const *multipliers,
+                                               threadgroup int const *bases, uint thread_index, uint warp) {
+    for (uint key_first = panel_begin; key_first < panel_end; key_first += 64) {
+        operations_type_::qk(element_type_ {}, queries, work, a, head, row_first, key_first, left, right, scores, bases,
+                             thread_index, warp);
+        nk_attention_maximum_metal_(scores, maximum, corrections, multipliers, key_first, keys_begin, keys_end,
+                                    thread_index);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (thread_index < 32) corrections[thread_index] = 1;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 }
 
 /** Where a tile keeps its output rows between panels: in registers up to depth 128, or in the
@@ -1857,6 +1936,79 @@ enum nk_attention_accumulation_metal_t {
     nk_attention_accumulate_registers_metal_k,
 };
 
+/** Rescales the window's rows of a tile's outputs by each row's correction and adds a panel's
+ *  P · V in place, 32 channels at a time, @p outputs holding the tile's first row. */
+template <typename operations_type_, typename element_type_, typename stage_type_>
+inline void nk_attention_accumulate_rows_metal_(device float *outputs, uint output_stride,
+                                                thread nk_attention_work_metal_t const &work,
+                                                constant nk_attention_arguments_metal_t &a, uint row_first,
+                                                uint key_first, threadgroup stage_type_ *left,
+                                                threadgroup stage_type_ *right, threadgroup float *scores,
+                                                threadgroup float const *corrections, uint thread_index, uint warp) {
+    uint const depth = uint(a.depth);
+    for (uint depth_first = 0; depth_first < depth; depth_first += 32) {
+        operations_type_::pv(element_type_ {}, work, a, key_first, depth_first, left, right, scores, thread_index,
+                             warp);
+        for (uint index = 0; index < 8; ++index) {
+            uint const cell = thread_index + index * 128;
+            uint const local = row_first + cell / 32, channel = depth_first + cell % 32;
+            if (local < work.row_begin || local >= work.row_end || channel >= depth) continue;
+            device float *destination = outputs + (cell / 32) * output_stride + channel;
+            *destination = *destination * corrections[cell / 32] + scores[cell];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);
+    }
+}
+
+/** Adds a panel's P · V into a tile's outputs, kept where @p accumulation_ says. */
+template <nk_attention_accumulation_metal_t accumulation_, typename operations_type_, typename element_type_,
+          typename stage_type_>
+inline void nk_attention_accumulate_panel_metal_(thread float *accumulation, device float *outputs, uint output_stride,
+                                                 thread nk_attention_work_metal_t const &work,
+                                                 constant nk_attention_arguments_metal_t &a, uint row_first,
+                                                 uint key_first, threadgroup stage_type_ *left,
+                                                 threadgroup stage_type_ *right, threadgroup float *scores,
+                                                 threadgroup float const *corrections, uint thread_index, uint warp) {
+    if constexpr (accumulation_ == nk_attention_accumulate_registers_metal_k)
+        operations_type_::accumulate(element_type_ {}, accumulation, work, a, key_first, left, right, scores,
+                                     corrections, thread_index, warp);
+    else
+        nk_attention_accumulate_rows_metal_<operations_type_, element_type_>(outputs, output_stride, work, a, row_first,
+                                                                             key_first, left, right, scores,
+                                                                             corrections, thread_index, warp);
+}
+
+/** Normalizes the window's rows of a tile's outputs by each row's sum in @p sums and stores them,
+ *  from the registers in @p accumulation or in place, as @p accumulation_ says. */
+template <nk_attention_accumulation_metal_t accumulation_, typename operations_type_, typename element_type_,
+          typename query_type_>
+inline void nk_attention_store_outputs_metal_(thread float const *accumulation, device float *outputs,
+                                              uint output_stride, thread query_type_ const &tile_query,
+                                              thread nk_attention_work_metal_t const &work,
+                                              constant nk_attention_arguments_metal_t &a, uint row_first,
+                                              threadgroup float const *sums, uint thread_index) {
+    uint const depth = uint(a.depth);
+    if constexpr (accumulation_ == nk_attention_accumulate_registers_metal_k) {
+#pragma unroll
+        for (uint slot = 0; slot < 32; ++slot) {
+            uint row, channel;
+            if (!operations_type_::cell(element_type_ {}, a, slot, thread_index, row, channel)) continue;
+            uint const local = row_first + row;
+            if (local < work.row_begin || local >= work.row_end || channel >= depth) continue;
+            outputs[row * output_stride + channel] = tile_query.output(accumulation[slot] *
+                                                                       tile_query.normalization(sums[row]));
+        }
+    }
+    else
+        for (uint cell = thread_index; cell < 32 * depth; cell += 128) {
+            uint const local = row_first + cell / depth, channel = cell % depth;
+            float const sum = sums[cell / depth];
+            device float *destination = outputs + (cell / depth) * output_stride + channel;
+            if (local >= work.row_begin && local < work.row_end)
+                *destination = tile_query.output(*destination * tile_query.normalization(sum));
+        }
+}
+
 /**
  *  @brief The tiled attention @c apple9 and @c apple10 share: Q · K and P · V of 32-row tiles
  *      and 64-key panels on @p operations_type_ matrices, with the online softmax between them.
@@ -1865,7 +2017,8 @@ enum nk_attention_accumulation_metal_t {
  *  match one call over the grid bit for bit; only the window's rows are stored. U8 weights take the
  *  maximum over every panel first, and decode segments of up to four queries take the rows kernel.
  *  Each row's multiplier and base land in @p multipliers and @p bases, and rows on the exact path
- *  sweep alone after their tile, overwriting what it stored for them.
+ *  sweep alone after their tile, overwriting what it stored for them. The operations take the
+ *  element type as a tag, picking each dtype's own Q · K and P · V.
  */
 template <typename stage_type_, typename operations_type_, typename element_type_,
           nk_attention_accumulation_metal_t accumulation_, typename queries_type_>
@@ -1877,12 +2030,13 @@ inline void nk_attention_matrix_metal_(queries_type_ queries, device uchar const
                                        threadgroup float *maximum, threadgroup float *corrections,
                                        threadgroup float *sums, threadgroup float *multipliers,
                                        threadgroup int *bases) {
-    using stage_t = stage_type_;
     using operations_t = operations_type_;
     constexpr bool resident = accumulation_ == nk_attention_accumulate_registers_metal_k;
+    constexpr bool quantized = nk_attention_quantized_metal_<element_type_>();
+    uint const depth = uint(a.depth);
     ulong const segments = nk_attention_segments_metal_(packed, a);
     for (ulong pair = group.x; pair < segments * a.heads; pair += groups.x) {
-        ulong const head = pair % a.heads;
+        uint const head = uint(pair % a.heads);
         nk_attention_work_metal_t work;
         if (!nk_attention_work_metal_<element_type_>(packed, query_offsets, a, segments, pair, work)) continue;
         if (work.queries <= 4 && a.depth <= 256) {
@@ -1890,13 +2044,20 @@ inline void nk_attention_matrix_metal_(queries_type_ queries, device uchar const
                                                        warp, thread_index % 32, scores);
             continue;
         }
-        for (ulong row_first = (work.row_begin / 32 + group.y) * 32; row_first < work.row_end;
-             row_first += ulong(groups.y) * 32) {
-            ulong key_begin, key_end;
+        for (uint row_first = (uint(work.row_begin) / 32 + group.y) * 32; row_first < work.row_end;
+             row_first += groups.y * 32) {
+            ulong key_begin, key_end, row_keys_begin = 0, row_keys_end = 0;
             nk_attention_tile_keys_metal_(a, work.first_position + long(row_first),
-                                          work.first_position + long(min(row_first + 32, work.queries) - 1),
+                                          work.first_position + long(min(ulong(row_first) + 32, work.queries) - 1),
                                           work.length, key_begin, key_end);
-            key_begin = key_begin < key_end ? key_begin & ~63ul : key_end;
+            uint const panel_end = uint(key_end),
+                       panel_begin = key_begin < key_end ? uint(key_begin) & ~63u : panel_end;
+            // A thread folds a quarter of a row's columns, whose keys hold across the tile's panels
+            uint const row = thread_index / 4;
+            if (row_first + row < work.queries)
+                nk_attention_row_range_metal_(a, work.first_position + long(row_first + row), work.length,
+                                              row_keys_begin, row_keys_end);
+            uint const keys_begin = uint(row_keys_begin), keys_end = uint(row_keys_end);
             if (thread_index < 32) {
                 maximum[thread_index] = -INFINITY, sums[thread_index] = 0, corrections[thread_index] = 1;
                 multipliers[thread_index] = 0, bases[thread_index] = 0;
@@ -1912,83 +2073,29 @@ inline void nk_attention_matrix_metal_(queries_type_ queries, device uchar const
                                                                            head);
             nk_attention_rebase_metal_(tile_query, a, work);
             float accumulation[resident ? 32 : 1] = {};
+            // Output rows of the tile, one byte offset for all of them
+            device float *outputs = (device float *)(output + (work.query_first + row_first) * a.output_stride) +
+                                    ulong(head) * depth;
+            uint const output_stride = uint(a.output_stride / sizeof(float));
             if constexpr (!resident)
-                for (ulong cell = thread_index; cell < 32 * a.depth; cell += 128) {
-                    ulong const local = row_first + cell / a.depth, channel = cell % a.depth,
-                                row = work.query_first + local;
-                    device float *destination = (device float *)(output + row * a.output_stride) + head * a.depth;
-                    if (local >= work.row_begin && local < work.row_end) destination[channel] = 0;
-                }
+                nk_attention_zero_outputs_metal_(outputs, work, row_first, depth, output_stride, thread_index);
             threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);
-            if constexpr (sizeof(stage_t) == 1) {
-                for (ulong key_first = key_begin; key_first < key_end; key_first += 64) {
-                    operations_t::template qk<stage_t, element_type_>(queries, work, a, head, row_first, key_first,
-                                                                      left, right, scores, bases, thread_index, warp);
-                    nk_attention_maximum_metal_(scores, maximum, corrections, multipliers, work, a, row_first,
-                                                key_first, thread_index);
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                }
-                if (thread_index < 32) corrections[thread_index] = 1;
+            if constexpr (quantized)
+                nk_attention_maximum_panels_metal_<operations_t, element_type_>(
+                    queries, work, a, head, row_first, panel_begin, panel_end, keys_begin, keys_end, left, right,
+                    scores, maximum, corrections, multipliers, bases, thread_index, warp);
+            for (uint key_first = panel_begin; key_first < panel_end; key_first += 64) {
+                operations_t::qk(element_type_ {}, queries, work, a, head, row_first, key_first, left, right, scores,
+                                 bases, thread_index, warp);
+                nk_attention_weights_metal_(scores, left, maximum, corrections, sums, multipliers, key_first,
+                                            keys_begin, keys_end, thread_index);
                 threadgroup_barrier(mem_flags::mem_threadgroup);
+                nk_attention_accumulate_panel_metal_<accumulation_, operations_t, element_type_>(
+                    accumulation, outputs, output_stride, work, a, row_first, key_first, left, right, scores,
+                    corrections, thread_index, warp);
             }
-            for (ulong key_first = key_begin; key_first < key_end; key_first += 64) {
-                operations_t::template qk<stage_t, element_type_>(queries, work, a, head, row_first, key_first, left,
-                                                                  right, scores, bases, thread_index, warp);
-                if constexpr (sizeof(stage_t) != 1) {
-                    nk_attention_maximum_metal_(scores, maximum, corrections, multipliers, work, a, row_first,
-                                                key_first, thread_index);
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                }
-                nk_attention_weights_metal_(scores, left, maximum, corrections, sums, multipliers, work, a, row_first,
-                                            key_first, thread_index);
-                threadgroup_barrier(mem_flags::mem_threadgroup);
-#pragma unroll
-                for (ulong depth_first = 0; depth_first < (resident ? 128 : a.depth); depth_first += 32) {
-                    if (depth_first >= a.depth) continue;
-                    nk_attention_stage_v_metal_<stage_t, element_type_>(work, a, key_first, depth_first, right,
-                                                                        thread_index);
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    operations_t::template pv<stage_t>(left, right, scores, thread_index, warp);
-#pragma unroll
-                    for (uint index = 0; index < 8; ++index) {
-                        uint const cell = thread_index + index * 128;
-                        ulong const local = row_first + cell / 32, channel = depth_first + cell % 32;
-                        ulong const row = work.query_first + local;
-                        if constexpr (resident) {
-                            uint const slot = uint(depth_first / 32) * 8 + index;
-                            accumulation[slot] = accumulation[slot] * corrections[cell / 32] + scores[cell];
-                        }
-                        else if (local >= work.row_begin && local < work.row_end && channel < a.depth) {
-                            device float *destination = (device float *)(output + row * a.output_stride) +
-                                                        head * a.depth;
-                            destination[channel] = destination[channel] * corrections[cell / 32] + scores[cell];
-                        }
-                    }
-                    threadgroup_barrier(resident ? mem_flags::mem_threadgroup
-                                                 : mem_flags::mem_threadgroup | mem_flags::mem_device);
-                }
-            }
-            if constexpr (resident) {
-#pragma unroll
-                for (uint slot = 0; slot < 32; ++slot) {
-                    uint const cell = thread_index + slot % 8 * 128;
-                    ulong const local = row_first + cell / 32, row = work.query_first + local;
-                    ulong const channel = slot / 8 * 32 + cell % 32;
-                    float const sum = sums[cell / 32];
-                    if (local < work.row_begin || local >= work.row_end || channel >= a.depth) continue;
-                    device float *destination = (device float *)(output + row * a.output_stride) + head * a.depth;
-                    destination[channel] = tile_query.output(accumulation[slot] * tile_query.normalization(sum));
-                }
-            }
-            else
-                for (ulong cell = thread_index; cell < 32 * a.depth; cell += 128) {
-                    ulong const local = row_first + cell / a.depth, channel = cell % a.depth,
-                                row = work.query_first + local;
-                    float const sum = sums[cell / a.depth];
-                    device float *destination = (device float *)(output + row * a.output_stride) + head * a.depth;
-                    if (local >= work.row_begin && local < work.row_end)
-                        destination[channel] = tile_query.output(destination[channel] * tile_query.normalization(sum));
-                }
+            nk_attention_store_outputs_metal_<accumulation_, operations_t, element_type_>(
+                accumulation, outputs, output_stride, tile_query, work, a, row_first, sums, thread_index);
             if (thread_index < 32 && row_first + thread_index >= work.row_begin &&
                 row_first + thread_index < work.row_end)
                 nk_attention_store_log_sum_exp_metal_(
@@ -1996,7 +2103,7 @@ inline void nk_attention_matrix_metal_(queries_type_ queries, device uchar const
                     nk_attention_log_sum_exp_metal_(maximum[thread_index], sums[thread_index],
                                                     nk_attention_unit_metal_<element_type_>()));
             threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);
-            for (ulong local = row_first + warp; local < min(row_first + 32, work.row_end); local += 4) {
+            for (uint local = row_first + warp; local < row_first + 32 && local < work.row_end; local += 4) {
                 if (local < work.row_begin) continue;
                 auto query = nk_attention_query_row_metal_<element_type_>(queries, a, work.query_first + local, head);
                 nk_attention_rebase_metal_(query, a, work);
@@ -2006,6 +2113,38 @@ inline void nk_attention_matrix_metal_(queries_type_ queries, device uchar const
         }
     }
 }
+
+/**
+ *  @brief Stamps the packed attention kernel of one dtype on a tiled capability, the twin of
+ *      @c nk_define_attention_packed_simt_: it opens the launch record's addresses, keeps a tile's
+ *      stages and softmax state in threadgroup memory, and runs that capability's tiles.
+ *
+ *  @param[in] input_type The dtype the kernel is named after, like @c f16 or @c mxfp4.
+ *  @param[in] isa The capability, like @c apple10, whose @c nk_attention_tiles_<isa>_ it runs.
+ *  @param[in] stage_type What operands and weights stage in, like @c half.
+ *  @param[in] panel_elements Elements of the stage the K and V panels share.
+ *  @param[in] element_type How the planes store their elements, like @c nk::f16_t.
+ *  @param[in] ... The queries the tiles read: @c queries, or the block-scaled queries over them.
+ */
+#define nk_define_attention_packed_metal_(input_type, isa, stage_type, panel_elements, element_type, ...)             \
+    kernel void nk_attention_packed_##input_type##_##isa##_kernel_(                                                   \
+        constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],                                             \
+        uint2 group [[threadgroup_position_in_grid]], uint2 groups [[threadgroups_per_grid]],                         \
+        uint thread_index [[thread_index_in_threadgroup]], uint warp [[simdgroup_index_in_threadgroup]]) {            \
+        device uchar const *queries = (device uchar const *)arguments.queries;                                        \
+        device uchar const *packed = (device uchar const *)arguments.packed;                                          \
+        device uchar *output = (device uchar *)arguments.output;                                                      \
+        device uint const *query_offsets = (device uint const *)arguments.query_offsets;                              \
+        device float *log_sum_exp = (device float *)arguments.log_sum_exp;                                            \
+        [[maybe_unused]] device uchar const *query_scales = (device uchar const *)arguments.query_scales;             \
+        [[maybe_unused]] device float const *query_tensor_scale = (device float const *)arguments.query_tensor_scale; \
+        threadgroup stage_type left[32 * 64], right[panel_elements];                                                  \
+        threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];                   \
+        threadgroup int bases[32];                                                                                    \
+        nk_attention_tiles_##isa##_<stage_type, element_type>(                                                        \
+            __VA_ARGS__, packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp,    \
+            left, right, scores, maximum, corrections, sums, multipliers, bases);                                     \
+    }
 
 /** Fills @p work with every query row of @p task, segment × K and V heads + K and V head, and that
  *  head's planes, returning false when the queries run past the rows the call addresses or the

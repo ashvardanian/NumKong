@@ -12,13 +12,13 @@
  *  Every signature matches the @c cuda capability's, with an @c id<MTLCommandQueue> as the stream,
  *  and block-scaled entries take their codes, block scales and NVFP4 tensor scale by reference, as
  *  the serial ones do. The pack, its shape reader and the launch core serve @c apple9 and
- *  @c apple10 too. The kernels travel as their own <tt>.metal</tt> source, compiled on the device at first
- *  use under Metal 3.1, the first with @c bfloat. Only the shape reader reads device memory on the
- *  host, after waiting on the stream: the other entries trust the pack and the query offsets, and
- *  the kernels read the tensor scales. Attention checks that the @c query_token_count rows of the
- *  queries, their scales and the outputs lie in their buffers, and its kernels stay below that row
- *  and inside the bytes the pack and offsets hold past their pointers. Gradients also keep the key
- *  and value gradient rows inside the bytes their buffers hold.
+ *  @c apple10 too. The kernels travel as their own <tt>.metal</tt> source.
+ *  The device compiles it at first use under Metal 4.0. Only the shape reader reads device memory
+ *  on the host, after waiting on the stream: the other entries trust the pack and the query
+ *  offsets, and the kernels read the tensor scales. Attention checks that the @c query_token_count
+ *  rows of the queries, their scales and the outputs lie in their buffers, and its kernels stay
+ *  below that row and inside the bytes the pack and offsets hold past their pointers. Gradients
+ *  also keep the key and value gradient rows inside the bytes their buffers hold.
  *
  *  The @c metal baseline gives every query row a SIMD-group, while @c apple9 and @c apple10 attend
  *  32-row tiles against 64-key panels, on SIMD-group matrices and on the @c matmul2d tensor
@@ -161,7 +161,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_metal_(char const *kernel, n
     for (nk_size_t index = 0; index != 4; ++index)
         if (!buffers[index]) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_attention_source_metal_, kernel,
-                                              NUMKONG_METAL_LANGUAGE_3_1_);
+                                              NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -289,7 +289,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
 
     if (tasks_begin == 0) {
         void *const pipeline = nk_pipeline_metal_(call.context, nk_attention_source_metal_, directory_kernel,
-                                                  NUMKONG_METAL_LANGUAGE_3_1_);
+                                                  NUMKONG_METAL_LANGUAGE_4_0_);
         if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
         nk_encoder_metal_(&call, pipeline);
         nk_metal_size_t const grid = {1, 1, 1}, threads = {32, 1, 1};
@@ -297,7 +297,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
         nk_attention_encode_metal_(&call, grid, threads);
     }
     void *const pipeline = nk_pipeline_metal_(call.context, nk_attention_source_metal_, pack_kernel,
-                                              NUMKONG_METAL_LANGUAGE_3_1_);
+                                              NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     nk_size_t const groups = end - tasks_begin, groups_limit = 65535;
@@ -437,8 +437,9 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_metal_(
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
-    nk_size_t const row_groups = nk_min_of_two(32, nk_size_divide_round_up_(rows, 32));
-    nk_size_t const groups = pairs < 65535 / row_groups ? pairs : 65535 / row_groups;
+    // A threadgroup per 32-row tile of every pair, as far as 65535 of them reach
+    nk_size_t const groups = nk_max_of_two(1, nk_min_of_two(pairs, 65535));
+    nk_size_t const row_groups = nk_min_of_two(65535 / groups, nk_size_divide_round_up_(rows, 32));
     nk_metal_size_t const grid = {groups, row_groups, 1}, threads = {128, 1, 1};
     return nk_dispatch_metal_(&call, grid, threads);
 }
@@ -614,7 +615,7 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_metal(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_bf16_metal_kernel_", "nk_attention_split_bf16_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_bf16_metal_kernel_", sizeof(nk_bf16_t), depth * sizeof(nk_bf16_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -631,7 +632,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_metal(
     nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     return nk_attention_backward_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_backward_keys_bf16_metal_kernel_", "nk_attention_backward_queries_bf16_metal_kernel_", 8, 256,
         sizeof(nk_bf16_t), head_count, key_value_head_count, depth, query_offsets, query_token_count, scale,
         keys_before, keys_after, queries, query_stride, key_value_packed, output, output_gradient, output_stride,
@@ -674,7 +675,7 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_metal(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_f16_metal_kernel_", "nk_attention_split_f16_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_f16_metal_kernel_", sizeof(nk_f16_t), depth * sizeof(nk_f16_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -717,7 +718,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_metal(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_e4m3_metal_kernel_", "nk_attention_split_e4m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_e4m3_metal_kernel_", sizeof(nk_e4m3_t), depth * sizeof(nk_e4m3_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -762,7 +763,7 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_metal(nk_size_t head_count, nk_si
                                                      nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
                                                      nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k, "nk_attention_packed_i8_metal_kernel_",
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k, "nk_attention_packed_i8_metal_kernel_",
         "nk_attention_split_i8_metal_kernel_", "nk_attention_weights_i8_metal_kernel_",
         "nk_attention_merge_i8_metal_kernel_", sizeof(nk_i8_t), depth * sizeof(nk_i8_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -806,7 +807,7 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_nvfp4_metal_kernel_", "nk_attention_split_nvfp4_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_nvfp4_metal_kernel_", sizeof(nk_f16_t), depth / 2, depth / 16, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -851,7 +852,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_mxfp4_metal_kernel_", "nk_attention_split_mxfp4_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp4_metal_kernel_", sizeof(nk_bf16_t), depth / 2, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -894,7 +895,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_mxfp6e2m3_metal_kernel_", "nk_attention_split_mxfp6e2m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp6e2m3_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -937,7 +938,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_mxfp6e3m2_metal_kernel_", "nk_attention_split_mxfp6e3m2_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp6e3m2_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -980,7 +981,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_mxfp8e4m3_metal_kernel_", "nk_attention_split_mxfp8e4m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp8e4m3_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -1023,7 +1024,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_metal(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_metal_k,
+        nk_attention_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_metal_k,
         "nk_attention_packed_mxfp8e5m2_metal_kernel_", "nk_attention_split_mxfp8e5m2_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp8e5m2_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,

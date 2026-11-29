@@ -13,17 +13,18 @@
  *  gradient slice in sixteen 8 × 8 blocks.
  */
 
-/** The Q · K and P · V tiles of @c nk_attention_matrix_metal_ on @c simdgroup_matrix products. */
+/** The Q · K and P · V tiles of @c nk_attention_matrix_metal_ on @c simdgroup_matrix products,
+ *  every dtype staged alike in @p stage_type_. */
 struct nk_attention_operations_apple9_t {
-    template <typename stage_type_, typename element_type_, typename queries_type_>
-    static inline void qk(queries_type_ queries, thread nk_attention_work_metal_t const &work,
-                          constant nk_attention_arguments_metal_t &a, ulong head, ulong row_first, ulong key_first,
+    template <typename element_type_, typename queries_type_, typename stage_type_>
+    static inline void qk(element_type_, queries_type_ queries, thread nk_attention_work_metal_t const &work,
+                          constant nk_attention_arguments_metal_t &a, uint head, uint row_first, uint key_first,
                           threadgroup stage_type_ *left, threadgroup stage_type_ *right, threadgroup float *scores,
                           threadgroup int const *bases, uint thread_index, uint warp) {
         using stage_t = stage_type_;
         simdgroup_matrix<float, 8, 8> sums[8];
         for (uint column = 0; column < 8; ++column) sums[column] = make_filled_simdgroup_matrix<float, 8, 8>(0);
-        for (ulong depth_first = 0; depth_first < a.depth; depth_first += 32) {
+        for (uint depth_first = 0; depth_first < a.depth; depth_first += 32) {
             nk_attention_stage_qk_metal_<stage_t, 32, element_type_>(queries, work, a, head, row_first, key_first,
                                                                      depth_first, left, right, bases, thread_index);
             threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -43,9 +44,13 @@ struct nk_attention_operations_apple9_t {
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
-    template <typename stage_type_>
-    static inline void pv(threadgroup stage_type_ const *left, threadgroup stage_type_ const *right,
-                          threadgroup float *scores, [[maybe_unused]] uint thread_index, uint warp) {
+    template <typename element_type_, typename stage_type_>
+    static inline void pv(element_type_, thread nk_attention_work_metal_t const &work,
+                          constant nk_attention_arguments_metal_t &a, uint key_first, uint depth_first,
+                          threadgroup stage_type_ *left, threadgroup stage_type_ *right, threadgroup float *scores,
+                          uint thread_index, uint warp) {
+        nk_attention_stage_v_metal_<stage_type_, element_type_>(work, a, key_first, depth_first, right, thread_index);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint column = 0; column < 4; ++column) {
             simdgroup_matrix<float, 8, 8> sum = make_filled_simdgroup_matrix<float, 8, 8>(0);
             for (uint key = 0; key < 64; key += 8) {
@@ -57,6 +62,22 @@ struct nk_attention_operations_apple9_t {
             simdgroup_store(sum, scores + warp * 8 * 32 + column * 8, 32);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    template <typename element_type_, typename stage_type_>
+    static inline void accumulate(element_type_, thread float *output, thread nk_attention_work_metal_t const &work,
+                                  constant nk_attention_arguments_metal_t &a, uint key_first,
+                                  threadgroup stage_type_ *left, threadgroup stage_type_ *right,
+                                  threadgroup float *scores, threadgroup float const *corrections, uint thread_index,
+                                  uint warp) {
+        nk_attention_accumulate_metal_<nk_attention_operations_apple9_t, element_type_>(
+            output, work, a, key_first, left, right, scores, corrections, thread_index, warp);
+    }
+
+    template <typename element_type_>
+    static inline bool cell(element_type_, constant nk_attention_arguments_metal_t &, uint slot, uint thread_index,
+                            thread uint &row, thread uint &channel) {
+        return nk_attention_cell_metal_(slot, thread_index, row, channel);
     }
 };
 
@@ -83,190 +104,27 @@ inline void nk_attention_tiles_apple9_(queries_type_ queries, device uchar const
             scores, maximum, corrections, sums, multipliers, bases);
 }
 
-kernel void nk_attention_packed_bf16_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 group [[threadgroup_position_in_grid]],
-                                                    uint2 groups [[threadgroups_per_grid]],
-                                                    uint thread_index [[thread_index_in_threadgroup]],
-                                                    uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(queries, packed, output, query_offsets, log_sum_exp, arguments,
-                                                   group, groups, thread_index, warp, left, right, scores, maximum,
-                                                   corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_f16_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],
-                                                   uint2 group [[threadgroup_position_in_grid]],
-                                                   uint2 groups [[threadgroups_per_grid]],
-                                                   uint thread_index [[thread_index_in_threadgroup]],
-                                                   uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    threadgroup half left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<half, nk::f16_t>(queries, packed, output, query_offsets, log_sum_exp, arguments, group,
-                                                groups, thread_index, warp, left, right, scores, maximum, corrections,
-                                                sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_e4m3_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],
-                                                    uint2 group [[threadgroup_position_in_grid]],
-                                                    uint2 groups [[threadgroups_per_grid]],
-                                                    uint thread_index [[thread_index_in_threadgroup]],
-                                                    uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    threadgroup half left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<half, nk::e4m3_t>(queries, packed, output, query_offsets, log_sum_exp, arguments, group,
-                                                 groups, thread_index, warp, left, right, scores, maximum, corrections,
-                                                 sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_nvfp4_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],
-                                                     uint2 group [[threadgroup_position_in_grid]],
-                                                     uint2 groups [[threadgroups_per_grid]],
-                                                     uint thread_index [[thread_index_in_threadgroup]],
-                                                     uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    device float const *query_tensor_scale = (device float const *)arguments.query_tensor_scale;
-    threadgroup half left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<half, nk::f16_t>(
-        nk_attention_scaled_queries_metal_<nk::e2m1x2_t, 16, nk_cross_scale_e4m3_metal_k>(
-            queries, query_scales, query_tensor_scale, packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_mxfp4_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments [[buffer(0)]],
-                                                     uint2 group [[threadgroup_position_in_grid]],
-                                                     uint2 groups [[threadgroups_per_grid]],
-                                                     uint thread_index [[thread_index_in_threadgroup]],
-                                                     uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(
-        nk_attention_scaled_queries_metal_<nk::e2m1x2_t, 32, nk_cross_scale_e8m0_metal_k>(queries, query_scales,
-                                                                                          nullptr, packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_mxfp6e2m3_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments
-                                                         [[buffer(0)]],
-                                                         uint2 group [[threadgroup_position_in_grid]],
-                                                         uint2 groups [[threadgroups_per_grid]],
-                                                         uint thread_index [[thread_index_in_threadgroup]],
-                                                         uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(
-        nk_attention_scaled_queries_metal_<nk::e2m3_t, 32, nk_cross_scale_e8m0_metal_k>(queries, query_scales, nullptr,
-                                                                                        packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_mxfp6e3m2_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments
-                                                         [[buffer(0)]],
-                                                         uint2 group [[threadgroup_position_in_grid]],
-                                                         uint2 groups [[threadgroups_per_grid]],
-                                                         uint thread_index [[thread_index_in_threadgroup]],
-                                                         uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(
-        nk_attention_scaled_queries_metal_<nk::e3m2_t, 32, nk_cross_scale_e8m0_metal_k>(queries, query_scales, nullptr,
-                                                                                        packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_mxfp8e4m3_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments
-                                                         [[buffer(0)]],
-                                                         uint2 group [[threadgroup_position_in_grid]],
-                                                         uint2 groups [[threadgroups_per_grid]],
-                                                         uint thread_index [[thread_index_in_threadgroup]],
-                                                         uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(
-        nk_attention_scaled_queries_metal_<nk::e4m3_t, 32, nk_cross_scale_e8m0_metal_k>(queries, query_scales, nullptr,
-                                                                                        packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
-
-kernel void nk_attention_packed_mxfp8e5m2_apple9_kernel_(constant nk_attention_arguments_metal_t &arguments
-                                                         [[buffer(0)]],
-                                                         uint2 group [[threadgroup_position_in_grid]],
-                                                         uint2 groups [[threadgroups_per_grid]],
-                                                         uint thread_index [[thread_index_in_threadgroup]],
-                                                         uint warp [[simdgroup_index_in_threadgroup]]) {
-    device uchar const *queries = (device uchar const *)arguments.queries;
-    device uchar const *packed = (device uchar const *)arguments.packed;
-    device uchar *output = (device uchar *)arguments.output;
-    device uint const *query_offsets = (device uint const *)arguments.query_offsets;
-    device float *log_sum_exp = (device float *)arguments.log_sum_exp;
-    device uchar const *query_scales = (device uchar const *)arguments.query_scales;
-    threadgroup bfloat left[32 * 64], right[64 * 32];
-    threadgroup float scores[32 * 64], maximum[32], corrections[32], sums[32], multipliers[32];
-    threadgroup int bases[32];
-    nk_attention_tiles_apple9_<bfloat, nk::bf16_t>(
-        nk_attention_scaled_queries_metal_<nk::e5m2_t, 32, nk_cross_scale_e8m0_metal_k>(queries, query_scales, nullptr,
-                                                                                        packed, arguments),
-        packed, output, query_offsets, log_sum_exp, arguments, group, groups, thread_index, warp, left, right, scores,
-        maximum, corrections, sums, multipliers, bases);
-}
+nk_define_attention_packed_metal_(bf16, apple9, bfloat, 64 * 32, nk::bf16_t, queries)
+nk_define_attention_packed_metal_(f16, apple9, half, 64 * 32, nk::f16_t, queries)
+nk_define_attention_packed_metal_(e4m3, apple9, half, 64 * 32, nk::e4m3_t, queries)
+nk_define_attention_packed_metal_(nvfp4, apple9, half, 64 * 32, nk::f16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e2m1x2_t, 16, nk_cross_scale_e4m3_metal_k>(
+                                      queries, query_scales, query_tensor_scale, packed, arguments))
+nk_define_attention_packed_metal_(mxfp4, apple9, bfloat, 64 * 32, nk::bf16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e2m1x2_t, 32, nk_cross_scale_e8m0_metal_k>(
+                                      queries, query_scales, nullptr, packed, arguments))
+nk_define_attention_packed_metal_(mxfp6e2m3, apple9, bfloat, 64 * 32, nk::bf16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e2m3_t, 32, nk_cross_scale_e8m0_metal_k>(
+                                      queries, query_scales, nullptr, packed, arguments))
+nk_define_attention_packed_metal_(mxfp6e3m2, apple9, bfloat, 64 * 32, nk::bf16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e3m2_t, 32, nk_cross_scale_e8m0_metal_k>(
+                                      queries, query_scales, nullptr, packed, arguments))
+nk_define_attention_packed_metal_(mxfp8e4m3, apple9, bfloat, 64 * 32, nk::bf16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e4m3_t, 32, nk_cross_scale_e8m0_metal_k>(
+                                      queries, query_scales, nullptr, packed, arguments))
+nk_define_attention_packed_metal_(mxfp8e5m2, apple9, bfloat, 64 * 32, nk::bf16_t,
+                                  nk_attention_scaled_queries_metal_<nk::e5m2_t, 32, nk_cross_scale_e8m0_metal_k>(
+                                      queries, query_scales, nullptr, packed, arguments))
 
 /** The S, dP and gradient products of @c nk_attention_backward_keys_matrix_metal_ and
  *  @c nk_attention_backward_queries_matrix_metal_ on @c simdgroup_matrix products, each of four

@@ -98,7 +98,7 @@ NUMKONG_INLINE nk_status_t nk_each_sum_launch_metal_(char const *kernel, nk_size
     void *const b_buffer = nk_resolve_metal_(&call, b, bytes, &b_offset);
     void *const result_buffer = nk_resolve_metal_(&call, result, bytes, &result_offset);
     if (!a_buffer || !b_buffer || !result_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_3_1_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -141,7 +141,7 @@ NUMKONG_INLINE nk_status_t nk_each_swiglu_launch_metal_(char const *gated_kernel
     void *const y_buffer = nk_resolve_metal_(&call, y, y_bytes, &y_offset);
     if (!gate_buffer || (up && !up_buffer) || !y_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_, up ? gated_kernel : ungated_kernel,
-                                              NUMKONG_METAL_LANGUAGE_3_1_);
+                                              NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -189,7 +189,7 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_metal_(char const *scaled_kern
     void *const y_buffer = nk_resolve_metal_(&call, y, y_bytes, &y_offset);
     if (!x_buffer || (gamma && !gamma_buffer) || !y_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_,
-                                              gamma ? scaled_kernel : unscaled_kernel, NUMKONG_METAL_LANGUAGE_3_1_);
+                                              gamma ? scaled_kernel : unscaled_kernel, NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 

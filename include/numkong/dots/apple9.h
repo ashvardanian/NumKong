@@ -11,8 +11,8 @@
  *  The @c metal pack and launch contract over @c simdgroup_matrix products, the fastest multiply M3
  *  and M4 expose to Metal. Every signature matches @c metal's, and the packed B is @c metal's byte
  *  for byte. The kernels travel as their own <tt>.metal</tt> source, embedded after <tt>metal.metal</tt>, whose
- *  formats they widen, and compile on the device at first use under Metal 3.1 for its @c bfloat, so
- *  M3 and M4 run them from macOS 14.
+ *  formats they widen, and compile on the device at first use under Metal 4.0, so M3 and M4 run
+ *  them from macOS 26.
  *
  *  Only floats are here: their products are exact in the @c float accumulators, while integer sums
  *  past 2²⁴ would not be, and the @c metal capability already accumulates those exactly.
@@ -60,7 +60,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_apple9_(char const *kernel, nk_cross_
                                                    nk_stream_t stream) {
     if (input_row_bytes && !scale_blocks && ((((nk_size_t)b.elements + b_extra_offset) | b_stride) & 15))
         return nk_misaligned_k;
-    return nk_cross_encode_metal_(nk_dots_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cross_threads_apple9_k,
+    return nk_cross_encode_metal_(nk_dots_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_apple9_k,
                                   tile_side, kernel, a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end,
                                   column_count, depth, input_row_bytes, b_tail_bytes, a_stride, b_stride, c_stride,
                                   upper_triangle, scale_blocks, stream);

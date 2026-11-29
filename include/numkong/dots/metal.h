@@ -10,7 +10,7 @@
  *
  *  Every signature matches the @c cuda capability's, with an @c id<MTLCommandQueue> as the stream.
  *  The kernels travel as their own <tt>.metal</tt> source, embedded here and compiled on the device at
- *  first use under Metal 3.1, the first with @c bfloat, so every Apple GPU from family 7 runs them.
+ *  first use under Metal 4.0, which every Apple GPU from family 7 runs from macOS 26.
  *  The pack, its shape reader and the launch core serve @c apple9 and @c apple10 too.
  *
  *  Each launcher writes its operands' GPU addresses into the kernel's launch record, the one buffer
@@ -173,7 +173,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     if (!packed_buffer || (!b_buffer && b_bytes && columns_end > columns_begin) ||
         (b.scales && scales_bytes && !scales_buffer) || (b.tensor_scale && !tensor_buffer))
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_dots_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_3_1_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_dots_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
@@ -292,7 +292,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(char const *kernel, nk_cross_o
                                                   nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride,
                                                   nk_u32_t upper_triangle, nk_size_t tile_side, nk_size_t scale_blocks,
                                                   nk_stream_t stream) {
-    return nk_cross_encode_metal_(nk_dots_source_metal_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cross_threads_metal_k,
+    return nk_cross_encode_metal_(nk_dots_source_metal_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cross_threads_metal_k,
                                   tile_side, kernel, a, b, b_extra_offset, c, result_bytes, rows_begin, rows_end,
                                   column_count, depth, input_row_bytes, b_tail_bytes, a_stride, b_stride, c_stride,
                                   upper_triangle, scale_blocks, stream);

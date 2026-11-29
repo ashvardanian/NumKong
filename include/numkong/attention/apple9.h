@@ -11,7 +11,7 @@
  *  The @c metal pack and launch contract over @c simdgroup_matrix tiles, for the floats whose
  *  operands stage exactly in @c half or @c bfloat. The kernels travel as their own <tt>.metal</tt> source,
  *  embedded after <tt>metal.metal</tt>, whose online softmax and decode path they share, and compile on
- *  the device at first use under Metal 3.1 for its @c bfloat. BF16 gradients run on the same tiles.
+ *  the device at first use under Metal 4.0. BF16 gradients run on the same tiles.
  */
 #ifndef NUMKONG_ATTENTION_APPLE9_H
 #define NUMKONG_ATTENTION_APPLE9_H
@@ -76,7 +76,7 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_apple9(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_bf16_apple9_kernel_", "nk_attention_split_bf16_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_bf16_metal_kernel_", sizeof(nk_bf16_t), depth * sizeof(nk_bf16_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -93,7 +93,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_apple9(
     nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     return nk_attention_backward_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_backward_keys_bf16_apple9_kernel_", "nk_attention_backward_queries_bf16_apple9_kernel_", 32, 128,
         sizeof(nk_bf16_t), head_count, key_value_head_count, depth, query_offsets, query_token_count, scale,
         keys_before, keys_after, queries, query_stride, key_value_packed, output, output_gradient, output_stride,
@@ -136,7 +136,7 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_apple9(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_f16_apple9_kernel_", "nk_attention_split_f16_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_f16_metal_kernel_", sizeof(nk_f16_t), depth * sizeof(nk_f16_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -179,7 +179,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_apple9(
     nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
     nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_e4m3_apple9_kernel_", "nk_attention_split_e4m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_e4m3_metal_kernel_", sizeof(nk_e4m3_t), depth * sizeof(nk_e4m3_t), 0, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -223,7 +223,7 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_nvfp4_apple9_kernel_", "nk_attention_split_nvfp4_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_nvfp4_metal_kernel_", sizeof(nk_f16_t), depth / 2, depth / 16, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -268,7 +268,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_mxfp4_apple9_kernel_", "nk_attention_split_mxfp4_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp4_metal_kernel_", sizeof(nk_bf16_t), depth / 2, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -311,7 +311,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_mxfp6e2m3_apple9_kernel_", "nk_attention_split_mxfp6e2m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp6e2m3_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -354,7 +354,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_mxfp6e3m2_apple9_kernel_", "nk_attention_split_mxfp6e3m2_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp6e3m2_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -397,7 +397,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_mxfp8e4m3_apple9_kernel_", "nk_attention_split_mxfp8e4m3_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp8e4m3_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
@@ -440,7 +440,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_apple9(
     nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
     nk_size_t workspace_bytes, nk_stream_t stream) {
     return nk_attention_launch_metal_(
-        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_3_1_, nk_cap_apple9_k,
+        nk_attention_source_apple9_, NUMKONG_METAL_LANGUAGE_4_0_, nk_cap_apple9_k,
         "nk_attention_packed_mxfp8e5m2_apple9_kernel_", "nk_attention_split_mxfp8e5m2_metal_kernel_", NUMKONG_NULL,
         "nk_attention_merge_mxfp8e5m2_metal_kernel_", sizeof(nk_bf16_t), depth, depth / 32, head_count,
         key_value_head_count, depth, query_offsets, query_token_count, scale, keys_before, keys_after,
