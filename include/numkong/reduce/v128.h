@@ -181,7 +181,7 @@ NUMKONG_CONSTEXPR void nk_reduce_moments_recursive_f64_v128_( //
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_v128_( //
     nk_bf16_t const *data, nk_size_t count,                  //
     nk_f32_t *sum_low_ptr, nk_f32_t *sum_high_ptr, nk_f32_t *sumsq_ptr) {
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
     v128_t const high_threshold_f32x4 = wasm_f32x4_splat(18446744073709551616.0f);
     v128_t const high_scale_f32x4 = wasm_f32x4_splat(5.42101086242752217e-20f);
     v128_t sum_low_f32x4 = wasm_f32x4_splat(0), sum_high_f32x4 = wasm_f32x4_splat(0);

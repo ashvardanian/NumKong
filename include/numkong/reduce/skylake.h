@@ -2742,16 +2742,15 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u1_skylake_( //
 
 /** Adds sixteen F32 values to the moments, summing values of 2^64 and up scaled by 2^-64. */
 NUMKONG_INLINE void nk_reduce_moments_split_f32x16_skylake_( //
-    __m512 values_f32x16, __m512 *sum_low_f32x16_ptr,        //
-    __m512 *sum_high_f32x16_ptr, __m512 *sumsq_f32x16_ptr) {
-    // The split keeps mixed-sign partial sums within F32; scaling by multiplication keeps Inf and NaN intact.
+    __m512 values_f32x16, __m512 *sum_low_f32x16,            //
+    __m512 *sum_high_f32x16, __m512 *sumsq_f32x16) {
+    // The split keeps mixed-sign partial sums in F32 range; scaling keeps Inf and NaN.
     __mmask16 const high_m16 = _mm512_cmp_ps_mask(_mm512_abs_ps(values_f32x16), _mm512_set1_ps(18446744073709551616.0f),
                                                   _CMP_GE_OQ);
-    *sum_low_f32x16_ptr = _mm512_mask_add_ps(*sum_low_f32x16_ptr, (__mmask16)~high_m16, *sum_low_f32x16_ptr,
-                                             values_f32x16);
-    *sum_high_f32x16_ptr = _mm512_mask3_fmadd_ps(values_f32x16, _mm512_set1_ps(5.42101086242752217e-20f),
-                                                 *sum_high_f32x16_ptr, high_m16);
-    *sumsq_f32x16_ptr = _mm512_fmadd_ps(values_f32x16, values_f32x16, *sumsq_f32x16_ptr);
+    *sum_low_f32x16 = _mm512_mask_add_ps(*sum_low_f32x16, (__mmask16)~high_m16, *sum_low_f32x16, values_f32x16);
+    *sum_high_f32x16 = _mm512_mask3_fmadd_ps(values_f32x16, _mm512_set1_ps(5.42101086242752217e-20f), *sum_high_f32x16,
+                                             high_m16);
+    *sumsq_f32x16 = _mm512_fmadd_ps(values_f32x16, values_f32x16, *sumsq_f32x16);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_skylake_( //

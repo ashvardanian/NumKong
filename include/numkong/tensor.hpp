@@ -376,14 +376,14 @@ struct tensor_view {
 
     /** Rank-0 scalar access — @c constexpr like the accessors, so it stays device-callable. */
     template <std::integral index_type_>
-    constexpr decltype(auto) operator[](index_type_ idx) const noexcept {
+    constexpr value_cref<value_type_> operator[](index_type_ idx) const noexcept {
         return tensor_flat_lookup_(*this, idx);
     }
 
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
+    constexpr value_cref<value_type_> operator[](index_types_... idxs) const noexcept {
         nk_assert_(shape_.rank == sizeof...(index_types_));
         auto coords = resolve_tensor_indices_<value_type_>(shape_, std::index_sequence_for<index_types_...> {},
                                                            idxs...);
@@ -422,7 +422,7 @@ struct tensor_view {
     }
 
     /** Rank-0 scalar access. */
-    constexpr decltype(auto) scalar() const noexcept {
+    constexpr value_type_ const &scalar() const noexcept {
         nk_assert_(shape_.rank == 0);
         nk_assert_(data_ != nullptr);
         return *reinterpret_cast<value_type_ const *>(data_);
@@ -689,14 +689,14 @@ struct tensor_span {
     /** Flat logical scalar access — @c constexpr like the other accessors, so it stays
      *  device-callable. */
     template <std::integral index_type_>
-    constexpr decltype(auto) operator[](index_type_ idx) const noexcept {
+    constexpr value_ref<value_type_> operator[](index_type_ idx) const noexcept {
         return tensor_flat_lookup_(*this, idx);
     }
 
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
+    constexpr value_ref<value_type_> operator[](index_types_... idxs) const noexcept {
         nk_assert_(shape_.rank == sizeof...(index_types_));
         auto coords = resolve_tensor_indices_<value_type_>(shape_, std::index_sequence_for<index_types_...> {},
                                                            idxs...);
@@ -735,14 +735,14 @@ struct tensor_span {
     }
 
     /** Rank-0 mutable scalar access. */
-    constexpr decltype(auto) scalar_ref() const noexcept {
+    constexpr value_type_ &scalar_ref() const noexcept {
         nk_assert_(shape_.rank == 0);
         nk_assert_(data_ != nullptr);
         return *reinterpret_cast<value_type_ *>(data_);
     }
 
     /** Rank-0 const scalar access. */
-    constexpr decltype(auto) scalar() const noexcept {
+    constexpr value_type_ const &scalar() const noexcept {
         return static_cast<tensor_view<value_type_, max_rank_>>(*this).scalar();
     }
 
@@ -959,8 +959,8 @@ constexpr tensor_span<value_type_, 1> as_writable_values(std::span<std::byte, ex
 #pragma endregion Byte Views
 
 template <typename value_type_, std::size_t max_rank_, std::size_t extent_>
-constexpr decltype(auto) tensor_lookup_resolved_(tensor_view<value_type_, max_rank_> input,
-                                                 std::span<std::size_t const, extent_> coords) noexcept {
+constexpr value_cref<value_type_> tensor_lookup_resolved_(tensor_view<value_type_, max_rank_> input,
+                                                          std::span<std::size_t const, extent_> coords) noexcept {
     nk_assert_(input.byte_data() != nullptr);
     nk_assert_(coords.size() == input.rank());
     if constexpr (dimensions_per_value<value_type_>() > 1) {
@@ -980,8 +980,8 @@ constexpr decltype(auto) tensor_lookup_resolved_(tensor_view<value_type_, max_ra
 }
 
 template <typename value_type_, std::size_t max_rank_, std::size_t extent_>
-constexpr decltype(auto) tensor_lookup_resolved_(tensor_span<value_type_, max_rank_> input,
-                                                 std::span<std::size_t const, extent_> coords) noexcept {
+constexpr value_ref<value_type_> tensor_lookup_resolved_(tensor_span<value_type_, max_rank_> input,
+                                                         std::span<std::size_t const, extent_> coords) noexcept {
     nk_assert_(input.byte_data() != nullptr);
     nk_assert_(coords.size() == input.rank());
     if constexpr (dimensions_per_value<value_type_>() > 1) {
@@ -1001,7 +1001,8 @@ constexpr decltype(auto) tensor_lookup_resolved_(tensor_span<value_type_, max_ra
 }
 
 template <typename value_type_, std::size_t max_rank_, typename index_type_>
-constexpr decltype(auto) tensor_flat_lookup_(tensor_view<value_type_, max_rank_> input, index_type_ idx) noexcept {
+constexpr value_cref<value_type_> tensor_flat_lookup_(tensor_view<value_type_, max_rank_> input,
+                                                      index_type_ idx) noexcept {
     nk_assert_(input.byte_data() != nullptr);
     if constexpr (dimensions_per_value<value_type_>() > 1) nk_assert_(input.rank() > 0);
     auto flat = resolve_index_(idx, input.numel());
@@ -1024,7 +1025,8 @@ constexpr decltype(auto) tensor_flat_lookup_(tensor_view<value_type_, max_rank_>
 }
 
 template <typename value_type_, std::size_t max_rank_, typename index_type_>
-constexpr decltype(auto) tensor_flat_lookup_(tensor_span<value_type_, max_rank_> input, index_type_ idx) noexcept {
+constexpr value_ref<value_type_> tensor_flat_lookup_(tensor_span<value_type_, max_rank_> input,
+                                                     index_type_ idx) noexcept {
     nk_assert_(input.byte_data() != nullptr);
     if constexpr (dimensions_per_value<value_type_>() > 1) nk_assert_(input.rank() > 0);
     auto flat = resolve_index_(idx, input.numel());
@@ -1829,20 +1831,20 @@ struct tensor {
 
     /** Flat logical scalar access. */
     template <std::integral index_type_>
-    constexpr decltype(auto) operator[](index_type_ idx) noexcept {
+    constexpr value_ref<value_type_> operator[](index_type_ idx) noexcept {
         return span()[idx];
     }
 
     /** Const flat logical scalar access. */
     template <std::integral index_type_>
-    constexpr decltype(auto) operator[](index_type_ idx) const noexcept {
+    constexpr value_cref<value_type_> operator[](index_type_ idx) const noexcept {
         return view()[idx];
     }
 
     /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) noexcept {
+    constexpr value_ref<value_type_> operator[](index_types_... idxs) noexcept {
         span_type const whole = span();
         return whole[idxs...];
     }
@@ -1850,7 +1852,7 @@ struct tensor {
     /** Const multidimensional lookup. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
+    constexpr value_cref<value_type_> operator[](index_types_... idxs) const noexcept {
         view_type const whole = view();
         return whole[idxs...];
     }
@@ -1876,10 +1878,10 @@ struct tensor {
     }
 
     /** Rank-0 mutable scalar access. */
-    constexpr decltype(auto) scalar_ref() noexcept { return span().scalar_ref(); }
+    constexpr value_type_ &scalar_ref() noexcept { return span().scalar_ref(); }
 
     /** Rank-0 const scalar access. */
-    constexpr decltype(auto) scalar() const noexcept { return view().scalar(); }
+    constexpr value_type_ const &scalar() const noexcept { return view().scalar(); }
 
     /** Convert to vector_view; requires rank == 1. */
     constexpr vector_view<value_type> as_vector_view() const noexcept { return view().as_vector(); }

@@ -6132,6 +6132,11 @@ constexpr value_ref<value_type_> dimension_ref_at_(void *value, std::size_t sub_
 template <typename value_type_>
 using value_copy = std::remove_cvref_t<decltype(dimension_at_<value_type_>(nullptr, 0))>;
 
+/** One dimension read in place, the twin of @ref value_ref: a const reference, or a packed code. */
+template <typename value_type_>
+using value_cref =
+    std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ const &, value_copy<value_type_>>;
+
 template <typename in_type_>
 struct operand_pointer_ {
     using type = in_type_ const *;

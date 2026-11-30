@@ -29,10 +29,10 @@ extern "C" {
 #endif
 
 /** Adds eight bf16 lanes to the moments, summing lanes of 2^64 and up scaled by 2^-64. */
-NUMKONG_INLINE void nk_reduce_moments_bf16x8_neonbfdot_(   //
-    uint16x8_t data_u16x8, float32x4_t *sum_low_f32x4_ptr, //
-    float32x4_t *sum_high_f32x4_ptr, float32x4_t *sumsq_f32x4_ptr) {
-    // The split keeps mixed-sign partial sums within F32; scaling by the multiplier keeps Inf and NaN intact.
+NUMKONG_INLINE void nk_reduce_moments_bf16x8_neonbfdot_( //
+    uint16x8_t data_u16x8, float32x4_t *sum_low_f32x4,   //
+    float32x4_t *sum_high_f32x4, float32x4_t *sumsq_f32x4) {
+    // The split keeps mixed-sign partial sums in F32 range; scaling keeps Inf and NaN.
     bfloat16x8_t const ones_bf16x8 = vreinterpretq_bf16_u16(nk_splat_u16x8_neon_(0x3F80));
     bfloat16x8_t const high_scale_bf16x8 = vreinterpretq_bf16_u16(nk_splat_u16x8_neon_(0x1F80));
     uint16x8_t const magnitude_u16x8 = vandq_u16(data_u16x8, nk_splat_u16x8_neon_(0x7FFF));
@@ -40,9 +40,9 @@ NUMKONG_INLINE void nk_reduce_moments_bf16x8_neonbfdot_(   //
     bfloat16x8_t const low_bf16x8 = vreinterpretq_bf16_u16(vbicq_u16(data_u16x8, high_u16x8));
     bfloat16x8_t const high_bf16x8 = vreinterpretq_bf16_u16(vandq_u16(data_u16x8, high_u16x8));
     bfloat16x8_t const data_bf16x8 = vreinterpretq_bf16_u16(data_u16x8);
-    *sum_low_f32x4_ptr = vbfdotq_f32(*sum_low_f32x4_ptr, low_bf16x8, ones_bf16x8);
-    *sum_high_f32x4_ptr = vbfdotq_f32(*sum_high_f32x4_ptr, high_bf16x8, high_scale_bf16x8);
-    *sumsq_f32x4_ptr = vbfdotq_f32(*sumsq_f32x4_ptr, data_bf16x8, data_bf16x8);
+    *sum_low_f32x4 = vbfdotq_f32(*sum_low_f32x4, low_bf16x8, ones_bf16x8);
+    *sum_high_f32x4 = vbfdotq_f32(*sum_high_f32x4, high_bf16x8, high_scale_bf16x8);
+    *sumsq_f32x4 = vbfdotq_f32(*sumsq_f32x4, data_bf16x8, data_bf16x8);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neonbfdot_( //
