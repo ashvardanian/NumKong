@@ -946,6 +946,11 @@ enum class dots_operands_t {
      *  spanning every finite exponent, so its outputs take the exact path; NVFP4 tensor scales
      *  near 2⁻⁷⁰ instead, whose product is an F32 subnormal. */
     wide_scales_k,
+
+    /** Drawn from the configured distribution, with special F64 values no backend may lose: A's
+     *  rows lead with +Inf, NaN, and +Inf against a later -Inf, and a fourth row of two 2¹⁰²³
+     *  overflows; B's columns lead with 0 and -1, and its last one with NaN. */
+    non_finite_k,
 };
 
 /** One case: C shaped @b [rows,columns] equals A shaped @b [rows,depth] times B transposed,
@@ -987,8 +992,10 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         {33, 100, 4096, tight, random},
         {48, 100, 1536, tight, random},
     };
-    if constexpr (std::is_same_v<scalar_type_, f64_t>)
+    if constexpr (std::is_same_v<scalar_type_, f64_t>) {
         cases.push_back({32, 48, 1536, tight, dots_operands_t::ill_conditioned_k});
+        cases.push_back({32, 48, 1536, tight, dots_operands_t::non_finite_k});
+    }
     if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0)
         cases.push_back({48, 100, 1536, tight, dots_operands_t::wide_scales_k});
     return cases;
@@ -1129,9 +1136,28 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
 
             fill_random(generator, a), fill_random(generator, b);
-            if constexpr (std::is_same_v<scalar_t, f64_t>)
+            if constexpr (std::is_same_v<scalar_t, f64_t>) {
                 if (test_case.operands == dots_operands_t::ill_conditioned_k)
                     fill_ill_conditioned(generator, a, a_stride_values, b, b_stride_values, rows, columns, depth);
+                else if (test_case.operands == dots_operands_t::non_finite_k) {
+                    // A's row 0 leads with +Inf, row 1 with NaN, and row 2 holds +Inf and, halfway,
+                    // -Inf; B's column 0 leads with zero, making Inf × 0, and column 1 with -1,
+                    // flipping the sign; row 3 holds 2¹⁰²³ at both, overflowing against the rest
+                    f64_t *const a_values = a.values_data();
+                    f64_t *const b_values = b.values_data();
+                    a_values[0] = f64_t::positive_infinity(), a_values[a_stride_values] = f64_t::quiet_nan();
+                    a_values[2 * a_stride_values] = f64_t::positive_infinity();
+                    a_values[2 * a_stride_values + depth / 2] = f64_t::negative_infinity();
+                    std::fill(a_values + 3 * a_stride_values, a_values + 3 * a_stride_values + depth, f64_t(0.0));
+                    a_values[3 * a_stride_values] = a_values[3 * a_stride_values + depth / 2] = f64_t(0x1p1023);
+                    for (std::size_t column = 0; column < columns; ++column)
+                        b_values[column * b_stride_values] = f64_t(column == 0   ? 0.0
+                                                                   : column == 1 ? -1.0
+                                                                                 : 1.0),
+                                          b_values[column * b_stride_values + depth / 2] = f64_t::one();
+                    b_values[(columns - 1) * b_stride_values] = f64_t::quiet_nan();
+                }
+            }
             if constexpr (scalar_type_::dtype() == nk_mxfp6e2m3_k || scalar_type_::dtype() == nk_mxfp6e3m2_k)
                 if (rows == 1 && columns == 1) {
                     std::memset(a.raw_values_data(), 0x1F, row_bytes);
@@ -1163,9 +1189,25 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             };
             auto const check = [&] {
                 for (std::size_t row = 0; row < rows; row++)
-                    for (std::size_t column = 0; column < columns; column++)
-                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
-                                         c_reference[row * columns + column]);
+                    for (std::size_t column = 0; column < columns; column++) {
+                        result_t const actual = c[row * c_stride / sizeof(result_t) + column];
+                        // The oracle rounds Inf × 1 to NaN, so special rows are checked directly
+                        if constexpr (std::is_same_v<scalar_t, f64_t>)
+                            if (test_case.operands == dots_operands_t::non_finite_k &&
+                                (row < 4 || column + 1 == columns)) {
+                                double const value = to_double(actual);
+                                bool const not_a_number = column + 1 == columns || row == 1 ||
+                                                          (row != 3 && column == 0) || (row == 2 && column != 1);
+                                double const expected = row != 3      ? (column == 1 ? -HUGE_VAL : HUGE_VAL)
+                                                        : column == 0 ? 0x1p1023
+                                                        : column == 1 ? 0.0
+                                                                      : HUGE_VAL;
+                                stats.expect_true(not_a_number ? std::isnan(value) : value == expected,
+                                                  "an F64 dot lost a NaN, an infinity's sign or an overflow");
+                                continue;
+                            }
+                        stats.accumulate(actual, c_reference[row * columns + column]);
+                    }
                 expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
                 // Compensated F64 sums, which the ill-conditioned case tells from plain F64 ones
                 if constexpr (std::is_same_v<scalar_t, f64_t>)
@@ -1325,6 +1367,13 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
             auto c = make_vector<result_t>(backend, count * c_stride / sizeof(result_t));
             fill_random(generator, a);
+            // A NaN in a vector past an interior row window still reaches the window's last column
+            bool const non_finite = std::is_same_v<scalar_t, f64_t> && rows_begin != 0 && rows_end < count;
+            if constexpr (std::is_same_v<scalar_t, f64_t>)
+                if (non_finite) {
+                    f64_t *const vectors = a.values_data();
+                    vectors[(count - 1) * stride_values] = f64_t::quiet_nan();
+                }
             fill_padding_canary(a, count, row_bytes, stride);
             // An NVFP4 tensor scale whose square is an F32 subnormal, never rounded on the way
             operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count,
@@ -1348,9 +1397,12 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             };
             auto const check = [&] {
                 for (std::size_t row = rows_begin; row < rows_end; row++)
-                    for (std::size_t column = row; column < count; column++)
-                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
-                                         c_reference[row * count + column]);
+                    for (std::size_t column = row; column < count; column++) {
+                        result_t const actual = c[row * c_stride / sizeof(result_t) + column];
+                        if (non_finite && column + 1 == count)
+                            stats.expect_true(std::isnan(to_double(actual)), "an F64 Gram column lost a NaN");
+                        else stats.accumulate(actual, c_reference[row * count + column]);
+                    }
                 expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;

@@ -2941,6 +2941,16 @@ NUMKONG_CONSTEXPR nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compen
     return total == total ? total : sum;
 }
 
+/** Adds a × b when either is non-finite, the only terms that decide a dot holding one: their exact
+ *  real-number sum, the same on every tier, ignores finite terms. Plain IEEE summation can differ,
+ *  when finite partial sums overflow before the non-finite terms arrive. */
+NUMKONG_INLINE void nk_f64_non_finite_term_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) NUMKONG_STREAMABLE_ {
+    nk_fui64_t a_bits, b_bits;
+    a_bits.f = a, b_bits.f = b;
+    nk_u64_t const exponent_mask = 0x7FF0000000000000ull;
+    if ((a_bits.u & exponent_mask) == exponent_mask || (b_bits.u & exponent_mask) == exponent_mask) *sum += a * b;
+}
+
 /** The transport pricing tolerance relative to (r_a + r_b)², in F64 roundoff, and its count of
  *  roundings: 16 for compensated F64 potentials, else twice @p points roundings for the path sums
  *  and one per lift or pivot, as the exit re-walks potentials from the plan. F16 potentials are

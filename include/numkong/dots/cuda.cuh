@@ -148,8 +148,8 @@ NUMKONG_DEVICE void nk_cross_round_norms_f64_cuda_(nk_diagonal_band_t band, nk_f
             if (nk_cross_symmetric_simt_(band))
                 nk_cross_merge_lanes_dot2_f64_cuda_(offset, &b_norms[step][0], &b_norms[step][1]);
         }
-        a_rounded[step] = nk_f64_add_rn_cuda_(a_norms[step][0], a_norms[step][1]);
-        b_rounded[step] = nk_f64_add_rn_cuda_(b_norms[step][0], b_norms[step][1]);
+        a_rounded[step] = nk_f64_compensated_sum_cuda_(a_norms[step][0], a_norms[step][1]);
+        b_rounded[step] = nk_f64_compensated_sum_cuda_(b_norms[step][0], b_norms[step][1]);
     }
 }
 
@@ -206,8 +206,8 @@ NUMKONG_DEVICE void nk_cross_tile_f64_cuda_(nk_cross_metric_t metric, nk_diagona
         for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
 #pragma unroll
             for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
-                sums[row_step][column_step] = nk_f64_add_rn_cuda_(sums[row_step][column_step],
-                                                                  compensations[row_step][column_step]);
+                sums[row_step][column_step] = nk_f64_compensated_sum_cuda_(sums[row_step][column_step],
+                                                                           compensations[row_step][column_step]);
         nk_cross_store_tile_f64_simt_(band, metric, arguments, first_row, first_column, sums, norms);
     }
 }
@@ -1406,7 +1406,7 @@ NUMKONG_DEVICE nk_f64_t nk_f64_lane_sumsq_cuda_(unsigned char const *row, nk_siz
         nk_f64_t const value = __longlong_as_double((long long)bits);
         nk_cross_step_dot2_f64_cuda_(value, value, &sum, &compensation);
     }
-    return nk_f64_add_rn_cuda_(sum, compensation);
+    return nk_f64_compensated_sum_cuda_(sum, compensation);
 }
 
 NUMKONG_DEVICE nk_f64_t nk_f32_lane_sumsq_cuda_(unsigned char const *row, nk_size_t depth, unsigned lane,
@@ -1418,7 +1418,7 @@ NUMKONG_DEVICE nk_f64_t nk_f32_lane_sumsq_cuda_(unsigned char const *row, nk_siz
         nk_f64_t const value = (nk_f64_t)__uint_as_float(bits);
         nk_cross_step_dot2_f64_cuda_(value, value, &sum, &compensation);
     }
-    return nk_f64_add_rn_cuda_(sum, compensation);
+    return nk_f64_compensated_sum_cuda_(sum, compensation);
 }
 
 /** A column's norm from each of 32 lanes' F64 shares, merged through TwoSum and rounded once. */
@@ -1426,7 +1426,7 @@ NUMKONG_DEVICE nk_f64_t nk_cross_pack_norm_f64_cuda_(nk_f64_t share) {
     nk_f64_t compensation = 0;
     for (unsigned offset = 16; offset != 0; offset >>= 1)
         nk_cross_merge_lanes_dot2_f64_cuda_(offset, &share, &compensation);
-    return nk_f64_add_rn_cuda_(share, compensation);
+    return nk_f64_compensated_sum_cuda_(share, compensation);
 }
 
 /** A column's F32 norm from each of 32 lanes' F32 shares. */

@@ -364,6 +364,20 @@ NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __d
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dmul_rn(a, b); }
 NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fmul_rn(a, b); }
 
+/** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
+NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t compensation) {
+    nk_f64_t const total = nk_f64_add_rn_cuda_(sum, compensation);
+    return total == total ? total : sum;
+}
+
+/** The device twin of @c nk_f64_non_finite_term_ . */
+NUMKONG_DEVICE void nk_f64_non_finite_term_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) {
+    long long const exponent_mask = 0x7FF0000000000000LL;
+    if ((__double_as_longlong(a) & exponent_mask) == exponent_mask ||
+        (__double_as_longlong(b) & exponent_mask) == exponent_mask)
+        *sum = nk_f64_add_rn_cuda_(*sum, nk_f64_mul_rn_cuda_(a, b));
+}
+
 /** 2^x to 2⁻²² relative with @c ex2.approx.ftz , flushing results below 2⁻¹²⁶ to zero, and 0
  *  for −∞. */
 NUMKONG_DEVICE nk_f32_t nk_f32_exp2_cuda_(nk_f32_t exponent) {

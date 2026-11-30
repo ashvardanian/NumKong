@@ -339,6 +339,13 @@ NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_rocm_(nk_f64_t a, nk_f64_t b) {
 #pragma clang fp contract(off)
     return a - b;
 }
+
+/** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
+NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_rocm_(nk_f64_t sum, nk_f64_t compensation) {
+    nk_f64_t const total = nk_f64_add_rn_rocm_(sum, compensation);
+    return total == total ? total : sum;
+}
+
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_rocm_(nk_f64_t a, nk_f64_t b) {
 #pragma clang fp contract(off)
     return a * b;

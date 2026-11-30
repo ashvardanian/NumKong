@@ -1449,7 +1449,8 @@ NUMKONG_DEVICE void nk_cross_tile_u4_ampere_(nk_cross_metric_t metric, nk_diagon
  *  I8 tile, one GEMM per modulus; the Chinese remainder theorem rebuilds each output's integer in
  *  192-bit limbs, and it rounds once to F64. Truncation loses at most one grid unit per value, so
  *  each output bounds its loss from its rows' truncation counts, maxima and sums, and when that
- *  bound exceeds half an ulp of the result, its 64 × 64 tile reruns in Dot2. */
+ *  bound exceeds half an ulp of the result, its 64 × 64 tile reruns in Dot2. Outputs of rows
+ *  holding Inf or NaN sum their non-finite terms alone, as @c nk_f64_non_finite_term_ defines. */
 #pragma region F64 Tiles
 
 /** 2^exponent for exponents of normal F64 values. */
@@ -1527,7 +1528,7 @@ NUMKONG_DEVICE void nk_cross_prepare_row_f64_ampere_(nk_cross_residue_arguments_
     if (lane == 0) {
         nk_f64_t const infinity = __longlong_as_double(0x7FF0000000000000LL);
         nk_cross_grid_row_f64_ampere_t grid_row;
-        grid_row.norm = nk_f64_add_rn_cuda_(sum, compensation);
+        grid_row.norm = nk_f64_compensated_sum_cuda_(sum, compensation);
         grid_row.maximum = special ? infinity : maximum;
         // A recursive sum of at most 2^15 values errs below 2^-37 of itself.
         grid_row.total = special ? infinity : total * (1 + 0x1p-36);
@@ -1647,21 +1648,31 @@ NUMKONG_DEVICE void nk_cross_finish_tile_f64_ampere_(nk_cross_residue_arguments_
         if (column < column_begin || column >= column_end) continue;
         nk_cross_grid_row_f64_ampere_t const row_grid = arguments->grid_rows[row];
         int zero;
-        nk_f64_t const dot = nk_cross_reconstruct_f64_ampere_(
+        nk_f64_t dot = nk_cross_reconstruct_f64_ampere_(
             &arguments->moduli, scratch + tile_row * nk_cross_tile_ampere_k + threadIdx.x,
             nk_cross_tile_outputs_f64_ampere_k, -(row_grid.shift + column_grid.shift), &zero);
         // Each truncated value lost under one grid unit, times its partner's magnitude.
         nk_f64_t const lost = ldexp(fmin(row_grid.truncated * column_grid.maximum, column_grid.total),
                                     -row_grid.shift) +
                               ldexp(fmin(column_grid.truncated * row_grid.maximum, row_grid.total), -column_grid.shift);
+        // Zero and overflow keep only exact grids, as any lost term may land them on the other side
         nk_f64_t const magnitude = fabs(dot);
-        int const keep = zero ? lost == 0
-                              : magnitude >= 0x1p-1000 && magnitude <= 0x1.fffffffffffffp+1023 &&
-                                    lost * (1 + 0x1p-36) <= 0x1p-54 * magnitude;
-        if (!keep) {
+        int const keep = zero || magnitude > 0x1.fffffffffffffp+1023
+                             ? lost == 0
+                             : magnitude >= 0x1p-1000 && lost * (1 + 0x1p-36) <= 0x1p-54 * magnitude;
+        int const non_finite = !(row_grid.maximum <= 0x1.fffffffffffffp+1023 &&
+                                 column_grid.maximum <= 0x1.fffffffffffffp+1023);
+        if (!keep && !non_finite) {
             arguments->flags[(row - tiles->rows_begin) / nk_cross_tile_simt_k * tiles->column_tiles +
                              column / nk_cross_tile_simt_k] = 1;
             continue;
+        }
+        if (non_finite) {
+            nk_f64_t const *row_values = (nk_f64_t const *)(tiles->a + row * tiles->a_stride);
+            nk_f64_t const *column_values = (nk_f64_t const *)(tiles->b + column * tiles->b_stride);
+            dot = 0;
+            for (nk_size_t index = 0; index < tiles->depth; ++index)
+                nk_f64_non_finite_term_cuda_(row_values[index], column_values[index], &dot);
         }
         nk_f64_t *output = (nk_f64_t *)((unsigned char *)tiles->c + row * tiles->c_stride);
         if (arguments->metric == nk_cross_metric_dot_k) output[column] = dot;
@@ -1774,8 +1785,8 @@ NUMKONG_DEVICE void nk_cross_tile_fallback_f64_ampere_(nk_cross_metric_t metric,
         for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
 #pragma unroll
             for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
-                sums[row_step][column_step] = nk_f64_add_rn_cuda_(sums[row_step][column_step],
-                                                                  compensations[row_step][column_step]);
+                sums[row_step][column_step] = nk_f64_compensated_sum_cuda_(sums[row_step][column_step],
+                                                                           compensations[row_step][column_step]);
         nk_cross_store_tile_f64_simt_(band, metric, arguments, first_row, first_column, sums, norms);
     }
 }
@@ -1861,7 +1872,8 @@ NUMKONG_DEVICE void nk_cross_norms_f32_ampere_(unsigned char const *rows, nk_siz
 #pragma unroll
         for (unsigned lanes = nk_cross_slab_simt_k / 2; lanes != 0; lanes >>= 1)
             nk_cross_merge_lanes_dot2_f64_cuda_(lanes, &sums[step], &compensations[step]);
-        if (offset == 0) norms[tile_row + step * rows_per_step] = nk_f64_add_rn_cuda_(sums[step], compensations[step]);
+        if (offset == 0)
+            norms[tile_row + step * rows_per_step] = nk_f64_compensated_sum_cuda_(sums[step], compensations[step]);
     }
 }
 

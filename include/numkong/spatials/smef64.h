@@ -58,7 +58,8 @@ NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f64_smef64_streaming_(nk_f64_t cons
         nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_f64x, &compensation_f64x, values_f64x,
                                                  values_f64x);
     }
-    return nk_svaddv_f64_(svptrue_b64(), sum_f64x) + nk_svaddv_f64_(svptrue_b64(), compensation_f64x);
+    return nk_f64_compensated_sum_(nk_svaddv_f64_(svptrue_b64(), sum_f64x),
+                                   nk_svaddv_f64_(svptrue_b64(), compensation_f64x));
 }
 
 NUMKONG_INLINE svfloat64_t nk_angulars_from_dot_ssvef64_f64x_smef64_(
