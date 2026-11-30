@@ -28,7 +28,7 @@ static std::vector<geospatial_shape_t> geospatial_shapes() {
 
 /** Exact squares of Earth-fixed centimetres against brute force in 64-bit integers. */
 error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
-    error_stats_t stats(0.0);
+    error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
     // Earth-fixed centimetres reach ±6.4e8 on the surface, so their differences fit 32 bits.
     std::uniform_int_distribution<nk_i32_t> coordinate(-680'000'000, 680'000'000);
@@ -63,7 +63,7 @@ error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
 
 /** Dot2 squares of doubles against the double-double sum of exact differences. */
 error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
-    error_stats_t stats(nk_accumulation_error_bound(nk_f64_k));
+    error_stats_t stats(nk_error_bound_t {3 * nk_accumulation_error_bound(nk_f64_k), 0, 0});
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<double> coordinate(-1e7, 1e7);
     nk::vector<nk_f64_t> a, b, results;
@@ -85,9 +85,9 @@ error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
                         f118_t const difference = f118_t(a[row * 3 + axis]) - f118_t(b[column * 3 + axis]);
                         expected = expected + difference * difference;
                     }
-                    // A difference rounds once, its square doubles that: 2 roundings a term.
+                    // A difference rounds once, its square doubles that, and Dot2 rounds the sum
                     stats.accumulate_bounded(f64_t(results[row * shape.columns + column]), expected,
-                                             3 * stats.term_error_bound * to_double(expected));
+                                             stats.error_bound.relative * to_double(expected));
                 }
         }
     return stats;

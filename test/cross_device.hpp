@@ -463,11 +463,13 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                 nk_f64_t bound;
                 if constexpr (procrustes_k) {
                     bool const rooted = std::is_same_v<scalar_type_, f16_t> && layout == transport_layout_t::ring_k;
-                    nk_f64_t const squared = nk_wassersteinprocrustes_error_bound(dtype, points + largest) * scale;
+                    nk_error_bound_t const transport = nk_wassersteinprocrustes_error_bound(dtype, points + largest);
+                    nk_f64_t const squared = (transport.magnitude + transport.absolute) * scale;
                     bound = rooted ? std::sqrt(squared) : nk::min_of(std::sqrt(squared), squared / reference);
                 }
                 else {
-                    nk_f64_t const loss = nk_gromovwassersteins_error_bound(dtype, points + largest) * scale;
+                    nk_error_bound_t const transport = nk_gromovwassersteins_error_bound(dtype, points + largest);
+                    nk_f64_t const loss = (transport.magnitude + transport.absolute) * scale;
                     bound = nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference));
                 }
                 nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +
@@ -527,14 +529,13 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                 nk_f64_t const reach = to_double(row_references[row].max_radius) +
                                        to_double(column_references[column].max_radius);
                 nk_f64_t const reference = to_double(expected[row * 2 + column]);
-                nk_f64_t const bound =
-                    procrustes_k
-                        ? nk::min_of(
-                              std::sqrt(nk_wassersteinprocrustes_error_bound(dtype, 2 * points) * reach * reach),
-                              nk_wassersteinprocrustes_error_bound(dtype, 2 * points) * reach * reach / reference)
-                        : nk::min_of(
-                              0.5 * std::sqrt(nk_gromovwassersteins_error_bound(dtype, 2 * points) * reach * reach),
-                              nk_gromovwassersteins_error_bound(dtype, 2 * points) * reach * reach / (8 * reference));
+                // Rounding and solver tolerance both scale with (r_a + r_b)²
+                nk_error_bound_t const transport = procrustes_k
+                                                       ? nk_wassersteinprocrustes_error_bound(dtype, 2 * points)
+                                                       : nk_gromovwassersteins_error_bound(dtype, 2 * points);
+                nk_f64_t const squared = (transport.magnitude + transport.absolute) * reach * reach;
+                nk_f64_t const bound = procrustes_k ? nk::min_of(std::sqrt(squared), squared / reference)
+                                                    : nk::min_of(0.5 * std::sqrt(squared), squared / (8 * reference));
                 nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +
                                               shapes_storage_bound<scalar_type_, kind_>(column_references[column]);
                 stats.accumulate_bounded(actual, expected[row * 2 + column],

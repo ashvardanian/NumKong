@@ -1457,28 +1457,43 @@ NUMKONG_INLINE nk_dtype_t nk_angular_output_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of squared Euclidean distances, per @c nk_accumulation_error_bound of
- *  their output. */
-NUMKONG_INLINE nk_f64_t nk_sqeuclidean_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_sqeuclidean_output_dtype(dtype));
+/** Returns the error bound of the sums beneath a distance over @p depth products, per
+ *  @c nk_accumulation_error_bound of the distance: Dot2 for F64 inputs, which rounds once more at
+ *  the end, and plain sums of rounded products for the rest. */
+NUMKONG_INLINE nk_error_bound_t nk_spatial_sum_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_euclidean_output_dtype(dtype));
+    nk_f64_t const gamma = nk_error_gamma_(depth, unit);
+    nk_error_bound_t const compensated = {unit, gamma * gamma, 0}, plain = {0, nk_error_gamma_(depth + 1.0, unit), 0};
+    return dtype == nk_f64_k ? compensated : plain;
 }
 
-/** Returns the error bound of Euclidean distances, per @c nk_accumulation_error_bound of their
- *  output. */
-NUMKONG_INLINE nk_f64_t nk_euclidean_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_euclidean_output_dtype(dtype));
+/** Returns the error bound of squared Euclidean distances over @p depth dimensions: their squares
+ *  sum per @c nk_spatial_sum_error_bound, and each difference rounds once, which its square
+ *  doubles. Integer distances are exact. */
+NUMKONG_INLINE nk_error_bound_t nk_sqeuclidean_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_error_bound_t const exact = {0, 0, 0}, sum = nk_spatial_sum_error_bound(dtype, depth);
+    nk_error_bound_t const bound = {
+        sum.relative, sum.magnitude + 2 * nk_accumulation_error_bound(nk_euclidean_output_dtype(dtype)), 0};
+    return nk_accumulation_error_bound(nk_sqeuclidean_output_dtype(dtype)) == 0 ? exact : bound;
 }
 
-/** Returns the error bound of angular distances, per @c nk_accumulation_error_bound of their
- *  output. */
-NUMKONG_INLINE nk_f64_t nk_angular_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_angular_output_dtype(dtype));
+/** Returns the error bound of Euclidean distances over @p depth dimensions: that of their square,
+ *  which the root halves, and one rounding of the root. */
+NUMKONG_INLINE nk_error_bound_t nk_euclidean_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_euclidean_output_dtype(dtype));
+    nk_error_bound_t const sum = nk_spatial_sum_error_bound(dtype, depth);
+    nk_error_bound_t const bound = {sum.relative + unit, sum.magnitude + 2 * unit, 0};
+    return bound;
 }
 
-/** Returns the error bound each term adds to the sums of a distance: none for F64 inputs, whose
- *  sums are compensated, and that of the terms themselves for the rest. */
-NUMKONG_INLINE nk_f64_t nk_spatial_sum_error_bound(nk_dtype_t dtype) {
-    return dtype == nk_f64_k ? 0 : nk_euclidean_error_bound(dtype);
+/** Returns the error bound of angular distances over @p depth dimensions: the dot product and half
+ *  of each squared norm, per @c nk_spatial_sum_error_bound, and 4 roundings through the roots,
+ *  their product and the quotient, all before 1 − cosine cancels, and once more after it. */
+NUMKONG_INLINE nk_error_bound_t nk_angular_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_angular_output_dtype(dtype));
+    nk_error_bound_t const sum = nk_spatial_sum_error_bound(dtype, depth);
+    nk_error_bound_t const bound = {unit, 2 * (sum.relative + sum.magnitude) + 4 * unit, 0};
+    return bound;
 }
 
 /**

@@ -2607,12 +2607,15 @@ NUMKONG_INLINE nk_dtype_t nk_each_scale_input_dtype(nk_dtype_t dtype) {
 }
 
 /** Returns the error bound of elementwise scale, blend and FMA before their results round into
- *  @p dtype: zero for integers, which match exactly, and else per @c nk_accumulation_error_bound
- *  of their coefficients. */
-NUMKONG_INLINE nk_f64_t nk_each_error_bound(nk_dtype_t dtype) {
+ *  @p dtype, per @c nk_accumulation_error_bound of their coefficients: up to 2 roundings of each
+ *  product they sum, and one of the sum. Integers match exactly. */
+NUMKONG_INLINE nk_error_bound_t nk_each_error_bound(nk_dtype_t dtype) {
     nk_dtype_family_t const family = nk_dtype_family(dtype);
-    if (family == nk_dtype_family_int_k || family == nk_dtype_family_uint_k) return 0;
-    return nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
+    nk_f64_t const unit = family == nk_dtype_family_int_k || family == nk_dtype_family_uint_k
+                              ? 0
+                              : nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
+    nk_error_bound_t const bound = {unit, 2 * unit, 0};
+    return bound;
 }
 
 /** Returns the type RMSNorm and RMSCast reduce in, never compensated: one tier above the narrower
@@ -2624,19 +2627,25 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_each_rmsnorm_reduction_dtype(nk_dtype_t input_dt
     return narrower_bits >= 32 ? nk_f64_k : nk_f32_k;
 }
 
-/** Returns the RMSNorm and RMSCast error bound: @p columns positive squares sum within @p columns
- *  unit roundoffs, halved by the inverse root into eighths of the tier bound, plus 3 per tier. */
-NUMKONG_INLINE nk_f64_t nk_each_rmsnorm_error_bound(nk_dtype_t input_dtype, nk_dtype_t output_dtype,
-                                                    nk_size_t columns) {
+/** Returns the RMSNorm and RMSCast error bound relative to each output: @p columns positive squares
+ *  sum within @p columns unit roundoffs, halved by the inverse root into eighths of the tier bound,
+ *  plus 3 per tier. */
+NUMKONG_INLINE nk_error_bound_t nk_each_rmsnorm_error_bound(nk_dtype_t input_dtype, nk_dtype_t output_dtype,
+                                                            nk_size_t columns) {
     nk_dtype_t const reduction_dtype = nk_each_rmsnorm_reduction_dtype(input_dtype, output_dtype);
-    return (columns / 8.0 + 3) * nk_accumulation_error_bound(reduction_dtype) +
-           3 * nk_accumulation_error_bound(nk_each_scale_input_dtype(input_dtype));
+    nk_error_bound_t const bound = {(columns / 8.0 + 3) * nk_accumulation_error_bound(reduction_dtype) +
+                                        3 * nk_accumulation_error_bound(nk_each_scale_input_dtype(input_dtype)),
+                                    0, 0};
+    return bound;
 }
 
 /** Returns the error bound of SwiGLU outputs before they round into @p dtype: 5 roundings, through
  *  both descales, the exponent, the division and the product with the up value, each per
- *  @c nk_each_error_bound. */
-NUMKONG_INLINE nk_f64_t nk_each_swiglu_error_bound(nk_dtype_t dtype) { return 5 * nk_each_error_bound(dtype); }
+ *  @c nk_accumulation_error_bound of the coefficients. */
+NUMKONG_INLINE nk_error_bound_t nk_each_swiglu_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const bound = {5 * nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype)), 0, 0};
+    return bound;
+}
 
 /**
  *  @brief Finds the each kernel of @p kind for @p dtype, from the best of @p capabilities.

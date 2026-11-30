@@ -357,16 +357,27 @@ NUMKONG_INLINE nk_dtype_t nk_mahalanobis_output_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of bilinear forms, per @c nk_accumulation_error_bound of their
- *  output. */
-NUMKONG_INLINE nk_f64_t nk_bilinear_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_bilinear_output_dtype(dtype));
+/** Returns the error bound of bilinear forms over @p dimensions, per @c nk_accumulation_error_bound
+ *  of their output: each row's inner sum, its product with aᵢ, and the outer sum. Dot2 takes both
+ *  sums of F64 inputs, each rounding once more at the end, while the rest round every product and
+ *  sum it plainly. A complex part sums two products per value. */
+NUMKONG_INLINE nk_error_bound_t nk_bilinear_error_bound(nk_dtype_t dtype, nk_size_t dimensions) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_bilinear_output_dtype(dtype));
+    nk_f64_t const terms = nk_dtype_family(dtype) == nk_dtype_family_complex_float_k ? 2.0 * dimensions : dimensions;
+    nk_f64_t const gamma = nk_error_gamma_(terms, unit);
+    nk_error_bound_t const compensated = {unit, 2 * gamma * gamma + unit, 0},
+                           plain = {0, nk_error_gamma_(2.0 * terms + 2, unit), 0};
+    return dtype == nk_f64_k || dtype == nk_f64c_k ? compensated : plain;
 }
 
-/** Returns the error bound of Mahalanobis metrics, per @c nk_accumulation_error_bound of their
- *  output. */
-NUMKONG_INLINE nk_f64_t nk_mahalanobis_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_mahalanobis_output_dtype(dtype));
+/** Returns the error bound of Mahalanobis metrics over @p dimensions, per
+ *  @c nk_accumulation_error_bound of their output: the bilinear form of the differences, each of
+ *  which rounds once in both of its uses, which the root halves, and one rounding of the root. */
+NUMKONG_INLINE nk_error_bound_t nk_mahalanobis_error_bound(nk_dtype_t dtype, nk_size_t dimensions) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_mahalanobis_output_dtype(dtype));
+    nk_error_bound_t const form = nk_bilinear_error_bound(dtype, dimensions);
+    nk_error_bound_t const bound = {form.relative + unit, form.magnitude + 2 * unit, 0};
+    return bound;
 }
 
 /**

@@ -37,10 +37,10 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     using result_t = typename scalar_t::dot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(n), b = make_vector<scalar_t>(n);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -66,7 +66,7 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
     using result_t = typename scalar_t::vdot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype()));
+    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);

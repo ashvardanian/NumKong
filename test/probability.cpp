@@ -47,8 +47,7 @@ error_stats_t test_kld(typename scalar_type_::probability_kernel_t kernel) {
     using result_t = typename scalar_t::probability_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_probability_error_bound(scalar_t::dtype()),
-                        nk_accumulation_error_bound(nk_probability_output_dtype(scalar_t::dtype())));
+    error_stats_t stats(nk_probability_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
     auto p = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          q = make_vector<scalar_t>(test_run.settings.dense_dimensions);
@@ -80,8 +79,7 @@ error_stats_t test_jsd(typename scalar_type_::probability_kernel_t kernel) {
     using result_t = typename scalar_t::probability_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_probability_error_bound(scalar_t::dtype()),
-                        nk_accumulation_error_bound(nk_probability_output_dtype(scalar_t::dtype())));
+    error_stats_t stats(nk_probability_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
     auto p = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          q = make_vector<scalar_t>(test_run.settings.dense_dimensions);

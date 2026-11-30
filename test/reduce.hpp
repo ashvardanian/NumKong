@@ -82,15 +82,16 @@ error_stats_t test_reduce_moments(typename input_type_::reduce_moments_kernel_t 
     using sum_reference_t = bounded_reference_for<input_type_, sum_t>;
     using sumsq_reference_t = bounded_reference_for<input_type_, sumsq_t>;
     backend_type_ backend = make_backend<backend_type_>();
-    error_stats_t stats(nk_reduce_moments_error_bound(input_type_::dtype()));
-    split_mix_generator_t generator(case_stream_key());
-    std::uniform_int_distribution<std::size_t> stride_distribution(1, max_stride_k);
     std::size_t const dims_per_value = nk::dimensions_per_value<input_type_>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_reduce_moments_error_bound(input_type_::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
+    std::uniform_int_distribution<std::size_t> stride_distribution(1, max_stride_k);
     auto buffer = make_vector<input_type_>(backend, n * (max_stride_k + sizeof(input_type_)));
     auto sum = make_vector<sum_t>(backend, 1);
     auto sumsq = make_vector<sumsq_t>(backend, 1);
     auto compare = [&](backend_vector<input_type_, backend_type_> const &input, std::size_t count, std::size_t stride) {
+        stats.error_bound = nk_reduce_moments_error_bound(input_type_::dtype(), count);
         backend.call(kernel, input.raw_values_data(), count, stride, sum.raw_values_data(), sumsq.raw_values_data());
         if (!stats.expect_status(backend.synchronize())) return false;
         sum_reference_t sum_reference;

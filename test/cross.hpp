@@ -171,20 +171,26 @@ reference_type_ spatial_distance(reference_type_ dot, reference_type_ first, ref
     }
 }
 
-/** Folds one @p kind_ distance into @p stats, within a tolerance over the @p depth terms of the
- *  dots beneath it, each adding up to @c term_error_bound: absolute for angular, and relative to
- *  the @p squared_norms of both vectors for euclidean, whose square it bounds. Both norms and the
- *  dot err by depth + 1 terms relative to ‖a‖ · ‖b‖, and the finish rounds once more. */
-template <nk_kernel_kind_t kind_, typename result_type_, typename reference_type_>
+/** Folds one @p kind_ distance of @p scalar_type_ into @p stats, from the dot and both squared
+ *  norms of @p depth terms beneath it. Angular holds to @c nk_angular_error_bound, whose magnitude
+ *  is at most 1. Euclidean squares err by the three sums, per @c nk_spatial_sum_error_bound of the
+ *  @p squared_norms of both vectors that bound each, and the two additions, which the root shrinks
+ *  by the sum of the result and the reference, and the root rounds once more. */
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename result_type_, typename reference_type_>
 void accumulate_spatial(error_stats_t &stats, result_type_ result, reference_type_ reference,
                         reference_type_ squared_norms, std::size_t depth) {
-    double const tolerance = 4 * to_double(depth + 2) * stats.term_error_bound;
     double const expected = to_double(reference);
-    if constexpr (kind_ == nk_kernel_angular_k) stats.accumulate_bounded(result, expected, tolerance);
+    if constexpr (kind_ == nk_kernel_angular_k) {
+        nk_error_bound_t const bound = nk_angular_error_bound(scalar_type_::dtype(), depth);
+        stats.accumulate_bounded(result, expected, bound.relative * std::fabs(expected) + bound.magnitude);
+    }
     else {
+        nk_error_bound_t const sums = nk_spatial_sum_error_bound(scalar_type_::dtype(), depth);
+        nk_f64_t const unit = nk_accumulation_error_bound(nk_euclidean_output_dtype(scalar_type_::dtype()));
         double const scale = to_double(squared_norms) > 0 ? to_double(squared_norms) : 1;
         double const sum = nk::max_of(to_double(result) + expected, (std::numeric_limits<double>::min)());
-        stats.accumulate_bounded(result, expected, tolerance * scale / sum);
+        double const squared = (2 * (sums.relative + sums.magnitude) + 3 * unit) * scale;
+        stats.accumulate_bounded(result, expected, unit * expected + squared / sum);
     }
 }
 
@@ -1022,21 +1028,6 @@ void fill_ill_conditioned(generator_type_ &generator, vector_type_ &first, std::
     }
 }
 
-/** The largest error over every cell of @p computed, in ulp of the tracked @p reference, where
- *  @p computed is called with a row and a column. */
-template <typename computed_type_, typename reference_vector_type_>
-double worst_error_ulps(computed_type_ computed, reference_vector_type_ const &reference, std::size_t rows,
-                        std::size_t columns) {
-    double worst = 0;
-    for (std::size_t row = 0; row < rows; row++)
-        for (std::size_t column = 0; column < columns; column++) {
-            double const expected = to_double(reference[row * columns + column].value);
-            double const absolute = std::fabs(expected), ulp = std::nextafter(absolute, INFINITY) - absolute;
-            worst = nk::max_of(worst, std::fabs(computed(row, column) - expected) / ulp);
-        }
-    return worst;
-}
-
 /** Packed GEMM over @c dots_packed_cases against @c dots_reference, with C stride padding left
  *  untouched. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
@@ -1048,7 +1039,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
     using result_t = typename scalar_type_::dot_result_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
 
-    error_stats_t stats(nk_dot_error_bound(scalar_type_::dtype()));
+    error_stats_t stats(nk::is_integral_dtype<result_t>() ? comparison_family_t::exact_k
+                                                          : comparison_family_t::bounded_k);
     if constexpr (scalar_type_::dtype() == nk_nvfp4_k) {
         auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
         auto tensor = make_vector<f32_t>(backend, 1);
@@ -1113,12 +1105,12 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::max_of<std::size_t>(format.block_size, dimensions_per_value);
     std::vector<dots_packed_case_t> const cases = dots_packed_cases<scalar_type_>();
-    nk::matrix<nk_f64_t> a_rows, b_rows;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         for (dots_packed_case_t const &test_case : cases) {
             std::size_t const rows = test_case.rows, columns = test_case.columns;
             std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
+            stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
             std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
             bool const padded = test_case.strides == dots_strides_t::padded_k;
             std::size_t const a_stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
@@ -1209,26 +1201,6 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                         stats.accumulate(actual, c_reference[row * columns + column]);
                     }
                 expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
-                // Compensated F64 sums, which the ill-conditioned case tells from plain F64 ones
-                if constexpr (std::is_same_v<scalar_t, f64_t>)
-                    if (test_case.operands == dots_operands_t::ill_conditioned_k) {
-                        nk::matrix_span<nk_f64_t> const a_view = resize_matrix(a_rows, rows, depth),
-                                                        b_view = resize_matrix(b_rows, columns, depth);
-                        decode_rows(a, a_stride_values, a_view), decode_rows(b, b_stride_values, b_view);
-                        auto const naive = [&](std::size_t row, std::size_t column) {
-                            double sum = 0;
-                            for (std::size_t index = 0; index < depth; index++)
-                                sum += a_view(row, index) * b_view(column, index);
-                            return sum;
-                        };
-                        auto const computed = [&](std::size_t row, std::size_t column) {
-                            return to_double(c[row * c_stride / sizeof(result_t) + column]);
-                        };
-                        stats.expect_true(worst_error_ulps(naive, c_reference, rows, columns) >= 1e3,
-                                          "the ill-conditioned case is beyond 1000 ulp for plain F64");
-                        stats.expect_true(worst_error_ulps(computed, c_reference, rows, columns) <= 4,
-                                          "compensated F64 dots stay within 4 ulp on the ill-conditioned case");
-                    }
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
@@ -1338,16 +1310,17 @@ inline std::vector<dots_symmetric_case_t> dots_symmetric_cases() {
 /** Symmetric GEMM, A × Aᵀ, over @c dots_symmetric_cases against @c dots_symmetric_reference, on
  *  and above the diagonal of the computed rows, with everything else in the output untouched.
  *  MX vectors of two blocks or more pass through @c fill_cancelling_blocks, the last cancelling.
- *  External baselines summing less precisely than NumKong pass their own @p term_error_bound. */
+ *  External baselines summing plainly pass the unit roundoff they sum in as @p baseline_unit, and
+ *  zero holds the kernel to @c nk_dot_error_bound. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename symmetric_kernel_type_>
-error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ symmetric_fn,
-                                  nk_f64_t term_error_bound) {
+error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ symmetric_fn, nk_f64_t baseline_unit) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::dot_result_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
 
-    error_stats_t stats(term_error_bound);
+    error_stats_t stats(nk::is_integral_dtype<result_t>() ? comparison_family_t::exact_k
+                                                          : comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::max_of<std::size_t>(format.block_size, dimensions_per_value);
@@ -1358,6 +1331,8 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             std::size_t const count = test_case.count, rows_begin = test_case.rows_begin;
             std::size_t const rows_end = nk::min_of(count, test_case.rows_end);
             std::size_t const depth = nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple;
+            stats.error_bound = baseline_unit == 0 ? nk_dot_error_bound(scalar_type_::dtype(), depth)
+                                                   : nk_error_bound_t {0, nk_error_gamma_(depth + 1, baseline_unit), 0};
             std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
             bool const padded = test_case.strides == dots_strides_t::padded_k;
             std::size_t const stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
@@ -1414,21 +1389,19 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
 /** @c test_dots_symmetric on @p backend, held to the @c nk_dot_error_bound of @p scalar_type_. */
 template <typename scalar_type_, typename backend_type_, typename symmetric_kernel_type_>
 error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ symmetric_fn) {
-    return test_dots_symmetric<scalar_type_, backend_type_>(backend, symmetric_fn,
-                                                            nk_dot_error_bound(scalar_type_::dtype()));
+    return test_dots_symmetric<scalar_type_, backend_type_>(backend, symmetric_fn, 0);
 }
 
 /** @c test_dots_symmetric on a default-constructed @p backend_type_. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename symmetric_kernel_type_>
-error_stats_t test_dots_symmetric(symmetric_kernel_type_ symmetric_fn, nk_f64_t term_error_bound) {
-    return test_dots_symmetric<scalar_type_, backend_type_>(make_backend<backend_type_>(), symmetric_fn,
-                                                            term_error_bound);
+error_stats_t test_dots_symmetric(symmetric_kernel_type_ symmetric_fn, nk_f64_t baseline_unit) {
+    return test_dots_symmetric<scalar_type_, backend_type_>(make_backend<backend_type_>(), symmetric_fn, baseline_unit);
 }
 
 /** @c test_dots_symmetric held to the @c nk_dot_error_bound of @p scalar_type_. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename symmetric_kernel_type_>
 error_stats_t test_dots_symmetric(symmetric_kernel_type_ symmetric_fn) {
-    return test_dots_symmetric<scalar_type_, backend_type_>(symmetric_fn, nk_dot_error_bound(scalar_type_::dtype()));
+    return test_dots_symmetric<scalar_type_, backend_type_>(symmetric_fn, 0);
 }
 
 /** The launch contract of a backend refusing misaligned operands, which a CPU backend has no part
@@ -1787,8 +1760,7 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
     using reference_t = reference_for<scalar_type_>;
 
     backend_type_ backend = make_backend<backend_type_>();
-    error_stats_t stats(angular ? nk_angular_error_bound(scalar_type_::dtype())
-                                : nk_euclidean_error_bound(scalar_type_::dtype()));
+    error_stats_t stats(comparison_family_t::bounded_k);
     if constexpr (angular && scalar_type_::dtype() == nk_mxfp8e5m2_k) {
         auto codes = make_vector<scalar_t>(backend, 64);
         auto *raw = reinterpret_cast<nk_u8_t *>(codes.raw_values_data());
@@ -1882,7 +1854,7 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                 for (std::size_t row = 0; row < rows; row++)
                     for (std::size_t column = 0; column < columns; column++) {
                         reference_t const first = a_squared_norms[row], second = b_squared_norms[column];
-                        accumulate_spatial<kind_>(
+                        accumulate_spatial<scalar_type_, kind_>(
                             stats, c[row * columns + column],
                             spatial_distance<kind_>(dots_expected[row * columns + column], first, second),
                             reference_t(first + second), depth);
@@ -1906,8 +1878,7 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
     using reference_t = reference_for<scalar_type_>;
 
     backend_type_ backend = make_backend<backend_type_>();
-    error_stats_t stats(angular ? nk_angular_error_bound(scalar_type_::dtype())
-                                : nk_euclidean_error_bound(scalar_type_::dtype()));
+    error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
     constexpr nk_kernel_kind_t symmetric_kind = angular ? nk_kernel_angulars_symmetric_k
                                                         : nk_kernel_euclideans_symmetric_k;
@@ -1960,8 +1931,8 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
                                                          ? reference_t(0)
                                                          : spatial_distance<kind_>(dots_expected[row * count + column],
                                                                                    first, second);
-                        accumulate_spatial<kind_>(stats, c[row * count + column], distance, reference_t(first + second),
-                                                  depth);
+                        accumulate_spatial<scalar_type_, kind_>(stats, c[row * count + column], distance,
+                                                                reference_t(first + second), depth);
                     }
                 expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
             };
@@ -1999,14 +1970,15 @@ error_stats_t test_euclideans_symmetric(kernels_types_... kernels) {
 #pragma region Attention
 
 /** Writes into @p errors the most a block-scaled score errs by per query token and head over the
- *  keys it sees: the largest Σ|qᵢ · kᵢ| of the decoded @p queries and @p keys, times the softmax
- *  scale and @c nk_attention_score_error_bound. */
+ *  keys it sees: the largest Σ|qᵢ · kᵢ| of the decoded @p queries and @p keys, which bounds the
+ *  score too, times the softmax scale and both parts of @c nk_attention_score_error_bound. */
 template <typename scalar_type_, typename backend_type_>
 void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<nk_f64_t> keys,
                             attention_segments<backend_type_> const &segments, attention_layout_t const &layout,
                             std::size_t keys_before, std::size_t keys_after, nk::matrix_span<nk_f64_t> errors) {
     std::size_t const depth = layout.depth, group = layout.head_count / layout.key_value_head_count;
-    nk_f64_t const bound = layout.scale * nk_attention_score_error_bound(scalar_type_::dtype(), depth);
+    nk_error_bound_t const score_bound = nk_attention_score_error_bound(scalar_type_::dtype(), depth);
+    nk_f64_t const bound = layout.scale * (score_bound.relative + score_bound.magnitude);
     for (std::size_t segment = 0; segment < segments.count(); segment++)
         for (std::size_t row = 0; row < segments.queries(segment); row++) {
             auto const [key_begin, key_end] = attention_visible_keys(
@@ -2382,12 +2354,17 @@ error_stats_t test_attention_rope(rope_kernel_type_ rope_fn) {
                         double const high = to_double(x[first + half_depth]);
                         double const cosine = to_double(cosines[row * half_depth + pair]);
                         double const sine = to_double(sines[row * half_depth + pair]);
+                        nk_error_bound_t const bound = stats.error_bound;
+                        double const first_value = low * cosine - high * sine,
+                                     second_value = low * sine + high * cosine;
                         stats.accumulate_bounded(
-                            y[first], low * cosine - high * sine,
-                            stats.term_error_bound * (std::fabs(low * cosine) + std::fabs(high * sine)));
+                            y[first], first_value,
+                            bound.relative * std::fabs(first_value) +
+                                bound.magnitude * (std::fabs(low * cosine) + std::fabs(high * sine)));
                         stats.accumulate_bounded(
-                            y[first + half_depth], low * sine + high * cosine,
-                            stats.term_error_bound * (std::fabs(low * sine) + std::fabs(high * cosine)));
+                            y[first + half_depth], second_value,
+                            bound.relative * std::fabs(second_value) +
+                                bound.magnitude * (std::fabs(low * sine) + std::fabs(high * cosine)));
                     }
         }
     return stats;
