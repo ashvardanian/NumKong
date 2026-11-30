@@ -560,7 +560,7 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
             }
     }
 
-    std::size_t const row_points[] = {n, n / 2 + 2};
+    std::size_t const row_points[] = {n, n / 2 + 2, 1};
     std::size_t const column_points[] = {n, 2 * n / 3 + 1, n / 4 + 3};
     std::vector<reference_t> references, reference_rotations;
     nk::vector<scalar_t> row_clouds[std::size(row_points)], column_clouds[std::size(column_points)];
@@ -583,7 +583,7 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
                 scaled_cloud(*cloud, power, *cloud);
             if constexpr (std::is_same_v<scalar_t, f64_t>) {
                 reference_scale = power / 0x1p44;
-                for (nk::vector<scalar_t> *cloud : {&row_clouds[1], &column_clouds[2]})
+                for (nk::vector<scalar_t> *cloud : {&row_clouds[1], &row_clouds[2], &column_clouds[2]})
                     scaled_cloud(*cloud, reference_scale, *cloud);
             }
         }

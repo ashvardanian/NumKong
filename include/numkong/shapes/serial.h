@@ -1508,12 +1508,16 @@ NUMKONG_INLINE void nk_shapes_ascending_order_f64_serial_(nk_f64_t const *keys, 
 
 /** Seeds a transport tree with the northwest-corner plan over the row and column points in the
  *  given orders, hung from the first row point. Orders by x ship between neighbours along that
- *  axis, which opens a solve nearer its optimum than the packed order does. */
+ *  axis, which opens a solve nearer its optimum than the packed order does. A cut where supply and
+ *  demand run out together before row point 0 hangs its column from the row, so rerooting at row
+ *  point 0 leaves every zero-flow arc pointing to the root, as Cunningham's rule needs. */
 NUMKONG_INLINE void nk_shapes_staircase_serial_(nk_size_t rows, nk_size_t columns, nk_u32_t const *row_order,
                                                 nk_u32_t const *column_order, nk_u32_t *tree, nk_size_t tree_stride) {
     nk_u32_t const no_node = 0xFFFFFFFFu, row_nodes = (nk_u32_t)rows, column_nodes = (nk_u32_t)columns;
     nk_u32_t *parent = tree, *flow = tree + tree_stride, *depth = tree + 2 * tree_stride;
     nk_u32_t const *first_child = tree + 3 * tree_stride, *next_sibling = tree + 4 * tree_stride;
+    nk_u32_t root_row = 0;
+    while (row_order[root_row]) ++root_row;
     parent[row_order[0]] = no_node, flow[row_order[0]] = 0;
     nk_u32_t row = 0, column = 0, supply = column_nodes, demand = row_nodes, newest = row_nodes + column_order[0];
     for (;;) {
@@ -1521,7 +1525,8 @@ NUMKONG_INLINE void nk_shapes_staircase_serial_(nk_size_t rows, nk_size_t column
         parent[newest] = newest < row_nodes ? row_nodes + column_order[column] : row_order[row];
         flow[newest] = shipped, supply -= shipped, demand -= shipped;
         if (row + 1 == row_nodes && column + 1 == column_nodes) break;
-        if (!supply && row + 1 != row_nodes) ++row, supply = column_nodes, newest = row_order[row];
+        if (!supply && (demand || row >= root_row) && row + 1 != row_nodes)
+            ++row, supply = column_nodes, newest = row_order[row];
         else ++column, demand = row_nodes, newest = row_nodes + column_order[column];
     }
     // Reversing the path above the first row point makes it the root

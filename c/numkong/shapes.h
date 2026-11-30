@@ -1619,8 +1619,9 @@ NUMKONG_INLINE nk_error_bound_t nk_gromovwassersteins_error_bound(nk_dtype_t dty
     nk_f64_t fixed_point = 0;
     if (dtype == nk_f16_k) {
         int cell_bits = 1;
-        nk_size_t const cells = points > 1 ? points * points - 1 : 1;
-        while (cell_bits < 63 && (cells >> cell_bits)) ++cell_bits;
+        nk_u64_t const larger = points < 0x80000000ull ? (nk_u64_t)points : 0x80000000ull;
+        nk_u64_t const cells = larger > 1 ? larger * larger - 1 : 1;
+        while (cell_bits < 62 && (cells >> cell_bits)) ++cell_bits;
         int const distance_bits = (62 - cell_bits) / 2 < 24 ? (62 - cell_bits) / 2 : 24;
         int const solver_bits = 62 - cell_bits < 42 ? 62 - cell_bits : 42;
         fixed_point = 16.0 / (nk_f64_t)(1ull << distance_bits) + 1024.0 / (nk_f64_t)(1ull << solver_bits);
