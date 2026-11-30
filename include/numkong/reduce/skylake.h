@@ -2740,10 +2740,24 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u1_skylake_( //
     *sumsq_ptr = sum;
 }
 
+/** Adds sixteen F32 values to the moments, summing values of 2^64 and up scaled by 2^-64. */
+NUMKONG_INLINE void nk_reduce_moments_split_f32x16_skylake_( //
+    __m512 values_f32x16, __m512 *sum_low_f32x16_ptr,        //
+    __m512 *sum_high_f32x16_ptr, __m512 *sumsq_f32x16_ptr) {
+    // The split keeps mixed-sign partial sums within F32; scaling by multiplication keeps Inf and NaN intact.
+    __mmask16 const high_m16 = _mm512_cmp_ps_mask(_mm512_abs_ps(values_f32x16), _mm512_set1_ps(18446744073709551616.0f),
+                                                  _CMP_GE_OQ);
+    *sum_low_f32x16_ptr = _mm512_mask_add_ps(*sum_low_f32x16_ptr, (__mmask16)~high_m16, *sum_low_f32x16_ptr,
+                                             values_f32x16);
+    *sum_high_f32x16_ptr = _mm512_mask3_fmadd_ps(values_f32x16, _mm512_set1_ps(5.42101086242752217e-20f),
+                                                 *sum_high_f32x16_ptr, high_m16);
+    *sumsq_f32x16_ptr = _mm512_fmadd_ps(values_f32x16, values_f32x16, *sumsq_f32x16_ptr);
+}
+
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_skylake_( //
     nk_bf16_t const *data_ptr, nk_size_t count,                 //
-    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    __m512 sum_f32x16 = _mm512_setzero_ps();
+    nk_f32_t *sum_low_ptr, nk_f32_t *sum_high_ptr, nk_f32_t *sumsq_ptr) {
+    __m512 sum_low_f32x16 = _mm512_setzero_ps(), sum_high_f32x16 = _mm512_setzero_ps();
     __m512 sumsq_f32x16 = _mm512_setzero_ps();
     nk_size_t index = 0;
     for (; index + 32 <= count; index += 32) {
@@ -2751,27 +2765,24 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_skylake_( //
             _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256((__m256i const *)(data_ptr + index))), 16));
         __m512 high_f32x16 = _mm512_castsi512_ps(
             _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256((__m256i const *)(data_ptr + index + 16))), 16));
-        sum_f32x16 = _mm512_add_ps(sum_f32x16, low_f32x16);
-        sum_f32x16 = _mm512_add_ps(sum_f32x16, high_f32x16);
-        sumsq_f32x16 = _mm512_fmadd_ps(low_f32x16, low_f32x16, sumsq_f32x16);
-        sumsq_f32x16 = _mm512_fmadd_ps(high_f32x16, high_f32x16, sumsq_f32x16);
+        nk_reduce_moments_split_f32x16_skylake_(low_f32x16, &sum_low_f32x16, &sum_high_f32x16, &sumsq_f32x16);
+        nk_reduce_moments_split_f32x16_skylake_(high_f32x16, &sum_low_f32x16, &sum_high_f32x16, &sumsq_f32x16);
     }
     nk_size_t remaining = count - index;
     if (remaining > 0) {
         __mmask16 low_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(remaining > 16 ? 16 : remaining));
         __m512 low_f32x16 = _mm512_castsi512_ps(
             _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_maskz_loadu_epi16(low_m16, data_ptr + index)), 16));
-        sum_f32x16 = _mm512_add_ps(sum_f32x16, low_f32x16);
-        sumsq_f32x16 = _mm512_fmadd_ps(low_f32x16, low_f32x16, sumsq_f32x16);
+        nk_reduce_moments_split_f32x16_skylake_(low_f32x16, &sum_low_f32x16, &sum_high_f32x16, &sumsq_f32x16);
         if (remaining > 16) {
             __mmask16 high_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(remaining - 16));
             __m512 high_f32x16 = _mm512_castsi512_ps(_mm512_slli_epi32(
                 _mm512_cvtepu16_epi32(_mm256_maskz_loadu_epi16(high_m16, data_ptr + index + 16)), 16));
-            sum_f32x16 = _mm512_add_ps(sum_f32x16, high_f32x16);
-            sumsq_f32x16 = _mm512_fmadd_ps(high_f32x16, high_f32x16, sumsq_f32x16);
+            nk_reduce_moments_split_f32x16_skylake_(high_f32x16, &sum_low_f32x16, &sum_high_f32x16, &sumsq_f32x16);
         }
     }
-    *sum_ptr = nk_reduce_add_f32x16_skylake_(sum_f32x16);
+    *sum_low_ptr = nk_reduce_add_f32x16_skylake_(sum_low_f32x16);
+    *sum_high_ptr = nk_reduce_add_f32x16_skylake_(sum_high_f32x16);
     *sumsq_ptr = nk_reduce_add_f32x16_skylake_(sumsq_f32x16);
 }
 
@@ -2785,15 +2796,20 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_skylake_(nk_bf16_t const *dat
         nk_reduce_moments_strided_bf16_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     else {
         nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
+        nk_f32_t sum_low = 0, sum_high = 0, sumsq = 0;
         for (nk_size_t start = 0; start < count; start += chunk_limit) {
             nk_bf16_t const *chunk_ptr = data_ptr + start * stride_elements;
             nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_f32_t sum, sumsq;
-            if (stride_elements == 1) nk_reduce_moments_contiguous_bf16_skylake_(chunk_ptr, chunk_count, &sum, &sumsq);
-            else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
-            else *sum_ptr += sum, *sumsq_ptr += sumsq;
+            nk_f32_t chunk_low, chunk_high, chunk_sumsq;
+            if (stride_elements == 1)
+                nk_reduce_moments_contiguous_bf16_skylake_(chunk_ptr, chunk_count, &chunk_low, &chunk_high,
+                                                           &chunk_sumsq);
+            else
+                nk_reduce_moments_split_bf16_serial_(chunk_ptr, chunk_count, stride, &chunk_low, &chunk_high,
+                                                     &chunk_sumsq);
+            sum_low += chunk_low, sum_high += chunk_high, sumsq += chunk_sumsq;
         }
+        *sum_ptr = nk_reduce_moments_join_bf16_serial_(sum_low, sum_high), *sumsq_ptr = sumsq;
     }
 }
 

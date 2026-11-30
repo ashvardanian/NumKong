@@ -35,9 +35,9 @@ extern "C" {
 #pragma region Norms
 
 NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_genoa_(nk_bf16_t const *data, nk_size_t count, nk_size_t stride) {
-    nk_f32_t sum, sumsq;
+    nk_f32_t sum_low, sum_high, sumsq;
     nk_unused_(stride);
-    nk_reduce_moments_contiguous_bf16_genoa_(data, count, &sum, &sumsq);
+    nk_reduce_moments_contiguous_bf16_genoa_(data, count, &sum_low, &sum_high, &sumsq);
     return sumsq;
 }
 
