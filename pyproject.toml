@@ -238,6 +238,7 @@ lines-after-imports = 2
 convention = "google"
 
 [tool.scikit-build]
+cmake.version = ">=4.3"
 build.targets = ["numkong_python"]
 build-dir = "build_python/{wheel_tag}"
 install.components = ["numkong_python"]

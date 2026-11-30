@@ -52,7 +52,7 @@ status_t sparse_intersect(index_type_ const *a, index_type_ const *b, std::size_
     else if constexpr (std::is_same_v<index_type_, u64_t>)
         status = nk_sparse_intersect_u64_best(&a->raw_, &b->raw_, a_length, b_length, result_raw, &found, capabilities,
                                               stream);
-    else static_assert(sizeof(index_type_) == 0, "nk_sparse_intersect has no kernel for this dtype");
+    else static_assert(false, "nk_sparse_intersect has no kernel for this dtype");
     *count = static_cast<std::size_t>(found);
     return static_cast<status_t>(status);
 }
@@ -87,7 +87,7 @@ status_t sparse_dot(index_type_ const *a, index_type_ const *b, weight_type_ con
         return static_cast<status_t>(nk_sparse_dot_u32f32_best(&a->raw_, &b->raw_, &a_weights->raw_, &b_weights->raw_,
                                                                a_length, b_length, &product->raw_, capabilities,
                                                                stream));
-    else static_assert(sizeof(index_type_) == 0, "nk_sparse_dot has no kernel for this dtype");
+    else static_assert(false, "nk_sparse_dot has no kernel for this dtype");
 }
 
 /** Counts the indices two sorted index runs share; @c unexpected_dimensions_k for a strided run or

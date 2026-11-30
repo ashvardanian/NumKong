@@ -205,7 +205,7 @@ float narrow_to_f32(scalar_type_ value) noexcept {
     else if constexpr (std::is_same_v<scalar_type_, e3m2_t>) nk_e3m2_to_f32_best(&value.raw_, &result, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue8m0_t>) nk_ue8m0_to_f32_best(&value.raw_, &result, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue4m3_t>) nk_ue4m3_to_f32_best(&value.raw_, &result, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "not a narrow float");
+    else static_assert(false, "not a narrow float");
     return result;
 }
 
@@ -222,7 +222,7 @@ scalar_type_ f32_to_narrow(float value) noexcept {
     else if constexpr (std::is_same_v<scalar_type_, e3m2_t>) nk_f32_to_e3m2_best(&value, &result.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue8m0_t>) nk_f32_to_ue8m0_best(&value, &result.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue4m3_t>) nk_f32_to_ue4m3_best(&value, &result.raw_, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "not a narrow float");
+    else static_assert(false, "not a narrow float");
     return result;
 }
 

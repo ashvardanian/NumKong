@@ -50,7 +50,7 @@ expected<std::size_t> shapes_pack_size(std::size_t points,
         status = nk_shapes_pack_size_f32_best(points, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_shapes_pack_size_f16_best(points, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_shapes_pack_size has no kernel for this dtype");
+    else static_assert(false, "nk_shapes_pack_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -71,7 +71,7 @@ status_t shapes_pack(typename in_type_::raw_t const *points, std::size_t count, 
         return static_cast<status_t>(nk_shapes_pack_f32_best(points, count, packed, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_shapes_pack_f16_best(points, count, packed, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_shapes_pack has no kernel for this dtype");
+    else static_assert(false, "nk_shapes_pack has no kernel for this dtype");
 }
 
 /** Packs one cloud like @c shapes_pack, also dividing it by its RMS distance from the centroid,
@@ -86,7 +86,7 @@ status_t shapes_pack_normalized(typename in_type_::raw_t const *points, std::siz
         return static_cast<status_t>(nk_shapes_pack_normalized_f32_best(points, count, packed, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_shapes_pack_normalized_f16_best(points, count, packed, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_shapes_pack_normalized has no kernel for this dtype");
+    else static_assert(false, "nk_shapes_pack_normalized has no kernel for this dtype");
 }
 
 /**
@@ -122,7 +122,7 @@ status_t shapes_packed_shape(void const *packed, std::size_t *points, typename i
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_shapes_packed_shape_f16_best(packed, &count, raw(centroid), raw(frame), raw(scale), raw(spreads),
                                                  raw(max_radius), capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_shapes_packed_shape has no kernel for this dtype");
+    else static_assert(false, "nk_shapes_packed_shape has no kernel for this dtype");
     if (points) *points = static_cast<std::size_t>(count);
     return static_cast<status_t>(status);
 }
@@ -143,7 +143,7 @@ status_t shapes_unpack(void const *packed, typename in_type_::raw_t *points,
         return static_cast<status_t>(nk_shapes_unpack_f32_best(packed, points, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_shapes_unpack_f16_best(packed, points, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_shapes_unpack has no kernel for this dtype");
+    else static_assert(false, "nk_shapes_unpack has no kernel for this dtype");
 }
 
 /**
@@ -175,7 +175,7 @@ status_t rmsds_packed(void const *const *a_packed, std::size_t rows, void const 
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_rmsds_packed_f16_best(a_packed, rows, b_packed, columns, &results->raw_,
                                                               results_stride, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_rmsds_packed has no kernel for this dtype");
+    else static_assert(false, "nk_rmsds_packed has no kernel for this dtype");
 }
 
 /**
@@ -211,7 +211,7 @@ status_t hausdorffs_packed(void const *const *a_packed, std::size_t rows, void c
         return static_cast<status_t>(
             nk_hausdorffs_packed_f16_best(a_packed, rows, b_packed, columns, &results->raw_, results_stride,
                                           reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_hausdorffs_packed has no kernel for this dtype");
+    else static_assert(false, "nk_hausdorffs_packed has no kernel for this dtype");
 }
 
 /**
@@ -247,7 +247,7 @@ status_t chamfers_packed(void const *const *a_packed, std::size_t rows, void con
         return static_cast<status_t>(nk_chamfers_packed_f16_best(
             a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
             &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_chamfers_packed has no kernel for this dtype");
+    else static_assert(false, "nk_chamfers_packed has no kernel for this dtype");
 }
 
 /**
@@ -268,7 +268,7 @@ expected<std::size_t> chamfers_workspace_size(std::size_t row_points, std::size_
         status = nk_chamfers_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_chamfers_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_chamfers_workspace_size has no kernel for this dtype");
+    else static_assert(false, "nk_chamfers_workspace_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -290,7 +290,7 @@ expected<std::size_t> wassersteinprocrustes_workspace_size(
         status = nk_wassersteinprocrustes_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_wassersteinprocrustes_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_wassersteinprocrustes_workspace_size has no kernel for this dtype");
+    else static_assert(false, "nk_wassersteinprocrustes_workspace_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -335,7 +335,7 @@ status_t wassersteinprocrustes_packed(void const *const *a_packed, std::size_t r
         return static_cast<status_t>(nk_wassersteinprocrustes_packed_f16_best(
             a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
             workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_wassersteinprocrustes_packed has no kernel for this dtype");
+    else static_assert(false, "nk_wassersteinprocrustes_packed has no kernel for this dtype");
 }
 
 /** The workspace bytes of @c gromovwassersteins_packed, queried like the Procrustes workspace. */
@@ -350,7 +350,7 @@ expected<std::size_t> gromovwassersteins_workspace_size(
         status = nk_gromovwassersteins_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_gromovwassersteins_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_gromovwassersteins_workspace_size has no kernel for this dtype");
+    else static_assert(false, "nk_gromovwassersteins_workspace_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -374,7 +374,7 @@ status_t gromovwassersteins_packed(void const *const *a_packed, std::size_t rows
         return static_cast<status_t>(nk_gromovwassersteins_packed_f16_best(
             a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
             workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_gromovwassersteins_packed has no kernel for this dtype");
+    else static_assert(false, "nk_gromovwassersteins_packed has no kernel for this dtype");
 }
 
 /**

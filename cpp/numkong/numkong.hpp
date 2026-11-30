@@ -2,7 +2,7 @@
  *  @file cpp/numkong/numkong.hpp
  *  @author Ash Vardanian
  *  @date January 7, 2026
- *  @brief NumKong SDK for C++20 and newer.
+ *  @brief NumKong SDK for C++23 and newer.
  *
  *  C lacks a strong type system and the composable infrastructure that C++ templates and Rust
  *  traits give complex kernels and data structures. Unlike C++, C also lacks function overloading,

@@ -124,110 +124,72 @@ error_stats_t test_tensor_operator_indexing() {
 
     stats.expect_true(t[0] == 1.0f, "flat tensor lookup failed");
     stats.expect_true(t[-1] == 6.0f, "negative flat tensor lookup failed");
-    stats.expect_true((t(0, 0) == 1.0f), "exact tensor lookup failed");
-    stats.expect_true((t(1, -1) == 6.0f), "negative exact tensor lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[0, 0] == 1.0f), "exact tensor lookup via operator[] failed");
-    stats.expect_true((t[1, -1] == 6.0f), "negative exact tensor lookup via operator[] failed");
-#endif
+    stats.expect_true((t[0, 0] == 1.0f), "exact tensor lookup failed");
+    stats.expect_true((t[1, -1] == 6.0f), "negative exact tensor lookup failed");
 
     auto whole = t[nk::slice];
     stats.expect_true(whole.rank() == 2, "slice identity rank mismatch");
     stats.expect_true(whole.extent(0) == 2 && whole.extent(1) == 3, "slice identity extents mismatch");
 
-    auto row1 = t(1, nk::slice);
+    auto row1 = t[1, nk::slice];
     stats.expect_true(row1.rank() == 1, "row slice rank mismatch");
     stats.expect_true(row1.extent(0) == 3, "row slice extent mismatch");
     stats.expect_true(row1[0] == 4.0f && row1[-1] == 6.0f, "row slice values mismatch");
     row1[1] = 42.0f;
-    stats.expect_true((t(1, 1) == 42.0f), "row slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[1, 1] == 42.0f), "operator[] row slice write-through failed");
-    auto row1_subscript = t[1, nk::slice];
-    stats.expect_true(row1_subscript.extent(0) == row1.extent(0), "operator[] row slice mismatch");
-#endif
+    stats.expect_true((t[1, 1] == 42.0f), "row slice write-through failed");
 
-    auto cell = t(1, 1, nk::slice);
+    auto cell = t[1, 1, nk::slice];
     stats.expect_true(cell.rank() == 0, "scalar slice rank mismatch");
     stats.expect_true(cell.scalar() == 42.0f, "scalar slice value mismatch");
     cell.scalar_ref() = 24.0f;
-    stats.expect_true((t(1, 1) == 24.0f), "scalar slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[1, 1] == 24.0f), "operator[] scalar slice write-through failed");
-    auto cell_subscript = t[1, 1, nk::slice];
-    stats.expect_true(cell_subscript.rank() == 0, "operator[] scalar slice rank mismatch");
-#endif
+    stats.expect_true((t[1, 1] == 24.0f), "scalar slice write-through failed");
 
     auto const &ct = t;
-    auto const last_row = ct(-1, nk::slice);
+    auto const last_row = ct[-1, nk::slice];
     stats.expect_true(last_row.rank() == 1, "const row slice rank mismatch");
     stats.expect_true(last_row[0] == 4.0f, "const row slice mismatch");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto const last_row_subscript = ct[-1, nk::slice];
-    stats.expect_true(last_row_subscript.rank() == 1, "operator[] const row slice mismatch");
-#endif
 
     auto [cube, cube_status] = nk::tensor<float>::zeros({2, 3, 4});
     stats.expect_true(nk::succeeded(cube_status), "cube allocation failed");
     for (int i = 0; i < 24; ++i) cube[i] = static_cast<float>(i);
 
-    auto plane = cube(1, nk::slice);
+    auto plane = cube[1, nk::slice];
     stats.expect_true(plane.rank() == 2 && plane.extent(0) == 3 && plane.extent(1) == 4, "plane slice mismatch");
-    auto line = cube(1, 2, nk::slice);
+    auto line = cube[1, 2, nk::slice];
     stats.expect_true(line.rank() == 1 && line.extent(0) == 4, "line slice mismatch");
-    stats.expect_true((line[3] == cube(1, 2, 3)), "line slice element mismatch");
-    auto point = cube(1, 2, 3, nk::slice);
-    stats.expect_true((point.rank() == 0 && point.scalar() == cube(1, 2, 3)), "point slice mismatch");
+    stats.expect_true((line[3] == cube[1, 2, 3]), "line slice element mismatch");
+    auto point = cube[1, 2, 3, nk::slice];
+    stats.expect_true((point.rank() == 0 && point.scalar() == cube[1, 2, 3]), "point slice mismatch");
     nk::tensor_span<float, 2> const matrix = plane.with_max_rank<2>();
-    nk::tensor_span<float, 1> const matrix_row = matrix(1, nk::slice);
-    stats.expect_true((matrix_row.extent(0) == 4 && matrix_row[0] == cube(1, 1, 0)),
+    nk::tensor_span<float, 1> const matrix_row = matrix[1, nk::slice];
+    stats.expect_true((matrix_row.extent(0) == 4 && matrix_row[0] == cube[1, 1, 0]),
                       "an indexed slice of a matrix must bind to a rank-1 span");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto plane_subscript = cube[1, nk::slice];
-    auto line_subscript = cube[1, 2, nk::slice];
-    auto point_subscript = cube[1, 2, 3, nk::slice];
-    stats.expect_true((line_subscript[3] == cube[1, 2, 3]), "operator[] line slice element mismatch");
-    stats.expect_true((point_subscript.scalar() == cube[1, 2, 3]), "operator[] point slice mismatch");
-    stats.expect_true(plane_subscript.rank() == 2, "operator[] plane slice rank mismatch");
-#endif
 
     // all_t slicing: extract a column
-    auto second_column = t(nk::all, 1, nk::slice);
+    auto second_column = t[nk::all, 1, nk::slice];
     stats.expect_true(second_column.rank() == 1, "all_t column rank mismatch");
     stats.expect_true(second_column.numel() == 2, "all_t column numel mismatch");
 
     // range slicing: extract a sub-range of rows
-    auto first_two_planes = cube(nk::range(0, 2), nk::slice);
+    auto first_two_planes = cube[nk::range(0, 2), nk::slice];
     stats.expect_true(first_two_planes.rank() == 3, "range slice rank mismatch");
     stats.expect_true(first_two_planes.extent(0) == 2, "range slice extent mismatch");
-    auto no_planes = cube(nk::range(1, 1), nk::slice);
+    auto no_planes = cube[nk::range(1, 1), nk::slice];
     stats.expect_true(no_planes.rank() == 3 && no_planes.extent(0) == 0 && no_planes.numel() == 0,
                       "empty range slice should keep its rank and hold nothing");
-    auto no_planes_narrowed = cube(nk::range(1, 1), nk::all, nk::slice);
+    auto no_planes_narrowed = cube[nk::range(1, 1), nk::all, nk::slice];
     stats.expect_true(no_planes_narrowed.rank() == 3 && no_planes_narrowed.numel() == 0,
                       "empty range+all slice should keep its rank and hold nothing");
 
     // combined: range + all_t + slice on a 3D tensor
-    auto sub = cube(nk::range(0, 2), nk::all, nk::slice);
+    auto sub = cube[nk::range(0, 2), nk::all, nk::slice];
     stats.expect_true(sub.rank() == 3 && sub.extent(0) == 2 && sub.extent(1) == 3, "range+all slice mismatch");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto second_column_subscript = t[nk::all, 1, nk::slice];
-    auto first_two_planes_subscript = cube[nk::range(0, 2), nk::slice];
-    auto sub_subscript = cube[nk::range(0, 2), nk::all, nk::slice];
-    stats.expect_true(second_column_subscript.numel() == 2, "operator[] all_t column mismatch");
-    stats.expect_true(first_two_planes_subscript.extent(0) == 2, "operator[] range slice mismatch");
-    stats.expect_true(sub_subscript.extent(1) == 3, "operator[] range+all slice mismatch");
-#endif
 
     // row() access
     auto row0 = t.row(0);
     stats.expect_true(row0.rank() == 1 && row0.extent(0) == 3, "row() rank/extent mismatch");
-    auto row0_via_slice = t(0, nk::slice);
-    stats.expect_true(row0[0] == row0_via_slice[0], "row() should match t(0, slice)");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto row0_via_subscript = t[0, nk::slice];
-    stats.expect_true(row0[0] == row0_via_subscript[0], "row() should match t[0, slice]");
-#endif
+    auto row0_via_slice = t[0, nk::slice];
+    stats.expect_true(row0[0] == row0_via_slice[0], "row() should match t[0, slice]");
     return stats;
 }
 
@@ -241,12 +203,12 @@ error_stats_t test_tensor_iteration() {
     fill_random_bits(generator, values);
     // The leading half of every row, so each row's walk ends a stride short of the next row.
     nk::tensor_view<value_type_> const cube(values.values_data(), {3, 2, 8 * dims_per_value});
-    nk::tensor_view<value_type_> const half = cube(nk::all, nk::all, nk::range(std::size_t {0}, 4 * dims_per_value),
-                                                   nk::slice);
+    nk::tensor_view<value_type_> const half =
+        cube[nk::all, nk::all, nk::range(std::size_t {0}, 4 * dims_per_value), nk::slice];
     std::size_t matched = 0;
     for (auto it = half.begin(); it != half.end(); ++it) {
         auto const [position, value] = *it;
-        auto const looked_up = half(position[0], position[1], position[2]);
+        auto const looked_up = half[position[0], position[1], position[2]];
         static_assert(std::is_same_v<decltype(value), decltype(looked_up)>, "iteration yields the lookup's type");
         matched += std::memcmp(&value, &looked_up, sizeof(value)) == 0;
     }
@@ -263,23 +225,14 @@ error_stats_t test_packed_tensor_operator_indexing() {
 
     stats.expect_true(int(t4[0]) == 1, "packed flat lookup failed");
     stats.expect_true(int(t4[-1]) == 8, "packed negative flat lookup failed");
-    stats.expect_true((int(t4(0, 3)) == 4), "packed exact lookup failed");
-    stats.expect_true((int(t4(1, -1)) == 8), "packed negative exact lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((int(t4[0, 3]) == 4), "packed operator[] exact lookup failed");
-    stats.expect_true((int(t4[1, -1]) == 8), "packed operator[] negative exact lookup failed");
-#endif
+    stats.expect_true((int(t4[0, 3]) == 4), "packed exact lookup failed");
+    stats.expect_true((int(t4[1, -1]) == 8), "packed negative exact lookup failed");
 
-    auto second_row = t4(1, nk::slice);
+    auto second_row = t4[1, nk::slice];
     stats.expect_true(second_row.rank() == 1 && second_row.extent(0) == 4, "packed row slice rank mismatch");
     stats.expect_true(int(second_row[0]) == 5 && int(second_row[-1]) == 8, "packed row slice values mismatch");
     second_row[1] = 14;
-    stats.expect_true((int(t4(1, 1)) == 14), "packed row slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto second_row_subscript = t4[1, nk::slice];
-    stats.expect_true(second_row_subscript.extent(0) == 4, "packed operator[] row slice rank mismatch");
-    stats.expect_true((int(t4[1, 1]) == 14), "packed operator[] row slice write-through failed");
-#endif
+    stats.expect_true((int(t4[1, 1]) == 14), "packed row slice write-through failed");
 
     auto [t1, t1_status] = nk::tensor<nk::u1x8_t>::zeros({2, 8});
     stats.expect_true(nk::succeeded(t1_status), "packed u1 tensor allocation failed");
@@ -289,23 +242,14 @@ error_stats_t test_packed_tensor_operator_indexing() {
     t1[-1] = true;
 
     stats.expect_true(bool(t1[0]), "packed bit flat lookup failed");
-    stats.expect_true((bool(t1(0, 7))), "packed bit exact lookup failed");
-    stats.expect_true((bool(t1(1, 3))), "packed bit second-row lookup failed");
+    stats.expect_true((bool(t1[0, 7])), "packed bit exact lookup failed");
+    stats.expect_true((bool(t1[1, 3])), "packed bit second-row lookup failed");
     stats.expect_true(bool(t1[-1]), "packed bit negative flat lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((bool(t1[0, 7])), "packed bit operator[] exact lookup failed");
-    stats.expect_true((bool(t1[1, 3])), "packed bit operator[] second-row lookup failed");
-#endif
 
-    auto bits = t1(1, nk::slice);
+    auto bits = t1[1, nk::slice];
     stats.expect_true(bits.rank() == 1 && bits.extent(0) == 8, "packed bit slice rank mismatch");
     bits[4] = true;
-    stats.expect_true((bool(t1(1, 4))), "packed bit slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto bits_subscript = t1[1, nk::slice];
-    stats.expect_true(bits_subscript.extent(0) == 8, "packed bit operator[] slice rank mismatch");
-    stats.expect_true((bool(t1[1, 4])), "packed bit operator[] slice write-through failed");
-#endif
+    stats.expect_true((bool(t1[1, 4])), "packed bit slice write-through failed");
     return stats;
 }
 
@@ -476,7 +420,7 @@ error_stats_t test_scaled_tensor() {
         auto writable = weights.span();
         for (std::size_t r = 0; r < rows; ++r)
             for (std::size_t c = 0; c < columns; ++c)
-                writable(r, c) = f32_t(static_cast<float>(static_cast<int>((r * 7 + c * 3) % 17) - 8) * 0.6f);
+                writable[r, c] = f32_t(static_cast<float>(static_cast<int>((r * 7 + c * 3) % 17) - 8) * 0.6f);
     }
 
     // Encode (quantize) to NVFP4 into a preallocated scaled_tensor.
@@ -668,7 +612,7 @@ error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
         auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {1}, block});
         stats.expect_true(nk::succeeded(input_status), "input allocation failed");
         auto writable = input.span();
-        for (std::size_t i = 0; i < block; ++i) writable(0, i) = f32_t(input_values[i]);
+        for (std::size_t i = 0; i < block; ++i) writable[0, i] = f32_t(input_values[i]);
         auto [quantized, quantized_status] = nk::scaled_tensor<format_>::uninitialized({std::size_t {1}, block});
         stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
         stats.expect_status(nk::cast(input.view(), quantized.span()));
@@ -744,8 +688,8 @@ error_stats_t test_scaled_tensor_degenerate() {
         auto writable = input.span();
         float const quiet_nan = std::numeric_limits<float>::quiet_NaN();
         for (std::size_t i = 0; i < block; ++i) {
-            writable(0, i) = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
-            writable(1, i) = f32_t(1.5f);                      // row 1 clean
+            writable[0, i] = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
+            writable[1, i] = f32_t(1.5f);                      // row 1 clean
         }
         auto [quantized,
               quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {2}, block});
@@ -948,12 +892,8 @@ error_stats_t test_packed_tensor_fail_closed_views() {
     auto [packed, packed_status] = nk::tensor<nk::i4x2_t>::zeros({2, 4});
     stats.expect_true(nk::succeeded(packed_status), "packed tensor allocation failed");
     stats.expect_true(packed.view().transpose().empty(), "packed transpose should fail closed");
-    stats.expect_true((!packed(1, nk::slice).empty()), "packed row slice should remain supported");
-    stats.expect_true((packed(1, 2, nk::slice).empty()), "packed scalar trailing slice should fail closed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((!packed[1, nk::slice].empty()), "packed operator[] row slice should remain supported");
-    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed operator[] scalar trailing slice should fail closed");
-#endif
+    stats.expect_true((!packed[1, nk::slice].empty()), "packed row slice should remain supported");
+    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed scalar trailing slice should fail closed");
     return stats;
 }
 
@@ -1216,7 +1156,7 @@ error_stats_t test_view_overloads() {
     stats.expect_true(nk::succeeded(raw_dot_status) && raw_dot == nk::f32_t(0), "dot of raw storage");
     double raw_matrix[2][4] {{1, 2, 3, 4}, {1, 1, 1, 1}};
     nk::tensor_view<double, 2> const raw_tensor {&raw_matrix[0][0], 2u, 4u};
-    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor(0, nk::slice), raw_tensor(1, nk::slice));
+    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor[0, nk::slice], raw_tensor[1, nk::slice]);
     stats.expect_true(nk::succeeded(raw_row_dot_status) && raw_row_dot == nk::f64_t(10.0), "dot of raw tensor rows");
     float raw_rows[16] {};
     double raw_products[16] {};
@@ -1457,16 +1397,16 @@ error_stats_t test_byte_views() {
     // The bytes read back as the same values, and as another dtype of the same width.
     nk::tensor_span<nk::f32_t, 2> const again = nk::as_writable_values<nk::f32_t>(bytes);
     stats.expect_true(again.extent(0) == 4 && again.extent(1) == 6 && again.stride_bytes(0) == 24, "values round trip");
-    stats.expect_true(again(1, 1) == matrix(1, 1), "values alias the bytes");
+    stats.expect_true(again[1, 1] == matrix[1, 1], "values alias the bytes");
     nk::tensor_view<std::uint32_t, 2> const words = nk::as_values<std::uint32_t>(nk::as_bytes(matrix));
-    stats.expect_true(words.extent(1) == 6 && words(0, 1) == 0x3F800000u, "bytes read as another dtype");
+    stats.expect_true(words.extent(1) == 6 && words[0, 1] == 0x3F800000u, "bytes read as another dtype");
     nk::tensor_view<nk::f16_t, 2> const halves = nk::as_values<nk::f16_t>(nk::as_bytes(matrix));
     stats.expect_true(halves.extent(1) == 12 && halves.stride_bytes(1) == 2, "a narrower dtype doubles the extent");
 
     // A strided view keeps its outer pitch; one strided along its last dimension fails closed.
     nk::tensor_view<nk::f32_t, 2> const pitched(values, std::array<std::size_t, 2> {2, 3},
                                                 std::array<std::ptrdiff_t, 2> {48, 4});
-    stats.expect_true(pitched.extent(0) == 2 && pitched.stride_bytes(0) == 48 && pitched(1, 2) == values[14],
+    stats.expect_true(pitched.extent(0) == 2 && pitched.stride_bytes(0) == 48 && pitched[1, 2] == values[14],
                       "strided constructor");
     stats.expect_true(nk::as_bytes(pitched).stride_bytes(0) == 48, "outer pitch survives");
     nk::tensor_view<nk::f32_t, 2> const columns(values, std::array<std::size_t, 2> {3, 2},

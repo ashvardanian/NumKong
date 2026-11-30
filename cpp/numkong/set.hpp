@@ -40,7 +40,7 @@ status_t hamming(in_type_ const *a, in_type_ const *b, std::size_t d, typename i
         return static_cast<status_t>(nk_hamming_u1_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, u8_t>)
         return static_cast<status_t>(nk_hamming_u8_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_hamming has no kernel for this dtype");
+    else static_assert(false, "nk_hamming has no kernel for this dtype");
 }
 
 /**
@@ -66,7 +66,7 @@ status_t jaccard(in_type_ const *a, in_type_ const *b, std::size_t d, typename i
         return static_cast<status_t>(nk_jaccard_u16_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, u32_t>)
         return static_cast<status_t>(nk_jaccard_u32_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_jaccard has no kernel for this dtype");
+    else static_assert(false, "nk_jaccard has no kernel for this dtype");
 }
 
 /** Hamming distance between two bit runs of equal dimensions; @c unexpected_dimensions_k

@@ -30,7 +30,7 @@ void measure_reduce_moments(loop_t &loop, bench_settings_t const &env, kernel_ty
     for (std::size_t call : loop) {
         typename output_t::raw_t sum;
         typename sumsq_t::raw_t sumsq;
-        auto const v = vectors(call & (vector_count - 1), nk::slice);
+        auto const v = vectors[call & (vector_count - 1), nk::slice];
         if (!succeeded(loop,
                        kernel(v.raw_values_data(), dimensions, sizeof(typename input_t::raw_t), &sum, &sumsq, nullptr)))
             break;
@@ -63,7 +63,7 @@ void measure_reduce_minmax(loop_t &loop, bench_settings_t const &env, kernel_typ
     for (std::size_t call : loop) {
         typename output_t::raw_t min_val, max_val;
         nk_size_t min_idx, max_idx;
-        auto const v = vectors(call & (vector_count - 1), nk::slice);
+        auto const v = vectors[call & (vector_count - 1), nk::slice];
         if (!succeeded(loop, kernel(v.raw_values_data(), dimensions, sizeof(typename input_t::raw_t), &min_val,
                                     &min_idx, &max_val, &max_idx, nullptr)))
             break;

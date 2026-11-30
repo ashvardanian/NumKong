@@ -27,7 +27,9 @@ FetchContent_MakeAvailable(numkong)
 target_link_libraries(my_target PRIVATE numkong::cpp) # or numkong::header
 ```
 
-`numkong::cpp` adds `cpp/` as an include root beside the `c/` of `numkong::abi`, requires C++20, and links `numkong::static`, so the verbs dispatch through the compiled kernels.
+`numkong::cpp` adds `cpp/` as an include root beside the `c/` of `numkong::abi`, requires C++23, and links `numkong::static`, so the verbs dispatch through the compiled kernels.
+The supported floor is GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
 `numkong::header` compiles every kernel into your own translation units instead and offers the containers, but not the verbs, which link the library; the [C guide](../c/README.md#installation) lists every target and the header-only trade-off.
 An installed NumKong provides the same targets through `find_package(numkong CONFIG REQUIRED)`.
 

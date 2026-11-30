@@ -47,7 +47,7 @@ status_t sqeuclideans3d(in_type_ const *a, std::size_t rows, in_type_ const *b, 
     else if constexpr (std::is_same_v<in_type_, f64_t>)
         return static_cast<status_t>(nk_sqeuclideans3d_f64_best(&a->raw_, rows, &b->raw_, columns, &results->raw_,
                                                                 results_stride, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_sqeuclideans3d has no kernel for this dtype");
+    else static_assert(false, "nk_sqeuclideans3d has no kernel for this dtype");
 }
 
 /**
@@ -165,7 +165,7 @@ status_t terrain_heights_packed(std::type_identity_t<in_type_> const *heights, v
     if constexpr (std::is_same_v<in_type_, f32_t>)
         return static_cast<status_t>(nk_terrain_heights_packed_f32_best(&heights->raw_, packed, &points->raw_, count,
                                                                         &results->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_terrain_heights_packed has no kernel for this dtype");
+    else static_assert(false, "nk_terrain_heights_packed has no kernel for this dtype");
 }
 
 /** Clearances in metres from every row viewpoint to every column target over one terrain, as
@@ -182,7 +182,7 @@ status_t clearances_packed(std::type_identity_t<in_type_> const *heights, void c
         return static_cast<status_t>(nk_clearances_packed_f32_best(
             &heights->raw_, packed, &viewpoints->raw_, views ? &views->raw_ : nullptr, rows, &targets->raw_, columns,
             refraction.raw_, &results->raw_, results_stride, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_clearances_packed has no kernel for this dtype");
+    else static_assert(false, "nk_clearances_packed has no kernel for this dtype");
 }
 
 } // namespace ashvardanian::numkong

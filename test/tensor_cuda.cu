@@ -26,7 +26,7 @@ static bool check_memcpy_2d_padded_rows() {
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<float> distribution(-1.0f, 1.0f);
     for (std::size_t row = 0; row < rows; ++row)
-        for (std::size_t column = 0; column < columns; ++column) host_source(row, column) = distribution(generator);
+        for (std::size_t column = 0; column < columns; ++column) host_source[row, column] = distribution(generator);
 
     std::size_t const host_pitch = static_cast<std::size_t>(host_source.stride_bytes(0));
 
@@ -44,7 +44,7 @@ static bool check_memcpy_2d_padded_rows() {
 
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t column = 0; column < columns; ++column)
-            if (host_source(row, column) != host_destination(row, column)) return false;
+            if (host_source[row, column] != host_destination[row, column]) return false;
     return true;
 }
 
@@ -60,7 +60,7 @@ static bool check_memcpy_3d_batched() {
     for (std::size_t batch = 0; batch < batches; ++batch)
         for (std::size_t row = 0; row < rows; ++row)
             for (std::size_t column = 0; column < columns; ++column)
-                host_source(batch, row, column) = distribution(generator);
+                host_source[batch, row, column] = distribution(generator);
 
     cudaPitchedPtr device_pitched;
     cudaExtent const extent = make_cudaExtent(columns * sizeof(float), rows, batches);
@@ -85,7 +85,7 @@ static bool check_memcpy_3d_batched() {
     for (std::size_t batch = 0; batch < batches; ++batch)
         for (std::size_t row = 0; row < rows; ++row)
             for (std::size_t column = 0; column < columns; ++column)
-                if (host_source(batch, row, column) != host_destination(batch, row, column)) return false;
+                if (host_source[batch, row, column] != host_destination[batch, row, column]) return false;
     return true;
 }
 
@@ -100,9 +100,9 @@ static bool check_memcpy_2d_subview() {
     if (nk::failed(parent_status)) return false;
     for (std::size_t row = 0; row < parent_rows; ++row)
         for (std::size_t column = 0; column < parent_columns; ++column)
-            parent(row, column) = static_cast<float>(row * parent_columns + column);
+            parent[row, column] = static_cast<float>(row * parent_columns + column);
 
-    float const *sub_source_pointer = &parent(row_start, column_start);
+    float const *sub_source_pointer = &parent[row_start, column_start];
     std::size_t const parent_row_pitch = static_cast<std::size_t>(parent.stride_bytes(0));
 
     auto [host_back, host_back_status] = nk::tensor<float>::zeros({sub_rows, sub_columns});
@@ -122,7 +122,7 @@ static bool check_memcpy_2d_subview() {
 
     for (std::size_t row = 0; row < sub_rows; ++row)
         for (std::size_t column = 0; column < sub_columns; ++column)
-            if (host_back(row, column) != parent(row_start + row, column_start + column)) return false;
+            if (host_back[row, column] != parent[row_start + row, column_start + column]) return false;
     return true;
 }
 
@@ -143,7 +143,7 @@ static bool check_device_kernel_usability() {
     if (nk::failed(source_status) || nk::failed(destination_status)) return false;
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t column = 0; column < columns; ++column)
-            host_source(row, column) = static_cast<float>((row * columns + column) % 17) * 0.25f;
+            host_source[row, column] = static_cast<float>((row * columns + column) % 17) * 0.25f;
 
     float *device_pointer = nullptr;
     std::size_t device_pitch = 0;
@@ -167,14 +167,14 @@ static bool check_device_kernel_usability() {
 
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t column = 0; column < columns; ++column)
-            if (host_destination(row, column) != host_source(row, column) + 1.0f) return false;
+            if (host_destination[row, column] != host_source[row, column] + 1.0f) return false;
     return true;
 }
 
 /** Device kernel exercising the @c constexpr @c nk::tensor_view and @c nk::vector_view surface on
  *  the GPU — this is what proves the abstractions are @c __device__-callable under
  *  `--expt-relaxed-constexpr`. Covers: typed-pointer construction, `operator bool`, 2D
- *  `operator()`, @c slice_leading, `operator[]` on the reduced-rank row, `flatten<1>()`, and
+ *  <tt>operator[]</tt>, @c slice_leading, <tt>operator[]</tt> on the reduced-rank row, <tt>flatten<1>()</tt>, and
  *  iteration. Writes a checksum so nothing is optimized away. */
 __global__ void tensor_view_ops_kernel_(float const *data, std::size_t rows, std::size_t columns, float *out) {
     if (threadIdx.x != 0 || threadIdx.y != 0 || blockIdx.x != 0 || blockIdx.y != 0) return;
@@ -186,7 +186,7 @@ __global__ void tensor_view_ops_kernel_(float const *data, std::size_t rows, std
             for (std::size_t column = 0; column < row_view.extent(0); ++column)
                 accumulator += static_cast<float>(row_view[column]); // operator[] on the rank-1 view
         }
-        accumulator += static_cast<float>(view(1, 2)); // 2D operator()
+        accumulator += static_cast<float>(view[1, 2]); // 2D operator[]
         auto flat = view.flatten<1>();                 // flatten<out_rank_>
         accumulator += static_cast<float>(flat.numel());
     }
@@ -204,12 +204,12 @@ static bool check_device_tensor_view_ops() {
     if (nk::failed(host_status)) return false;
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t column = 0; column < columns; ++column)
-            host(row, column) = static_cast<float>((row * columns + column) % 13) * 0.5f;
+            host[row, column] = static_cast<float>((row * columns + column) % 13) * 0.5f;
 
     auto flat = host.view().flatten<1>();
     float sum_all = 0.0f;
     for (std::size_t i = 0; i < count; ++i) sum_all += static_cast<float>(flat[i]);
-    float const host_checksum = 2.0f * sum_all + host(1, 2) + static_cast<float>(count);
+    float const host_checksum = 2.0f * sum_all + host[1, 2] + static_cast<float>(count);
 
     nk_allocator_t policy;
     if (nk_allocator_init_unified_cuda(&policy) != nk_success_k) return false;

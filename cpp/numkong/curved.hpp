@@ -64,7 +64,7 @@ status_t bilinear(in_type_ const *a, in_type_ const *b, in_type_ const *c, std::
     else if constexpr (std::is_same_v<in_type_, bf16c_t>)
         return static_cast<status_t>(
             nk_bilinear_bf16c_best(&a->raw_, &b->raw_, &c->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_bilinear has no kernel for this dtype");
+    else static_assert(false, "nk_bilinear has no kernel for this dtype");
 }
 
 /**
@@ -95,7 +95,7 @@ status_t mahalanobis(in_type_ const *a, in_type_ const *b, in_type_ const *c, st
     else if constexpr (std::is_same_v<in_type_, bf16_t>)
         return static_cast<status_t>(
             nk_mahalanobis_bf16_best(&a->raw_, &b->raw_, &c->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_mahalanobis has no kernel for this dtype");
+    else static_assert(false, "nk_mahalanobis has no kernel for this dtype");
 }
 
 /** aᵀ × C × b over runs of @p in_type_, with @p c holding the row-major square matrix;

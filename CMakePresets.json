@@ -1,6 +1,6 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "cmakeMinimumRequired": { "major": 4, "minor": 3, "patch": 0 },
   "configurePresets": [
     {
       "name": "base",
@@ -18,12 +18,6 @@
         "NUMKONG_BUILD_TEST": "ON"
       }
     },
-    { "name": "gcc", "hidden": true, "cacheVariables": { "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++" } },
-    {
-      "name": "clang",
-      "hidden": true,
-      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
-    },
     {
       "name": "darwin",
       "hidden": true,
@@ -37,13 +31,13 @@
     },
     {
       "name": "debug",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "NUMKONG_BUILD_SANITIZERS": "address" }
     },
     {
       "name": "check",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Clang with warnings as errors, fastest compile cycle",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
@@ -54,7 +48,7 @@
     },
     {
       "name": "release",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Release",
       "cacheVariables": { "NUMKONG_BUILD_BENCH": "ON", "NUMKONG_BUILD_LIBRARIES": "ON" }
     },
@@ -111,6 +105,11 @@
     },
     { "name": "linux_arm64", "inherits": "cross", "toolchainFile": "${sourceDir}/cmake/toolchain-aarch64-gnu.cmake" },
     {
+      "name": "linux_arm64_llvm",
+      "inherits": "cross",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-aarch64-llvm.cmake"
+    },
+    {
       "name": "linux_loongarch64",
       "inherits": "cross",
       "toolchainFile": "${sourceDir}/cmake/toolchain-loongarch64-gnu.cmake"
@@ -142,8 +141,6 @@
       "cacheVariables": {
         "CMAKE_SYSTEM_NAME": "Linux",
         "CMAKE_SYSTEM_PROCESSOR": "arm",
-        "CMAKE_C_COMPILER": "arm-linux-gnueabihf-gcc",
-        "CMAKE_CXX_COMPILER": "arm-linux-gnueabihf-g++",
         "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
         "NUMKONG_BUILD_TEST": "OFF"
       }
@@ -180,11 +177,10 @@
     },
     {
       "name": "cuda",
-      "inherits": ["base", "linux", "clang"],
+      "inherits": ["base", "linux"],
       "displayName": "CUDA - tests",
-      "description": "NVCC over Clang, and Clang for the C and C++ sources too, so host objects and bitcode come from one compiler. Each toolkit supports a range of Clang versions, so the version that fits belongs in CMakeUserPresets.json.",
+      "description": "NVCC over Clang, and Clang for the C and C++ sources too, so host objects and bitcode come from one compiler: CC, CXX and CUDAHOSTCXX name one Clang. Each toolkit supports a range of Clang versions, so the version that fits belongs in CMakeUserPresets.json.",
       "cacheVariables": {
-        "CMAKE_CUDA_HOST_COMPILER": "clang++",
         "NUMKONG_CUDA_ARCH": "all",
         "NUMKONG_BUILD_LIBRARIES": "ON"
       }
@@ -204,10 +200,9 @@
     {
       "name": "machine",
       "hidden": true,
-      "inherits": ["base", "linux", "clang"],
+      "inherits": ["base", "linux"],
       "description": "Libraries for one machine: its CPU floor, every kernel-library capability spelled as 1 or 0, and its one GPU code.",
       "cacheVariables": {
-        "CMAKE_CUDA_HOST_COMPILER": "clang++",
         "NUMKONG_BUILD_TEST": "OFF",
         "NUMKONG_BUILD_LIBRARIES": "ON",
         "NUMKONG_MULTIVERSIONED": "OFF"
@@ -283,7 +278,7 @@
       "name": "vera_rubin",
       "inherits": "machine",
       "displayName": "Vera with Rubin - compile only",
-      "description": "Olympus cores need Clang 22 or GCC 15 and CUDA 13.4 names no Rubin code, so it compiles 100f; WFET is on, as no compiler macro reports it, and SVE off, as on Grace.",
+      "description": "Olympus cores need Clang 22 or GCC 15 and CUDA 13.5 names no Rubin code, so it compiles 100f; WFET is on, as no compiler macro reports it, and SVE off, as on Grace.",
       "cacheVariables": {
         "NUMKONG_MARCH": "olympus",
         "NUMKONG_CUDA_ARCH": "100f",
@@ -336,6 +331,7 @@
     { "name": "msvc_cuda", "configurePreset": "msvc_cuda" },
     { "name": "msvc2026_arm64", "configurePreset": "msvc2026_arm64", "configuration": "Release" },
     { "name": "linux_arm64", "configurePreset": "linux_arm64" },
+    { "name": "linux_arm64_llvm", "configurePreset": "linux_arm64_llvm" },
     { "name": "linux_loongarch64", "configurePreset": "linux_loongarch64" },
     { "name": "linux_ppc64le", "configurePreset": "linux_ppc64le" },
     { "name": "linux_riscv64", "configurePreset": "linux_riscv64" },
@@ -388,6 +384,7 @@
     { "name": "msvc2026_x64", "inherits": "base", "configurePreset": "msvc2026_x64", "configuration": "Release" },
     { "name": "msvc_cuda", "inherits": "base", "configurePreset": "msvc_cuda" },
     { "name": "linux_arm64", "inherits": "emulated", "configurePreset": "linux_arm64" },
+    { "name": "linux_arm64_llvm", "inherits": "emulated", "configurePreset": "linux_arm64_llvm" },
     { "name": "linux_loongarch64", "inherits": "emulated", "configurePreset": "linux_loongarch64" },
     { "name": "linux_ppc64le", "inherits": "emulated", "configurePreset": "linux_ppc64le" },
     { "name": "linux_riscv64", "inherits": "emulated", "configurePreset": "linux_riscv64" },

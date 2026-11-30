@@ -89,7 +89,7 @@ float widen_to_f32_(scalar_type_ value, nk_capability_t capabilities) noexcept {
     else if constexpr (std::is_same_v<scalar_type_, e3m2_t>) nk_e3m2_to_f32_best(&value.raw_, &result, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue8m0_t>) nk_ue8m0_to_f32_best(&value.raw_, &result, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue4m3_t>) nk_ue4m3_to_f32_best(&value.raw_, &result, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "no scalar kernel widens this dtype");
+    else static_assert(false, "no scalar kernel widens this dtype");
     return result;
 }
 
@@ -104,7 +104,7 @@ scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcep
     else if constexpr (std::is_same_v<scalar_type_, e3m2_t>) nk_f32_to_e3m2_best(&value, &result.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue8m0_t>) nk_f32_to_ue8m0_best(&value, &result.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, ue4m3_t>) nk_f32_to_ue4m3_best(&value, &result.raw_, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "no scalar kernel narrows into this dtype");
+    else static_assert(false, "no scalar kernel narrows into this dtype");
     return result;
 }
 
@@ -169,7 +169,7 @@ void decode_to(block_type_ const &block, float *destination) noexcept {
         nk_mxfp8e5m2_to_f32x32_best(&block.raw_, destination, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
         nk_mxint8_to_f32x32_best(&block.raw_, destination, capabilities);
-    else static_assert(sizeof(block_type_) == 0, "no MX block codec for this dtype");
+    else static_assert(false, "no MX block codec for this dtype");
 }
 
 /** Decodes the 16 elements of one NVFP4 block into @p destination, times @p tensor_scale. */
@@ -193,7 +193,7 @@ block_type_ encode_from(float const *source) noexcept {
         nk_f32x32_to_mxfp8e5m2_best(source, &block.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
         nk_f32x32_to_mxint8_best(source, &block.raw_, capabilities);
-    else static_assert(sizeof(block_type_) == 0, "no MX block codec for this dtype");
+    else static_assert(false, "no MX block codec for this dtype");
     return block;
 }
 

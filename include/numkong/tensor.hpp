@@ -2,7 +2,7 @@
  *  @file include/numkong/tensor.hpp
  *  @author Ash Vardanian
  *  @date January 11, 2026
- *  @brief NumKong tensor types and tensor-level operations for C++20 and newer.
+ *  @brief NumKong tensor types and tensor-level operations for C++23 and newer.
  *
  *  Provides owning and non-owning N-dimensional tensor types:
  *
@@ -19,8 +19,7 @@
  *  Features:
  *  - Signed strides (ptrdiff_t) for reversed/transposed views
  *  - Signed indexing (negative = from end)
- *  - Variadic @c operator() for flat or exact access and a trailing @c slice, C++20-portable, plus
- *    @c operator[] multi-arg sugar when the compiler supports P2128, C++23.
+ *  - Multidimensional @c operator[] for flat or exact access and a trailing @c slice
  *  - Axis iteration (rows_views(), rows_spans(), axis_iterator)
  *  - Conversion to vector_view/vector_span for rank-1 tensors
  */
@@ -38,14 +37,6 @@
 #include <type_traits>
 
 #include "numkong/vector.hpp" // `aligned_allocator`
-
-/** True when the compiler supports C++23 P2128 multi-arg <tt>operator[]</tt>. Under this gate we expose
- *  <tt>t[a, b, c]</tt> as sugar that delegates to <tt>operator()</tt>. */
-#if defined(__cpp_multidimensional_subscript) && __cpp_multidimensional_subscript >= 202110L
-#define NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_ 1
-#else
-#define NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_ 0
-#endif
 
 namespace ashvardanian::numkong {
 
@@ -389,47 +380,27 @@ struct tensor_view {
         return tensor_flat_lookup_(*this, idx);
     }
 
-    /** Exact multi-dimensional scalar lookup via call syntax, C++20-portable. */
+    /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator()(index_types_... idxs) const noexcept {
+    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
         nk_assert_(shape_.rank == sizeof...(index_types_));
         auto coords = resolve_tensor_indices_<value_type_>(shape_, std::index_sequence_for<index_types_...> {},
                                                            idxs...);
         return tensor_lookup_resolved_(*this, std::span<std::size_t const, sizeof...(index_types_)>(coords));
     }
 
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: <tt>t[i, j, k]</tt> scalar lookup, delegates to <tt>operator()</tt>. */
-    template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
-        return (*this)(idxs...);
-    }
-#endif
-
     /** Trailing @c slice returns the same view. */
     constexpr tensor_view operator[](tensor_slice_t) const noexcept { return *this; }
 
-    /** Prefix leading-axis slicing with a trailing @c slice marker, call syntax, C++20-portable.
-     *  Every integral index drops one static rank. */
-    template <typename first_type_, typename second_type_, typename... rest_types_>
-        requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator()(first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
-        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
-    }
-
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: <tt>t[i, nk::slice]</tt> slicing, delegates to <tt>operator()</tt>. */
+    /** Prefix leading-axis slicing with a trailing @c slice marker, <tt>t[i, nk::slice]</tt>. Every
+     *  integral index drops one static rank. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        return (*this)(first, second, rest...);
+        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
+        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
     }
-#endif
 
     /** The same view under the static rank @p out_rank_, which must hold its runtime rank; an
      *  empty view otherwise. */
@@ -722,47 +693,27 @@ struct tensor_span {
         return tensor_flat_lookup_(*this, idx);
     }
 
-    /** Exact multi-dimensional scalar lookup via call syntax, C++20-portable. */
+    /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator()(index_types_... idxs) const noexcept {
+    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
         nk_assert_(shape_.rank == sizeof...(index_types_));
         auto coords = resolve_tensor_indices_<value_type_>(shape_, std::index_sequence_for<index_types_...> {},
                                                            idxs...);
         return tensor_lookup_resolved_(*this, std::span<std::size_t const, sizeof...(index_types_)>(coords));
     }
 
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: multi-arg <tt>[]</tt> scalar lookup, delegates to <tt>operator()</tt>. */
-    template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
-        return (*this)(idxs...);
-    }
-#endif
-
     /** Trailing @c slice returns the same span. */
     constexpr tensor_span operator[](tensor_slice_t) const noexcept { return *this; }
 
-    /** Prefix leading-axis slicing via call syntax, C++20-portable. Every integral index drops
-     *  one static rank. */
-    template <typename first_type_, typename second_type_, typename... rest_types_>
-        requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator()(first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
-        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
-    }
-
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: multi-arg <tt>[]</tt> slicing, delegates to <tt>operator()</tt>. */
+    /** Prefix leading-axis slicing, <tt>t[i, nk::slice]</tt>. Every integral index drops one static
+     *  rank. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        return (*this)(first, second, rest...);
+        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
+        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
     }
-#endif
 
     /** The same span under the static rank @p out_rank_, which must hold its runtime rank; an
      *  empty span otherwise. */
@@ -1888,67 +1839,41 @@ struct tensor {
         return view()[idx];
     }
 
-    /** Exact multi-dimensional scalar lookup via call syntax, C++20-portable. */
-    template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator()(index_types_... idxs) noexcept {
-        return span()(idxs...);
-    }
-
-    /** Const multidimensional lookup via call syntax. */
-    template <std::integral... index_types_>
-        requires(sizeof...(index_types_) >= 2)
-    constexpr decltype(auto) operator()(index_types_... idxs) const noexcept {
-        return view()(idxs...);
-    }
-
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: multi-arg <tt>[]</tt> scalar lookup, delegates to <tt>operator()</tt>. */
+    /** Exact multi-dimensional scalar lookup, <tt>t[i, j, k]</tt>. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
     constexpr decltype(auto) operator[](index_types_... idxs) noexcept {
-        return (*this)(idxs...);
+        span_type const whole = span();
+        return whole[idxs...];
     }
+
+    /** Const multidimensional lookup. */
     template <std::integral... index_types_>
         requires(sizeof...(index_types_) >= 2)
     constexpr decltype(auto) operator[](index_types_... idxs) const noexcept {
-        return (*this)(idxs...);
+        view_type const whole = view();
+        return whole[idxs...];
     }
-#endif
 
     /** Trailing @c slice returns the same tensor view/span category. */
     constexpr span_type operator[](tensor_slice_t) noexcept { return span(); }
     constexpr view_type operator[](tensor_slice_t) const noexcept { return view(); }
 
-    /** Prefix leading-axis slicing via call syntax, C++20-portable, narrowed like the span's. */
-    template <typename first_type_, typename second_type_, typename... rest_types_>
-        requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator()(first_type_ first, second_type_ second, rest_types_... rest) noexcept {
-        return span()(first, second, rest...);
-    }
-
-    /** Const prefix leading-axis slicing via call syntax. */
-    template <typename first_type_, typename second_type_, typename... rest_types_>
-        requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator()(first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        return view()(first, second, rest...);
-    }
-
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-
-    /** C++23 sugar: multi-arg <tt>[]</tt> slicing, delegates to <tt>operator()</tt>. */
+    /** Prefix leading-axis slicing, <tt>t[i, nk::slice]</tt>, narrowed like the span's. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept {
-        return (*this)(first, second, rest...);
+        span_type const whole = span();
+        return whole[first, second, rest...];
     }
+
+    /** Const prefix leading-axis slicing. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
     constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        return (*this)(first, second, rest...);
+        view_type const whole = view();
+        return whole[first, second, rest...];
     }
-#endif
 
     /** Rank-0 mutable scalar access. */
     constexpr decltype(auto) scalar_ref() noexcept { return span().scalar_ref(); }

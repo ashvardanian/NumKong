@@ -44,7 +44,7 @@ scalar_type_ sqrt_(scalar_type_ value, nk_capability_t capabilities) noexcept {
     else if constexpr (std::is_same_v<scalar_type_, f64_t>) return f64_t {nk_f64_sqrt_best(value.raw_, capabilities)};
     else if constexpr (std::is_same_v<scalar_type_, f16_t>)
         return f16_t::from_raw(nk_f16_sqrt_best(value.raw_, capabilities));
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_sqrt has no kernel for this dtype");
+    else static_assert(false, "nk_*_sqrt has no kernel for this dtype");
 }
 
 /** The square root of @p value, from @c nk_f32_sqrt_best and its @c f64 and @c f16 twins. */
@@ -66,7 +66,7 @@ scalar_type_ rsqrt_(scalar_type_ value, nk_capability_t capabilities) noexcept {
     else if constexpr (std::is_same_v<scalar_type_, f64_t>) return f64_t {nk_f64_rsqrt_best(value.raw_, capabilities)};
     else if constexpr (std::is_same_v<scalar_type_, f16_t>)
         return f16_t::from_raw(nk_f16_rsqrt_best(value.raw_, capabilities));
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_rsqrt has no kernel for this dtype");
+    else static_assert(false, "nk_*_rsqrt has no kernel for this dtype");
 }
 
 /** The reciprocal square root of @p value, from @c nk_f32_rsqrt_best and its twins. */
@@ -90,7 +90,7 @@ scalar_type_ fma_(scalar_type_ a, scalar_type_ b, scalar_type_ c, nk_capability_
         return f64_t {nk_f64_fma_best(a.raw_, b.raw_, c.raw_, capabilities)};
     else if constexpr (std::is_same_v<scalar_type_, f16_t>)
         return f16_t::from_raw(nk_f16_fma_best(a.raw_, b.raw_, c.raw_, capabilities));
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_fma has no kernel for this dtype");
+    else static_assert(false, "nk_*_fma has no kernel for this dtype");
 }
 
 /** @p a × @p b + @p c rounded once, from @c nk_f32_fma_best and its twins. */
@@ -130,7 +130,7 @@ scalar_type_ saturating_add_(scalar_type_ a, scalar_type_ b, nk_capability_t cap
         raw = nk_i4x2_saturating_add_best(a.raw_, b.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, u4x2_t>)
         raw = nk_u4x2_saturating_add_best(a.raw_, b.raw_, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_saturating_add has no kernel for this dtype");
+    else static_assert(false, "nk_*_saturating_add has no kernel for this dtype");
     return scalar_type_::from_raw(raw);
 }
 
@@ -171,7 +171,7 @@ scalar_type_ saturating_mul_(scalar_type_ a, scalar_type_ b, nk_capability_t cap
         raw = nk_i4x2_saturating_mul_best(a.raw_, b.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, u4x2_t>)
         raw = nk_u4x2_saturating_mul_best(a.raw_, b.raw_, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_saturating_mul has no kernel for this dtype");
+    else static_assert(false, "nk_*_saturating_mul has no kernel for this dtype");
     return scalar_type_::from_raw(raw);
 }
 
@@ -197,7 +197,7 @@ int order_(scalar_type_ a, scalar_type_ b, nk_capability_t capabilities) noexcep
     else if constexpr (std::is_same_v<scalar_type_, e5m2_t>) return nk_e5m2_order_best(a.raw_, b.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, e2m3_t>) return nk_e2m3_order_best(a.raw_, b.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, e3m2_t>) return nk_e3m2_order_best(a.raw_, b.raw_, capabilities);
-    else static_assert(sizeof(scalar_type_) == 0, "nk_*_order has no kernel for this dtype");
+    else static_assert(false, "nk_*_order has no kernel for this dtype");
 }
 
 /**

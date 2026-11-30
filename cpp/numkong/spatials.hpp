@@ -99,7 +99,7 @@ expected<nk_workspace_t> angulars_symmetric_workspace(std::size_t vector_count, 
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_angulars_symmetric_workspace_mxfp8e5m2_best(vector_count, depth, rows_begin, rows_end, &workspace,
                                                                 capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_angulars_symmetric_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_angulars_symmetric_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -169,7 +169,7 @@ expected<nk_workspace_t> euclideans_symmetric_workspace(
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_euclideans_symmetric_workspace_mxfp8e5m2_best(vector_count, depth, rows_begin, rows_end, &workspace,
                                                                   capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_euclideans_symmetric_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_euclideans_symmetric_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -233,7 +233,7 @@ expected<nk_workspace_t> angulars_packed_workspace(std::size_t row_count, std::s
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_angulars_packed_workspace_mxfp8e5m2_best(row_count, column_count, depth, &workspace, capabilities,
                                                              stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_angulars_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_angulars_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -301,7 +301,7 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t row_count, std:
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_euclideans_packed_workspace_mxfp8e5m2_best(row_count, column_count, depth, &workspace, capabilities,
                                                                stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_euclideans_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_euclideans_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -406,7 +406,7 @@ status_t angulars_symmetric(operand_pointer<in_type_> a, std::size_t vector_coun
         return static_cast<status_t>(
             nk_angulars_symmetric_mxfp8e5m2_best(a, vector_count, depth, a_stride, &c->raw_, c_stride, rows_begin,
                                                  rows_end, workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_angulars_symmetric has no kernel for this dtype");
+    else static_assert(false, "nk_angulars_symmetric has no kernel for this dtype");
 }
 
 /**
@@ -511,7 +511,7 @@ status_t euclideans_symmetric(operand_pointer<in_type_> a, std::size_t vector_co
         return static_cast<status_t>(
             nk_euclideans_symmetric_mxfp8e5m2_best(a, vector_count, depth, a_stride, &c->raw_, c_stride, rows_begin,
                                                    rows_end, workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_euclideans_symmetric has no kernel for this dtype");
+    else static_assert(false, "nk_euclideans_symmetric has no kernel for this dtype");
 }
 
 /**
@@ -612,7 +612,7 @@ status_t angulars_packed(operand_pointer<in_type_> a, void const *b_packed, type
         return static_cast<status_t>(nk_angulars_packed_mxfp8e5m2_best(a, b_packed, &c->raw_, row_count, column_count,
                                                                        depth, a_stride, c_stride, workspace.data(),
                                                                        workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_angulars_packed has no kernel for this dtype");
+    else static_assert(false, "nk_angulars_packed has no kernel for this dtype");
 }
 
 /**
@@ -714,7 +714,7 @@ status_t euclideans_packed(operand_pointer<in_type_> a, void const *b_packed, ty
         return static_cast<status_t>(nk_euclideans_packed_mxfp8e5m2_best(a, b_packed, &c->raw_, row_count, column_count,
                                                                          depth, a_stride, c_stride, workspace.data(),
                                                                          workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_euclideans_packed has no kernel for this dtype");
+    else static_assert(false, "nk_euclideans_packed has no kernel for this dtype");
 }
 
 #pragma region Concept Constrained Symmetric Spatial Distances

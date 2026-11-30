@@ -19,9 +19,10 @@ jobs:
     name: Test Node.js
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
-      CC: gcc-16
-      CXX: g++-16
+      CC: clang-23
+      CXX: clang++-23
 
     steps:
       - name: Checkout Repository
@@ -31,17 +32,6 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
-
-      - name: Update Compilers
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 180
-          command: |
-            sudo apt update
-            sudo apt install -y cmake build-essential gcc-16 g++-16
 
       - name: Set Up Node.js
         uses: actions/setup-node@v7
@@ -295,9 +285,10 @@ jobs:
     name: Test Deno
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
-      CC: gcc-16
-      CXX: g++-16
+      CC: clang-23
+      CXX: clang++-23
 
     steps:
       - name: Checkout Repository
@@ -307,17 +298,6 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
-
-      - name: Update Compilers
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 180
-          command: |
-            sudo apt update
-            sudo apt install -y cmake build-essential gcc-16 g++-16
 
       - name: Set Up Node.js
         uses: actions/setup-node@v7
@@ -331,6 +311,10 @@ jobs:
           npm run build-js
           npm test
 
+      # The setup action unpacks a zip archive.
+      - name: Install unzip
+        run: apt-get update && apt-get install -y --no-install-recommends unzip
+
       - name: Set Up Deno
         uses: denoland/setup-deno@v2
         with:
@@ -343,9 +327,10 @@ jobs:
     name: Test Bun
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
-      CC: gcc-16
-      CXX: g++-16
+      CC: clang-23
+      CXX: clang++-23
 
     steps:
       - name: Checkout Repository
@@ -355,17 +340,6 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
-
-      - name: Update Compilers
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 180
-          command: |
-            sudo apt update
-            sudo apt install -y cmake build-essential gcc-16 g++-16
 
       - name: Set Up Node.js
         uses: actions/setup-node@v7
@@ -380,6 +354,10 @@ jobs:
 
       - name: Test with Node
         run: npm test
+
+      # The setup action unpacks a zip archive.
+      - name: Install unzip
+        run: apt-get update && apt-get install -y --no-install-recommends unzip
 
       - name: Set Up Bun
         uses: oven-sh/setup-bun@v2

@@ -53,7 +53,7 @@ static void test_tensor_from() noexcept {
     auto [matrix, status] = nk::tensor<nk::f32_t>::from({{1, 2, 3}, {4, 5, 6}});
     if (!expect_true(nk::succeeded(status))) return;
     expect_true(matrix.rank() == 2 && matrix.extent(0) == 2 && matrix.extent(1) == 3);
-    expect_true(float(matrix(1, 2)) == 6 && float(matrix[4]) == 5);
+    expect_true(float(matrix[1, 2]) == 6 && float(matrix[4]) == 5);
 
     nk::vector_view<nk::f32_t> const row = matrix.row(1).as_vector();
     expect_true(row.size() == 3 && float(row[0]) == 4 && float(row[2]) == 6);
@@ -129,7 +129,7 @@ static void test_dots_pack() noexcept {
     if (!expect_true(nk::succeeded(products_status))) return;
     expect_true(products.extent(0) == 2 && products.extent(1) == 3);
     for (std::size_t row = 0; row != 2; ++row)
-        for (std::size_t column = 0; column != 3; ++column) expect_true(double(products(row, column)) == 8);
+        for (std::size_t column = 0; column != 3; ++column) expect_true(double(products[row, column]) == 8);
 }
 
 int main() {

@@ -40,7 +40,7 @@ expected<std::size_t> maxsim_pack_size(std::size_t vector_count, std::size_t dep
         status = nk_maxsim_pack_size_f32_best(vector_count, depth, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         status = nk_maxsim_pack_size_f16_best(vector_count, depth, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_maxsim_pack_size has no kernel for this dtype");
+    else static_assert(false, "nk_maxsim_pack_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -70,7 +70,7 @@ status_t maxsim_pack(typename in_type_::raw_t const *vectors, std::size_t vector
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(
             nk_maxsim_pack_f16_best(vectors, vector_count, depth, stride, packed, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_maxsim_pack has no kernel for this dtype");
+    else static_assert(false, "nk_maxsim_pack has no kernel for this dtype");
 }
 
 /** Packs a 2D matrix of vectors into an owner for @c maxsim, for the @p capabilities scoring will
@@ -121,7 +121,7 @@ status_t maxsim_packed(void const *query_packed, void const *document_packed, st
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_maxsim_packed_f16_best(
             query_packed, document_packed, query_count, document_count, depth, &result->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_maxsim_packed has no kernel for this dtype");
+    else static_assert(false, "nk_maxsim_packed has no kernel for this dtype");
 }
 
 /** MaxSim: Σᵢ minⱼ angular(qᵢ, dⱼ) on vectors packed for the same @p capabilities;

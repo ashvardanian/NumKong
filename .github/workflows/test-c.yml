@@ -12,9 +12,13 @@ env:
 
 jobs:
   test_ubuntu_gcc:
-    name: Test on Ubuntu with GCC 16
+    name: Test the GCC 15 Floor on Ubuntu
     runs-on: ubuntu-26.04
     timeout-minutes: 90
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    env:
+      CC: gcc-15
+      CXX: g++-15
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -23,17 +27,49 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
 
       - name: Install Dependencies
         run: |
-          sudo apt update
-          sudo apt install -y gcc-16 g++-16 libopenblas-dev
+          apt-get update
+          apt-get install -y --no-install-recommends libopenblas-dev
 
       - name: Build Locally
         run: |
-          cmake --preset release -D NUMKONG_COMPARE_TO_BLAS=ON -D CMAKE_C_COMPILER=gcc-16 -D CMAKE_CXX_COMPILER=g++-16
+          cmake --preset release -D NUMKONG_COMPARE_TO_BLAS=ON
           cmake --build --preset release
+
+      # Runs the static and the shared-library suites
+      - name: Test
+        run: ctest --preset release
+
+  test_ubuntu_clang:
+    name: Test the Clang 22 Floor with ${{ matrix.stdlib }} on Ubuntu
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    strategy:
+      fail-fast: false
+      matrix:
+        stdlib: [libstdc++, libc++]
+    env:
+      CC: clang-22
+      CXX: clang++-22
+      CXXFLAGS: ${{ matrix.stdlib == 'libc++' && '-stdlib=libc++' || '' }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Build Locally
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+
+      - name: Reject C++20 Consumers
+        run: |
+          ! "$CXX" -std=c++20 -stdlib=${{ matrix.stdlib }} -fsyntax-only -I c -I include -x c++ include/numkong/types.hpp \
+            2> rejected.log
+          grep -F "NumKong's C++ interface requires C++23" rejected.log
+          "$CXX" -std=c++20 -stdlib=${{ matrix.stdlib }} -fsyntax-only -I c -I include -x c++ c/numkong/numkong.h
 
       # Runs the static and the shared-library suites
       - name: Test
@@ -41,9 +77,13 @@ jobs:
 
   # Release compiles `nk_assert_` out, so only this job checks the library's invariants.
   test_ubuntu_debug:
-    name: Test Debug Build on Ubuntu
+    name: Test Debug Build on Ubuntu with GCC 16
     runs-on: ubuntu-26.04
     timeout-minutes: 90
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    env:
+      CC: gcc-16.2
+      CXX: g++-16.2
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -52,16 +92,15 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
 
       - name: Install Dependencies
         run: |
-          sudo apt update
-          sudo apt install -y gcc-16 g++-16 libopenblas-dev
+          apt-get update
+          apt-get install -y --no-install-recommends libopenblas-dev
 
       - name: Build Locally
         run: |
-          cmake --preset debug -D CMAKE_C_COMPILER=gcc-16 -D CMAKE_CXX_COMPILER=g++-16
+          cmake --preset debug
           cmake --build --preset debug --target numkong_cpu_test
 
       # The `debug` test preset pins small shapes: at the default ones, unoptimized kernels under ASan take hours.
@@ -72,15 +111,18 @@ jobs:
   test_ubuntu_tsan:
     name: Test Tile Scheduler under ThreadSanitizer
     runs-on: ubuntu-26.04
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:d229196426ec02f358ab84b845434906180cd93d9ae37987651a078b277d17bb
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     timeout-minutes: 20
+    env:
+      CC: clang-23
+      CXX: clang++-23
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Build with Clang 23
         run: |
-          cmake -S . -B build_tsan -G Ninja -D CMAKE_BUILD_TYPE=RelWithDebInfo -D CMAKE_C_COMPILER=clang-23 \
-            -D CMAKE_CXX_COMPILER=clang++-23 -D NUMKONG_BUILD_TEST=ON -D NUMKONG_BUILD_SANITIZERS=thread
+          cmake -S . -B build_tsan -G Ninja -D CMAKE_BUILD_TYPE=RelWithDebInfo \
+            -D NUMKONG_BUILD_TEST=ON -D NUMKONG_BUILD_SANITIZERS=thread
           cmake --build build_tsan --target numkong_parallel_test
       - name: Test
         run: ctest --test-dir build_tsan -R '^numkong_parallel_test$' --output-on-failure
@@ -107,8 +149,8 @@ jobs:
       - name: Build
         run: |
           LLVM_PREFIX="$(brew --prefix llvm)"
-          cmake --preset release -D NUMKONG_BUILD_BENCH=OFF \
-            -D CMAKE_C_COMPILER="${LLVM_PREFIX}/bin/clang" -D CMAKE_CXX_COMPILER="${LLVM_PREFIX}/bin/clang++"
+          export CC="${LLVM_PREFIX}/bin/clang" CXX="${LLVM_PREFIX}/bin/clang++"
+          cmake --preset release -D NUMKONG_BUILD_BENCH=OFF
           cmake --build --preset release
 
       # Smoke test under lldb with an impossible NUMKONG_FILTER so no kernels run —
@@ -249,25 +291,23 @@ jobs:
     name: Build for Linux ARMv7
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    env:
+      CC: arm-linux-gnueabihf-gcc-16
+      CXX: arm-linux-gnueabihf-g++-16
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Install Cross-Compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-16-arm-linux-gnueabihf g++-16-arm-linux-gnueabihf
-
       - name: Build via CMake
         run: |
-          cmake --preset linux_armv7 -D CMAKE_C_COMPILER=arm-linux-gnueabihf-gcc-16 -D CMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++-16
+          cmake --preset linux_armv7
           cmake --build --preset linux_armv7
 
       - name: Verify Binary
         run: |
-          file build_linux_armv7/libnumkong_shared.so
-          file build_linux_armv7/libnumkong_shared.so | grep -q "ELF 32-bit.*ARM"
+          LC_ALL=C readelf -h build_linux_armv7/libnumkong_shared.so | grep -q "Machine:.*ARM$"
 
       - name: Set Up Rust Toolchain
         uses: dtolnay/rust-toolchain@v1
@@ -287,32 +327,18 @@ jobs:
   test_qemu_riscv:
     name: Test on Linux RISC-V ${{ matrix.qemu_cpu }} under QEMU with LLVM 23
     runs-on: ubuntu-26.04
-    # Noble's qemu-user is 8.2, which predates `Zvbb`/`Zvfh` in `riscv_hwprobe`,
-    # so RVV would never dispatch and this job would pass on serial fallbacks.
-    # Trixie has qemu 10, and apt.llvm.org publishes Clang 23 for trixie.
-    container: debian:trixie
+    # The image's QEMU reports `Zvbb` and `Zvfh` through `riscv_hwprobe`, so RVV dispatches, and Zicbom stays off, as
+    # QEMU reports it but traps.
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     timeout-minutes: 90
 
     strategy:
       fail-fast: false
       matrix:
         # The same library on a core with the base V extension alone, and on one with every RVV kit.
-        qemu_cpu: ["rv64,v=true", max]
+        qemu_cpu: ["rv64,v=true,zicbom=false", "max,zicbom=false"]
 
     steps:
-      # `git` must precede `actions/checkout`, or it falls back to the tarball API.
-      - name: Install Dependencies
-        run: |
-          set -eux
-          apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl gnupg \
-            cmake ninja-build qemu-user gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/trixie/ llvm-toolchain-trixie-23 main" \
-            > /etc/apt/sources.list.d/llvm.list
-          apt-get update
-          apt-get install -y clang-23 lld-23 llvm-23
-
       - name: Checkout Repository
         uses: actions/checkout@v7
 
@@ -329,12 +355,11 @@ jobs:
       - name: Test
         run: ctest --preset linux_riscv64_llvm -V
 
-  test_qemu:
-    name: Test on Linux ${{ matrix.name }} under QEMU
+  test_qemu_arm:
+    name: Test on Linux AArch64 ${{ matrix.name }} under QEMU with LLVM 23
     runs-on: ubuntu-26.04
-    # LASX, POWER9 and POWER10 scope per function only from GCC 15 on, and Ubuntu 26.04 ships GCC 16 cross compilers for
-    # every leg, unlike Trixie, which stops at GCC 14.
-    container: ubuntu:26.04
+    # Clang 23 builds against the image's GCC 15 cross sysroot, and compiles every SME kit.
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     timeout-minutes: 60
 
     strategy:
@@ -342,26 +367,40 @@ jobs:
       matrix:
         include:
           # `sve-max-vq` is VL/128; the NEON leg needs `sve=off` or dispatch prefers SVE2.
-          - name: AArch64 NEON
-            arch: arm64
-            prefix: AARCH64
-            triple: aarch64-linux-gnu
+          - name: NEON
             qemu_cpu: max,sve=off
-          - name: AArch64 SVE 128
-            arch: arm64
-            prefix: AARCH64
-            triple: aarch64-linux-gnu
+          - name: SVE 128
             qemu_cpu: max,sve-max-vq=1
-          - name: AArch64 SVE 256
-            arch: arm64
-            prefix: AARCH64
-            triple: aarch64-linux-gnu
+          - name: SVE 256
             qemu_cpu: max,sve-max-vq=2
-          - name: AArch64 SVE 512
-            arch: arm64
-            prefix: AARCH64
-            triple: aarch64-linux-gnu
+          - name: SVE 512
             qemu_cpu: max,sve-max-vq=4
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Configure for ${{ matrix.qemu_cpu }}
+        run: cmake --preset linux_arm64_llvm -D LLVM_ROOT=/usr/lib/llvm-23 -D AARCH64_QEMU_CPU=${{ matrix.qemu_cpu }}
+
+      - name: Build
+        run: cmake --build --preset linux_arm64_llvm
+
+      # `-V` so the ISA table lands in the log and shows which kernels dispatched.
+      - name: Test
+        run: ctest --preset linux_arm64_llvm -V
+
+  test_qemu:
+    name: Test on Linux ${{ matrix.name }} under QEMU
+    runs-on: ubuntu-26.04
+    # LASX, POWER9 and POWER10 scope per function from GCC 15 on, the cross compilers the image carries.
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - name: LoongArch
             arch: loongarch64
             prefix: LOONGARCH
@@ -374,12 +413,6 @@ jobs:
             qemu_cpu: power10
 
     steps:
-      - name: Install Dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates cmake ninja-build g++ qemu-user \
-            gcc-16-${{ matrix.triple }} g++-16-${{ matrix.triple }}
-
       - name: Checkout Repository
         uses: actions/checkout@v7
 
@@ -387,7 +420,7 @@ jobs:
       - name: Configure for ${{ matrix.qemu_cpu }}
         run: |
           cmake --preset linux_${{ matrix.arch }} \
-            -D ${{ matrix.prefix }}_COMPILER_SUFFIX=-16 -D ${{ matrix.prefix }}_QEMU_CPU=${{ matrix.qemu_cpu }}
+            -D ${{ matrix.prefix }}_COMPILER_SUFFIX=-15 -D ${{ matrix.prefix }}_QEMU_CPU=${{ matrix.qemu_cpu }}
 
       - name: Build
         run: cmake --build --preset linux_${{ matrix.arch }}
@@ -397,35 +430,25 @@ jobs:
         run: ctest --preset linux_${{ matrix.arch }} -V
 
   test_sde:
-    name: Test on Granite Rapids under Intel SDE
+    name: Test on Granite Rapids under Intel SDE with Clang 23
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    env:
+      CC: clang-23
+      CXX: clang++-23
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      # Intel rotates the numeric mirror ID per release and retires the old ones,
-      # so the download URL cannot be hardcoded. Exports `SDE_PATH`.
-      - name: Set Up Intel SDE
-        uses: petarpetrovt/setup-sde@v6.0
-        with:
-          sdeVersion: 10.8.0
-
-      - name: Install Clang 23
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main" \
-            | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
-          sudo apt-get update && sudo apt-get install -y clang-23
-
       - name: Build with All x86 ISAs
         run: |
-          cmake --preset release -D CMAKE_C_COMPILER=clang-23 -D CMAKE_CXX_COMPILER=clang++-23
+          cmake --preset release
           cmake --build --preset release --target numkong_cpu_test
 
       - name: Test Under Granite Rapids Emulation
-        run: "$SDE_PATH/sde64 -gnr -- build_release/numkong_cpu_test"
+        run: sde64 -gnr -- build_release/numkong_cpu_test
         env:
           NUMKONG_TIME_LIMIT: 1s
 
@@ -434,67 +457,39 @@ jobs:
     name: Build CUDA Backend
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: nvidia/cuda:13.4.3-devel-ubuntu26.04
+    # The image's defaults, Clang 22 for C, C++ and NVCC's host, are the ones the `cuda` preset needs.
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      # The family codes like `100f` need CMake 3.31, and Ubuntu 24.04 ships 3.28.
-      # The `cuda` workflow preset takes no -D, so the bare `clang` and `clang++` it names point at Clang 22.
-      - name: Install Dependencies
-        run: |
-          apt-get update && apt-get install -y ninja-build g++ git python3-pip curl gnupg
-          pip install --break-system-packages "cmake>=3.31"
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/resolute/ llvm-toolchain-resolute-22 main" \
-            > /etc/apt/sources.list.d/llvm.list
-          apt-get update && apt-get install -y clang-22
-          ln -s /usr/bin/clang-22 /usr/local/bin/clang && ln -s /usr/bin/clang++-22 /usr/local/bin/clang++
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Build and Test
         run: cmake --workflow --preset cuda
 
   # Each machine profile builds its libraries for one CPU and one GPU code; the Arm ones build natively on Arm runners,
-  # where the CUDA image also exists. Clang 22 compiles the C units and hosts NVCC, as Ubuntu 24.04's GCC predates Olympus.
-  # Venice builds in AMD's image instead, as its preset compiles `gfx1250`.
+  # where the image carries CUDA alone. Clang 22 compiles the C units and hosts NVCC.
   build_machine_profile:
     name: Build Machine Profile ${{ matrix.preset }}
     runs-on: ${{ contains(fromJSON('["grace_hopper", "vera_rubin"]'), matrix.preset) && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 30
-    container: ${{ matrix.preset == 'venice_mi450' && 'rocm/dev-ubuntu-26.04:10.0.0-full' || 'nvidia/cuda:13.4.3-devel-ubuntu26.04' }}
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     strategy:
       fail-fast: false
       matrix:
         preset: [xeon4_hopper, xeon6_blackwell, venice_mi450, grace_hopper, vera_rubin]
-    env:
-      CC: clang-22
-      CXX: clang++-22
     steps:
-      - name: Install Dependencies
-        run: |
-          apt-get update && apt-get install -y ninja-build g++ git python3-pip curl gnupg
-          pip install --break-system-packages "cmake>=3.31"
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/resolute/ llvm-toolchain-resolute-22 main" \
-            > /etc/apt/sources.list.d/llvm.list
-          apt-get update && apt-get install -y clang-22
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Build
         run: |
-          cmake --preset ${{ matrix.preset }} \
-            -D CMAKE_C_COMPILER="$CC" -D CMAKE_CXX_COMPILER="$CXX" -D CMAKE_CUDA_HOST_COMPILER="$CXX"
+          cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
 
   build_rocm:
     name: Build ROCm Backend
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: rocm/dev-ubuntu-26.04:10.0.0-full
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      - name: Install Dependencies
-        run: |
-          apt-get update && apt-get install -y cmake ninja-build git
-          # The image leaves the HIP runtime off the loader path, so the tests could link but not start
-          dirname "$(find /opt/rocm/ -name libamdhip64.so.7 | head -1)" > /etc/ld.so.conf.d/rocm.conf && ldconfig
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Build and Test
