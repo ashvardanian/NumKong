@@ -859,6 +859,9 @@ The shape functions also take it for their outputs, running the mask their packs
 Element access, NumPy conversion, `cdist`, `maxsim` and every other CPU kernel raise `BufferError` rather than read device memory.
 No verb allocates, so every GPU call writes into an `out=` its device reaches.
 The dots and attention families take that as a Tensor on the same device, and mixing devices raises `ValueError`.
+The dots, angulars and euclideans `_packed` and `_symmetric` functions also take a `workspace=` on a GPU, which their `*_workspace` query sizes from the same rows, `stream=` and row bounds, as `nk.Workspace(fastest_bytes, smallest_bytes, bytes_per_slot)`.
+Where `smallest_bytes` is nonzero, pass writable, C-contiguous scratch the device reaches, of at least that size, and keep it alive and apart from the inputs and `out=` until the stream finishes.
+On the CPU every query reports zeros and the keyword goes unused.
 On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
 Unified memory comes only from an explicit `copy`, as in `nk.shapes_pack(clouds).copy(capabilities=gpu)` and `nk.zeros(shape).copy(capabilities=gpu)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.

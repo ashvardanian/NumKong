@@ -65,16 +65,16 @@ std::size_t pack_size_bytes(error_stats_t &stats, packed_size_kernel_type_ packe
 }
 
 /** A kernel together with the query of the scratch it runs faster with. */
-template <typename kernel_type_, typename workspace_size_kernel_type_>
+template <typename kernel_type_, typename workspace_kernel_type_>
 struct scratch_kernel {
     kernel_type_ kernel;
-    workspace_size_kernel_type_ workspace_size;
+    workspace_kernel_type_ workspace;
 };
 
-template <typename kernel_type_, typename workspace_size_kernel_type_>
-scratch_kernel<kernel_type_, workspace_size_kernel_type_> with_workspace(
-    kernel_type_ kernel, workspace_size_kernel_type_ workspace_size) noexcept {
-    return {kernel, workspace_size};
+template <typename kernel_type_, typename workspace_kernel_type_>
+scratch_kernel<kernel_type_, workspace_kernel_type_> with_workspace(kernel_type_ kernel,
+                                                                    workspace_kernel_type_ workspace) noexcept {
+    return {kernel, workspace};
 }
 
 /** @p kernel itself, or the kernel of a @c scratch_kernel. */
@@ -83,24 +83,63 @@ kernel_type_ kernel_of(kernel_type_ kernel) noexcept {
     return kernel;
 }
 
-template <typename kernel_type_, typename workspace_size_kernel_type_>
-kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_size_kernel_type_> scratch) noexcept {
+template <typename kernel_type_, typename workspace_kernel_type_>
+kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_kernel_type_> scratch) noexcept {
     return scratch.kernel;
 }
 
-/** The workspace bytes @p kernel asks for @p arguments, none for a kernel without a query. */
-template <typename kernel_type_, typename... arguments_types_>
-std::size_t workspace_size_bytes(error_stats_t &, kernel_type_, arguments_types_...) noexcept {
-    return 0;
+/** The workspace @p kernel reports for @p arguments on the stream of @p backend, all zero for a
+ *  kernel without a query, like a BLAS adapter, which takes no scratch. */
+template <typename backend_type_, typename kernel_type_, typename... arguments_types_>
+nk_workspace_t workspace_of(error_stats_t &, backend_type_ &&, kernel_type_, arguments_types_...) noexcept {
+    return {};
 }
 
-template <typename kernel_type_, typename workspace_size_kernel_type_, typename... arguments_types_>
-std::size_t workspace_size_bytes(error_stats_t &stats,
-                                 scratch_kernel<kernel_type_, workspace_size_kernel_type_> scratch,
-                                 arguments_types_... arguments) noexcept {
-    nk_size_t bytes = 0;
-    stats.expect_status(scratch.workspace_size(arguments..., &bytes));
-    return bytes;
+template <typename backend_type_, typename kernel_type_, typename workspace_kernel_type_, typename... arguments_types_>
+nk_workspace_t workspace_of(error_stats_t &stats, backend_type_ &&backend,
+                            scratch_kernel<kernel_type_, workspace_kernel_type_> scratch,
+                            arguments_types_... arguments) noexcept {
+    nk_workspace_t workspace {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};
+    backend.call(scratch.workspace, arguments..., &workspace);
+    if (!stats.expect_status(backend.synchronize())) return {};
+    if (!stats.expect_true(workspace.fastest_bytes != NUMKONG_SIZE_MAX &&
+                               workspace.smallest_bytes != NUMKONG_SIZE_MAX &&
+                               workspace.bytes_per_slot != NUMKONG_SIZE_MAX,
+                           "workspace query left a field unwritten"))
+        return {};
+    return workspace;
+}
+
+/** Launches at the bounds @p workspace accepts and one byte past its fastest, which @p scratch
+ *  holds, running @p check after each, and expects the sizes just below its bounds refused; false
+ *  once an accepted size fails. */
+template <typename launch_type_, typename check_type_>
+bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, void *scratch, launch_type_ launch,
+                            check_type_ check) noexcept {
+    if (!stats.expect_true(workspace.smallest_bytes <= workspace.fastest_bytes,
+                           "smallest workspace exceeds fastest workspace"))
+        return false;
+    auto const expect_refused = [&](std::size_t bytes) {
+        stats.expect_true(launch(bytes ? scratch : nullptr, bytes) == nk_unexpected_dimensions_k,
+                          "a short workspace was accepted");
+    };
+    auto const expect_runs = [&](std::size_t bytes) {
+        if (!stats.expect_status(launch(bytes ? scratch : nullptr, bytes))) return false;
+        check();
+        return true;
+    };
+    std::size_t const span = workspace.fastest_bytes - workspace.smallest_bytes;
+    if (workspace.smallest_bytes != 0) // just below the least it accepts
+        expect_refused(workspace.smallest_bytes - 1);
+    if (span > 1 && workspace.bytes_per_slot == 0) expect_refused(workspace.fastest_bytes - 1);
+    if (!expect_runs(workspace.smallest_bytes)) return false;
+    if (workspace.bytes_per_slot) {
+        if (span > workspace.bytes_per_slot && !expect_runs(workspace.smallest_bytes + workspace.bytes_per_slot))
+            return false;
+        if (span > 1 && !expect_runs(workspace.fastest_bytes - 1)) return false;
+    }
+    if (span != 0 && !expect_runs(workspace.fastest_bytes)) return false;
+    return workspace.fastest_bytes == 0 || expect_runs(workspace.fastest_bytes + 1);
 }
 
 #pragma endregion Backend Policy
@@ -382,6 +421,9 @@ struct attention_case_t {
     /** Whether the batch is @c make_many_attention_segments instead of the five fixed segments. */
     bool many_segments = false;
 
+    /** Queries of a lone segment of the main length, as one decode step makes, or 0. */
+    nk_u32_t decode_queries = 0;
+
     /** Whether every key of a segment is visible to all of its queries. */
     bool unmasked() const noexcept { return keys_before == attention_all_keys_k && keys_after == attention_all_keys_k; }
 };
@@ -393,7 +435,7 @@ inline nk_u32_t attention_main_queries(nk_u32_t main_length) noexcept {
 
 /** Bidirectional cases at depths on both sides of every panel edge and GQA 1:1, 4:1 and 8:1; then
  *  panel edges and a 1000-key prefill in the main length under causal, sliding-window, diagonal,
- *  upper-triangle and two-sided bands, at odd depths and GQA. */
+ *  upper-triangle and two-sided bands, at odd depths and GQA; then one query decoding 1000 keys. */
 inline std::vector<attention_case_t> attention_cases() {
     std::size_t const all = attention_all_keys_k;
     std::vector<attention_case_t> cases;
@@ -409,6 +451,7 @@ inline std::vector<attention_case_t> attention_cases() {
     for (std::size_t group : {1ul, 4ul, 8ul})
         for (std::size_t keys_before : {all, std::size_t(64)}) cases.push_back({1000, group, 128, keys_before, 0});
     for (std::size_t keys_after : {all, std::size_t(0)}) cases.push_back({17, 8, 32, all, keys_after, true});
+    cases.push_back({1000, 2, 128, all, all, false, 1});
     return cases;
 }
 
@@ -416,25 +459,6 @@ inline std::vector<attention_case_t> attention_cases() {
 template <typename scalar_type_>
 constexpr std::size_t attention_row_bytes(std::size_t width) noexcept {
     return width / nk::dimensions_per_value<scalar_type_>() * sizeof(scalar_type_);
-}
-
-/** Workspace bytes the @p kind_ query of @p backend's capabilities asks for, none on the host. */
-template <nk_kernel_kind_t kind_, typename scalar_type_, typename backend_type_>
-std::size_t attention_workspace_bytes(error_stats_t &stats, backend_type_ const &backend,
-                                      attention_layout_t const &layout, std::size_t query_tokens,
-                                      attention_case_t const &test_case) {
-    if constexpr (std::is_same_v<backend_type_, host_backend_t>) return 0;
-    else {
-        nk_kernel_punned_t query = nullptr;
-        nk_capability_t capability = 0;
-        nk_size_t bytes = 0;
-        if (stats.expect_status(
-                nk_find_kernel_punned(kind_, scalar_type_::dtype(), backend.capabilities(), &query, &capability)))
-            stats.expect_status(reinterpret_cast<nk_attention_packed_workspace_size_punned_t>(query)(
-                layout.head_count, layout.key_value_head_count, layout.depth, query_tokens, test_case.keys_before,
-                test_case.keys_after, &bytes));
-        return bytes;
-    }
 }
 
 /** Packs every segment through @p pack_fn in two task windows, the later one first so neither may
@@ -964,7 +988,7 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         {48, 100, 1536, tight, random},
     };
     if constexpr (std::is_same_v<scalar_type_, f64_t>)
-        cases.push_back({32, 48, 300, tight, dots_operands_t::ill_conditioned_k});
+        cases.push_back({32, 48, 1536, tight, dots_operands_t::ill_conditioned_k});
     if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0)
         cases.push_back({48, 100, 1536, tight, dots_operands_t::wide_scales_k});
     return cases;
@@ -1101,8 +1125,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                  b = make_vector<scalar_t>(backend, columns * b_stride_values * dimensions_per_value);
             auto c = make_vector<result_t>(backend, rows * c_stride / sizeof(result_t));
             auto b_packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
-            std::size_t const scratch_size = workspace_size_bytes(stats, dots_fn, rows, columns, depth);
-            auto scratch = make_vector<std::byte>(backend, scratch_size);
+            nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
+            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
 
             fill_random(generator, a), fill_random(generator, b);
             if constexpr (std::is_same_v<scalar_t, f64_t>)
@@ -1114,7 +1138,6 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                     std::memset(b.raw_values_data(), 0x3F, row_bytes);
                 }
             fill_padding_canary(a, rows, row_bytes, a_stride), fill_padding_canary(b, columns, row_bytes, b_stride);
-            fill_canary(c);
             bool const wide = test_case.operands == dots_operands_t::wide_scales_k;
             int const exponent_limit = wide ? 20 : 3, exponent_center = wide ? 100 : 0;
             auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, a_stride,
@@ -1127,49 +1150,45 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
 
             backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, b_stride,
                          b_packed.raw_values_data(), 0, columns);
-            if (scratch_size != 0) {
-                backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                             c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                             scratch_size - 1);
-                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
-                                  "a short workspace was accepted");
-            }
-            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                         c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
-                         scratch_size);
             if (!stats.expect_status(backend.synchronize())) return stats;
-
             std::vector<reference_t> c_reference(rows * columns);
             dots_reference<scalar_type_, reference_t>(
                 a_scales.operand(a.values_data()), b_scales.operand(b.values_data()), c_reference.data(), rows, columns,
                 depth, a_stride, b_stride, columns * sizeof(reference_t));
-
-            for (std::size_t row = 0; row < rows; row++)
-                for (std::size_t column = 0; column < columns; column++)
-                    stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
-                                     c_reference[row * columns + column]);
-            expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
-
-            // F64 dots compensate their sums, which the ill-conditioned case tells from plain F64 ones
-            if constexpr (std::is_same_v<scalar_t, f64_t>)
-                if (test_case.operands == dots_operands_t::ill_conditioned_k) {
-                    nk::matrix_span<nk_f64_t> const a_view = resize_matrix(a_rows, rows, depth),
-                                                    b_view = resize_matrix(b_rows, columns, depth);
-                    decode_rows(a, a_stride_values, a_view), decode_rows(b, b_stride_values, b_view);
-                    auto const naive = [&](std::size_t row, std::size_t column) {
-                        double sum = 0;
-                        for (std::size_t index = 0; index < depth; index++)
-                            sum += a_view(row, index) * b_view(column, index);
-                        return sum;
-                    };
-                    auto const computed = [&](std::size_t row, std::size_t column) {
-                        return to_double(c[row * c_stride / sizeof(result_t) + column]);
-                    };
-                    stats.expect_true(worst_error_ulps(naive, c_reference, rows, columns) >= 1e3,
-                                      "the ill-conditioned case is beyond 1000 ulp for plain F64");
-                    stats.expect_true(worst_error_ulps(computed, c_reference, rows, columns) <= 4,
-                                      "compensated F64 dots stay within 4 ulp on the ill-conditioned case");
-                }
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                             c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch_data, bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
+                for (std::size_t row = 0; row < rows; row++)
+                    for (std::size_t column = 0; column < columns; column++)
+                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
+                                         c_reference[row * columns + column]);
+                expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
+                // Compensated F64 sums, which the ill-conditioned case tells from plain F64 ones
+                if constexpr (std::is_same_v<scalar_t, f64_t>)
+                    if (test_case.operands == dots_operands_t::ill_conditioned_k) {
+                        nk::matrix_span<nk_f64_t> const a_view = resize_matrix(a_rows, rows, depth),
+                                                        b_view = resize_matrix(b_rows, columns, depth);
+                        decode_rows(a, a_stride_values, a_view), decode_rows(b, b_stride_values, b_view);
+                        auto const naive = [&](std::size_t row, std::size_t column) {
+                            double sum = 0;
+                            for (std::size_t index = 0; index < depth; index++)
+                                sum += a_view(row, index) * b_view(column, index);
+                            return sum;
+                        };
+                        auto const computed = [&](std::size_t row, std::size_t column) {
+                            return to_double(c[row * c_stride / sizeof(result_t) + column]);
+                        };
+                        stats.expect_true(worst_error_ulps(naive, c_reference, rows, columns) >= 1e3,
+                                          "the ill-conditioned case is beyond 1000 ulp for plain F64");
+                        stats.expect_true(worst_error_ulps(computed, c_reference, rows, columns) <= 4,
+                                          "compensated F64 dots stay within 4 ulp on the ill-conditioned case");
+                    }
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     }
     return stats;
@@ -1306,7 +1325,7 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
             auto c = make_vector<result_t>(backend, count * c_stride / sizeof(result_t));
             fill_random(generator, a);
-            fill_padding_canary(a, count, row_bytes, stride), fill_canary(c);
+            fill_padding_canary(a, count, row_bytes, stride);
             // An NVFP4 tensor scale whose square is an F32 subnormal, never rounded on the way
             operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count,
                                                                                              depth, stride, 0x1.4p-66f);
@@ -1314,30 +1333,27 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
                 if (depth >= 2 * format.block_size)
                     fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
 
-            std::size_t const scratch_size = workspace_size_bytes(stats, symmetric_fn, count, depth, rows_begin,
-                                                                  test_case.rows_end);
-            auto scratch = make_vector<std::byte>(backend, scratch_size);
-            if (scratch_size != 0) {
-                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                             c.raw_values_data(), c_stride, rows_begin, test_case.rows_end, scratch.raw_values_data(),
-                             scratch_size - 1);
-                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
-                                  "a short workspace was accepted");
-            }
-            backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                         c.raw_values_data(), c_stride, rows_begin, test_case.rows_end, scratch.raw_values_data(),
-                         scratch_size);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-
+            nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, rows_begin,
+                                                          test_case.rows_end);
+            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
             std::vector<reference_t> c_reference(count * count);
             dots_symmetric_reference<scalar_type_, reference_t>(scales.operand(a.values_data()), count, depth, stride,
                                                                 c_reference.data(), count * sizeof(reference_t),
                                                                 rows_begin, rows_end);
-
-            for (std::size_t row = rows_begin; row < rows_end; row++)
-                for (std::size_t column = row; column < count; column++)
-                    stats.accumulate(c[row * c_stride / sizeof(result_t) + column], c_reference[row * count + column]);
-            expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
+                             c.raw_values_data(), c_stride, rows_begin, test_case.rows_end, scratch_data, bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
+                for (std::size_t row = rows_begin; row < rows_end; row++)
+                    for (std::size_t column = row; column < count; column++)
+                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
+                                         c_reference[row * count + column]);
+                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     }
     return stats;
@@ -1505,9 +1521,6 @@ error_stats_t test_sets_packed(pack_size_kernel_type_ packed_size_fn, pack_kerne
 
             stats.expect_status(
                 pack_fn(b.raw_values_data(), columns, depth, stride, b_packed.raw_values_data(), 0, columns, nullptr));
-            stats.expect_status(sets_fn(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
-                                        columns, depth, stride, c_stride, nullptr, 0, nullptr));
-
             if constexpr (jaccard)
                 jaccards_packed_reference<scalar_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
                                                     columns, depth, stride, stride, c_stride);
@@ -1515,7 +1528,18 @@ error_stats_t test_sets_packed(pack_size_kernel_type_ packed_size_fn, pack_kerne
                 hammings_packed_reference<scalar_t>(a.values_data(), b.values_data(), c_reference.values_data(), rows,
                                                     columns, depth, stride, stride, c_stride);
 
-            for (std::size_t index = 0; index < rows * columns; index++) stats.accumulate(c[index], c_reference[index]);
+            nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, sets_fn, rows, columns, depth);
+            auto scratch = make_vector<std::byte>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                return kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
+                                          columns, depth, stride, c_stride, scratch_data, bytes, nullptr);
+            };
+            auto const check = [&] {
+                for (std::size_t index = 0; index < rows * columns; index++)
+                    stats.accumulate(c[index], c_reference[index]);
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     return stats;
 }
@@ -1545,10 +1569,7 @@ error_stats_t test_sets_symmetric(symmetric_kernel_type_ symmetric_fn) {
             auto c = make_vector<result_t>(count * count), c_reference = make_vector<result_t>(count * count);
             fill_random(generator, a);
             if constexpr (jaccard) std::memset(a.raw_values_data(), 0, stride);
-            fill_canary(c);
 
-            stats.expect_status(symmetric_fn(a.raw_values_data(), count, depth, stride, c.raw_values_data(), c_stride,
-                                             0, count, nullptr, 0, nullptr));
             if constexpr (jaccard)
                 jaccards_symmetric_reference<scalar_t>(a.values_data(), count, depth, stride, c_reference.values_data(),
                                                        c_stride, 0, count);
@@ -1556,10 +1577,21 @@ error_stats_t test_sets_symmetric(symmetric_kernel_type_ symmetric_fn) {
                 hammings_symmetric_reference<scalar_t>(a.values_data(), count, depth, stride, c_reference.values_data(),
                                                        c_stride, 0, count);
 
-            for (std::size_t row = 0; row < count; row++)
-                for (std::size_t column = row; column < count; column++)
-                    stats.accumulate(c[row * count + column], c_reference[row * count + column]);
-            expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+            nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, symmetric_fn, count, depth, 0,
+                                                          count);
+            auto scratch = make_vector<std::byte>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                return kernel_of(symmetric_fn)(a.raw_values_data(), count, depth, stride, c.raw_values_data(), c_stride,
+                                               0, count, scratch_data, bytes, nullptr);
+            };
+            auto const check = [&] {
+                for (std::size_t row = 0; row < count; row++)
+                    for (std::size_t column = row; column < count; column++)
+                        stats.accumulate(c[row * count + column], c_reference[row * count + column]);
+                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     return stats;
 }
@@ -1771,20 +1803,9 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                          b_packed.raw_values_data(), 0, columns / 2);
             backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, stride,
                          b_packed.raw_values_data(), columns / 2, columns);
-            std::size_t const scratch_size = workspace_size_bytes(stats, spatials_fn, rows, columns, depth);
-            auto scratch = make_vector<std::byte>(backend, scratch_size);
-            if (scratch_size != 0) {
-                backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                             c.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t),
-                             scratch.raw_values_data(), scratch_size - 1);
-                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
-                                  "a short workspace was accepted");
-            }
-            backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
-                         c.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t),
-                         scratch.raw_values_data(), scratch_size);
             if (!stats.expect_status(backend.synchronize())) return stats;
-
+            nk_workspace_t const workspace = workspace_of(stats, backend, spatials_fn, rows, columns, depth);
+            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
             auto dots_expected = make_vector<reference_t>(rows * columns);
             auto a_squared_norms = make_vector<reference_t>(rows), b_squared_norms = make_vector<reference_t>(columns);
             dots_reference<scalar_type_, reference_t>(
@@ -1798,15 +1819,24 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                 dots_symmetric_reference<scalar_type_, reference_t>(
                     b_scales.operand(b.values_data() + column * stride_values, column), 1, depth, stride,
                     b_squared_norms.values_data() + column, sizeof(reference_t), 0, 1);
-
-            for (std::size_t row = 0; row < rows; row++)
-                for (std::size_t column = 0; column < columns; column++) {
-                    reference_t const first = a_squared_norms[row], second = b_squared_norms[column];
-                    accumulate_spatial<kind_>(
-                        stats, c[row * columns + column],
-                        spatial_distance<kind_>(dots_expected[row * columns + column], first, second),
-                        reference_t(first + second), depth);
-                }
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                             c.raw_values_data(), rows, columns, depth, stride, columns * sizeof(result_t),
+                             scratch_data, bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
+                for (std::size_t row = 0; row < rows; row++)
+                    for (std::size_t column = 0; column < columns; column++) {
+                        reference_t const first = a_squared_norms[row], second = b_squared_norms[column];
+                        accumulate_spatial<kind_>(
+                            stats, c[row * columns + column],
+                            spatial_distance<kind_>(dots_expected[row * columns + column], first, second),
+                            reference_t(first + second), depth);
+                    }
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     return stats;
 }
@@ -1851,41 +1881,39 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
             auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
             auto c = make_vector<result_t>(backend, count * count);
             fill_random(generator, a);
-            fill_canary(c);
             operand_scales<scalar_type_, backend_type_> scales = random_scales<scalar_type_>(backend, generator, count,
                                                                                              depth, stride, 1.5f);
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (depth >= 2 * format.block_size)
                     fill_cancelling_blocks<scalar_type_>(a, scales, count, stride_values, 1);
 
-            std::size_t const scratch_size = workspace_size_bytes(stats, symmetric_fn, count, depth, 0, count);
-            auto scratch = make_vector<std::byte>(backend, scratch_size);
-            if (scratch_size != 0) {
-                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                             c.raw_values_data(), c_stride, 0, count, scratch.raw_values_data(), scratch_size - 1);
-                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
-                                  "a short workspace was accepted");
-            }
-            backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                         c.raw_values_data(), c_stride, 0, count, scratch.raw_values_data(), scratch_size);
-            if (!stats.expect_status(backend.synchronize())) return stats;
-
+            nk_workspace_t const workspace = workspace_of(stats, backend, symmetric_fn, count, depth, 0, count);
+            auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
             auto dots_expected = make_vector<reference_t>(count * count);
             dots_symmetric_reference<scalar_type_, reference_t>(scales.operand(a.values_data()), count, depth, stride,
                                                                 dots_expected.values_data(),
                                                                 count * sizeof(reference_t), 0, count);
-            for (std::size_t row = 0; row < count; row++)
-                for (std::size_t column = row; column < count; column++) {
-                    reference_t const first = dots_expected[row * count + row],
-                                      second = dots_expected[column * count + column];
-                    reference_t const distance = row == column
-                                                     ? reference_t(0)
-                                                     : spatial_distance<kind_>(dots_expected[row * count + column],
-                                                                               first, second);
-                    accumulate_spatial<kind_>(stats, c[row * count + column], distance, reference_t(first + second),
-                                              depth);
-                }
-            expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(c);
+                backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
+                             c.raw_values_data(), c_stride, 0, count, scratch_data, bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
+                for (std::size_t row = 0; row < count; row++)
+                    for (std::size_t column = row; column < count; column++) {
+                        reference_t const first = dots_expected[row * count + row],
+                                          second = dots_expected[column * count + column];
+                        reference_t const distance = row == column
+                                                         ? reference_t(0)
+                                                         : spatial_distance<kind_>(dots_expected[row * count + column],
+                                                                                   first, second);
+                        accumulate_spatial<kind_>(stats, c[row * count + column], distance, reference_t(first + second),
+                                                  depth);
+                    }
+                expect_symmetric_untouched<result_t>(stats, c, count, c_stride, 0, count);
+            };
+            if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
         }
     return stats;
 }
@@ -2005,12 +2033,14 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         for (attention_case_t const &test_case : cases) {
-            auto const segments = test_case.many_segments
-                                      ? make_many_attention_segments(backend, generator)
-                                      : make_attention_segments(
-                                            backend, {test_case.main_length, 0, 33, 5, 60},
-                                            {attention_main_queries(test_case.main_length), 2, 1, 9, 60},
-                                            {5, 2, 0, 3, 0});
+            auto const segments =
+                test_case.decode_queries
+                    ? make_attention_segments(backend, {test_case.main_length}, {test_case.decode_queries})
+                : test_case.many_segments
+                    ? make_many_attention_segments(backend, generator)
+                    : make_attention_segments(backend, {test_case.main_length, 0, 33, 5, 60},
+                                              {attention_main_queries(test_case.main_length), 2, 1, 9, 60},
+                                              {5, 2, 0, 3, 0});
             attention_layout_t const layout {attention_key_value_heads_k * test_case.group, attention_key_value_heads_k,
                                              nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
                                              0.05f};
@@ -2044,7 +2074,7 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                         blocks[0] = ue8m0_t::from_raw(127 - 90), blocks[1] = ue8m0_t::from_raw(127 + 3);
             // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
             if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (layout.depth >= 2 * format.block_size)
+                if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
                     for (auto [scales, offsets, high] :
                          {std::tuple {&query_scales, segments.query_offsets.values_data(), 0},
                           std::tuple {&key_scales, segments.key_offsets.values_data(), 1}})
@@ -2061,33 +2091,15 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                  windowed_output = make_vector<result_t>(backend, query_tokens * layout.query_width());
             auto log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count),
                  windowed_log_sum_exp = make_vector<result_t>(backend, query_tokens * layout.head_count);
-            std::size_t const workspace_bytes =
-                attention_workspace_bytes<nk_kernel_attention_packed_workspace_size_k, scalar_type_>(
-                    stats, backend, layout, query_tokens, test_case);
-            auto workspace = make_vector<std::byte>(backend, workspace_bytes);
+            nk_workspace_t const workspace_record = workspace_of(
+                stats, backend, attention_fn, layout.head_count, layout.key_value_head_count, layout.depth,
+                query_tokens, test_case.keys_before, test_case.keys_after);
+            auto workspace = make_vector<std::byte>(
+                backend, workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
 
             pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
                                           key_value_packed);
-            auto const attend = [&](auto &into, auto &into_log_sum_exp, std::size_t tasks_begin,
-                                    std::size_t tasks_end) {
-                backend.call(attention_fn, layout.head_count, layout.key_value_head_count, layout.depth,
-                             segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
-                             test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
-                             key_value_packed.raw_values_data(), into.raw_values_data(), output_stride,
-                             into_log_sum_exp.raw_values_data(), tasks_begin, tasks_end, workspace.raw_values_data(),
-                             workspace_bytes);
-            };
-            attend(output, log_sum_exp, 0, NUMKONG_SIZE_MAX);
-            for (std::size_t window : windows)
-                attend(windowed_output, windowed_log_sum_exp, bounds[window], bounds[window + 1]);
             if (!stats.expect_status(backend.synchronize())) return stats;
-            void const *outputs[2] = {output.raw_values_data(), windowed_output.raw_values_data()};
-            void const *log_sum_exps[2] = {log_sum_exp.raw_values_data(), windowed_log_sum_exp.raw_values_data()};
-            stats.expect_true(std::memcmp(outputs[0], outputs[1], output.size_bytes()) == 0,
-                              "random task windows output differently from one call over the grid");
-            stats.expect_true(std::memcmp(log_sum_exps[0], log_sum_exps[1], log_sum_exp.size_bytes()) == 0,
-                              "random task windows log-sum-exp differently from one call over the grid");
-
             nk::matrix_span<nk_f64_t> const values_view = resize_matrix(value_values, key_tokens,
                                                                         layout.key_value_width());
             nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
@@ -2103,8 +2115,32 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
             if constexpr (format.block_size != 0)
                 attention_score_errors<scalar_type_>(queries_view, keys_view, segments, layout, test_case.keys_before,
                                                      test_case.keys_after, errors_view);
-            accumulate_attention<weights_>(stats, output, reference.output, values_view, errors_view, layout.depth);
-            expect_log_sum_exp<weights_>(stats, log_sum_exp, reference.log_sum_exp, errors_view);
+            auto const attend = [&](auto &into, auto &into_log_sum_exp, std::size_t tasks_begin, std::size_t tasks_end,
+                                    void *scratch_data, std::size_t bytes) {
+                backend.call(kernel_of(attention_fn), layout.head_count, layout.key_value_head_count, layout.depth,
+                             segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
+                             test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
+                             key_value_packed.raw_values_data(), into.raw_values_data(), output_stride,
+                             into_log_sum_exp.raw_values_data(), tasks_begin, tasks_end, scratch_data, bytes);
+            };
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(output), fill_canary(windowed_output);
+                fill_canary(log_sum_exp), fill_canary(windowed_log_sum_exp);
+                attend(output, log_sum_exp, 0, NUMKONG_SIZE_MAX, scratch_data, bytes);
+                for (std::size_t window : windows)
+                    attend(windowed_output, windowed_log_sum_exp, bounds[window], bounds[window + 1], scratch_data,
+                           bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
+                accumulate_attention<weights_>(stats, output, reference.output, values_view, errors_view, layout.depth);
+                accumulate_attention<weights_>(stats, windowed_output, reference.output, values_view, errors_view,
+                                               layout.depth);
+                expect_log_sum_exp<weights_>(stats, log_sum_exp, reference.log_sum_exp, errors_view);
+                expect_log_sum_exp<weights_>(stats, windowed_log_sum_exp, reference.log_sum_exp, errors_view);
+            };
+            if (!expect_workspace_sizes(stats, workspace_record, workspace.raw_values_data(), launch, check))
+                return stats;
         }
     }
     return stats;
@@ -2198,17 +2234,18 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
             auto query_gradient = make_vector<f32_t>(backend, query_tokens * query_gradient_width);
             auto key_gradient = make_vector<f32_t>(backend, key_tokens * layout.key_value_width()),
                  value_gradient = make_vector<f32_t>(backend, key_tokens * layout.key_value_width());
-            fill_canary(query_gradient), fill_canary(key_gradient), fill_canary(value_gradient);
             auto key_value_packed = make_vector<std::byte>(
                 backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
                                          segments.count()));
-            std::size_t const workspace_bytes =
-                attention_workspace_bytes<nk_kernel_attention_packed_gradients_workspace_size_k, scalar_type_>(
-                    stats, backend, layout, query_tokens, test_case);
-            auto workspace = make_vector<std::byte>(backend, workspace_bytes);
+            nk_workspace_t const workspace_record = workspace_of(
+                stats, backend, gradients_fn, layout.head_count, layout.key_value_head_count, layout.depth,
+                query_tokens, test_case.keys_before, test_case.keys_after);
+            auto workspace = make_vector<std::byte>(
+                backend, workspace_record.fastest_bytes + (workspace_record.fastest_bytes != 0));
 
             pack_attention_in_two_windows(backend, pack_fn, keys, values, key_scales, value_scales, segments, layout,
                                           key_value_packed);
+            if (!stats.expect_status(backend.synchronize())) return stats;
             auto const accumulate_gradient = [&](backend_vector<f32_t, backend_type_> const &actual,
                                                  std::size_t actual_width, nk::vector<nk_f64_t> const &expected,
                                                  nk::vector<nk_f64_t> const &magnitudes, std::size_t width) {
@@ -2220,18 +2257,20 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
             };
             // A workspace takes the single pass where a capability has one, and none the two passes
             std::size_t const windows[2][2] = {{0, 1}, {1, NUMKONG_SIZE_MAX}};
-            for (std::size_t const scratch_bytes : {workspace_bytes, std::size_t(0)}) {
+            auto const launch = [&](void *scratch_data, std::size_t bytes) {
+                fill_canary(query_gradient), fill_canary(key_gradient), fill_canary(value_gradient);
                 for (auto const &window : windows)
                     backend.call(
-                        gradients_fn, layout.head_count, layout.key_value_head_count, layout.depth,
+                        kernel_of(gradients_fn), layout.head_count, layout.key_value_head_count, layout.depth,
                         segments.query_offsets.values_data(), query_tokens, layout.scale, test_case.keys_before,
                         test_case.keys_after, query_scales.operand(queries.raw_values_data()), query_stride,
                         key_value_packed.raw_values_data(), output.raw_values_data(), output_gradient.raw_values_data(),
                         output_stride, log_sum_exp.raw_values_data(), query_gradient.raw_values_data(),
                         query_gradient_stride, key_gradient.raw_values_data(), value_gradient.raw_values_data(),
-                        gradient_stride, window[0], window[1], workspace.raw_values_data(), scratch_bytes);
-                if (!stats.expect_status(backend.synchronize())) return stats;
-
+                        gradient_stride, window[0], window[1], scratch_data, bytes);
+                return backend.synchronize();
+            };
+            auto const check = [&] {
                 accumulate_gradient(query_gradient, query_gradient_width, reference.query_gradient,
                                     reference.query_magnitude, layout.query_width());
                 accumulate_gradient(key_gradient, layout.key_value_width(), reference.key_gradient,
@@ -2243,9 +2282,9 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
                     for (std::size_t column = layout.query_width(); column < query_gradient_width; column++)
                         padding_kept &= std::isnan(to_double(query_gradient[token * query_gradient_width + column]));
                 stats.expect_true(padding_kept, "query gradient written past its rows");
-                if (!scratch_bytes) break;
-                fill_canary(query_gradient), fill_canary(key_gradient), fill_canary(value_gradient);
-            }
+            };
+            if (!expect_workspace_sizes(stats, workspace_record, workspace.raw_values_data(), launch, check))
+                return stats;
         }
     }
     return stats;

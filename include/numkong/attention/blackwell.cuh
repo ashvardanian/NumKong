@@ -3385,12 +3385,12 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         nk_attention_packed_##input_type_name##_fallback_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {  \
         nk_attention_fallback_##input_value_type##_cuda_(&arguments);                                                  \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_attention_packed_workspace_size_##input_type_name##_##isa_suffix(                       \
+    NUMKONG_API nk_status_t nk_attention_packed_workspace_##input_type_name##_##isa_suffix(                            \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,            \
-        nk_size_t keys_before, nk_size_t keys_after, nk_size_t *bytes) {                                               \
+        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                  \
         nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),    \
-            nk_unused_(keys_before), nk_unused_(keys_after);                                                           \
-        *bytes = 0;                                                                                                    \
+            nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                       \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_attention_packed_##input_type_name##_##isa_suffix(                                      \
@@ -3432,6 +3432,9 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
     nk_status_t status = nk_attention_backward_validate_cuda_(&arguments);
     if (status != nk_success_k) return status;
     if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
+    nk_size_t const workspace_needed = nk_attention_backward_workspace_size_blackwell_(
+        arguments.head_count, arguments.key_value_head_count, arguments.depth, arguments.query_token_count);
+    if (workspace_bytes != 0 && workspace_bytes < workspace_needed) return nk_unexpected_dimensions_k;
     if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
     nk_size_t const depth = arguments.depth, group = arguments.head_count / arguments.key_value_head_count;
     int const tensor_cores = depth <= nk_attention_backward_depth_blackwell_k;
@@ -3451,8 +3454,6 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
                                                       arguments.query_gradient_stride, group) &&
                   nk_cross_map_blackwell_(&maps.planes_map, arguments.packed, 0x7FFFFFFF, depth * 2, depth * 2, 128,
                                           nk_attention_box_rows_blackwell_k);
-    nk_size_t const workspace_needed = nk_attention_backward_workspace_size_blackwell_(
-        arguments.head_count, arguments.key_value_head_count, depth, arguments.query_token_count);
     // The single pass reads O and dO by float4 and reduces dQ through TMA, both on 16-byte rows.
     maps.single = maps.mapped && workspace_needed != 0 &&
                   (((nk_size_t)arguments.key_gradient | (nk_size_t)arguments.value_gradient |
@@ -3461,7 +3462,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
                    15) == 0 &&
                   nk_attention_sums_map_blackwell_(&maps.sums_map, arguments.query_gradient, arguments.head_count,
                                                    depth, arguments.query_gradient_stride, group);
-    int const single = maps.single && workspace_bytes >= workspace_needed &&
+    int const single = maps.single && workspace_bytes != 0 &&
                        nk_attention_backward_describe_blackwell_(&maps, workspace);
     if (workspace_bytes != 0 && maps.single && !single) return nk_unexpected_dimensions_k;
     if (single) {

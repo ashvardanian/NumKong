@@ -31,12 +31,12 @@
 #include <random>           // `std::uniform_int_distribution`
 #include <string>           // `std::string`
 #include <string_view>      // `std::string_view`
-#include <type_traits>      // `std::is_integral_v`, `std::is_same_v`
+#include <type_traits>      // `std::is_integral_v`, `std::is_invocable_v`, `std::is_same_v`
 #include <vector>           // `std::vector`
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/attention.hpp" // `nk::attention_packed_workspace_size`
+#include "numkong/attention.hpp" // `nk::attention_packed_workspace`
 #include "numkong/cast.h"        // `nk_cast_serial`
 #include "numkong/shapes.hpp"    // `nk::shapes_pack`, `nk::shapes_pack_size`
 
@@ -81,16 +81,16 @@ bool time_rotating(loop_t &loop, backend_type_ &backend, std::size_t sets_count,
 }
 
 /** A kernel together with the query of the scratch it runs faster with. */
-template <typename kernel_type_, typename workspace_size_kernel_type_>
+template <typename kernel_type_, typename workspace_kernel_type_>
 struct scratch_kernel {
     kernel_type_ kernel;
-    workspace_size_kernel_type_ workspace_size;
+    workspace_kernel_type_ workspace;
 };
 
-template <typename kernel_type_, typename workspace_size_kernel_type_>
-scratch_kernel<kernel_type_, workspace_size_kernel_type_> with_workspace(
-    kernel_type_ kernel, workspace_size_kernel_type_ workspace_size) noexcept {
-    return {kernel, workspace_size};
+template <typename kernel_type_, typename workspace_kernel_type_>
+scratch_kernel<kernel_type_, workspace_kernel_type_> with_workspace(kernel_type_ kernel,
+                                                                    workspace_kernel_type_ workspace) noexcept {
+    return {kernel, workspace};
 }
 
 /** @p kernel itself, or the kernel of a @c scratch_kernel. */
@@ -99,24 +99,32 @@ kernel_type_ kernel_of(kernel_type_ kernel) noexcept {
     return kernel;
 }
 
-template <typename kernel_type_, typename workspace_size_kernel_type_>
-kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_size_kernel_type_> scratch) noexcept {
+template <typename kernel_type_, typename workspace_kernel_type_>
+kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_kernel_type_> scratch) noexcept {
     return scratch.kernel;
 }
 
-/** Sets @p bytes to the workspace @p kernel asks for @p arguments, none for a kernel without a
- *  query; returns false once skipped. */
-template <typename kernel_type_, typename... arguments_types_>
-bool workspace_size_bytes(loop_t &, nk_size_t &bytes, kernel_type_, arguments_types_...) noexcept {
+/** Sets @p bytes to the fastest workspace @p kernel reports for @p arguments on the stream of
+ *  @p backend, none for a kernel without a query; returns false once skipped. */
+template <typename backend_type_, typename kernel_type_, typename... arguments_types_>
+bool workspace_size_bytes(loop_t &, backend_type_ &, nk_size_t &bytes, kernel_type_, arguments_types_...) noexcept {
     bytes = 0;
     return true;
 }
 
-template <typename kernel_type_, typename workspace_size_kernel_type_, typename... arguments_types_>
-bool workspace_size_bytes(loop_t &loop, nk_size_t &bytes,
-                          scratch_kernel<kernel_type_, workspace_size_kernel_type_> scratch,
+template <typename backend_type_, typename kernel_type_, typename workspace_kernel_type_, typename... arguments_types_>
+bool workspace_size_bytes(loop_t &loop, backend_type_ &backend, nk_size_t &bytes,
+                          scratch_kernel<kernel_type_, workspace_kernel_type_> scratch,
                           arguments_types_... arguments) noexcept {
-    return succeeded(loop, scratch.workspace_size(arguments..., &bytes));
+    // The shapes queries report bare bytes
+    if constexpr (std::is_invocable_v<workspace_kernel_type_, arguments_types_..., nk_size_t *>)
+        return succeeded(loop, scratch.workspace(arguments..., &bytes));
+    else {
+        nk_workspace_t workspace {};
+        if (!succeeded(loop, backend.call(scratch.workspace, arguments..., &workspace))) return false;
+        bytes = workspace.fastest_bytes;
+        return true;
+    }
 }
 
 /** The `<columns>` suffix of a one-row benchmark name, `<rows x columns>` for more rows. */
@@ -354,7 +362,7 @@ void measure_packed(loop_t &loop, bench_settings_t const &env, backend_type_ bac
         return;
     nk_size_t packed_bytes = 0, scratch_bytes = 0;
     if (!succeeded(loop, packed_size_fn(columns, depth, &packed_bytes))) return;
-    if (!workspace_size_bytes(loop, scratch_bytes, kernel, rows, columns, depth)) return;
+    if (!workspace_size_bytes(loop, backend, scratch_bytes, kernel, rows, columns, depth)) return;
     auto const [b_uploaded, b_uploaded_status] = upload(backend, b.data(), b.numel());
     if (!nk::succeeded(b_uploaded_status)) return loop.skip(nk::status_name(b_uploaded_status));
     if (b_uploaded.empty()) return loop.skip("B allocation failed");
@@ -409,7 +417,7 @@ void measure_symmetric(loop_t &loop, bench_settings_t const &env, backend_type_ 
     unit_block_scales<input_dtype_, backend_type_> scales;
     if (!succeeded(loop, scales.initialize(backend, rows, a_stride))) return;
     nk_size_t scratch_bytes = 0;
-    if (!workspace_size_bytes(loop, scratch_bytes, kernel, rows, depth, std::size_t(0), rows)) return;
+    if (!workspace_size_bytes(loop, backend, scratch_bytes, kernel, rows, depth, std::size_t(0), rows)) return;
     auto scratch = set_t::bytes_t::uninitialized(scratch_bytes, allocator_of<std::byte>(backend)).value;
     if (scratch_bytes != 0 && scratch.empty()) return loop.skip("workspace allocation failed");
     std::vector<set_t> sets(backend.input_sets(bytes_t {a_bytes + rows * rows * sizeof(output_type_)}));
@@ -662,11 +670,13 @@ void measure_attention(loop_t &loop, bench_settings_t const &env, backend_type_ 
     if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &packed_bytes))) return;
     std::size_t workspace_bytes = 0;
     if constexpr (!std::is_same_v<backend_type_, host_backend_t>) {
-        auto const queried = nk::attention_packed_workspace_size<typename nk::type_for<input_dtype_>::type>(
-            shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
-            attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities);
-        if (!succeeded(loop, static_cast<nk_status_t>(queried.status))) return;
-        workspace_bytes = queried.value;
+        auto const [scratch, scratch_status] =
+            nk::attention_packed_workspace<typename nk::type_for<input_dtype_>::type>(
+                shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
+                attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
+                backend.memory.stream);
+        if (!succeeded(loop, static_cast<nk_status_t>(scratch_status))) return;
+        workspace_bytes = scratch.fastest_bytes;
     }
     // One workspace serves every set, as the calls run in the order of one stream
     auto workspace = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend)).value;
@@ -775,11 +785,13 @@ void measure_attention_gradients(loop_t &loop, bench_settings_t const &env, back
     if (!succeeded(loop, packed_size_fn(shape.key_value_head_count, shape.depth, shape.keys, 1, &packed_bytes))) return;
     std::size_t workspace_bytes = 0;
     if constexpr (!std::is_same_v<backend_type_, host_backend_t>) {
-        auto const queried = nk::attention_packed_gradients_workspace_size<typename nk::type_for<input_dtype_>::type>(
-            shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
-            attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities);
-        if (!succeeded(loop, static_cast<nk_status_t>(queried.status))) return;
-        workspace_bytes = queried.value;
+        auto const [scratch, scratch_status] =
+            nk::attention_packed_gradients_workspace<typename nk::type_for<input_dtype_>::type>(
+                shape.head_count, shape.key_value_head_count, shape.depth, shape.queries,
+                attention_keys_before(visibility_), attention_keys_after(visibility_), backend.capabilities,
+                backend.memory.stream);
+        if (!succeeded(loop, static_cast<nk_status_t>(scratch_status))) return;
+        workspace_bytes = scratch.fastest_bytes;
     }
     // One workspace serves every set, as the calls run in the order of one stream
     auto workspace = set_t::bytes_t::uninitialized(workspace_bytes, allocator_of<std::byte>(backend)).value;
@@ -1282,7 +1294,7 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
     nk::expected<std::size_t> const column_pack = nk::shapes_pack_size<input_t>(tile.column_points, nk_cap_serial_k);
     if (nk::failed(row_pack.status) || nk::failed(column_pack.status)) return loop.skip("pack size failed");
     nk_size_t workspace_bytes = 0;
-    if (!workspace_size_bytes(loop, workspace_bytes, kernel, tile.row_points, tile.column_points)) return;
+    if (!workspace_size_bytes(loop, backend, workspace_bytes, kernel, tile.row_points, tile.column_points)) return;
 
     // Each set holds the row packs, the column packs and the table of their addresses, back to back
     std::size_t const row_stride = nk_size_round_up_to_multiple_(row_pack.value, nk_default_alignment_k);

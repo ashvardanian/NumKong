@@ -292,14 +292,15 @@ It is the right tool when the right-hand side is reused many times.
 ```c
 nk_f32_t a[2 * 4], b[3 * 4]; // two rows against three columns, both of depth 4
 nk_f64_t c[2 * 3];           // widened f32 → f64 output
-nk_size_t pack_bytes = 0, workspace_bytes = 0;
+nk_size_t pack_bytes = 0;
+nk_workspace_t scratch = {0};
 nk_dots_pack_size_f32_best(3, 4, capabilities, &pack_bytes);
 void *b_packed = malloc(pack_bytes);
 nk_dots_pack_f32_best(b, 3, 4, 4 * sizeof(nk_f32_t), b_packed, 0, 3, capabilities, NULL);
-nk_dots_packed_workspace_size_f32_best(2, 3, 4, capabilities, &workspace_bytes);
-void *workspace = workspace_bytes ? malloc(workspace_bytes) : NULL;
-nk_dots_packed_f32_best(a, b_packed, c, 2, 3, 4, 4 * sizeof(nk_f32_t), 3 * sizeof(nk_f64_t), workspace, workspace_bytes,
-                        capabilities, NULL);
+nk_dots_packed_workspace_f32_best(2, 3, 4, &scratch, capabilities, NULL);
+void *workspace = scratch.fastest_bytes ? malloc(scratch.fastest_bytes) : NULL;
+nk_dots_packed_f32_best(a, b_packed, c, 2, 3, 4, 4 * sizeof(nk_f32_t), 3 * sizeof(nk_f64_t), workspace,
+                        scratch.fastest_bytes, capabilities, NULL);
 ```
 
 This is GEMM-like in the workload shape, not in the strict BLAS API.
@@ -436,17 +437,21 @@ A GPU capability, like `nk_dots_packed_bf16_ampere`, takes its CPU twin's argume
 Only the capability queries take an ordinal; the stream names the device for everything else.
 `nk_memory_allocate_unified_best` and `nk_memory_free_unified_best` hand out and return memory the host and that device both address, and `nk_stream_synchronize_best` waits for the stream.
 Batched kernels that may need scratch, like the packed and symmetric families and attention, take a `workspace, workspace_bytes` pair before the capabilities and never allocate.
-Their `*_workspace_size_*` twin reports the bytes from the shapes alone, and a zero-byte workspace runs the scratch-free path where the capability has one.
+The `*_workspace_*` twin of the packed and symmetric families and of attention fills an `nk_workspace_t` for the given shape and the device of the stream the call will queue on.
+The call accepts `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not zero, every size between them, running one more unit of work at once per `bytes_per_slot` above `smallest_bytes`.
+Allocating `fastest_bytes` runs at full speed, and a zero `smallest_bytes` means a slower path runs without scratch.
+Shape `*_workspace_size_*` twins report bare bytes instead, and a zero-byte workspace runs their scratch-free path where the capability has one.
 
 ```c
-nk_size_t devices = 0, workspace_bytes = 0;
+nk_size_t devices = 0;
+nk_workspace_t scratch = {0};
 nk_capability_t gpu = 0;
 if (nk_count_devices_cuda(&devices) == nk_success_k && nk_capabilities_enabled_cuda(0, &gpu) == nk_success_k) {
-    nk_dots_packed_workspace_size_f64_best(rows, columns, depth, gpu, &workspace_bytes);
+    nk_dots_packed_workspace_f64_best(rows, columns, depth, &scratch, gpu, cuda_stream);
     void *workspace = NULL;
-    nk_memory_allocate_unified_best(workspace_bytes, &workspace, gpu, cuda_stream);
-    nk_dots_packed_f64_best(a, b_packed, c, rows, columns, depth, a_stride, c_stride, workspace, workspace_bytes, gpu,
-                            cuda_stream);
+    nk_memory_allocate_unified_best(scratch.fastest_bytes, &workspace, gpu, cuda_stream);
+    nk_dots_packed_f64_best(a, b_packed, c, rows, columns, depth, a_stride, c_stride, workspace, scratch.fastest_bytes,
+                            gpu, cuda_stream);
     nk_stream_synchronize_best(gpu, cuda_stream);
 }
 ```

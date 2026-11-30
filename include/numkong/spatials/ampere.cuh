@@ -34,9 +34,9 @@ extern "C" {
 
 #pragma region F64
 
-NUMKONG_API nk_status_t nk_angulars_packed_workspace_size_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                     nk_size_t *bytes) {
-    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, bytes);
+NUMKONG_API nk_status_t nk_angulars_packed_workspace_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_angulars_packed_f64_ampere(nk_f64_t const *a, void const *b_packed, nk_f64_t *c,
@@ -47,10 +47,10 @@ NUMKONG_API nk_status_t nk_angulars_packed_f64_ampere(nk_f64_t const *a, void co
                                        c_stride, workspace, workspace_bytes, stream);
 }
 
-NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_size_f64_ampere(nk_size_t vector_count, nk_size_t depth,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes) {
-    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, bytes);
+NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_f64_ampere(nk_size_t vector_count, nk_size_t depth,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_angulars_symmetric_f64_ampere(nk_f64_t const *vectors, nk_size_t vector_count,
@@ -62,9 +62,9 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f64_ampere(nk_f64_t const *vectors
                                           result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
 }
 
-NUMKONG_API nk_status_t nk_euclideans_packed_workspace_size_f64_ampere(nk_size_t rows, nk_size_t columns,
-                                                                       nk_size_t depth, nk_size_t *bytes) {
-    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, bytes);
+NUMKONG_API nk_status_t nk_euclideans_packed_workspace_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_packed_f64_ampere(nk_f64_t const *a, void const *b_packed, nk_f64_t *c,
@@ -75,10 +75,10 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f64_ampere(nk_f64_t const *a, void 
                                        c_stride, workspace, workspace_bytes, stream);
 }
 
-NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_size_f64_ampere(nk_size_t vector_count, nk_size_t depth,
-                                                                          nk_size_t rows_begin, nk_size_t rows_end,
-                                                                          nk_size_t *bytes) {
-    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, bytes);
+NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f64_ampere(nk_size_t vector_count, nk_size_t depth,
+                                                                     nk_size_t rows_begin, nk_size_t rows_end,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_symmetric_f64_ampere(nk_f64_t const *vectors, nk_size_t vector_count,

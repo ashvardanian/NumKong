@@ -1677,8 +1677,8 @@ struct error_stats_t {
 
     /** Records a result against a tracked reference: integers exactly once it rounds into them,
      *  floats within @c term_error_bound of its magnitude per rounding of a term, and
-     *  @c sum_error_bound per rounding of a sum. Once that magnitude passes the result's finite
-     *  range, a partial sum may overflow before later terms cancel, so either infinity passes. */
+     *  @c sum_error_bound per rounding of a sum. An infinite result passes only against a reference
+     *  that is not finite itself, as a finite true result never yields one. */
     template <typename actual_type_, typename value_type_>
     void accumulate(actual_type_ actual, tracked<value_type_> const &expected) noexcept {
         nk_f64_t const bound = ((expected.term_roundings + 1) * term_error_bound +
@@ -1689,7 +1689,7 @@ struct error_stats_t {
         else if constexpr (nk::is_complex_dtype<actual_type_>())
             accumulate_bounded(actual.real(), expected.value.real(), bound),
                 accumulate_bounded(actual.imag(), expected.value.imag(), bound);
-        else if (std::isinf(to_double(actual)) && expected.magnitude > to_double(actual_type_::finite_max()))
+        else if (std::isinf(to_double(actual)) && !std::isfinite(to_double(expected.value)))
             accumulate_scalar(actual, to_double(actual));
         else accumulate_bounded(actual, expected.value, bound);
     }

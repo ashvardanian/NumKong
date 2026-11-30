@@ -226,6 +226,17 @@ int nk_scalar_buffer_export(nk_scalar_buffer_t const *source, nk_dtype_t source_
 int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing);
 
 /**
+ *  @brief Acquire a writable buffer as @c nk_get_buffer does, but for a GPU kernel, which alone
+ *      reads it, also describe a GPU Tensor.
+ *  @param[in] on_gpu Whether a GPU kernel receives the buffer.
+ *  @return 1 on success, 0 on failure (with Python exception set).
+ */
+int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu);
+
+/** Convert @p record to a <tt>numkong.Workspace</tt>, or return NULL with a Python exception set. */
+PyObject *workspace_from_record(nk_workspace_t const *record);
+
+/**
  *  @brief Re-express the last axis of a packed-dtype buffer in logical dimensions.
  *
  *  A buffer holds whole bytes, so for @c u1, @c i4, @c u4, and @c e2m1 its last-axis extent counts

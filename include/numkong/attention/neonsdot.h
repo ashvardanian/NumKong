@@ -383,14 +383,13 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_attention_packed_workspace_size_i8_neonsdot(nk_size_t head_count,
-                                                                       nk_size_t key_value_head_count, nk_size_t depth,
-                                                                       nk_size_t query_token_count,
-                                                                       nk_size_t keys_before, nk_size_t keys_after,
-                                                                       nk_size_t *bytes) {
+NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_neonsdot(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                                  nk_size_t depth, nk_size_t query_token_count,
+                                                                  nk_size_t keys_before, nk_size_t keys_after,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after);
-    *bytes = 0;
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 

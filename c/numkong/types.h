@@ -1864,6 +1864,22 @@ typedef struct nk_allocator_t {
     void *handle;
 } nk_allocator_t;
 
+/** The scratch a call can use. It accepts @c smallest_bytes, any size from @c fastest_bytes up,
+ *  and, when @c bytes_per_slot is not zero, every size between them, running one more unit of
+ *  work at once per @c bytes_per_slot above @c smallest_bytes. Allocating @c fastest_bytes runs
+ *  at full speed. */
+typedef struct nk_workspace_t {
+
+    /** The default to allocate; 0 when the call never takes scratch. */
+    nk_size_t fastest_bytes;
+
+    /** The least accepted; 0 when a slower path runs without scratch. */
+    nk_size_t smallest_bytes;
+
+    /** Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes. */
+    nk_size_t bytes_per_slot;
+} nk_workspace_t;
+
 /** The cells of a rows × columns grid a kernel visits, by their distance from the diagonal: column
  *  c of row r is visible when r − subdiagonals ≤ c ≤ r + superdiagonals, each side unbounded at
  *  NUMKONG_SIZE_MAX, like LAPACK's kl and ku. The @c symmetric products visit the upper triangle

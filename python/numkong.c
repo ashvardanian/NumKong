@@ -809,6 +809,12 @@ int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing
     return 0;
 }
 
+int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
+    int const flags = PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT;
+    if (!on_gpu || py_object_device(object).device_type == kDLCPU) return nk_get_buffer(object, buffer, flags, backing);
+    return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
+}
+
 int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backing_t *backing) {
     nk_size_t const dimensions_per_value = nk_dimensions_per_value(dtype);
     if (dimensions_per_value <= 1 || buffer->ndim == 0) return 1;
@@ -948,6 +954,35 @@ int check_status(nk_status_t status) {
     }
     PyErr_SetString(type, nk_status_name(status));
     return 0;
+}
+
+static PyStructSequence_Field workspace_fields[] = {
+    {"fastest_bytes", "The default to allocate; 0 when the call never takes scratch"},
+    {"smallest_bytes", "The least accepted; 0 when a slower path runs without scratch"},
+    {"bytes_per_slot", "Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc workspace_description = {
+    "numkong.Workspace",
+    "The scratch a call accepts: smallest_bytes, any size from fastest_bytes up, and, when\n" //
+    "bytes_per_slot is not 0, every size between them. Allocating fastest_bytes runs at full speed.",
+    workspace_fields,
+    3,
+};
+
+/** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t fields, built at import. */
+static PyTypeObject *WorkspaceType = NULL;
+
+PyObject *workspace_from_record(nk_workspace_t const *record) {
+    PyObject *workspace = PyStructSequence_New(WorkspaceType);
+    nk_size_t const fields[3] = {record->fastest_bytes, record->smallest_bytes, record->bytes_per_slot};
+    for (Py_ssize_t i = 0; workspace && i != 3; ++i) {
+        PyObject *bytes = PyLong_FromSize_t(fields[i]);
+        if (bytes) PyStructSequence_SetItem(workspace, i, bytes);
+        else Py_CLEAR(workspace);
+    }
+    return workspace;
 }
 
 static PyObject *capability_from_mask(nk_capability_t capabilities) {
@@ -1274,6 +1309,16 @@ static PyMethodDef nk_methods[] = {
     {"angulars_symmetric", (PyCFunction)api_angulars_symmetric, METH_FASTCALL | METH_KEYWORDS, doc_angulars_symmetric},
     {"euclideans_symmetric", (PyCFunction)api_euclideans_symmetric, METH_FASTCALL | METH_KEYWORDS,
      doc_euclideans_symmetric},
+    {"dots_symmetric_workspace", (PyCFunction)api_dots_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_symmetric_workspace},
+    {"angulars_symmetric_workspace", (PyCFunction)api_angulars_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_angulars_symmetric_workspace},
+    {"euclideans_symmetric_workspace", (PyCFunction)api_euclideans_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_euclideans_symmetric_workspace},
+    {"hammings_symmetric_workspace", (PyCFunction)api_hammings_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_hammings_symmetric_workspace},
+    {"jaccards_symmetric_workspace", (PyCFunction)api_jaccards_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_jaccards_symmetric_workspace},
 
     // Curved spaces
     {"bilinear", (PyCFunction)api_bilinear, METH_FASTCALL | METH_KEYWORDS, doc_bilinear},
@@ -1352,6 +1397,16 @@ static PyMethodDef nk_methods[] = {
     {"jaccards_packed", (PyCFunction)api_jaccards_packed, METH_FASTCALL | METH_KEYWORDS, doc_jaccards_packed},
     {"angulars_packed", (PyCFunction)api_angulars_packed, METH_FASTCALL | METH_KEYWORDS, doc_angulars_packed},
     {"euclideans_packed", (PyCFunction)api_euclideans_packed, METH_FASTCALL | METH_KEYWORDS, doc_euclideans_packed},
+    {"dots_packed_workspace", (PyCFunction)api_dots_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_packed_workspace},
+    {"angulars_packed_workspace", (PyCFunction)api_angulars_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_angulars_packed_workspace},
+    {"euclideans_packed_workspace", (PyCFunction)api_euclideans_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_euclideans_packed_workspace},
+    {"hammings_packed_workspace", (PyCFunction)api_hammings_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_hammings_packed_workspace},
+    {"jaccards_packed_workspace", (PyCFunction)api_jaccards_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_jaccards_packed_workspace},
 
     // MaxSim (ColBERT late-interaction)
     {"maxsim_pack", (PyCFunction)api_maxsim_pack, METH_FASTCALL | METH_KEYWORDS, doc_maxsim_pack},
@@ -1569,6 +1624,15 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     Py_XINCREF(capability_type);
     if (!capability_type || PyModule_AddObject(m, "Capability", capability_type) < 0) {
         Py_XDECREF(capability_type);
+        Py_XDECREF(m);
+        return NULL;
+    }
+
+    // Register the Workspace record that every workspace query returns
+    WorkspaceType = PyStructSequence_NewType(&workspace_description);
+    Py_XINCREF(WorkspaceType);
+    if (!WorkspaceType || PyModule_AddObject(m, "Workspace", (PyObject *)WorkspaceType) < 0) {
+        Py_XDECREF(WorkspaceType);
         Py_XDECREF(m);
         return NULL;
     }

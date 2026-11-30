@@ -1110,80 +1110,81 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, nk_cro
  *      launch arguments. The symmetric kernel skips the tiles wholly outside its band.
  *  @sa nk_define_cross_packed_ and nk_define_cross_symmetric_ for the host originals.
  */
-#define nk_define_cross_rocm_(metric, input_type_name, isa_suffix, tile, input_value_type, packed_value_type,         \
-                              result_value_type, depth_simd_dimensions, dimensions_per_value)                         \
-    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                          \
-        nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {       \
-        nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};                                         \
-        nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);            \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_size_##input_type_name##_##isa_suffix(                    \
-        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                  \
-        nk_unused_(rows), nk_unused_(column_count), nk_unused_(depth);                                                \
-        *bytes = 0;                                                                                                   \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                   \
-        nk_cross_##input_type_name##_operand_t const *a_operand, void const *b_packed_buffer,                         \
-        nk_##result_value_type##_t *c_matrix, nk_size_t rows, nk_size_t column_count, nk_size_t depth,                \
-        nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {     \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
-        nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value,  \
-                                                                 sizeof(nk_##packed_value_type##_t)) *                \
-                                    sizeof(nk_##packed_value_type##_t);                                               \
-        nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);              \
-        nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;     \
-        nk_u8_t const *b_rows = (nk_u8_t const *)(header + 1);                                                        \
-        nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);         \
-        nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,       \
-                                      scales_stride, &header->tensor_scale};                                          \
-        nk_size_t const results_bytes = column_count * sizeof(nk_##result_value_type##_t);                            \
-        nk_size_t packed_bytes = 0;                                                                                   \
-        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);  \
-        if (status == nk_success_k)                                                                                   \
-            status = nk_cross_accessible_rocm_(                                                                       \
-                &a, rows, a_stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                 \
-                nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), b_packed_buffer, packed_bytes,        \
-                c_matrix, rows, c_stride, results_bytes, NUMKONG_NULL, 0, stream);                                    \
-        if (status != nk_success_k) return status;                                                                    \
-        return nk_cross_launch_rocm_(                                                                                 \
-            (void const *)nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_, nk_cross_tile_##tile##_k, \
-            nk_cross_threads_##tile##_k, &a, &b, b_rows + column_count * (row_bytes + scales_stride), c_matrix,       \
-            sizeof(nk_##result_value_type##_t), 0, rows, column_count, depth,                                         \
-            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                     \
-            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), a_stride, row_bytes, c_stride, stream); \
-    }                                                                                                                 \
-    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                          \
-        nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {    \
-        nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                        \
-        nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);            \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_size_##input_type_name##_##isa_suffix(                 \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t *bytes) {        \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);                    \
-        *bytes = 0;                                                                                                   \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                \
-        nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,       \
-        nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,          \
-        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                         \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
-        rows_end = nk_min_of_two(rows_end, vector_count);                                                             \
-        nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,        \
-                                                                    stride);                                          \
-        nk_status_t const reached = nk_cross_accessible_rocm_(                                                        \
-            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),         \
-            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                  \
-            rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),   \
-            NUMKONG_NULL, 0, stream);                                                                                 \
-        if (reached != nk_success_k) return reached;                                                                  \
-        return nk_cross_launch_rocm_(                                                                                 \
-            (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_,                        \
-            nk_cross_tile_##tile##_k, nk_cross_threads_##tile##_k, &vectors, &vectors, 0, result,                     \
-            sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,                            \
-            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                     \
-            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), stride, stride, result_stride, stream); \
+#define nk_define_cross_rocm_(metric, input_type_name, isa_suffix, tile, input_value_type, packed_value_type,          \
+                              result_value_type, depth_simd_dimensions, dimensions_per_value)                          \
+    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                           \
+        nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {        \
+        nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};                                          \
+        nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);             \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
+        nk_unused_(rows), nk_unused_(column_count), nk_unused_(depth), nk_unused_(stream);                             \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                    \
+        nk_cross_##input_type_name##_operand_t const *a_operand, void const *b_packed_buffer,                          \
+        nk_##result_value_type##_t *c_matrix, nk_size_t rows, nk_size_t column_count, nk_size_t depth,                 \
+        nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {      \
+        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value,   \
+                                                                 sizeof(nk_##packed_value_type##_t)) *                 \
+                                    sizeof(nk_##packed_value_type##_t);                                                \
+        nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);               \
+        nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;      \
+        nk_u8_t const *b_rows = (nk_u8_t const *)(header + 1);                                                         \
+        nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
+        nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,        \
+                                      scales_stride, &header->tensor_scale};                                           \
+        nk_size_t const results_bytes = column_count * sizeof(nk_##result_value_type##_t);                             \
+        nk_size_t packed_bytes = 0;                                                                                    \
+        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
+        if (status == nk_success_k)                                                                                    \
+            status = nk_cross_accessible_rocm_(                                                                        \
+                &a, rows, a_stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                  \
+                nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), b_packed_buffer, packed_bytes,         \
+                c_matrix, rows, c_stride, results_bytes, NUMKONG_NULL, 0, stream);                                     \
+        if (status != nk_success_k) return status;                                                                     \
+        return nk_cross_launch_rocm_(                                                                                  \
+            (void const *)nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_, nk_cross_tile_##tile##_k,  \
+            nk_cross_threads_##tile##_k, &a, &b, b_rows + column_count * (row_bytes + scales_stride), c_matrix,        \
+            sizeof(nk_##result_value_type##_t), 0, rows, column_count, depth,                                          \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                      \
+            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), a_stride, row_bytes, c_stride, stream);  \
+    }                                                                                                                  \
+    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                           \
+        nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {     \
+        nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
+        nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);             \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
+        nk_stream_t stream) {                                                                                          \
+        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \
+        nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,        \
+        nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,           \
+        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                          \
+        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
+        nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
+                                                                    stride);                                           \
+        nk_status_t const reached = nk_cross_accessible_rocm_(                                                         \
+            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),          \
+            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                   \
+            rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),    \
+            NUMKONG_NULL, 0, stream);                                                                                  \
+        if (reached != nk_success_k) return reached;                                                                   \
+        return nk_cross_launch_rocm_(                                                                                  \
+            (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_,                         \
+            nk_cross_tile_##tile##_k, nk_cross_threads_##tile##_k, &vectors, &vectors, 0, result,                      \
+            sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,                             \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                      \
+            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), stride, stride, result_stride, stream);  \
     }
 
 #pragma endregion Cross Macros

@@ -586,6 +586,28 @@ class PackedMatrix:
         """Return a string representation."""
         ...
 
+class Workspace(tuple[int, int, int]):
+    """The scratch a call accepts, as returned by every workspace query.
+
+    A call takes `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not
+    0, every size between them. Allocating `fastest_bytes` runs at full speed.
+    """
+
+    @property
+    def fastest_bytes(self) -> int:
+        """The default to allocate; 0 when the call never takes scratch."""
+        ...
+
+    @property
+    def smallest_bytes(self) -> int:
+        """The least accepted; 0 when a slower path runs without scratch."""
+        ...
+
+    @property
+    def bytes_per_slot(self) -> int:
+        """Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes."""
+        ...
+
 class MaxSimPackedMatrix:
     """Opaque pre-packed matrix for MaxSim late-interaction scoring."""
 
@@ -1966,6 +1988,7 @@ def dots_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -1981,6 +2004,9 @@ def dots_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by dots_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -1994,6 +2020,7 @@ def hammings_symmetric(
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2008,6 +2035,9 @@ def hammings_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output of dtype uint32.
+      workspace: Scratch the GPU reaches, sized by hammings_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2021,6 +2051,7 @@ def jaccards_symmetric(
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2035,6 +2066,9 @@ def jaccards_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output.
+      workspace: Scratch the GPU reaches, sized by jaccards_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2048,6 +2082,7 @@ def angulars_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2063,6 +2098,9 @@ def angulars_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by angulars_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2076,6 +2114,7 @@ def euclideans_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2091,11 +2130,74 @@ def euclideans_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by euclideans_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
       threads: Worker threads, ignored on a GPU.
     """
+    ...
+
+def dots_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` dots_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def hammings_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` hammings_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def jaccards_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` jaccards_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def angulars_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` angulars_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def euclideans_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` euclideans_symmetric() takes for these rows, on the mask it would run."""
     ...
 
 # endregion Symmetric Pairwise Operations
@@ -2132,6 +2234,7 @@ def dots_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2146,6 +2249,9 @@ def dots_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by dots_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2177,6 +2283,7 @@ def hammings_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2190,6 +2297,9 @@ def hammings_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output of dtype uint32.
+      workspace: Scratch the GPU reaches, sized by hammings_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2202,6 +2312,7 @@ def jaccards_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2215,6 +2326,9 @@ def jaccards_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output.
+      workspace: Scratch the GPU reaches, sized by jaccards_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2227,6 +2341,7 @@ def angulars_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2241,6 +2356,9 @@ def angulars_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by angulars_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2253,6 +2371,7 @@ def euclideans_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2267,10 +2386,73 @@ def euclideans_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by euclideans_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
     """
+    ...
+
+def dots_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` dots_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def hammings_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` hammings_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def jaccards_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` jaccards_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def angulars_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` angulars_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def euclideans_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` euclideans_packed() takes for these rows of `a`, on the mask it would run."""
     ...
 
 # endregion Packed Matrix Operations

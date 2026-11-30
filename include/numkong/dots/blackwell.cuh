@@ -3517,9 +3517,14 @@ NUMKONG_INLINE nk_status_t nk_cross_depth_slices_blackwell_(nk_size_t rows, nk_s
     nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMultiProcessorCount, &multiprocessors, stream);
     if (status != nk_success_k) return status;
     int const paired = pair_columns != 0;
-    nk_size_t const output_tiles = nk_size_divide_round_up_(rows, (nk_size_t)nk_cross_rows_blackwell_k << paired) *
-                                   nk_size_divide_round_up_(
-                                       column_count, paired ? pair_columns : (nk_size_t)nk_cross_columns_blackwell_k);
+    nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << paired,
+                    tile_columns = paired ? pair_columns : (nk_size_t)nk_cross_columns_blackwell_k;
+    nk_size_t output_tiles = 0;
+    if (rows > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1) ||
+        depth_bytes > NUMKONG_SIZE_MAX - (box_bytes - 1) ||
+        !nk_size_mul_checked_(nk_size_divide_round_up_(rows, tile_rows),
+                              nk_size_divide_round_up_(column_count, tile_columns), &output_tiles))
+        return nk_unexpected_dimensions_k;
     nk_size_t const resident_tiles = (nk_size_t)multiprocessors >> paired;
     nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, box_bytes);
     nk_size_t const wanted = resident_tiles / output_tiles < depth_slabs ? resident_tiles / output_tiles : depth_slabs;
@@ -3569,17 +3574,20 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k || nk_##result_value_type##_k != nk_f32_k ||         \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
             return nk_success_k;                                                                                       \
-        return nk_cross_depth_slices_blackwell_(rows, column_count,                                                    \
-                                                depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),      \
-                                                box_bytes, pair_columns, stream, slices);                              \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
+        return nk_cross_depth_slices_blackwell_(rows, column_count, depth_bytes, box_bytes, pair_columns, stream,      \
+                                                slices);                                                               \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_size_##input_type_name##_##isa_suffix(                     \
-        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                   \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
         nk_size_t slices = 1;                                                                                          \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            rows, column_count, depth, NUMKONG_NULL, &slices);                                                         \
-        *bytes = nk_cross_slices_bytes_blackwell_(slices, rows, column_count,                                          \
-                                                  (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));        \
+            rows, column_count, depth, stream, &slices);                                                               \
+        workspace->fastest_bytes = nk_cross_slices_bytes_blackwell_(                                                   \
+            slices, rows, column_count, (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));                  \
+        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return status;                                                                                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                    \
@@ -3623,10 +3631,11 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
         nk_cross_tile_##input_type_name##_blackwell_(nk_cross_metric_##metric##_k, band, &arguments);                  \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_size_##input_type_name##_##isa_suffix(                  \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t *bytes) {         \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);                     \
-        *bytes = 0;                                                                                                    \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
+        nk_stream_t stream) {                                                                                          \
+        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \

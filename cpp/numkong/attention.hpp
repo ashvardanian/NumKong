@@ -234,8 +234,8 @@ vector_view<std::uint32_t> attention_key_lengths(packed_attention<value_type_, a
  *  @param[in] tasks_begin First task of a window over the query tokens × heads grid of output rows.
  *  @param[in] tasks_end End of that half-open window, clipped to the grid. The window partitions
  *      the rows of @p output and @p log_sum_exp the call writes, per query token × head.
- *  @param[in] workspace Scratch memory of @c attention_packed_workspace_size bytes on the device of
- *      @p stream, or empty for the path without scratch.
+ *  @param[in] workspace Scratch on the device of @p stream, of a size the
+ *      @c attention_packed_workspace record accepts.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *
@@ -311,7 +311,7 @@ status_t attention_packed(std::size_t head_count, std::size_t key_value_head_cou
 }
 
 /**
- *  @brief Returns the workspace bytes @c attention_packed takes for its fast path on these shapes.
+ *  @brief Reports the scratch @c attention_packed accepts for these shapes.
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
  *  @param[in] depth Head dimension.
@@ -319,46 +319,52 @@ status_t attention_packed(std::size_t head_count, std::size_t key_value_head_cou
  *  @param[in] keys_before Keys visible before each query's position, all of them for @c max.
  *  @param[in] keys_after Keys visible after each query's position, all of them for @c max.
  *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the GPU stream the call will queue on
  */
 template <a_numeric_dtype in_type_>
-expected<std::size_t> attention_packed_workspace_size(std::size_t head_count, std::size_t key_value_head_count,
-                                                      std::size_t depth, std::size_t query_token_count,
-                                                      std::size_t keys_before, std::size_t keys_after,
-                                                      nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
+expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std::size_t key_value_head_count,
+                                                    std::size_t depth, std::size_t query_token_count,
+                                                    std::size_t keys_before, std::size_t keys_after,
+                                                    nk_capability_t capabilities = default_capabilities(),
+                                                    nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, bf16_t>)
-        status = nk_attention_packed_workspace_size_bf16_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_bf16_best(head_count, key_value_head_count, depth, query_token_count,
+                                                         keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        status = nk_attention_packed_workspace_size_f16_best(head_count, key_value_head_count, depth, query_token_count,
-                                                             keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_f16_best(head_count, key_value_head_count, depth, query_token_count,
+                                                        keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, e4m3_t>)
-        status = nk_attention_packed_workspace_size_e4m3_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_e4m3_best(head_count, key_value_head_count, depth, query_token_count,
+                                                         keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, i8_t>)
-        status = nk_attention_packed_workspace_size_i8_best(head_count, key_value_head_count, depth, query_token_count,
-                                                            keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_i8_best(head_count, key_value_head_count, depth, query_token_count,
+                                                       keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, nvfp4_t>)
-        status = nk_attention_packed_workspace_size_nvfp4_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_nvfp4_best(head_count, key_value_head_count, depth, query_token_count,
+                                                          keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp4_t>)
-        status = nk_attention_packed_workspace_size_mxfp4_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_mxfp4_best(head_count, key_value_head_count, depth, query_token_count,
+                                                          keys_before, keys_after, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp6e2m3_t>)
-        status = nk_attention_packed_workspace_size_mxfp6e2m3_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_mxfp6e2m3_best(head_count, key_value_head_count, depth,
+                                                              query_token_count, keys_before, keys_after, &workspace,
+                                                              capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp6e3m2_t>)
-        status = nk_attention_packed_workspace_size_mxfp6e3m2_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_mxfp6e3m2_best(head_count, key_value_head_count, depth,
+                                                              query_token_count, keys_before, keys_after, &workspace,
+                                                              capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp8e4m3_t>)
-        status = nk_attention_packed_workspace_size_mxfp8e4m3_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_workspace_mxfp8e4m3_best(head_count, key_value_head_count, depth,
+                                                              query_token_count, keys_before, keys_after, &workspace,
+                                                              capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
-        status = nk_attention_packed_workspace_size_mxfp8e5m2_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_workspace_size has no kernel for this dtype");
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+        status = nk_attention_packed_workspace_mxfp8e5m2_best(head_count, key_value_head_count, depth,
+                                                              query_token_count, keys_before, keys_after, &workspace,
+                                                              capabilities, stream);
+    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
 }
 
 /**
@@ -391,8 +397,8 @@ expected<std::size_t> attention_packed_workspace_size(std::size_t head_count, st
  *      the outputs the call writes: segments × K/V heads own their @p key_gradient and
  *      @p value_gradient rows and the @p query_gradient rows of their query heads.
  *
- *  @param[in] workspace Scratch memory of @c attention_packed_gradients_workspace_size bytes on the
- *      device of @p stream, or empty for the two-pass path.
+ *  @param[in] workspace Scratch on the device of @p stream, of a size the
+ *      @c attention_packed_gradients_workspace record accepts.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *
@@ -470,8 +476,8 @@ status_t attention_packed_gradients(
 }
 
 /**
- *  @brief Returns the workspace bytes @c attention_packed_gradients takes for its single pass on
- *      these shapes, or 0 where it has none.
+ *  @brief Reports the scratch @c attention_packed_gradients accepts for these shapes, all zero
+ *      where it has no single pass.
  *  @param[in] head_count Query heads.
  *  @param[in] key_value_head_count K/V heads, at most @p head_count.
  *  @param[in] depth Head dimension.
@@ -479,38 +485,46 @@ status_t attention_packed_gradients(
  *  @param[in] keys_before Keys before each query that it saw in the forward pass.
  *  @param[in] keys_after Keys after each query that it saw in the forward pass.
  *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the GPU stream the call will queue on
  */
 template <a_numeric_dtype in_type_>
-expected<std::size_t> attention_packed_gradients_workspace_size(
-    std::size_t head_count, std::size_t key_value_head_count, std::size_t depth, std::size_t query_token_count,
-    std::size_t keys_before, std::size_t keys_after, nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
+expected<nk_workspace_t> attention_packed_gradients_workspace(std::size_t head_count, std::size_t key_value_head_count,
+                                                              std::size_t depth, std::size_t query_token_count,
+                                                              std::size_t keys_before, std::size_t keys_after,
+                                                              nk_capability_t capabilities = default_capabilities(),
+                                                              nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, bf16_t>)
-        status = nk_attention_packed_gradients_workspace_size_bf16_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_bf16_best(head_count, key_value_head_count, depth,
+                                                                   query_token_count, keys_before, keys_after,
+                                                                   &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, nvfp4_t>)
-        status = nk_attention_packed_gradients_workspace_size_nvfp4_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_nvfp4_best(head_count, key_value_head_count, depth,
+                                                                    query_token_count, keys_before, keys_after,
+                                                                    &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp4_t>)
-        status = nk_attention_packed_gradients_workspace_size_mxfp4_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_mxfp4_best(head_count, key_value_head_count, depth,
+                                                                    query_token_count, keys_before, keys_after,
+                                                                    &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp6e2m3_t>)
-        status = nk_attention_packed_gradients_workspace_size_mxfp6e2m3_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_mxfp6e2m3_best(head_count, key_value_head_count, depth,
+                                                                        query_token_count, keys_before, keys_after,
+                                                                        &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp6e3m2_t>)
-        status = nk_attention_packed_gradients_workspace_size_mxfp6e3m2_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_mxfp6e3m2_best(head_count, key_value_head_count, depth,
+                                                                        query_token_count, keys_before, keys_after,
+                                                                        &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp8e4m3_t>)
-        status = nk_attention_packed_gradients_workspace_size_mxfp8e4m3_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
+        status = nk_attention_packed_gradients_workspace_mxfp8e4m3_best(head_count, key_value_head_count, depth,
+                                                                        query_token_count, keys_before, keys_after,
+                                                                        &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
-        status = nk_attention_packed_gradients_workspace_size_mxfp8e5m2_best(
-            head_count, key_value_head_count, depth, query_token_count, keys_before, keys_after, capabilities, &bytes);
-    else
-        static_assert(sizeof(in_type_) == 0,
-                      "nk_attention_packed_gradients_workspace_size has no kernel for this dtype");
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+        status = nk_attention_packed_gradients_workspace_mxfp8e5m2_best(head_count, key_value_head_count, depth,
+                                                                        query_token_count, keys_before, keys_after,
+                                                                        &workspace, capabilities, stream);
+    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_gradients_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
 }
 
 /**
@@ -610,13 +624,13 @@ expected<tensor<typename value_type_::attention_result_t, allocator_type_, max_r
     if (key_value_packed.empty() || !attention_rows_supported_(queries))
         return {out_tensor_t(alloc), status_t::unexpected_dimensions_k};
     vector_view<std::uint32_t> const key_offsets = attention_key_offsets(key_value_packed);
-    auto workspace_bytes = attention_packed_workspace_size<value_type_>(
+    auto const [scratch, scratch_status] = attention_packed_workspace<value_type_>(
         queries.extent(1), key_value_packed.key_value_head_count(), key_value_packed.depth(),
-        key_offsets[key_value_packed.segment_count()], keys_before, keys_after, capabilities);
-    if (!workspace_bytes) return {out_tensor_t(alloc), workspace_bytes.status};
+        key_offsets[key_value_packed.segment_count()], keys_before, keys_after, capabilities, stream);
+    if (failed(scratch_status)) return {out_tensor_t(alloc), scratch_status};
     std::span<std::byte> workspace;
     auto result = uninitialized_with_workspace_<out_tensor_t>({queries.extent(0), queries.extent(1), queries.extent(2)},
-                                                              workspace_bytes.value, alloc, workspace);
+                                                              scratch.fastest_bytes, alloc, workspace);
     if (!result) return result;
     if (status_t status = attention_packed<value_type_>(queries, key_value_packed, result.value.span(), scale,
                                                         keys_before, keys_after, workspace, capabilities, stream);

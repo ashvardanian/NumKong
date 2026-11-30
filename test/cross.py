@@ -219,7 +219,8 @@ def test_dots_symmetric_matches_the_precise_upper_triangle(
     # out= must match the allocated result (upper triangle)
     out_dtype = str(result.dtype)  # kernel output dtype depends on input
     out = nk.zeros((count, count), dtype=out_dtype)
-    simd_kernel(vectors_raw, dtype=dtype, out=out, capabilities=capabilities)
+    assert nk.dots_symmetric_workspace(vectors_raw, dtype=dtype, capabilities=capabilities) == (0, 0, 0)
+    simd_kernel(vectors_raw, dtype=dtype, out=out, workspace=bytearray(1), capabilities=capabilities)
     assert_allclose(np.asarray(out)[mask], result[mask], atol=1e-10, rtol=1e-10)
 
     collect_errors(
@@ -306,7 +307,10 @@ def test_dots_packed_matches_the_precise_matmul(
     # out= must match the allocated result
     out_dtype = str(result.dtype)  # kernel output dtype depends on input
     out = nk.zeros((rows, columns), dtype=out_dtype)
-    nk.dots_packed(a_tensor, b_packed, out=out, capabilities=capabilities)
+    workspace = nk.dots_packed_workspace(a_tensor, b_packed, capabilities=capabilities)
+    assert isinstance(workspace, nk.Workspace)
+    assert (workspace.fastest_bytes, workspace.smallest_bytes, workspace.bytes_per_slot) == (0, 0, 0)
+    nk.dots_packed(a_tensor, b_packed, out=out, workspace=bytearray(1), capabilities=capabilities)
     assert_allclose(np.asarray(out), result, atol=1e-10, rtol=1e-10)
 
     collect_errors(

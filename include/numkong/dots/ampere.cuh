@@ -12,8 +12,7 @@
  *  I8 for exact integer MMA, with one output multiply undoing each widening's power of two. F32
  *  widens exactly into F64 for DMMA, whose FMA chains round as the @c cuda tile's scalar ones do.
  *  F64 runs that I8 tile on residues modulo 24 moduli and rounds each rebuilt integer product once,
- *  with its workspace from the caller, sized by the matching @c workspace_size query, and Dot2
- *  alone when the caller passes none.
+ *  with its workspace from the caller, sized by the matching @c workspace query's record.
  */
 #ifndef NUMKONG_DOTS_AMPERE_CUH
 #define NUMKONG_DOTS_AMPERE_CUH
@@ -3025,9 +3024,8 @@ NUMKONG_INLINE nk_size_t nk_cross_workspace_f64_ampere_(int symmetric, nk_size_t
 }
 
 /** Launches the F64 GEMM over rows from @p rows_begin to @p rows_end: the Dot2 tiles for depths
- *  outside the residue range or when @p workspace_bytes is zero, else the grids and residues in
- *  @p workspace, their products and reconstruction, and Dot2 over the tiles that flagged, all in
- *  the order of @p stream. */
+ *  outside the residue range, else the grids and residues in @p workspace, their products and
+ *  reconstruction, and Dot2 over the tiles that flagged, all in the order of @p stream. */
 NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        unsigned char const *a, unsigned char const *b,
                                                        void const *b_norms, void *c, nk_size_t rows_begin,
@@ -3058,7 +3056,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_f64_ampere_(nk_cross_metric_t metric,
     nk_size_t residues_bytes, rows_bytes, scratch_bytes;
     nk_size_t const needed = nk_cross_workspace_f64_ampere_(symmetric, rows_begin, rows_end, column_count, depth,
                                                             &residues_bytes, &rows_bytes, &scratch_bytes);
-    if (needed == 0 || workspace_bytes == 0)
+    if (needed == 0)
         return nk_launch_resident_cuda_(fallback_kernel, nk_cross_threads_simt_k, 0, 0, tiles->tiles, &arguments,
                                         stream);
     if (workspace_bytes < needed) return nk_unexpected_dimensions_k;
@@ -3145,22 +3143,30 @@ NUMKONG_INLINE nk_status_t nk_cross_packed_f64_ampere_(nk_cross_metric_t metric,
                                        row_bytes, c_stride, workspace, workspace_bytes, stream);
 }
 
-/** The workspace bytes of @c nk_cross_packed_f64_ampere_, zero where Dot2 runs alone. */
+/** The workspace record of @c nk_cross_packed_f64_ampere_: the residue path's bytes, or none
+ *  where Dot2 runs alone. */
 NUMKONG_INLINE nk_status_t nk_cross_workspace_packed_f64_ampere_(nk_size_t rows, nk_size_t column_count,
-                                                                 nk_size_t depth, nk_size_t *bytes) {
+                                                                 nk_size_t depth, nk_workspace_t *workspace,
+                                                                 nk_stream_t stream) {
+    nk_unused_(stream);
     nk_size_t residues_bytes, rows_bytes, scratch_bytes;
-    *bytes = nk_cross_workspace_f64_ampere_(0, 0, rows, column_count, depth, &residues_bytes, &rows_bytes,
-                                            &scratch_bytes);
+    workspace->fastest_bytes = nk_cross_workspace_f64_ampere_(0, 0, rows, column_count, depth, &residues_bytes,
+                                                              &rows_bytes, &scratch_bytes);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-/** The workspace bytes of @c nk_cross_symmetric_f64_ampere_, zero where Dot2 runs alone. */
+/** The workspace record of @c nk_cross_symmetric_f64_ampere_: the residue path's bytes, or none
+ *  where Dot2 runs alone. */
 NUMKONG_INLINE nk_status_t nk_cross_workspace_symmetric_f64_ampere_(nk_size_t vector_count, nk_size_t depth,
                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                    nk_size_t *bytes) {
+                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(stream);
     nk_size_t residues_bytes, rows_bytes, scratch_bytes;
-    *bytes = nk_cross_workspace_f64_ampere_(1, rows_begin, nk_min_of_two(rows_end, vector_count), vector_count, depth,
-                                            &residues_bytes, &rows_bytes, &scratch_bytes);
+    workspace->fastest_bytes = nk_cross_workspace_f64_ampere_(1, rows_begin, nk_min_of_two(rows_end, vector_count),
+                                                              vector_count, depth, &residues_bytes, &rows_bytes,
+                                                              &scratch_bytes);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -3189,9 +3195,9 @@ nk_define_cross_packed_shape_cuda_(f64, ampere)
 nk_define_cross_pack_rows_cuda_(f64, ampere, f64, f64, nk_load_b8_simt_, f64, nk_f64_lane_sumsq_cuda_,
                                 /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                 nk_size_t *bytes) {
-    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, bytes);
+NUMKONG_API nk_status_t nk_dots_packed_workspace_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                            nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_dots_packed_f64_ampere(nk_f64_t const *a, void const *b_packed, nk_f64_t *c, nk_size_t rows,
@@ -3202,10 +3208,10 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_ampere(nk_f64_t const *a, void const 
                                        workspace, workspace_bytes, stream);
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_f64_ampere(nk_size_t vector_count, nk_size_t depth,
-                                                                    nk_size_t rows_begin, nk_size_t rows_end,
-                                                                    nk_size_t *bytes) {
-    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, bytes);
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f64_ampere(nk_size_t vector_count, nk_size_t depth,
+                                                               nk_size_t rows_begin, nk_size_t rows_end,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_dots_symmetric_f64_ampere(nk_f64_t const *vectors, nk_size_t vector_count, nk_size_t depth,

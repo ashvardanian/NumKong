@@ -1738,10 +1738,10 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, nk_cro
         nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};                                         \
         nk_cross_tile_##tile##_(nk_cross_metric_##metric##_k, band, &arguments);                                      \
     }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_size_##input_type_name##_##isa_suffix(                    \
-        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                  \
-        nk_unused_(rows), nk_unused_(column_count), nk_unused_(depth);                                                \
-        *bytes = 0;                                                                                                   \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                         \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {     \
+        nk_unused_(rows), nk_unused_(column_count), nk_unused_(depth), nk_unused_(stream);                            \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                   \
@@ -1784,40 +1784,41 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, nk_cro
  *
  *  @sa nk_define_cross_symmetric_ for the host original.
  */
-#define nk_define_cross_symmetric_cuda_(metric, input_type_name, isa_suffix, tile, input_value_type,                  \
-                                        packed_value_type, result_value_type, depth_simd_dimensions,                  \
-                                        dimensions_per_value)                                                         \
-    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                          \
-        nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {    \
-        nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                        \
-        nk_cross_tile_##tile##_(nk_cross_metric_##metric##_k, band, &arguments);                                      \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_size_##input_type_name##_##isa_suffix(                 \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t *bytes) {        \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);                    \
-        *bytes = 0;                                                                                                   \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                \
-        nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,       \
-        nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,          \
-        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                         \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
-        rows_end = nk_min_of_two(rows_end, vector_count);                                                             \
-        nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,        \
-                                                                    stride);                                          \
-        nk_status_t const reached = nk_cross_accessible_cuda_(                                                        \
-            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),         \
-            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                  \
-            rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),   \
-            NUMKONG_NULL, 0, stream);                                                                                 \
-        if (reached != nk_success_k) return reached;                                                                  \
-        return nk_cross_launch_cuda_(                                                                                 \
-            (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_,                        \
-            nk_cross_tile_##tile##_k, nk_cross_threads_##tile##_k, &vectors, &vectors, 0, result,                     \
-            sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,                            \
-            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                     \
-            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), stride, stride, result_stride, stream); \
+#define nk_define_cross_symmetric_cuda_(metric, input_type_name, isa_suffix, tile, input_value_type,                   \
+                                        packed_value_type, result_value_type, depth_simd_dimensions,                   \
+                                        dimensions_per_value)                                                          \
+    static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                           \
+        nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {     \
+        nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
+        nk_cross_tile_##tile##_(nk_cross_metric_##metric##_k, band, &arguments);                                       \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
+        nk_stream_t stream) {                                                                                          \
+        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \
+        nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,        \
+        nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,           \
+        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                          \
+        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
+        nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
+                                                                    stride);                                           \
+        nk_status_t const reached = nk_cross_accessible_cuda_(                                                         \
+            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),          \
+            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                   \
+            rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),    \
+            NUMKONG_NULL, 0, stream);                                                                                  \
+        if (reached != nk_success_k) return reached;                                                                   \
+        return nk_cross_launch_cuda_(                                                                                  \
+            (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_,                         \
+            nk_cross_tile_##tile##_k, nk_cross_threads_##tile##_k, &vectors, &vectors, 0, result,                      \
+            sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,                             \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                      \
+            depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), stride, stride, result_stride, stream);  \
     }
 
 /** Both shapes of one metric on @p tile, packed and symmetric. */

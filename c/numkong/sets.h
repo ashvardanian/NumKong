@@ -69,7 +69,8 @@ extern "C" {
  *  @param[in] v_stride Byte stride between rows of A
  *  @param[in] r_stride Byte stride between rows of C
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, or null with zero bytes.
- *  @param[in] workspace_bytes At least what the matching workspace-size query reports, or zero.
+ *  @param[in] workspace_bytes A size the @c nk_hammings_packed_workspace_u1_best
+ *      record accepts; any other returns @c nk_unexpected_dimensions_k.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -92,7 +93,8 @@ NUMKONG_API nk_status_t nk_hammings_packed_u1_best(nk_u1x8_t const *v, void cons
  *  @param[in] rows_begin First result row to compute, so threads split the work by rows.
  *  @param[in] rows_end Result row after the last to compute, clamped to @p vector_count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, or null with zero bytes.
- *  @param[in] workspace_bytes At least what the matching workspace-size query reports, or zero.
+ *  @param[in] workspace_bytes A size the @c nk_hammings_symmetric_workspace_u1_best
+ *      record accepts; any other returns @c nk_unexpected_dimensions_k.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -116,7 +118,8 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_best(nk_u1x8_t const *vectors, 
  *  @param[in] v_stride Byte stride between rows of A
  *  @param[in] r_stride Byte stride between rows of C
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, or null with zero bytes.
- *  @param[in] workspace_bytes At least what the matching workspace-size query reports, or zero.
+ *  @param[in] workspace_bytes A size the @c nk_jaccards_packed_workspace_u1_best
+ *      record accepts; any other returns @c nk_unexpected_dimensions_k.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -139,7 +142,8 @@ NUMKONG_API nk_status_t nk_jaccards_packed_u1_best(nk_u1x8_t const *v, void cons
  *  @param[in] rows_begin First result row to compute, so threads split the work by rows.
  *  @param[in] rows_end Result row after the last to compute, clamped to @p vector_count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, or null with zero bytes.
- *  @param[in] workspace_bytes At least what the matching workspace-size query reports, or zero.
+ *  @param[in] workspace_bytes A size the @c nk_jaccards_symmetric_workspace_u1_best
+ *      record accepts; any other returns @c nk_unexpected_dimensions_k.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -153,67 +157,73 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_best(nk_u1x8_t const *vectors, 
                                                       nk_stream_t stream);
 
 /**
- *  @brief Returns the workspace bytes of @c nk_hammings_packed_u1_best for these shapes.
+ *  @brief Reports the scratch @c nk_hammings_packed_u1_best accepts for these shapes.
  *  @param[in] rows Number of rows in the results matrix
  *  @param[in] columns Number of columns in the results matrix
  *  @param[in] d Counts dimensions, a multiple of the values per byte.
+ *  @param[out] workspace The scratch the call accepts, all zero when it never takes any.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
- *  @param[out] bytes The scratch the fast path takes, zero when the kernel needs none.
+ *  @param[in] stream Null on the CPU, or the GPU stream of the call, whose device sets the sizes.
  */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_capability_t capabilities, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                             nk_stream_t stream);
 
 /**
- *  @brief Returns the workspace bytes of @c nk_hammings_symmetric_u1_best for these shapes.
+ *  @brief Reports the scratch @c nk_hammings_symmetric_u1_best accepts for these shapes.
  *  @param[in] vector_count Number of vectors (rows) in the input matrix.
  *  @param[in] d Counts dimensions, a multiple of the values per byte.
  *  @param[in] rows_begin First result row to compute.
  *  @param[in] rows_end Result row after the last to compute.
+ *  @param[out] workspace The scratch the call accepts, all zero when it never takes any.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
- *  @param[out] bytes The scratch the fast path takes, zero when the kernel needs none.
+ *  @param[in] stream Null on the CPU, or the GPU stream of the call, whose device sets the sizes.
  */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_best(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_capability_t capabilities, nk_size_t *bytes);
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_best(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                                nk_stream_t stream);
 
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_capability_t capabilities, nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                             nk_stream_t stream);
 
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_best(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_capability_t capabilities, nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_best(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                                nk_stream_t stream);
 
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_serial(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                    nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_serial(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                               nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_serial(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                      nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                      nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                      nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_serial(nk_size_t vector_count, nk_size_t d,
-                                                                       nk_size_t rows_begin, nk_size_t rows_end,
-                                                                       nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_serial(nk_size_t vector_count, nk_size_t d,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_serial(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                         nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                         nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                         nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_serial(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                    nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_serial(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                               nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_serial(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                      nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                      nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                      nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_serial(nk_size_t vector_count, nk_size_t d,
-                                                                       nk_size_t rows_begin, nk_size_t rows_end,
-                                                                       nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_serial(nk_size_t vector_count, nk_size_t d,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_serial(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                         nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -223,35 +233,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_serial(nk_u1x8_t const *vectors
 /*  ARM SME with BI32 (binary integer outer products).
  *  Uses BMOPA/BMOPS for efficient popcount-based set distances. */
 #if NUMKONG_TARGET_SMEBI32
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_smebi32(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_smebi32(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_smebi32(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                          nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_smebi32(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_smebi32(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_smebi32(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_smebi32(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_smebi32(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -262,35 +272,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_smebi32(nk_u1x8_t const *vector
 /*  Haswell backends using AVX2 (Intel Core 4th gen).
  *  Supports F32/F64 via FMA, F16/BF16/FP8 via software emulation, I8/U8 via VPMADDUBSW+VPADDD. */
 #if NUMKONG_TARGET_HASWELL
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_haswell(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_haswell(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_haswell(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_haswell(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_haswell(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_haswell(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                          nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_haswell(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_haswell(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_haswell(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_haswell(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_haswell(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_haswell(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -301,35 +311,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_haswell(nk_u1x8_t const *vector
 /*  Ice Lake backends using AVX-512 with VNNI (Vector Neural Network Instructions).
  *  Adds VPDPBUSD for I8/U8, VPDPWSSD for I4/U4 with efficient dot products. */
 #if NUMKONG_TARGET_ICELAKE
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_icelake(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_icelake(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_icelake(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_icelake(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_icelake(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_icelake(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                          nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                          nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_icelake(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_icelake(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_icelake(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                       nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_icelake(nk_size_t vector_count, nk_size_t d,
-                                                                        nk_size_t rows_begin, nk_size_t rows_end,
-                                                                        nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_icelake(nk_size_t vector_count, nk_size_t d,
+                                                                   nk_size_t rows_begin, nk_size_t rows_end,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_icelake(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                          nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -340,35 +350,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_icelake(nk_u1x8_t const *vector
 /*  ARM NEON backends (base NEON with F32/F64 support).
  *  Uses FMLA for F32 dots, FMLA (scalar) for F64. */
 #if NUMKONG_TARGET_NEON
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_neon(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_neon(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_neon(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                    nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                    nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_neon(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_neon(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_neon(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                       nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                       nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_neon(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_neon(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_neon(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                    nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                    nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_neon(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_neon(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_neon(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                       nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -378,35 +388,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_neon(nk_u1x8_t const *vectors, 
 
 /*  WASM Relaxed SIMD backends using wasm_i8x16_popcnt for popcount-based set distances. */
 #if NUMKONG_TARGET_V128
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_v128(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_v128(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_v128(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                    nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                    nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_v128(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_v128(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_v128(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                       nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                       nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_v128(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                  nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_v128(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                             nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_v128(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                    nk_size_t rows, nk_size_t columns, nk_size_t d, nk_size_t v_stride,
                                                    nk_size_t r_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_v128(nk_size_t vector_count, nk_size_t d,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_v128(nk_size_t vector_count, nk_size_t d,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_v128(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                       nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -416,35 +426,35 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_v128(nk_u1x8_t const *vectors, 
 
 /*  IBM Power VSX backends using VPOPCNTD for popcount-based set distances. */
 #if NUMKONG_TARGET_POWERVSX
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_powervsx(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                      nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_powervsx(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_powervsx(nk_u1x8_t const *v, void const *query_packed, nk_u32_t *result,
                                                        nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                        nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_powervsx(nk_size_t vector_count, nk_size_t d,
-                                                                         nk_size_t rows_begin, nk_size_t rows_end,
-                                                                         nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_powervsx(nk_size_t vector_count, nk_size_t d,
+                                                                    nk_size_t rows_begin, nk_size_t rows_end,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_powervsx(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                           nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                           nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                           nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_powervsx(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                      nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_powervsx(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_powervsx(nk_u1x8_t const *v, void const *query_packed, nk_f32_t *result,
                                                        nk_size_t rows, nk_size_t columns, nk_size_t d,
                                                        nk_size_t v_stride, nk_size_t r_stride, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_powervsx(nk_size_t vector_count, nk_size_t d,
-                                                                         nk_size_t rows_begin, nk_size_t rows_end,
-                                                                         nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_powervsx(nk_size_t vector_count, nk_size_t d,
+                                                                    nk_size_t rows_begin, nk_size_t rows_end,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_powervsx(nk_u1x8_t const *vectors, nk_size_t vector_count, nk_size_t d,
                                                           nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
@@ -454,38 +464,38 @@ NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_powervsx(nk_u1x8_t const *vecto
 
 /*  Loongson LASX backends using 256-bit SIMD with XVPCNT.W for popcount-based set distances. */
 #if NUMKONG_TARGET_LOONGSONASX
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_loongsonasx(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                         nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_loongsonasx(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_packed_u1_best */
 NUMKONG_API nk_status_t nk_hammings_packed_u1_loongsonasx(nk_u1x8_t const *v, void const *query_packed,
                                                           nk_u32_t *result, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t d, nk_size_t v_stride, nk_size_t r_stride,
                                                           void *workspace, nk_size_t workspace_bytes,
                                                           nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_loongsonasx(nk_size_t vector_count, nk_size_t d,
-                                                                            nk_size_t rows_begin, nk_size_t rows_end,
-                                                                            nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_loongsonasx(nk_size_t vector_count, nk_size_t d,
+                                                                       nk_size_t rows_begin, nk_size_t rows_end,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_hammings_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_hammings_symmetric_u1_loongsonasx(nk_u1x8_t const *vectors, nk_size_t vector_count,
                                                              nk_size_t d, nk_size_t stride, nk_u32_t *result,
                                                              nk_size_t result_stride, nk_size_t rows_begin,
                                                              nk_size_t rows_end, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream);
-/** @copydoc nk_hammings_packed_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_loongsonasx(nk_size_t rows, nk_size_t columns, nk_size_t d,
-                                                                         nk_size_t *bytes);
+/** @copydoc nk_hammings_packed_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_loongsonasx(nk_size_t rows, nk_size_t columns, nk_size_t d,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_packed_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_packed_u1_loongsonasx(nk_u1x8_t const *v, void const *query_packed,
                                                           nk_f32_t *result, nk_size_t rows, nk_size_t columns,
                                                           nk_size_t d, nk_size_t v_stride, nk_size_t r_stride,
                                                           void *workspace, nk_size_t workspace_bytes,
                                                           nk_stream_t stream);
-/** @copydoc nk_hammings_symmetric_workspace_size_u1_best */
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_loongsonasx(nk_size_t vector_count, nk_size_t d,
-                                                                            nk_size_t rows_begin, nk_size_t rows_end,
-                                                                            nk_size_t *bytes);
+/** @copydoc nk_hammings_symmetric_workspace_u1_best */
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_loongsonasx(nk_size_t vector_count, nk_size_t d,
+                                                                       nk_size_t rows_begin, nk_size_t rows_end,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_jaccards_symmetric_u1_best */
 NUMKONG_API nk_status_t nk_jaccards_symmetric_u1_loongsonasx(nk_u1x8_t const *vectors, nk_size_t vector_count,
                                                              nk_size_t d, nk_size_t stride, nk_f32_t *result,
@@ -527,9 +537,11 @@ NUMKONG_API nk_status_t nk_sets_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 extern "C" {
 #endif
 
-NUMKONG_API nk_status_t nk_hammings_packed_workspace_size_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                  nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(bytes);
+NUMKONG_API nk_status_t nk_hammings_packed_workspace_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                             nk_stream_t stream) {
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -544,11 +556,12 @@ NUMKONG_API nk_status_t nk_hammings_packed_u1_best(nk_u1x8_t const *a, void cons
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_size_u1_best(nk_size_t vector_count, nk_size_t depth,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_capability_t capabilities, nk_size_t *bytes) {
+NUMKONG_API nk_status_t nk_hammings_symmetric_workspace_u1_best(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                                nk_stream_t stream) {
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(capabilities),
-        nk_unused_(bytes);
+        nk_unused_(workspace), nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -563,9 +576,11 @@ NUMKONG_API nk_status_t nk_hammings_symmetric_u1_best(nk_u1x8_t const *vectors, 
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_jaccards_packed_workspace_size_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                  nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(bytes);
+NUMKONG_API nk_status_t nk_jaccards_packed_workspace_u1_best(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                             nk_stream_t stream) {
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(capabilities), nk_unused_(workspace),
+        nk_unused_(stream);
     return nk_missing_library_k;
 }
 
@@ -580,11 +595,12 @@ NUMKONG_API nk_status_t nk_jaccards_packed_u1_best(nk_u1x8_t const *a, void cons
     return nk_missing_library_k;
 }
 
-NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_size_u1_best(nk_size_t vector_count, nk_size_t depth,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_capability_t capabilities, nk_size_t *bytes) {
+NUMKONG_API nk_status_t nk_jaccards_symmetric_workspace_u1_best(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                                nk_stream_t stream) {
     nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(capabilities),
-        nk_unused_(bytes);
+        nk_unused_(workspace), nk_unused_(stream);
     return nk_missing_library_k;
 }
 

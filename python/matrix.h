@@ -113,6 +113,37 @@ PyObject *api_angulars_symmetric(PyObject *self, PyObject *const *args, Py_ssize
 /** All-pairs Euclidean distances within a single matrix. */
 PyObject *api_euclideans_symmetric(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
+/** The workspace record dots_packed takes. */
+PyObject *api_dots_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record angulars_packed takes. */
+PyObject *api_angulars_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record euclideans_packed takes. */
+PyObject *api_euclideans_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record hammings_packed takes. */
+PyObject *api_hammings_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record jaccards_packed takes. */
+PyObject *api_jaccards_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record dots_symmetric takes. */
+PyObject *api_dots_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record angulars_symmetric takes. */
+PyObject *api_angulars_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record euclideans_symmetric takes. */
+PyObject *api_euclideans_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                             PyObject *kwnames);
+
+/** The workspace record hammings_symmetric takes. */
+PyObject *api_hammings_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** The workspace record jaccards_symmetric takes. */
+PyObject *api_jaccards_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
 extern char const doc_dots_pack[];
 extern char const doc_dots_packed[];
 extern char const doc_hammings_pack[];
@@ -125,6 +156,16 @@ extern char const doc_hammings_symmetric[];
 extern char const doc_jaccards_symmetric[];
 extern char const doc_angulars_symmetric[];
 extern char const doc_euclideans_symmetric[];
+extern char const doc_dots_packed_workspace[];
+extern char const doc_angulars_packed_workspace[];
+extern char const doc_euclideans_packed_workspace[];
+extern char const doc_hammings_packed_workspace[];
+extern char const doc_jaccards_packed_workspace[];
+extern char const doc_dots_symmetric_workspace[];
+extern char const doc_angulars_symmetric_workspace[];
+extern char const doc_euclideans_symmetric_workspace[];
+extern char const doc_hammings_symmetric_workspace[];
+extern char const doc_jaccards_symmetric_workspace[];
 
 /** Tensor @ PackedMatrix operator implementation, used by Tensor's nb_matrix_multiply slot. */
 PyObject *Tensor_matmul(PyObject *self, PyObject *other);

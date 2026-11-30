@@ -649,18 +649,11 @@ PyObject *api_shapes_pack_normalized(PyObject *self, PyObject *const *args, Py_s
     return shapes_pack_common(args, nargs, kwnames, nk_kernel_shapes_pack_normalized_k);
 }
 
-/** @c nk_get_buffer that, for a GPU kernel, which alone reads it, also describes a GPU Tensor. */
-static int shapes_get_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    int const flags = PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT;
-    if (!on_gpu || py_object_device(object).device_type == kDLCPU) return nk_get_buffer(object, buffer, flags, backing);
-    return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
-}
-
 /** Acquires @p object as a writable C-contiguous @p dtype buffer of @p rank and @p shape, or sets a
  *  Python error naming it @p name. */
 static int shapes_output_buffer(PyObject *object, nk_dtype_t dtype, int rank, Py_ssize_t const *shape, char const *name,
                                 Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    if (!shapes_get_buffer(object, buffer, backing, on_gpu)) {
+    if (!nk_get_writable_buffer(object, buffer, backing, on_gpu)) {
         buffer->obj = NULL;
         return 0;
     }
@@ -867,7 +860,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     nk_size_t const workspace_stride = nk_size_round_up_to_multiple_(workspace_bytes, nk_default_alignment_k);
     nk_size_t const workspace_span = shapes_workspace_span(workspace_bytes, windows);
     if (workspace_object) {
-        if (!shapes_get_buffer(workspace_object, &workspace_view, &workspace_backing, on_gpu)) {
+        if (!nk_get_writable_buffer(workspace_object, &workspace_view, &workspace_backing, on_gpu)) {
             workspace_view.obj = NULL;
             goto cleanup;
         }

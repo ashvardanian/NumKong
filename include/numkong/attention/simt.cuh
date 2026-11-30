@@ -879,12 +879,12 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
         nk_attention_packed_##input_type##_fallback_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {      \
         nk_attention_fallback_##input_type##_##vendor##_(&arguments);                                                 \
     }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_attention_packed_workspace_size_##input_type##_##isa_suffix(                           \
+    NUMKONG_API nk_status_t nk_attention_packed_workspace_##input_type##_##isa_suffix(                                \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,           \
-        nk_size_t keys_before, nk_size_t keys_after, nk_size_t *bytes) {                                              \
+        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                 \
         nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),   \
-            nk_unused_(keys_before), nk_unused_(keys_after);                                                          \
-        *bytes = 0;                                                                                                   \
+            nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                      \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
         return nk_success_k;                                                                                          \
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_attention_packed_##input_type##_##isa_suffix(                                          \
