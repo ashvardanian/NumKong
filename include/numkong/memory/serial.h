@@ -9,7 +9,7 @@
 
 #include <stdlib.h> // `malloc`, `free`
 
-#include "numkong/capabilities.h"
+#include "numkong/types.h"
 
 #ifdef __cplusplus
 extern "C" {
