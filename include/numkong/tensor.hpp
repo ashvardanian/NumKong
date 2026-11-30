@@ -397,9 +397,10 @@ struct tensor_view {
      *  integral index drops one static rank. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
-        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
+    constexpr tensor_view<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
+        return tensor_slice_suffix_(*this, first, second, rest...)
+            .template with_max_rank<sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>();
     }
 
     /** The same view under the static rank @p out_rank_, which must hold its runtime rank; an
@@ -710,9 +711,10 @@ struct tensor_span {
      *  rank. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
-        constexpr std::size_t sliced_rank = sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>();
-        return tensor_slice_suffix_(*this, first, second, rest...).template with_max_rank<sliced_rank>();
+    constexpr tensor_span<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
+        return tensor_slice_suffix_(*this, first, second, rest...)
+            .template with_max_rank<sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>();
     }
 
     /** The same span under the static rank @p out_rank_, which must hold its runtime rank; an
@@ -1389,7 +1391,7 @@ struct tensor_dims_view_ {
     struct iterator_ {
         iterator_type_ it_;
 
-        constexpr decltype(auto) operator*() const noexcept { return (*it_).second; }
+        constexpr typename iterator_type_::value_type::second_type operator*() const noexcept { return (*it_).second; }
         constexpr iterator_ &operator++() noexcept {
             ++it_;
             return *this;
@@ -1864,7 +1866,8 @@ struct tensor {
     /** Prefix leading-axis slicing, <tt>t[i, nk::slice]</tt>, narrowed like the span's. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept {
+    constexpr tensor_span<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept {
         span_type const whole = span();
         return whole[first, second, rest...];
     }
@@ -1872,7 +1875,8 @@ struct tensor {
     /** Const prefix leading-axis slicing. */
     template <typename first_type_, typename second_type_, typename... rest_types_>
         requires(trailing_tensor_slice_args_v<first_type_, second_type_, rest_types_...>)
-    constexpr auto operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
+    constexpr tensor_view<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
+    operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
         view_type const whole = view();
         return whole[first, second, rest...];
     }
