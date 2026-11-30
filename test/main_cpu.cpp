@@ -262,6 +262,36 @@ static error_stats_t test_find_kernel() {
                 stats.expect_true(pack_status == status && pack_capability == capability,
                                   "a capability packs a dtype but not its transpose");
             }
+    struct tier_kernel_t {
+        nk_kernel_kind_t kind;
+        nk_dtype_t dtype;
+        nk_capability_t capability;
+        nk_kernel_punned_t kernel;
+    };
+    tier_kernel_t const tier_kernels[] = {
+        {nk_kernel_dots_packed_k, nk_e2m3_k, nk_cap_serial_k, (nk_kernel_punned_t)&nk_dots_packed_e2m3_serial},
+#if NUMKONG_TARGET_ICELAKE
+        {nk_kernel_dots_packed_k, nk_e2m3_k, nk_cap_icelake_k, (nk_kernel_punned_t)&nk_dots_packed_e2m3_icelake},
+        {nk_kernel_angulars_packed_k, nk_e2m1_k, nk_cap_icelake_k,
+         (nk_kernel_punned_t)&nk_angulars_packed_e2m1_icelake},
+#endif
+#if NUMKONG_TARGET_SAPPHIREAMX
+        {nk_kernel_dots_packed_k, nk_e2m3_k, nk_cap_sapphireamx_k,
+         (nk_kernel_punned_t)&nk_dots_packed_e2m3_sapphireamx},
+        {nk_kernel_angulars_packed_k, nk_e2m1_k, nk_cap_sapphireamx_k,
+         (nk_kernel_punned_t)&nk_angulars_packed_e2m1_sapphireamx},
+#endif
+    };
+    // A monoversioned build keeps only its top tier, so a lower tier may be missing, but AMX is always the top on x86.
+    for (tier_kernel_t const &tier : tier_kernels) {
+        if (!(tier.capability & runnable)) continue;
+        nk_kernel_punned_t kernel = nullptr;
+        nk_capability_t capability = 0;
+        nk_status_t const status = nk_find_kernel_punned(tier.kind, tier.dtype, tier.capability, &kernel, &capability);
+        stats.expect_true(status == nk_success_k ? capability == tier.capability && kernel == tier.kernel
+                                                 : tier.capability != nk_cap_sapphireamx_k,
+                          "a capability ran another tier's kernel");
+    }
     for (nk_dtype_t dtype : {nk_bf16_k, nk_f16_k, nk_f32_k, nk_i8_k})
         stats.expect_true(nk_kernel_output_dtype(nk_kernel_dots_packed_gradients_k, dtype) ==
                               (dtype == nk_bf16_k || dtype == nk_f16_k ? nk_f32_k : nk_dtype_unknown_k),

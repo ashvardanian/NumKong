@@ -603,6 +603,7 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m3_capabilities(void) 
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -723,8 +724,9 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m3_capabilities(void) 
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -753,6 +755,7 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m1_capabilities(void) 
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -873,8 +876,9 @@ static nk_capability_kernels_t const *nk_dots_pack_size_e2m1_capabilities(void) 
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -2879,6 +2883,7 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e2m3_capabilities(voi
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -3000,8 +3005,9 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e2m3_capabilities(voi
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -3030,6 +3036,7 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e2m1_capabilities(voi
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -3151,8 +3158,9 @@ static nk_capability_kernels_t const *nk_dots_packed_shape_e2m1_capabilities(voi
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -5176,6 +5184,7 @@ static nk_capability_kernels_t const *nk_dots_pack_e2m3_capabilities(void) {
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -5295,8 +5304,9 @@ static nk_capability_kernels_t const *nk_dots_pack_e2m3_capabilities(void) {
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -5328,6 +5338,7 @@ static nk_capability_kernels_t const *nk_dots_pack_e2m1_capabilities(void) {
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -5447,8 +5458,9 @@ static nk_capability_kernels_t const *nk_dots_pack_e2m1_capabilities(void) {
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -7495,6 +7507,7 @@ static nk_capability_kernels_t const *nk_dots_packed_e2m3_capabilities(void) {
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -7615,8 +7628,9 @@ static nk_capability_kernels_t const *nk_dots_packed_e2m3_capabilities(void) {
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -7648,6 +7662,7 @@ static nk_capability_kernels_t const *nk_dots_packed_e2m1_capabilities(void) {
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -7768,8 +7783,9 @@ static nk_capability_kernels_t const *nk_dots_packed_e2m1_capabilities(void) {
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -9838,6 +9854,7 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e2m3_capabilities(void) 
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -9958,8 +9975,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e2m3_capabilities(void) 
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -9993,6 +10011,7 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e2m1_capabilities(void) 
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -10113,8 +10132,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_e2m1_capabilities(void) 
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -12214,6 +12234,7 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e2m3_capabilities
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -12338,8 +12359,9 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e2m3_capabilities
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -12369,6 +12391,7 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e2m1_capabilities
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -12493,8 +12516,9 @@ static nk_capability_kernels_t const *nk_dots_packed_workspace_e2m1_capabilities
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -14610,6 +14634,7 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e2m3_capabilit
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -14739,8 +14764,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e2m3_capabilit
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
@@ -14771,6 +14797,7 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e2m1_capabilit
                  : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
                  : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
                  : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
                  : NUMKONG_TARGET_ALDER       ? nk_cap_alder_index_k
@@ -14900,8 +14927,9 @@ static nk_capability_kernels_t const *nk_dots_symmetric_workspace_e2m1_capabilit
         {nk_cap_serial_k | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT | nk_cap_neonfp8_k * NUMKONG_TARGET_NEONFP8 |
              nk_cap_sme_k * NUMKONG_TARGET_SME | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
              nk_cap_alder_k * NUMKONG_TARGET_ALDER | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
-             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX |
-             nk_cap_rvv_k * NUMKONG_TARGET_RVV | nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_sapphireamx_k * NUMKONG_TARGET_SAPPHIREAMX | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED,
          cpu},
         {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
              nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
