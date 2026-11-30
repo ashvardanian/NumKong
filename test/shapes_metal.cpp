@@ -15,16 +15,16 @@
 #include "cross_device.hpp" // `test_rmsds_packed`, `device_transport_packs`
 
 #if NUMKONG_ARCH_METAL_
-#include "numkong/shapes/metal.h" // `nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_`
+#include "numkong/shapes/metal.h" // `nk_shapes_head_bytes_metal_`, `nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_`
 #endif
 
 namespace ashvardanian::numkong::test {
 
 #if NUMKONG_ARCH_METAL_
 
-/** The Metal transport workspace: a misaligned one and one below a slot are refused, and one of 6
- *  slots walks the 35 pairs in launches that reuse them, with sides swapped keeping the distances
- *  and transposing the rotations. */
+/** The Metal transport workspace: a misaligned one and one a word below a head and a slot are
+ *  refused, one of exactly a head and a slot walks the 35 pairs, and one of 6 slots walks them with
+ *  sides swapped, keeping the distances and transposing the rotations. */
 template <nk_kernel_kind_t kind_>
 error_stats_t test_transport_packed_metal() {
     constexpr bool procrustes_k = kind_ == nk_kernel_wassersteinprocrustes_packed_k;
@@ -60,13 +60,14 @@ error_stats_t test_transport_packed_metal() {
     stats.expect_true(
         launch(row_packs, rows, column_packs, columns, distances, turns, memory + 1, bytes) == nk_misaligned_k,
         "a misaligned workspace passed");
-    stats.expect_true(
-        launch(row_packs, rows, column_packs, columns, distances, turns, memory, 1) == nk_unexpected_dimensions_k,
-        "a workspace below one slot passed");
     nk_size_t const slot_bytes = procrustes_k ? nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(largest)
                                               : nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest);
+    nk_size_t const minimum_bytes = nk_shapes_head_bytes_metal_(procrustes_k ? 0 : 8 * 3 * 2 * largest) + slot_bytes;
+    stats.expect_true(launch(row_packs, rows, column_packs, columns, distances, turns, memory, minimum_bytes - 8) ==
+                          nk_unexpected_dimensions_k,
+                      "a workspace a word below one head and slot passed");
+    stats.expect_status(launch(row_packs, rows, column_packs, columns, distances, turns, memory, minimum_bytes));
     nk_size_t const memory_bytes = nk::min_of(bytes, 6 * slot_bytes);
-    stats.expect_status(launch(row_packs, rows, column_packs, columns, distances, turns, memory, memory_bytes));
     stats.expect_status(
         launch(column_packs, columns, row_packs, rows, swapped_distances, swapped_turns, memory, memory_bytes));
     if (!stats.expect_status(backend.synchronize())) return stats;

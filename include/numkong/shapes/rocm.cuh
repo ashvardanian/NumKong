@@ -27,7 +27,7 @@
 
 /*  Warp shims: the transport stamp reads a team of one warp through them, a workgroup fence
  *  ordering the lanes' global and shared writes without waiting on the other half of a wave64,
- *  and xor shuffles folding its scans. */
+ *  xor shuffles folding its scans, and the first lane's words of each half for the rest. */
 NUMKONG_DEVICE void nk_shapes_warp_sync_rocm_(void) { __threadfence_block(); }
 NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_rocm_(nk_f64_t value, unsigned offset) {
     return nk_shuffle_xor_f64_rocm_(value, offset);
@@ -41,6 +41,7 @@ NUMKONG_DEVICE nk_u32_t nk_shapes_warp_xor_u32_rocm_(nk_u32_t value, unsigned of
 NUMKONG_DEVICE nk_u64_t nk_shapes_warp_xor_u64_rocm_(nk_u64_t value, unsigned offset) {
     return nk_shuffle_xor_u64_rocm_(value, offset);
 }
+NUMKONG_DEVICE nk_u32_t nk_shapes_warp_first_u32_rocm_(nk_u32_t value) { return __shfl(value, 0, 32); }
 
 #include "numkong/shapes/simt.cuh"
 
@@ -62,7 +63,7 @@ nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, 
 NUMKONG_DEVICE nk_size_t nk_shapes_next_item_rocm_(nk_shapes_transport_schedule_simt_t const *schedule) {
     nk_u32_t item = 0;
     if ((threadIdx.x & 31) == 0) item = atomicAdd(schedule->queue, 1u);
-    return __shfl(item, 0, 32);
+    return nk_shapes_warp_first_u32_rocm_(item);
 }
 
 nk_define_shapes_transport_simt_(rocm)

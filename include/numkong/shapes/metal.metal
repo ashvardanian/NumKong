@@ -19,11 +19,10 @@
  *  each through the allocations the launcher resolved, as the host address of a shared buffer is
  *  never the address the GPU reads it at.
  *
- *  Transport runs the serial network simplex on one simdgroup per flip, whose lanes price arcs and
- *  whose first lane pivots while the rest wait at no cost, and the simdgroups of a pair's
- *  threadgroup meet to keep the least. These GPUs have no F64, so the state F64 holds on other
- *  capabilities is 64-bit fixed point here, each simdgroup's in its slot of the caller's
- *  workspace, where every sum is exact and a negative reduced cost is never rounding.
+ *  Transport runs the serial network simplex on one simdgroup per flip, whose first lane re-hangs
+ *  each pivot's cycle while all its lanes price arcs and move the pivot's subtree through the
+ *  tree's preorder, and the simdgroups of a pair's threadgroup meet to keep the least. Each
+ *  simdgroup keeps its potentials in 64-bit fixed point in its slot of the caller's workspace.
  */
 
 /** Byte boundary of a pack's points and of each of its axes, as @c nk_shapes_alignment_k. */
@@ -770,12 +769,13 @@ constant uint nk_shapes_record_metal_k = 10;
 
 /** One simdgroup's transport in its slot of the caller's workspace, between clouds of up to
  *  @c points_stride points: the potentials, the spanning tree over row then column nodes as the
- *  serial solver keeps it, the rotated column points, and the gradient that replaces the distances
- *  as arc costs in Gromov-Wasserstein. Potentials are exact in 64-bit fixed point, on a scale that
- *  reads each arc's F32 cost down to 2⁻⁴⁰ of the largest. */
+ *  serial solver keeps it, with its preorder, each node's position and subtree size, a span a pivot
+ *  copies aside and the old ranges of a pivot's path, the rotated column points, and the gradient
+ *  that replaces the distances as arc costs in Gromov-Wasserstein. Potentials are exact in 64-bit
+ *  fixed point, on a scale that reads each arc's F32 cost down to 2⁻⁴⁰ of the largest. */
 struct nk_shapes_network_metal_t {
     device long *potentials;
-    device uint *parents, *flows, *depths, *first_children, *next_siblings, *previous_siblings;
+    device uint *parents, *flows, *order, *positions, *sizes, *spare, *segments;
     device float *rotated_points;
     device long const *gradient;
     device half const *row_axes, *column_axes;
@@ -790,13 +790,14 @@ inline nk_shapes_network_metal_t nk_shapes_network_f16_metal_(device uchar *slot
                                                               device uchar const *column_packed,
                                                               float point_tolerance) {
     nk_shapes_network_metal_t network;
-    uint const nodes = 2 * largest;
+    // Offsets of 8 words a node pass 32 bits from 2²⁸ points
+    ulong const nodes = 2ul * largest;
     network.potentials = (device long *)slot;
     device uint *links = (device uint *)(network.potentials + nodes);
-    network.parents = links, network.flows = links + nodes, network.depths = links + 2 * nodes;
-    network.first_children = links + 3 * nodes, network.next_siblings = links + 4 * nodes;
-    network.previous_siblings = links + 5 * nodes;
-    network.rotated_points = (device float *)(links + 6 * nodes);
+    network.parents = links, network.flows = links + nodes, network.order = links + 2 * nodes;
+    network.positions = links + 3 * nodes, network.sizes = links + 4 * nodes, network.spare = links + 5 * nodes;
+    network.segments = links + 6 * nodes;
+    network.rotated_points = (device float *)(links + 8 * nodes);
     network.gradient = nullptr, network.gradient_shift = 0, network.points_stride = largest;
     network.row_axes = nk_shapes_packed_axes_f16_metal_(row_packed, network.row_stride);
     network.column_axes = nk_shapes_packed_axes_f16_metal_(column_packed, network.column_stride);
@@ -815,36 +816,22 @@ inline nk_shapes_network_metal_t nk_shapes_network_f16_metal_(device uchar *slot
     return network;
 }
 
-/** Appends @p child to the children of @p parent in the simplex tree. */
-inline void nk_shapes_tree_attach_f16_metal_(thread nk_shapes_network_metal_t const &network, uint parent, uint child) {
-    uint const after = network.first_children[parent];
-    network.next_siblings[child] = after, network.previous_siblings[child] = nk_shapes_no_node_metal_k;
-    if (after != nk_shapes_no_node_metal_k) network.previous_siblings[after] = child;
-    network.first_children[parent] = child;
-}
-
-/** Removes @p child from the children of @p parent in the simplex tree. */
-inline void nk_shapes_tree_detach_f16_metal_(thread nk_shapes_network_metal_t const &network, uint parent, uint child) {
-    uint const before = network.previous_siblings[child], after = network.next_siblings[child];
-    if (before != nk_shapes_no_node_metal_k) network.next_siblings[before] = after;
-    else network.first_children[parent] = after;
-    if (after != nk_shapes_no_node_metal_k) network.previous_siblings[after] = before;
-}
-
-/** Seeds the simplex tree with the northwest-corner plan rooted at the first row point, as
- *  @c nk_shapes_northwest_corner_serial_ does. Runs on one lane. */
+/** Seeds the simplex tree and its preorder with the northwest-corner plan rooted at the first row
+ *  point, as @c nk_shapes_northwest_corner_serial_ does. The corner makes nodes in preorder: a node
+ *  takes children only while it is the newest of its side, so its subtree is itself alone, or every
+ *  later node once the next one hangs from it. Runs on one lane. */
 inline void nk_shapes_tree_northwest_f16_metal_(thread nk_shapes_network_metal_t const &network) {
-    uint const row_nodes = network.rows, column_nodes = network.columns;
-    for (uint node = 0; node != row_nodes + column_nodes; ++node)
-        network.first_children[node] = nk_shapes_no_node_metal_k;
-    network.parents[0] = nk_shapes_no_node_metal_k, network.flows[0] = 0, network.depths[0] = 0;
-    uint row = 0, column = 0, supply = column_nodes, demand = row_nodes, newest = row_nodes;
+    uint const row_nodes = network.rows, column_nodes = network.columns, nodes = row_nodes + column_nodes;
+    network.parents[0] = nk_shapes_no_node_metal_k, network.flows[0] = 0;
+    network.order[0] = 0, network.positions[0] = 0, network.sizes[0] = 1;
+    uint row = 0, column = 0, supply = column_nodes, demand = row_nodes, newest = row_nodes, previous = 0;
     for (;;) {
-        uint const shipped = min(supply, demand);
+        uint const shipped = min(supply, demand), position = row + column + 1;
         uint const above = newest < row_nodes ? row_nodes + column : row;
         network.parents[newest] = above, network.flows[newest] = shipped;
-        network.depths[newest] = network.depths[above] + 1;
-        nk_shapes_tree_attach_f16_metal_(network, above, newest);
+        network.order[position] = newest, network.positions[newest] = position, network.sizes[newest] = 1;
+        if (above == previous) network.sizes[previous] = nodes - position + 1;
+        previous = newest;
         supply -= shipped, demand -= shipped;
         if (row + 1 == row_nodes && column + 1 == column_nodes) return;
         if (!supply && row + 1 != row_nodes) ++row, supply = column_nodes, newest = row;
@@ -876,20 +863,12 @@ inline long nk_shapes_gradient_cost_f16_metal_(thread nk_shapes_network_metal_t 
     return -(network.gradient[row * network.columns + column] >> network.gradient_shift);
 }
 
-/** The simplex tree's potentials walked from its root over the fixed-point costs. Runs on one
- *  lane. */
+/** The simplex tree's potentials down its preorder over the fixed-point costs. Runs on one lane. */
 inline void nk_shapes_tree_potentials_f16_metal_(thread nk_shapes_network_metal_t const &network) {
-    uint const row_nodes = network.rows;
-    uint node = 0;
+    uint const row_nodes = network.rows, nodes = row_nodes + network.columns;
     network.potentials[0] = 0;
-    for (;;) {
-        if (network.first_children[node] != nk_shapes_no_node_metal_k) node = network.first_children[node];
-        else {
-            while (node && network.next_siblings[node] == nk_shapes_no_node_metal_k) node = network.parents[node];
-            if (!node) return;
-            node = network.next_siblings[node];
-        }
-        uint const above = network.parents[node];
+    for (uint position = 1; position != nodes; ++position) {
+        uint const node = network.order[position], above = network.parents[node];
         if (node < row_nodes)
             network.potentials[node] = network.potentials[above] +
                                        nk_shapes_fixed_cost_f16_metal_(network, node, above - row_nodes);
@@ -899,19 +878,12 @@ inline void nk_shapes_tree_potentials_f16_metal_(thread nk_shapes_network_metal_
     }
 }
 
-/** The simplex tree's potentials walked from its root over the gradient costs. Runs on one lane. */
+/** The simplex tree's potentials down its preorder over the gradient costs. Runs on one lane. */
 inline void nk_shapes_tree_potentials_gradient_f16_metal_(thread nk_shapes_network_metal_t const &network) {
-    uint const row_nodes = network.rows;
-    uint node = 0;
+    uint const row_nodes = network.rows, nodes = row_nodes + network.columns;
     network.potentials[0] = 0;
-    for (;;) {
-        if (network.first_children[node] != nk_shapes_no_node_metal_k) node = network.first_children[node];
-        else {
-            while (node && network.next_siblings[node] == nk_shapes_no_node_metal_k) node = network.parents[node];
-            if (!node) return;
-            node = network.next_siblings[node];
-        }
-        uint const above = network.parents[node];
+    for (uint position = 1; position != nodes; ++position) {
+        uint const node = network.order[position], above = network.parents[node];
         if (node < row_nodes)
             network.potentials[node] = network.potentials[above] +
                                        nk_shapes_gradient_cost_f16_metal_(network, node, above - row_nodes);
@@ -921,58 +893,87 @@ inline void nk_shapes_tree_potentials_gradient_f16_metal_(thread nk_shapes_netwo
     }
 }
 
-/** One pivot of the serial network simplex: the entering arc closes a cycle through the join of its
- *  ends, Cunningham's rule picks the last blocking arc around it, the flow shifts, and the subtree
- *  cut off hangs from the entering arc with updated depths and potentials. Runs on one lane. */
+/** One pivot of the serial network simplex over the tree's preorder. Lane 0 walks the cycle through
+ *  the join of the entering arc's ends, Cunningham's rule picks the last blocking arc around it,
+ *  the flow shifts, and the path to the cut-off subtree's new root re-hangs and lists its old
+ *  ranges. Then the lanes rotate the span of the preorder that the subtree leaves and lands in and
+ *  shift the potentials of every node it moves. */
 inline void nk_shapes_tree_pivot_f16_metal_(thread nk_shapes_network_metal_t const &network, uint entering_row,
-                                            uint entering_column, long entering_cost) {
+                                            uint entering_column, long entering_cost, uint lane) {
     uint const no_node = nk_shapes_no_node_metal_k, row_nodes = network.rows;
-    device uint *parent = network.parents, *flow = network.flows, *depth = network.depths;
-    uint const row_node = entering_row, column_node = row_nodes + entering_column;
-    uint row_side = row_node, column_side = column_node;
-    while (row_side != column_side) {
-        if (depth[row_side] > depth[column_side]) row_side = parent[row_side];
-        else if (depth[column_side] > depth[row_side]) column_side = parent[column_side];
-        else row_side = parent[row_side], column_side = parent[column_side];
-    }
-    uint const join = row_side;
-    uint row_side_flow = no_node, row_side_leaving = no_node;
-    uint column_side_flow = no_node, column_side_leaving = no_node;
-    for (uint node = row_node; node != join; node = parent[node])
-        if (node < row_nodes && flow[node] < row_side_flow) row_side_flow = flow[node], row_side_leaving = node;
-    for (uint node = column_node; node != join; node = parent[node])
-        if (node >= row_nodes && flow[node] <= column_side_flow)
-            column_side_flow = flow[node], column_side_leaving = node;
-    bool const leaves_column_side = column_side_flow <= row_side_flow;
-    uint const delta = leaves_column_side ? column_side_flow : row_side_flow;
-    uint const leaving = leaves_column_side ? column_side_leaving : row_side_leaving;
-    for (uint node = row_node; node != join; node = parent[node])
-        flow[node] = node < row_nodes ? flow[node] - delta : flow[node] + delta;
-    for (uint node = column_node; node != join; node = parent[node])
-        flow[node] = node < row_nodes ? flow[node] + delta : flow[node] - delta;
-    uint const moved_root = leaves_column_side ? column_node : row_node;
-    uint const anchor = leaves_column_side ? row_node : column_node;
-    long const shift = leaves_column_side ? -entering_cost : entering_cost;
-    uint node = moved_root, new_parent = anchor, carried_flow = delta;
-    for (;;) {
-        uint const old_parent = parent[node], old_flow = flow[node];
-        nk_shapes_tree_detach_f16_metal_(network, old_parent, node);
-        parent[node] = new_parent, flow[node] = carried_flow;
-        nk_shapes_tree_attach_f16_metal_(network, new_parent, node);
-        if (node == leaving) break;
-        new_parent = node, carried_flow = old_flow, node = old_parent;
-    }
-    depth[moved_root] = depth[anchor] + 1, network.potentials[moved_root] += shift;
-    node = moved_root;
-    for (;;) {
-        if (network.first_children[node] != no_node) node = network.first_children[node];
-        else {
-            while (node != moved_root && network.next_siblings[node] == no_node) node = parent[node];
-            if (node == moved_root) break;
-            node = network.next_siblings[node];
+    device uint *parent = network.parents, *flow = network.flows, *order = network.order;
+    device uint *position = network.positions, *size = network.sizes, *spare = network.spare;
+    device uint *segments = network.segments;
+    uint path = 0, moved = 0, subtree_start = 0, landing = 0, leaves_column_side = 0;
+    if (lane == 0) {
+        uint const row_node = entering_row, column_node = row_nodes + entering_column;
+        uint const column_position = position[column_node];
+        // The join is the first ancestor of the row's end whose range holds the column's end
+        uint join = row_node;
+        while (column_position < position[join] || column_position >= position[join] + size[join]) join = parent[join];
+        uint row_side_flow = no_node, row_side_leaving = no_node;
+        uint column_side_flow = no_node, column_side_leaving = no_node;
+        for (uint node = row_node; node != join; node = parent[node])
+            if (node < row_nodes && flow[node] < row_side_flow) row_side_flow = flow[node], row_side_leaving = node;
+        for (uint node = column_node; node != join; node = parent[node])
+            if (node >= row_nodes && flow[node] <= column_side_flow)
+                column_side_flow = flow[node], column_side_leaving = node;
+        leaves_column_side = column_side_flow <= row_side_flow;
+        uint const delta = leaves_column_side ? column_side_flow : row_side_flow;
+        uint const leaving = leaves_column_side ? column_side_leaving : row_side_leaving;
+        for (uint node = row_node; node != join; node = parent[node])
+            flow[node] = node < row_nodes ? flow[node] - delta : flow[node] + delta;
+        for (uint node = column_node; node != join; node = parent[node])
+            flow[node] = node < row_nodes ? flow[node] + delta : flow[node] - delta;
+        uint const moved_root = leaves_column_side ? column_node : row_node;
+        uint const new_parent = leaves_column_side ? row_node : column_node;
+        moved = size[leaving], subtree_start = position[leaving], landing = position[new_parent] + 1;
+        for (uint node = parent[leaving]; node != join; node = parent[node]) size[node] -= moved;
+        for (uint node = new_parent; node != join; node = parent[node]) size[node] += moved;
+        // Up the path, each node's old range, then its size, parent and flow once re-rooted
+        uint node = moved_root, above = new_parent, carried_flow = delta, below_size = 0;
+        for (;;) {
+            uint const old_parent = parent[node], old_flow = flow[node], old_size = size[node];
+            segments[2 * path] = position[node], segments[2 * path + 1] = position[node] + old_size, ++path;
+            size[node] = moved - below_size, below_size = old_size;
+            parent[node] = above, flow[node] = carried_flow;
+            if (node == leaving) break;
+            above = node, carried_flow = old_flow, node = old_parent;
         }
-        depth[node] = depth[parent[node]] + 1, network.potentials[node] += shift;
     }
+    path = simd_broadcast_first(path), moved = simd_broadcast_first(moved);
+    subtree_start = simd_broadcast_first(subtree_start), landing = simd_broadcast_first(landing);
+    leaves_column_side = simd_broadcast_first(leaves_column_side);
+    simdgroup_barrier(mem_flags::mem_device);
+    // The subtree and the nodes between it and its landing trade places within one span
+    bool const lands_before = landing <= subtree_start;
+    uint const subtree_end = subtree_start + moved;
+    uint const span_start = lands_before ? landing : subtree_start, span_end = lands_before ? subtree_end : landing;
+    for (uint at = span_start + lane; at < span_end; at += 32) spare[at] = order[at];
+    simdgroup_barrier(mem_flags::mem_device);
+    // The new preorder of the subtree runs up the path, each node's old range less its child's
+    long const shift = leaves_column_side ? -entering_cost : entering_cost;
+    uint written = lands_before ? landing : landing - moved;
+    for (uint index = 0; index != path; ++index) {
+        uint const start = segments[2 * index], end = segments[2 * index + 1];
+        uint const hole_start = index ? segments[2 * index - 2] : end, hole_end = index ? segments[2 * index - 1] : end;
+        for (uint piece = 0; piece != 2; ++piece) {
+            uint const from = piece ? hole_end : start, until = piece ? end : hole_start;
+            for (uint offset = lane; offset < until - from; offset += 32) {
+                uint const node = spare[from + offset];
+                order[written + offset] = node, position[node] = written + offset;
+                network.potentials[node] += shift;
+            }
+            written += until - from;
+        }
+    }
+    uint const rest_start = lands_before ? landing : subtree_end, rest_end = lands_before ? subtree_start : landing;
+    uint const rest_target = lands_before ? landing + moved : subtree_start;
+    for (uint at = rest_start + lane; at < rest_end; at += 32) {
+        uint const node = spare[at];
+        order[rest_target + at - rest_start] = node, position[node] = rest_target + at - rest_start;
+    }
+    simdgroup_barrier(mem_flags::mem_device);
 }
 
 /** The least of a whole simdgroup's @p value , through its halves as reductions take no 64-bit
@@ -1034,7 +1035,7 @@ inline uint nk_shapes_first_tied_gradient_f16_metal_(thread nk_shapes_network_me
 
 /** The exact plan by the serial network simplex over the fixed-point costs from the tree in
  *  @p network : the lanes price each block of √(n × m) arcs from the cursor, the first arc within
- *  the tolerance of the block's least enters, as in serial, and one lane pivots. */
+ *  the tolerance of the block's least enters, as in serial, and the simdgroup pivots. */
 inline void nk_shapes_simplex_f16_metal_(thread nk_shapes_network_metal_t const &network, uint lane) {
     uint const rows = network.rows, columns = network.columns;
     ulong const arcs = ulong(rows) * columns;
@@ -1068,8 +1069,7 @@ inline void nk_shapes_simplex_f16_metal_(thread nk_shapes_network_metal_t const 
             scanned += count;
         }
         if (entering_cost == 0) return;
-        if (lane == 0) nk_shapes_tree_pivot_f16_metal_(network, entering_row, entering_column, entering_cost);
-        simdgroup_barrier(mem_flags::mem_device);
+        nk_shapes_tree_pivot_f16_metal_(network, entering_row, entering_column, entering_cost, lane);
     }
 }
 
@@ -1109,8 +1109,7 @@ inline void nk_shapes_simplex_gradient_f16_metal_(thread nk_shapes_network_metal
             scanned += count;
         }
         if (entering_cost == 0) return;
-        if (lane == 0) nk_shapes_tree_pivot_f16_metal_(network, entering_row, entering_column, entering_cost);
-        simdgroup_barrier(mem_flags::mem_device);
+        nk_shapes_tree_pivot_f16_metal_(network, entering_row, entering_column, entering_cost, lane);
     }
 }
 
@@ -1431,17 +1430,15 @@ struct nk_shapes_gromov_metal_t {
     float distance_scale;
 };
 
-/** The matrices of one pair past the transport state of @p slot , with the fixed-point scales of
- *  its clouds. */
-inline nk_shapes_gromov_metal_t nk_shapes_gromov_f16_metal_(device uchar *slot, uint largest,
-                                                            thread nk_shapes_network_metal_t &network,
+/** The matrices of one pair past the transport state of @p network , with the fixed-point scales
+ *  of its clouds. */
+inline nk_shapes_gromov_metal_t nk_shapes_gromov_f16_metal_(uint largest, thread nk_shapes_network_metal_t &network,
                                                             device uchar const *row_packed,
                                                             device uchar const *column_packed) {
     nk_shapes_gromov_metal_t gromov;
     uint const nodes = 2 * largest, cells_capacity = largest * largest;
     uint const rows = network.rows, columns = network.columns, cells = rows * columns;
-    uint const network_bytes = nk::round_up_to_multiple(nodes * (8 + 6 * 4) + 3 * largest * 4, 8u);
-    gromov.gradient = (device long *)(slot + network_bytes);
+    gromov.gradient = (device long *)(network.rotated_points + nk::round_up_to_multiple(3 * largest, 2u));
     gromov.vertex_gradient = gromov.gradient + cells_capacity;
     gromov.partial_gradient = gromov.gradient + 2 * cells_capacity;
     gromov.row_distances = (device uint *)(gromov.gradient + 3 * cells_capacity);
@@ -1742,8 +1739,7 @@ inline float nk_gromovwassersteins_simdgroup_packed_f16_metal_(device uchar cons
     // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹, as the launcher passes it
     nk_shapes_network_metal_t network = nk_shapes_network_f16_metal_(slot, largest, row_packed, column_packed,
                                                                      0x1p-50f);
-    nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(slot, largest, network, row_packed,
-                                                                        column_packed);
+    nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(largest, network, row_packed, column_packed);
     float kept_costs[2] = {INFINITY, INFINITY};
     for (uint flip = rank; flip < 8; flip += simdgroups) {
         uint const mirrored = popcount(flip) & 1;
@@ -1859,7 +1855,7 @@ kernel void nk_gromovwassersteins_packed_f16_metal_kernel_(
         // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
         nk_shapes_network_metal_t network = nk_shapes_network_f16_metal_(slot, largest, opened.row_packed,
                                                                          opened.column_packed, 0x1p-50f);
-        nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(slot, largest, network, opened.row_packed,
+        nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(largest, network, opened.row_packed,
                                                                             opened.column_packed);
         // Each kind's first least flip, whose plan a single simdgroup keeps
         uint start_flips[2] = {8, 8};

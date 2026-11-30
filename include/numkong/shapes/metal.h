@@ -116,10 +116,11 @@ NUMKONG_INLINE nk_status_t nk_shapes_resolve_packs_metal_(nk_metal_call_t *call,
 }
 
 /** Bytes of a Wasserstein-Procrustes simdgroup's slot for clouds of up to @p largest points: the
- *  potentials, the 6 tree arrays and the rotated column points. */
+ *  potentials, the 6 tree arrays and 2 words per node for a pivot's path, then the rotated column
+ *  points of the pair. */
 NUMKONG_INLINE nk_size_t nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_(nk_size_t largest) {
     return nk_size_round_up_to_multiple_(
-        2 * largest * (sizeof(nk_i64_t) + 6 * sizeof(nk_u32_t)) + 3 * largest * sizeof(nk_f32_t), sizeof(nk_i64_t));
+        2 * largest * (sizeof(nk_i64_t) + 8 * sizeof(nk_u32_t)) + 3 * largest * sizeof(nk_f32_t), sizeof(nk_i64_t));
 }
 
 /** Bytes of a Gromov-Wasserstein simdgroup's slot past the transport state: 3 fixed-point matrices,

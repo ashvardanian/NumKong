@@ -36,7 +36,7 @@
 #include "numkong/cuda.cuh"
 
 /*  Warp shims: the transport stamp reads a team of one warp through them, its barrier ordering
- *  the lanes' writes and xor shuffles folding its scans. */
+ *  the lanes' writes, xor shuffles folding its scans, and lane 0's words for the rest. */
 NUMKONG_DEVICE void nk_shapes_warp_sync_cuda_(void) { __syncwarp(0xFFFFFFFFu); }
 NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_cuda_(nk_f64_t value, unsigned offset) {
     return nk_shuffle_xor_f64_cuda_(value, offset);
@@ -50,6 +50,7 @@ NUMKONG_DEVICE nk_u32_t nk_shapes_warp_xor_u32_cuda_(nk_u32_t value, unsigned of
 NUMKONG_DEVICE nk_u64_t nk_shapes_warp_xor_u64_cuda_(nk_u64_t value, unsigned offset) {
     return nk_shuffle_xor_u64_cuda_(value, offset);
 }
+NUMKONG_DEVICE nk_u32_t nk_shapes_warp_first_u32_cuda_(nk_u32_t value) { return __shfl_sync(0xFFFFFFFFu, value, 0); }
 
 #include "numkong/shapes/simt.cuh"
 
@@ -70,7 +71,7 @@ nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, 
 NUMKONG_DEVICE nk_size_t nk_shapes_next_item_cuda_(nk_shapes_transport_schedule_simt_t const *schedule) {
     nk_u32_t item = 0;
     if ((threadIdx.x & 31) == 0) item = atomicAdd(schedule->queue, 1u);
-    return __shfl_sync(0xFFFFFFFFu, item, 0);
+    return nk_shapes_warp_first_u32_cuda_(item);
 }
 
 nk_define_shapes_transport_simt_(cuda)

@@ -14,10 +14,6 @@
 
 namespace ashvardanian::numkong::test {
 
-constexpr nk_kernel_kind_t hausdorffs_k = nk_kernel_hausdorffs_packed_k;
-constexpr nk_kernel_kind_t chamfers_k = nk_kernel_chamfers_packed_k;
-constexpr nk_kernel_kind_t wassersteinprocrustes_k = nk_kernel_wassersteinprocrustes_packed_k;
-constexpr nk_kernel_kind_t gromovwassersteins_k = nk_kernel_gromovwassersteins_packed_k;
 constexpr nk_kernel_kind_t pack_k = nk_kernel_shapes_pack_k;
 constexpr nk_kernel_kind_t pack_normalized_k = nk_kernel_shapes_pack_normalized_k;
 
@@ -99,75 +95,6 @@ void mapped_cloud(nk::vector<scalar_type_> const &cloud, std::vector<std::size_t
         nk::vector_view<scalar_type_> const point = cloud[nk::range(order[i] * 3, order[i] * 3 + 3)];
         std::array<nk_f64_t, 3> const image = map(to_double(point[0]), to_double(point[1]), to_double(point[2]));
         for (std::size_t axis = 0; axis != 3; ++axis) mapped[i * 3 + axis] = narrow<scalar_type_>(image[axis]);
-    }
-}
-
-/** How well @p rotation lays the column cloud onto the row cloud, both as the reference packs them:
- *  its Chamfer or Hausdorff distance, or the Wasserstein distance it leaves, as no rotation moves a
- *  Gromov-Wasserstein loss. */
-template <nk_kernel_kind_t kind_, typename reference_type_, typename rotation_type_>
-nk_f64_t rotation_fit(shapes_reference_cloud_<reference_type_> const &a,
-                      shapes_reference_cloud_<reference_type_> const &b, rotation_type_ const *rotation,
-                      nk_dtype_t dtype) {
-    using reference_t = reference_type_;
-    reference_t a_frame[9], b_frame[9], turn[9] {};
-    a.frame(a_frame), b.frame(b_frame);
-    // The rotation between the packed frames: V_aᵀ × R × V_b
-    for (std::size_t row = 0; row != 3; ++row)
-        for (std::size_t column = 0; column != 3; ++column)
-            for (std::size_t i = 0; i != 3; ++i)
-                for (std::size_t j = 0; j != 3; ++j)
-                    turn[row * 3 + column] = turn[row * 3 + column] +
-                                             a_frame[i * 3 + row] * shapes_output_<reference_t>(rotation[i * 3 + j]) *
-                                                 b_frame[j * 3 + column];
-    std::vector<reference_t> a_points(a.points * 3), b_points(b.points * 3);
-    for (std::size_t i = 0; i != a.points; ++i)
-        for (std::size_t axis = 0; axis != 3; ++axis) a_points[i * 3 + axis] = a.coordinate(i, axis);
-    for (std::size_t j = 0; j != b.points; ++j)
-        for (std::size_t axis = 0; axis != 3; ++axis)
-            for (std::size_t k = 0; k != 3; ++k)
-                b_points[j * 3 + axis] = b_points[j * 3 + axis] + turn[axis * 3 + k] * b.coordinate(j, k);
-    auto const squared = [&](std::size_t i, std::size_t j) {
-        reference_t sum {};
-        for (std::size_t axis = 0; axis != 3; ++axis) {
-            reference_t const difference = a_points[i * 3 + axis] - b_points[j * 3 + axis];
-            sum = sum + difference * difference;
-        }
-        return sum;
-    };
-
-    if constexpr (kind_ == chamfers_k || kind_ == hausdorffs_k) {
-        reference_t means[2] {}, maxima[2] {};
-        for (std::size_t side = 0; side != 2; ++side) {
-            std::size_t const outer_count = side ? b.points : a.points, inner_count = side ? a.points : b.points;
-            for (std::size_t outer = 0; outer != outer_count; ++outer) {
-                reference_t least = reference_t::positive_infinity();
-                for (std::size_t inner = 0; inner != inner_count; ++inner) {
-                    reference_t const value = side ? squared(inner, outer) : squared(outer, inner);
-                    if (value < least) least = value;
-                }
-                reference_t const root = square_root_reference(least);
-                means[side] = means[side] + root;
-                if (maxima[side] < root) maxima[side] = root;
-            }
-            means[side] = means[side] / reference_t(to_double(outer_count));
-        }
-        if constexpr (kind_ == hausdorffs_k) return to_double(maxima[0] < maxima[1] ? maxima[1] : maxima[0]);
-        else return to_double(reference_t(0.5) * (means[0] + means[1]));
-    }
-    else {
-        shapes_transport_workspace_<reference_t> arrays;
-        auto workspace = make_vector<std::byte>(
-            shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(arrays, nullptr, a.points, b.points));
-        shapes_transport_layout_<reference_t, wassersteinprocrustes_k>(
-            arrays, reinterpret_cast<char *>(workspace.raw_values_data()), a.points, b.points);
-        using dual_t = typename shapes_simplex_<reference_t>::dual_t;
-        reference_t const radii = a.max_radius + b.max_radius;
-        arrays.simplex.rows = a.points, arrays.simplex.columns = b.points;
-        arrays.simplex.northwest_corner(squared);
-        arrays.simplex.solve(squared, shapes_output_<dual_t>(radii * radii) *
-                                          dual_t(nk_shapes_transport_tolerance_(dtype, a.points + b.points)));
-        return to_double(square_root_reference(arrays.simplex.plan_value(squared)));
     }
 }
 

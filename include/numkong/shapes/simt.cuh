@@ -25,9 +25,10 @@
  *  Equal clouds make assignments, where those paths stay short, but unequal ones make staircases
  *  of small flows, where each path ships a few units over dozens of steps. Those run the serial
  *  network simplex instead, from its northwest corner and warm across rounds, with every block of
- *  arcs priced across the team and each pivot on one thread. A team of one warp folds its
- *  reductions through shuffles, wider ones through shared memory, and the 3 × 3 SVD repeats the
- *  serial McAdams iterations operation by operation.
+ *  arcs priced across the team. An f16 team of one warp keeps the tree in preorder, so the subtree
+ *  each pivot moves shifts across its lanes, while f32 and wider teams pivot on one thread. A team
+ *  of one warp folds its reductions through shuffles and wider ones through shared memory, and
+ *  their 3 × 3 SVD repeats the serial McAdams iterations operation by operation.
  *
  *  The warp bodies score one pair on a team of one warp or of every warp of the block, each warp
  *  solving its share of the 8 flips and the starts of the plans it kept over a scratch span the
@@ -564,6 +565,11 @@ typedef struct {
     nk_u32_t *tree_parents, *tree_flows, *tree_depths, *tree_first_children, *tree_next_siblings,
         *tree_previous_siblings;
 
+    /** The same tree in preorder, which an f16 team of one warp keeps over the depths and child
+     *  lists: each position's node, each node's position and subtree size, and the span of the
+     *  preorder a pivot copies aside. */
+    nk_u32_t *tree_order, *tree_positions, *tree_sizes, *tree_spare;
+
     /** Where a team of several blocks meets in global memory: their arrival count and generation,
      *  then each block's argmins and sums for the others to fold. Null for a team of one block. */
     nk_u32_t *team_meeting;
@@ -684,6 +690,8 @@ NUMKONG_DEVICE void nk_shapes_network_carve_simt_(void *scratch, void *state, nk
     network->tree_parents = tree_words, network->tree_flows = tree_words + nodes;
     network->tree_depths = tree_words + 2 * nodes, network->tree_first_children = tree_words + 3 * nodes;
     network->tree_next_siblings = tree_words + 4 * nodes, network->tree_previous_siblings = tree_words + 5 * nodes;
+    network->tree_order = network->tree_depths, network->tree_positions = network->tree_first_children;
+    network->tree_sizes = network->tree_next_siblings, network->tree_spare = network->tree_previous_siblings;
     network->rows = rows, network->columns = columns, network->arcs = arcs;
     network->team_meeting = NUMKONG_NULL, network->thread = threadIdx.x, network->team = blockDim.x;
 }
@@ -838,6 +846,28 @@ NUMKONG_DEVICE void nk_shapes_tree_northwest_simt_(nk_shapes_network_simt_t *net
         if (row + 1 == row_nodes && column + 1 == column_nodes) return;
         if (!supply && row + 1 != row_nodes) ++row, supply = column_nodes, newest = row;
         else ++column, demand = row_nodes, newest = row_nodes + column;
+    }
+}
+
+/** Lays the northwest tree in preorder for an f16 team of one warp, whose pivots keep it. The
+ *  order the corner makes nodes in is a preorder: a node takes children only while it is the
+ *  newest of its side, so its subtree is itself alone, or every later node once the next one hangs
+ *  from it. Runs on one thread. */
+NUMKONG_DEVICE void nk_shapes_tree_order_simt_(nk_shapes_network_simt_t *network) {
+    nk_u32_t const row_nodes = network->rows, nodes = row_nodes + network->columns;
+    for (nk_u32_t node = 0; node != nodes; ++node) {
+        // The corner makes a node per step, its row and column indices summing to the steps before
+        nk_u32_t const above = network->tree_parents[node];
+        nk_u32_t const position = node ? (node < row_nodes ? node : node - row_nodes) +
+                                             (above < row_nodes ? above : above - row_nodes) + 1
+                                       : 0;
+        network->tree_order[position] = node, network->tree_positions[node] = position;
+    }
+    for (nk_u32_t position = 0; position != nodes; ++position) {
+        nk_u32_t const node = network->tree_order[position];
+        int const adopts_next = position + 1 != nodes &&
+                                network->tree_parents[network->tree_order[position + 1]] == node;
+        network->tree_sizes[node] = adopts_next ? nodes - position : 1;
     }
 }
 
@@ -1135,18 +1165,15 @@ NUMKONG_DEVICE void nk_shapes_relax_row_f16_simt_(nk_shapes_network_simt_t *netw
     }
 }
 
+/** The simplex tree's potentials, each parent's before its children's: down the preorder of a team
+ *  of one warp, or depth first over the child lists of a wider one. Runs on one thread. */
 NUMKONG_DEVICE void nk_shapes_tree_potentials_f16_simt_(nk_shapes_network_simt_t *network,
                                                         nk_shapes_points_f16_simt_t const *points) {
-    nk_u32_t const no_node = 0xFFFFFFFFu, row_nodes = network->rows;
+    nk_u32_t const row_nodes = network->rows, nodes = row_nodes + network->columns;
     nk_u32_t node = 0;
     network->fixed_tree_potentials[0] = 0;
-    for (;;) {
-        if (network->tree_first_children[node] != no_node) node = network->tree_first_children[node];
-        else {
-            while (node && network->tree_next_siblings[node] == no_node) node = network->tree_parents[node];
-            if (!node) return;
-            node = network->tree_next_siblings[node];
-        }
+    for (nk_u32_t position = 1; position != nodes; ++position) {
+        node = network->team_values ? nk_shapes_tree_next_simt_(network, 0, node) : network->tree_order[position];
         nk_u32_t const above = network->tree_parents[node];
         if (node < row_nodes)
             network->fixed_tree_potentials[node] = network->fixed_tree_potentials[above] +
@@ -3533,6 +3560,103 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         return sums[9] / mass;                                                                                         \
     }                                                                                                                  \
                                                                                                                        \
+    /* One pivot of the serial simplex on the arc of reduced cost @p entering_cost . A team of one                     \
+     *  warp keeps the tree in preorder: lane 0 walks the cycle, re-hangs the path and lists its old                   \
+     *  ranges, then the warp rotates the span of the preorder that the subtree leaves and lands in,                   \
+     *  and shifts the potentials of the nodes it moves. A wider team pivots on one thread. */                         \
+    NUMKONG_DEVICE void nk_shapes_tree_pivot_f16_##vendor##_(nk_shapes_network_simt_t *network, nk_u32_t entering_row, \
+                                                             nk_u32_t entering_column, nk_i64_t entering_cost) {       \
+        if (network->team_values) {                                                                                    \
+            if (network->thread == 0)                                                                                  \
+                nk_shapes_tree_pivot_f16_simt_(network, entering_row, entering_column, entering_cost);                 \
+            nk_shapes_team_sync_##vendor##_(network);                                                                  \
+            return;                                                                                                    \
+        }                                                                                                              \
+        nk_u32_t const no_node = 0xFFFFFFFFu, row_nodes = network->rows;                                               \
+        unsigned const lane = network->thread, team = network->team;                                                   \
+        nk_u32_t *parent = network->tree_parents, *flow = network->tree_flows, *order = network->tree_order;           \
+        nk_u32_t *position = network->tree_positions, *size = network->tree_sizes, *spare = network->tree_spare;       \
+        /* The path's old ranges, two words a node, over the arcs the plan rewrites after pivots */                    \
+        nk_u32_t *segments = network->arc_rows;                                                                        \
+        nk_u32_t path = 0, moved = 0, subtree_start = 0, landing = 0, leaves_column_side = 0;                          \
+        if (lane == 0) {                                                                                               \
+            nk_u32_t const row_node = entering_row, column_node = row_nodes + entering_column;                         \
+            nk_u32_t const column_position = position[column_node];                                                    \
+            /* The join is the first ancestor of the row's end whose range holds the column's end */                   \
+            nk_u32_t join = row_node;                                                                                  \
+            while (column_position < position[join] || column_position >= position[join] + size[join])                 \
+                join = parent[join];                                                                                   \
+            nk_u32_t row_side_flow = no_node, row_side_leaving = no_node;                                              \
+            nk_u32_t column_side_flow = no_node, column_side_leaving = no_node;                                        \
+            for (nk_u32_t node = row_node; node != join; node = parent[node])                                          \
+                if (node < row_nodes && flow[node] < row_side_flow)                                                    \
+                    row_side_flow = flow[node], row_side_leaving = node;                                               \
+            for (nk_u32_t node = column_node; node != join; node = parent[node])                                       \
+                if (node >= row_nodes && flow[node] <= column_side_flow)                                               \
+                    column_side_flow = flow[node], column_side_leaving = node;                                         \
+            leaves_column_side = column_side_flow <= row_side_flow;                                                    \
+            nk_u32_t const delta = leaves_column_side ? column_side_flow : row_side_flow;                              \
+            nk_u32_t const leaving = leaves_column_side ? column_side_leaving : row_side_leaving;                      \
+            for (nk_u32_t node = row_node; node != join; node = parent[node])                                          \
+                flow[node] = node < row_nodes ? flow[node] - delta : flow[node] + delta;                               \
+            for (nk_u32_t node = column_node; node != join; node = parent[node])                                       \
+                flow[node] = node < row_nodes ? flow[node] + delta : flow[node] - delta;                               \
+            nk_u32_t const moved_root = leaves_column_side ? column_node : row_node;                                   \
+            nk_u32_t const new_parent = leaves_column_side ? row_node : column_node;                                   \
+            moved = size[leaving], subtree_start = position[leaving], landing = position[new_parent] + 1;              \
+            for (nk_u32_t node = parent[leaving]; node != join; node = parent[node]) size[node] -= moved;              \
+            for (nk_u32_t node = new_parent; node != join; node = parent[node]) size[node] += moved;                   \
+            /* Up the path, each node's old range, then its size, parent and flow once re-rooted */                    \
+            nk_u32_t node = moved_root, above = new_parent, carried_flow = delta, below_size = 0;                      \
+            for (;;) {                                                                                                 \
+                nk_u32_t const old_parent = parent[node], old_flow = flow[node], old_size = size[node];                \
+                segments[2 * path] = position[node], segments[2 * path + 1] = position[node] + old_size, ++path;       \
+                size[node] = moved - below_size, below_size = old_size;                                                \
+                parent[node] = above, flow[node] = carried_flow;                                                       \
+                if (node == leaving) break;                                                                            \
+                above = node, carried_flow = old_flow, node = old_parent;                                              \
+            }                                                                                                          \
+        }                                                                                                              \
+        path = nk_shapes_warp_first_u32_##vendor##_(path);                                                             \
+        moved = nk_shapes_warp_first_u32_##vendor##_(moved);                                                           \
+        subtree_start = nk_shapes_warp_first_u32_##vendor##_(subtree_start);                                           \
+        landing = nk_shapes_warp_first_u32_##vendor##_(landing);                                                       \
+        leaves_column_side = nk_shapes_warp_first_u32_##vendor##_(leaves_column_side);                                 \
+        nk_shapes_warp_sync_##vendor##_();                                                                             \
+        /* The subtree and the nodes between it and its landing trade places within one span */                        \
+        int const lands_before = landing <= subtree_start;                                                             \
+        nk_u32_t const subtree_end = subtree_start + moved;                                                            \
+        nk_u32_t const span_start = lands_before ? landing : subtree_start;                                            \
+        nk_u32_t const span_end = lands_before ? subtree_end : landing;                                                \
+        for (nk_u32_t at = span_start + lane; at < span_end; at += team) spare[at] = order[at];                        \
+        nk_shapes_warp_sync_##vendor##_();                                                                             \
+        /* The subtree's new preorder runs up the path, each node's old range less its child's */                      \
+        nk_i64_t const shift = leaves_column_side ? -entering_cost : entering_cost;                                    \
+        nk_u32_t written = lands_before ? landing : landing - moved;                                                   \
+        for (nk_u32_t index = 0; index != path; ++index) {                                                             \
+            nk_u32_t const start = segments[2 * index], end = segments[2 * index + 1];                                 \
+            nk_u32_t const hole_start = index ? segments[2 * index - 2] : end;                                         \
+            nk_u32_t const hole_end = index ? segments[2 * index - 1] : end;                                           \
+            for (int piece = 0; piece != 2; ++piece) {                                                                 \
+                nk_u32_t const from = piece ? hole_end : start, until = piece ? end : hole_start;                      \
+                for (nk_u32_t offset = lane; offset < until - from; offset += team) {                                  \
+                    nk_u32_t const node = spare[from + offset];                                                        \
+                    order[written + offset] = node, position[node] = written + offset;                                 \
+                    network->fixed_tree_potentials[node] += shift;                                                     \
+                }                                                                                                      \
+                written += until - from;                                                                               \
+            }                                                                                                          \
+        }                                                                                                              \
+        nk_u32_t const rest_start = lands_before ? landing : subtree_end;                                              \
+        nk_u32_t const rest_end = lands_before ? subtree_start : landing;                                              \
+        nk_u32_t const rest_target = lands_before ? landing + moved : subtree_start;                                   \
+        for (nk_u32_t at = rest_start + lane; at < rest_end; at += team) {                                             \
+            nk_u32_t const node = spare[at];                                                                           \
+            order[rest_target + at - rest_start] = node, position[node] = rest_target + at - rest_start;               \
+        }                                                                                                              \
+        nk_shapes_warp_sync_##vendor##_();                                                                             \
+    }                                                                                                                  \
+                                                                                                                       \
     NUMKONG_DEVICE void nk_shapes_simplex_f16_##vendor##_(                                                             \
         nk_shapes_network_simt_t *network, nk_shapes_points_f16_simt_t const *points, unsigned *parity) {              \
         nk_u32_t const no_node = 0xFFFFFFFFu, rows = network->rows, columns = network->columns;                        \
@@ -3569,14 +3693,12 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                 break;                                                                                                 \
             }                                                                                                          \
             if (entering == arcs) break;                                                                               \
-            if (thread == 0) {                                                                                         \
-                nk_u32_t const row = (nk_u32_t)(entering / columns), column = (nk_u32_t)(entering % columns);          \
-                nk_shapes_tree_pivot_f16_simt_(network, row, column,                                                   \
-                                               nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -          \
-                                                   network->fixed_tree_potentials[row] +                               \
-                                                   network->fixed_tree_potentials[rows + column]);                     \
-            }                                                                                                          \
-            nk_shapes_team_sync_##vendor##_(network);                                                                  \
+            nk_u32_t const row = (nk_u32_t)(entering / columns), column = (nk_u32_t)(entering % columns);              \
+            /* A wider team's thread 0 shifts potentials before a barrier, so only it reads them */                    \
+            nk_i64_t const entering_cost = !network->team_values || thread == 0                                        \
+                                               ? nk_shapes_reduced_cost_f16_simt_(network, points, entering, 0)        \
+                                               : 0;                                                                    \
+            nk_shapes_tree_pivot_f16_##vendor##_(network, row, column, entering_cost);                                 \
         }                                                                                                              \
         if (thread == 0) nk_shapes_tree_plan_simt_(network);                                                           \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
@@ -3593,7 +3715,10 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         for (int cell = 0; cell != 9; ++cell) best_rotation[cell] = current[cell];                                     \
         int const simplex = network->rows != network->columns;                                                         \
         nk_shapes_network_reset_##vendor##_(network);                                                                  \
-        if (simplex && network->thread == 0) nk_shapes_tree_northwest_simt_(network);                                  \
+        if (simplex && network->thread == 0) {                                                                         \
+            nk_shapes_tree_northwest_simt_(network);                                                                   \
+            if (!network->team_values) nk_shapes_tree_order_simt_(network);                                            \
+        }                                                                                                              \
         for (int round = 0;; ++round) {                                                                                \
             nk_shapes_rotate_columns_f16_##vendor##_(network, points, column_axes, axis_stride, network->columns,      \
                                                      current);                                                         \
@@ -4229,7 +4354,10 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                                                              nk_i64_t *plan_score, unsigned *parity) {                 \
         int const simplex = network->rows != network->columns;                                                         \
         nk_shapes_network_reset_##vendor##_(network);                                                                  \
-        if (simplex && network->thread == 0) nk_shapes_tree_northwest_simt_(network);                                  \
+        if (simplex && network->thread == 0) {                                                                         \
+            nk_shapes_tree_northwest_simt_(network);                                                                   \
+            if (!network->team_values) nk_shapes_tree_order_simt_(network);                                            \
+        }                                                                                                              \
         for (int step_index = 0; step_index != 32; ++step_index) {                                                     \
             if (simplex) nk_shapes_simplex_f16_##vendor##_(network, NUMKONG_NULL, parity);                             \
             else if (!nk_shapes_transport_f16_##vendor##_(network, NUMKONG_NULL, step_index == 0, parity)) return 0;   \

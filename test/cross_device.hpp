@@ -298,14 +298,13 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                                                                  column_coordinates, stats);
         std::vector<std::span<scalar_type_ const>> column_clouds = back_to_back_clouds(column_coordinates, columns,
                                                                                        largest);
-        if constexpr (procrustes_k) {
-            // A last column of the rows' size gives the device's queue two populated size classes
-            column_clouds.back() = column_clouds.back().first(points * 3);
-            auto [shortened_packs, shortened_status] = nk::shapes_pack<scalar_type_>(column_clouds,
-                                                                                     allocator_of<char>(backend));
-            stats.expect_status(shortened_status);
-            column_packs = std::move(shortened_packs);
-        }
+        // A last column of the rows' size gives the device's queue two populated size classes, and
+        // pairs of equal clouds beside the unequal ones
+        column_clouds.back() = column_clouds.back().first(points * 3);
+        auto [shortened_packs, shortened_status] = nk::shapes_pack<scalar_type_>(column_clouds,
+                                                                                 allocator_of<char>(backend));
+        stats.expect_status(shortened_status);
+        column_packs = std::move(shortened_packs);
         backend.call(kernel, row_packs.data(), nk_size_t(rows), column_packs.data(), nk_size_t(columns),
                      results.raw_values_data(), columns * sizeof(raw_distance_t), rotations.raw_values_data(),
                      static_cast<void *>(workspace.raw_values_data()), bytes);
@@ -341,6 +340,19 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                 distance_t const actual = results[row * columns + column];
                 stats.accumulate_bounded(actual, expected[row * columns + column],
                                          bound + (procrustes_k ? 1 : 2) * displacement);
+                // One unequal pair's rotation must leave the distance it reports
+                if constexpr (procrustes_k && std::is_same_v<scalar_type_, f16_t>) {
+                    if (layout == transport_layout_t::random_k && row == 0 && column == 0) {
+                        nk_f64_t const fit = rotation_fit<kind_>(row_references[row], column_references[column],
+                                                                 rotations.raw_values_data(), dtype);
+                        nk_f64_t const row_radius = to_double(row_references[row].max_radius);
+                        nk_f64_t const column_radius = to_double(column_references[column].max_radius);
+                        nk_f64_t const fit_bound = shapes_distance_bound<scalar_type_, kind_>(
+                            points, largest, row_radius, column_radius, fit, displacement);
+                        nk_f64_t const entry_bound = shapes_rotation_bound<scalar_type_, kind_>(0);
+                        stats.accumulate_bounded(actual, reference_t(fit), fit_bound + 3 * entry_bound * column_radius);
+                    }
+                }
             }
     }
     return stats;

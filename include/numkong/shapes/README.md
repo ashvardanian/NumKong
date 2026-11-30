@@ -209,7 +209,7 @@ for each flip:
 ```
 
 Apple GPUs have no `f64`, so the `f16` transport kernels on `metal` keep their potentials and gradients in 64-bit fixed point, where sums are exact and a negative reduced cost is never rounding, and `apple10` falls to them.
-A simdgroup solves each flip of a pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and its first lane pivoting.
+A simdgroup solves each flip of a pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and moving each pivot's subtree, and its first lane finding the cycle.
 The batched kernels spread a pair's 8 flips over the simdgroups of every threadgroup, and for Wasserstein-Procrustes the last flip to arrive at the pair's counter finishes it with the least flip.
 Gromov-Wasserstein runs its three Frank-Wolfe starts as the items of a second dispatch, each from its flip's plan, and the last start to arrive finishes the pair.
 The simdgroup entries a graph walk calls, `nk_wassersteinprocrustes_simdgroup_packed_f16_metal_` and `nk_gromovwassersteins_simdgroup_packed_f16_metal_`, run one pair on one simdgroup, or on every simdgroup of the threadgroup, which then meet in threadgroup memory.
@@ -229,7 +229,8 @@ On `cuda` and `rocm`, each queued flip runs on 32 lanes with the serial math typ
 The batched kernels give each flip to a one-warp block, and the warp entries a graph walk calls, `nk_wassersteinprocrustes_warp_packed_f16_cuda_` and `nk_gromovwassersteins_warp_packed_f16_cuda_`, run one pair on one warp, or on every warp of the block, which then meet in shared memory, so a pair scores alike either way.
 Clouds of equal size make an assignment problem, which successive shortest paths solve: Dijkstra over the reduced costs closes one column per step, each thread scanning its columns, and the potentials stay in `f64` like the serial duals.
 Each later round warm-starts from potentials that leave the last plan tight under the new rotation, and returns only the rows a cheaper column now undercuts.
-Clouds of unequal size make staircases of small flows, where one simplex pivot ships what takes shortest paths dozens of steps, so they run the serial network simplex, the block pricing spread over the team and the pivot on one thread.
+Clouds of unequal size make staircases of small flows, where one simplex pivot ships what takes shortest paths dozens of steps, so they run the serial network simplex, the block pricing spread over the team.
+For `f16`, a team of one warp also keeps the tree in preorder, so its first lane finds each pivot's cycle and leaving arc and the whole warp moves the subtree as one span, while `f32` and wider teams pivot on one thread.
 Gromov-Wasserstein starts from each flip's plan on the warp that solved it, with the same solvers on the costs $-G$ and the vertex gradient as a sparse product by $D_y$, then a dense one by $D_x$: clouds up to 192 points take a block per pair, 8 warps while the pairs leave the device idle and one warp once they fill it, and larger ones run a block per start after the flips.
 A plan never outgrows $n + m$ arcs, so ties of any kind, as in lattices, repeated points or symmetric shapes, solve like any other input: the simplex keeps a spanning tree, and shortest paths ship whole rows between equal clouds.
 The two solvers share one region of a warp's state, as a pair runs only one of them.
