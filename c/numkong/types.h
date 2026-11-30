@@ -2926,6 +2926,10 @@ NUMKONG_CONSTEXPR int nk_size_span_checked_(nk_size_t count, nk_size_t stride, n
 
 NUMKONG_CONSTEXPR nk_f32_t nk_f32_abs_(nk_f32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_f64_t nk_f64_abs_(nk_f64_t x) { return x < 0 ? -x : x; }
+
+/** Quiet NaNs, which C names portably only in <tt>\<math.h\></tt>. */
+NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return __builtin_nan(""); }
+NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return __builtin_nanf(""); }
 NUMKONG_CONSTEXPR nk_i64_t nk_i32_abs_(nk_i32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_u32_t nk_u32_abs_(nk_u32_t x) { return x; }
 

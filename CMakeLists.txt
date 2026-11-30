@@ -613,12 +613,21 @@ if (NUMKONG_BUILD_TEST)
         add_test(NAME numkong_parallel_test COMMAND numkong_parallel_test)
     endif ()
 
+    # Header-only consumers may build with `-ffast-math -fno-finite-math-only`, which folds `x - x == 0`
+    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|IntelLLVM)$" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT
+                                                                               STREQUAL "MSVC")
+        set_source_files_properties(
+            test/shapes_fast_math.cpp PROPERTIES COMPILE_OPTIONS "-ffast-math;-fno-finite-math-only"
+                                                 SKIP_PRECOMPILE_HEADERS ON
+        )
+    endif ()
     # Every capability's cross file compiling its kernels inline, with the stubbed dispatch points and finder, over the C
     # headers and the containers alone, as the C++ SDK links the library; capabilities this CPU lacks are skipped.
     add_executable(
         numkong_cpu_header_test
-        test/main_header.cpp test/cross_serial.cpp test/cross_x8664.cpp test/cross_x8664amx.cpp test/cross_arm64.cpp
-        test/cross_riscv64.cpp test/cross_ppc64.cpp test/cross_loongarch64.cpp test/cross_wasm.cpp
+        test/main_header.cpp test/shapes_fast_math.cpp test/cross_serial.cpp test/cross_x8664.cpp
+        test/cross_x8664amx.cpp test/cross_arm64.cpp test/cross_riscv64.cpp test/cross_ppc64.cpp
+        test/cross_loongarch64.cpp test/cross_wasm.cpp
     )
     target_link_libraries(
         numkong_cpu_header_test numkong_header numkong_cpu_capabilities_compiled numkong_warnings fmt::fmt

@@ -39,6 +39,7 @@ struct nk_shapes_packed_header_f32_metal_t {
     float scale;
     float spreads[3];
     float max_radius;
+    float quarter_scale;
 };
 
 /** One allocation the launcher resolved: the host bytes it spans and its GPU address. */
@@ -95,6 +96,22 @@ inline void nk_quaternion_to_mat3x3_f32_metal_(device float const *quaternion, t
     matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
 }
 
+/** Whether two packs hold only finite points, as @c nk_shapes_packs_finite_f32_serial_ tells from
+ *  their largest radii. */
+inline bool nk_shapes_packs_finite_f16_metal_(device uchar const *a_packed, device uchar const *b_packed) {
+    uint const a_bits = as_type<uint>(nk_shapes_packed_header_f16_metal_(a_packed)->max_radius);
+    uint const b_bits = as_type<uint>(nk_shapes_packed_header_f16_metal_(b_packed)->max_radius);
+    return (a_bits & 0x7F800000u) != 0x7F800000u && (b_bits & 0x7F800000u) != 0x7F800000u;
+}
+
+/** The unit of a pack's points, which its distances multiply them by, as
+ *  @c nk_shapes_unit_f32_serial_ reads it from the pack's scale. */
+inline float nk_shapes_unit_f16_metal_(device uchar const *packed) {
+    float const scale = nk_shapes_packed_header_f16_metal_(packed)->scale;
+    uint const bits = as_type<uint>(scale);
+    return bits > 0x3F800000u && bits < 0x7F800000u && !(bits & 0x007FFFFFu) ? scale : 1;
+}
+
 /** The first of the 8 flips holding the least distance, as @c nk_shapes_best_flip_f32_serial_
  *  picks. */
 inline uint nk_shapes_best_flip_metal_(thread float const *flip_distances) {
@@ -112,8 +129,10 @@ inline void nk_shapes_write_best_flip_metal_(device uchar *results, device float
                                              thread float const *flip_distances) {
 #pragma clang fp contract(off) reassociate(off)
     uint const best_flip = nk_shapes_best_flip_metal_(flip_distances);
+    // A non-finite coordinate propagates as NaN, whatever its passes found
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
     device float *results_row = (device float *)(results + row * arguments.results_stride);
-    results_row[column] = flip_distances[best_flip];
+    results_row[column] = finite ? flip_distances[best_flip] : NAN;
     if (!arguments.rotations) return;
     bool const clouds = nk_shapes_packed_header_f16_metal_(row_packed)->points &&
                         nk_shapes_packed_header_f16_metal_(column_packed)->points;
@@ -128,10 +147,11 @@ inline void nk_shapes_write_best_flip_metal_(device uchar *results, device float
     for (uint output_row = 0; output_row != 3; ++output_row)
         for (uint output_column = 0; output_column != 3; ++output_column)
             rotation[output_row * 3 + output_column] =
-                !clouds ? (output_row == output_column ? 1.0f : 0.0f)
-                        : row_axes[output_row] * inner_column[output_column] +
-                              row_axes[3 + output_row] * inner_column[3 + output_column] +
-                              row_axes[6 + output_row] * inner_column[6 + output_column];
+                !finite   ? NAN
+                : !clouds ? (output_row == output_column ? 1.0f : 0.0f)
+                          : row_axes[output_row] * inner_column[output_column] +
+                                row_axes[3 + output_row] * inner_column[3 + output_column] +
+                                row_axes[6 + output_row] * inner_column[6 + output_column];
 }
 
 #pragma endregion Packs
@@ -232,8 +252,10 @@ inline void nk_shapes_nearest_squares_below_f16_metal_(float outer_x, float oute
  *  off and the gap and the computed distance add 5. */
 inline float nk_hausdorff_bound_packed_f16_metal_(device uchar const *a_packed, device uchar const *b_packed) {
 #pragma clang fp contract(off) reassociate(off)
-    float const a_radius = nk_shapes_packed_header_f16_metal_(a_packed)->max_radius;
-    float const b_radius = nk_shapes_packed_header_f16_metal_(b_packed)->max_radius;
+    float const a_radius = nk_shapes_packed_header_f16_metal_(a_packed)->max_radius *
+                           nk_shapes_unit_f16_metal_(a_packed);
+    float const b_radius = nk_shapes_packed_header_f16_metal_(b_packed)->max_radius *
+                           nk_shapes_unit_f16_metal_(b_packed);
     float const slack = 8 * 0x1p-24f * (a_radius + b_radius);
     float const gap = fabs(a_radius - b_radius) - slack;
     return gap > 0 ? gap : 0;
@@ -252,15 +274,19 @@ inline void nk_shapes_direction_simdgroup_f16_metal_(device uchar const *outer_p
     device half const *outer_axes = nk_shapes_packed_axes_f16_metal_(outer_packed, outer_stride);
     device half const *inner_axes = nk_shapes_packed_axes_f16_metal_(inner_packed, inner_stride);
     float const count = float(outer_count);
+    // The pass runs on the inner cloud's unit, with the outer points moved onto it
+    float const inner_unit = nk_shapes_unit_f16_metal_(inner_packed);
+    float const outer_factor = nk_shapes_unit_f16_metal_(outer_packed) / inner_unit;
     float sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (uint first = 0; first < outer_count && live_flips; first += 32) {
         uint const point = first + lane;
         float distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         if (point < outer_count) {
-            nk_shapes_nearest_squares_f16_metal_(outer_axes[point], outer_axes[outer_stride + point],
-                                                 outer_axes[2 * outer_stride + point], inner_axes, inner_stride,
-                                                 inner_count, live_flips, distances);
-            for (uint flip = 0; flip != 8; ++flip) distances[flip] = precise::sqrt(distances[flip]);
+            nk_shapes_nearest_squares_f16_metal_(outer_axes[point] * outer_factor,
+                                                 outer_axes[outer_stride + point] * outer_factor,
+                                                 outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
+                                                 inner_stride, inner_count, live_flips, distances);
+            for (uint flip = 0; flip != 8; ++flip) distances[flip] = precise::sqrt(distances[flip]) * inner_unit;
         }
         for (uint flip = 0; flip != 8; ++flip) {
             sums[flip] += simd_sum(distances[flip]);
@@ -285,14 +311,20 @@ inline bool nk_shapes_farthest_simdgroup_f16_metal_(device uchar const *outer_pa
     device half const *inner_axes = nk_shapes_packed_axes_f16_metal_(inner_packed, inner_stride);
     uint const inner_visits = nk_shapes_visit_stride_metal_(inner_count);
     float const limit_squared = limit * limit;
+    // The pass runs on the inner cloud's unit, with the outer points moved onto it
+    float const inner_unit = nk_shapes_unit_f16_metal_(inner_packed);
+    float const outer_factor = nk_shapes_unit_f16_metal_(outer_packed) / inner_unit;
+    float const squared_unit = inner_unit * inner_unit;
     for (uint first = 0; first < outer_count; first += 32) {
         uint const point = first + lane;
         if (point < outer_count) {
-            float nearest[8];
-            nk_shapes_nearest_squares_below_f16_metal_(outer_axes[point], outer_axes[outer_stride + point],
-                                                       outer_axes[2 * outer_stride + point], inner_axes, inner_stride,
-                                                       inner_count, inner_visits, farthest, nearest);
-            for (uint flip = 0; flip != 8; ++flip) farthest[flip] = fmax(nearest[flip], farthest[flip]);
+            float nearest[8], below[8];
+            for (uint flip = 0; flip != 8; ++flip) below[flip] = farthest[flip] / squared_unit;
+            nk_shapes_nearest_squares_below_f16_metal_(outer_axes[point] * outer_factor,
+                                                       outer_axes[outer_stride + point] * outer_factor,
+                                                       outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
+                                                       inner_stride, inner_count, inner_visits, below, nearest);
+            for (uint flip = 0; flip != 8; ++flip) farthest[flip] = fmax(nearest[flip] * squared_unit, farthest[flip]);
         }
         float least = INFINITY;
         for (uint flip = 0; flip != 8; ++flip) {
@@ -314,8 +346,10 @@ inline void nk_chamfer_flips_simdgroup_packed_f16_metal_(device uchar const *row
 #pragma clang fp contract(off) reassociate(off)
     uint const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
     uint const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
-    if (!rows || !columns) {
-        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
+    if (!finite || !rows || !columns) {
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = !finite ? NAN : rows == columns ? 0 : INFINITY;
         return;
     }
     float means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -348,8 +382,10 @@ inline void nk_hausdorff_flips_simdgroup_packed_f16_metal_(device uchar const *r
 #pragma clang fp contract(off) reassociate(off)
     uint const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
     uint const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
-    if (!rows || !columns) {
-        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
+    if (!finite || !rows || !columns) {
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = !finite ? NAN : rows == columns ? 0 : INFINITY;
         return;
     }
     float const gap = nk_hausdorff_bound_packed_f16_metal_(row_packed, column_packed);
@@ -559,9 +595,14 @@ inline void nk_qr_orthogonal_factor_f32_metal_(thread float const *input, thread
 
 /** The left factor, the singular values on the diagonal positions, and the right factor of the
  *  row-major @p a . */
-inline void nk_svd3x3_f32_metal_(thread float const *a, thread float *svd_left, thread float *svd_diagonal,
+inline void nk_svd3x3_f32_metal_(thread float const *input, thread float *svd_left, thread float *svd_diagonal,
                                  thread float *svd_right) {
 #pragma clang fp contract(off) reassociate(off)
+    // Past 2²⁹ Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two, as in serial
+    float a[9], largest = 0, shrink = 1;
+    for (uint cell = 0; cell != 9; ++cell) largest = fmax(largest, fabs(input[cell]));
+    while (largest * shrink > 0x1p29f) shrink *= 0x1p-16f;
+    for (uint cell = 0; cell != 9; ++cell) a[cell] = input[cell] * shrink;
     float ata[9], quaternion[4] = {0, 0, 0, 1}, product[9];
     for (uint row = 0; row != 3; ++row)
         for (uint column = row; column != 3; ++column)
@@ -591,7 +632,8 @@ inline void nk_svd3x3_f32_metal_(thread float const *a, thread float *svd_left, 
     float const squared_1 = product[1] * product[1] + product[4] * product[4] + product[7] * product[7];
     float const squared_2 = product[2] * product[2] + product[5] * product[5] + product[8] * product[8];
     nk_qr_orthogonal_factor_f32_metal_(product, svd_left);
-    svd_diagonal[0] = sqrt(squared_0), svd_diagonal[4] = sqrt(squared_1), svd_diagonal[8] = sqrt(squared_2);
+    svd_diagonal[0] = sqrt(squared_0) / shrink, svd_diagonal[4] = sqrt(squared_1) / shrink;
+    svd_diagonal[8] = sqrt(squared_2) / shrink;
 }
 
 inline float nk_det3x3_f32_metal_(thread float const *m) {
@@ -716,7 +758,7 @@ inline float nk_rmsds_folded_f32_metal_(thread float const *cross_covariance, fl
         for (uint cell = 0; cell != 9; ++cell) trace += rotation[cell] * cross_covariance[cell];
         residual = norms_squared - 2 * trace;
     }
-    return fmax(residual, 0.0f);
+    return residual < 0 ? 0 : residual;
 }
 
 /** The superposed RMSD of two packs of F16 points on a whole simdgroup, in every lane. Every lane
@@ -725,21 +767,27 @@ inline float nk_rmsds_folded_f32_metal_(thread float const *cross_covariance, fl
 inline float nk_rmsds_pair_f16_metal_(device uchar const *row_packed, device uchar const *column_packed, uint lane) {
 #pragma clang fp contract(off) reassociate(off)
     uint const count = nk_shapes_packed_header_f16_metal_(row_packed)->points;
+    if (!nk_shapes_packs_finite_f16_metal_(row_packed, column_packed)) return NAN;
     if (!count) return 0;
+    // Both frames on the larger of their units, by exact powers of two
+    float const a_unit = nk_shapes_unit_f16_metal_(row_packed), b_unit = nk_shapes_unit_f16_metal_(column_packed);
+    float const unit = fmax(a_unit, b_unit), a_factor = a_unit / unit, b_factor = b_unit / unit;
     uint axis_stride;
     device half const *a_axes = nk_shapes_packed_axes_f16_metal_(row_packed, axis_stride);
     device half const *b_axes = nk_shapes_packed_axes_f16_metal_(column_packed, axis_stride);
     float cross_covariance[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, norms_squared = 0;
     for (uint point = lane; point < count; point += 32) {
-        float const a[3] = {a_axes[point], a_axes[axis_stride + point], a_axes[2 * axis_stride + point]};
-        float const b[3] = {b_axes[point], b_axes[axis_stride + point], b_axes[2 * axis_stride + point]};
+        float const a[3] = {a_axes[point] * a_factor, a_axes[axis_stride + point] * a_factor,
+                            a_axes[2 * axis_stride + point] * a_factor};
+        float const b[3] = {b_axes[point] * b_factor, b_axes[axis_stride + point] * b_factor,
+                            b_axes[2 * axis_stride + point] * b_factor};
         for (uint row = 0; row != 3; ++row)
             for (uint column = 0; column != 3; ++column) cross_covariance[row * 3 + column] += a[row] * b[column];
         for (uint axis = 0; axis != 3; ++axis) norms_squared += a[axis] * a[axis] + b[axis] * b[axis];
     }
     for (uint cell = 0; cell != 9; ++cell) cross_covariance[cell] = simd_sum(cross_covariance[cell]);
     float const residual = nk_rmsds_folded_f32_metal_(cross_covariance, simd_sum(norms_squared));
-    return precise::sqrt(precise::divide(residual, float(count)));
+    return unit * precise::sqrt(precise::divide(residual, float(count)));
 }
 
 kernel void nk_rmsds_packed_f16_metal_kernel_(
@@ -780,7 +828,7 @@ struct nk_shapes_network_metal_t {
     device long const *gradient;
     device half const *row_axes, *column_axes;
     uint row_stride, column_stride, points_stride, rows, columns, gradient_shift;
-    float cost_scales[2], cost_cap, tolerance, gradient_tolerance;
+    float cost_scales[2], cost_cap, tolerance, gradient_tolerance, column_factor;
 };
 
 /** The network of one pair over the slot at @p slot , for clouds of up to @p largest points,
@@ -803,8 +851,10 @@ inline nk_shapes_network_metal_t nk_shapes_network_f16_metal_(device uchar *slot
     network.column_axes = nk_shapes_packed_axes_f16_metal_(column_packed, network.column_stride);
     network.rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
     network.columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
+    // The pair runs on the row cloud's unit, the column points moved onto it
+    network.column_factor = nk_shapes_unit_f16_metal_(column_packed) / nk_shapes_unit_f16_metal_(row_packed);
     float const radii = nk_shapes_packed_header_f16_metal_(row_packed)->max_radius +
-                        nk_shapes_packed_header_f16_metal_(column_packed)->max_radius;
+                        nk_shapes_packed_header_f16_metal_(column_packed)->max_radius * network.column_factor;
     // 2⁴⁰ over the power of two above radii², in two normal halves, so capped costs scale exactly
     int const exponent = int((as_type<uint>(radii * radii) >> 23) & 0xFF), scale_exponent = 166 - exponent;
     network.cost_scales[0] = ldexp(1.0f, scale_exponent / 2);
@@ -1166,8 +1216,9 @@ inline float nk_wassersteinprocrustes_flip_f16_metal_(thread nk_shapes_network_m
     if (lane == 0) nk_shapes_tree_northwest_f16_metal_(network);
     for (;;) {
         for (uint column = lane; column < network.columns; column += 32) {
-            float const x = network.column_axes[column], y = network.column_axes[network.column_stride + column],
-                        z = network.column_axes[2 * network.column_stride + column];
+            float const x = network.column_axes[column] * network.column_factor;
+            float const y = network.column_axes[network.column_stride + column] * network.column_factor;
+            float const z = network.column_axes[2 * network.column_stride + column] * network.column_factor;
             for (uint axis = 0; axis != 3; ++axis)
                 network.rotated_points[axis * network.points_stride + column] = current[axis * 3] * x +
                                                                                 current[axis * 3 + 1] * y +
@@ -1217,7 +1268,7 @@ inline bool nk_shapes_column_first_f16_metal_(device uchar const *row_packed, de
     for (uint axis_offset = 0; axis_offset != 3 * axis_bytes; axis_offset += axis_bytes)
         for (uint index = axis_offset; index != axis_offset + points_bytes; ++index)
             if (row_bytes[index] != column_bytes[index]) return column_bytes[index] < row_bytes[index];
-    return false;
+    return column_header->scale < row_header->scale;
 }
 
 /** 𝑄ₐᵀ × @p inner × 𝑄ᵦ, as @c nk_shapes_rotation_f32_serial_ composes it. */
@@ -1297,8 +1348,10 @@ inline void nk_shapes_write_transport_metal_(device uchar *results, device float
                                              thread nk_shapes_transport_pair_metal_t const &opened, float distance,
                                              thread float const *inner) {
 #pragma clang fp contract(off) reassociate(off)
+    // A non-finite coordinate propagates as NaN, and the distance moves off the row cloud's unit
+    bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
     device float *results_row = (device float *)(results + opened.row * arguments.results_stride);
-    results_row[opened.column] = distance;
+    results_row[opened.column] = finite ? distance * nk_shapes_unit_f16_metal_(opened.row_packed) : NAN;
     if (!arguments.rotations) return;
     float pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     if (opened.rows && opened.columns)
@@ -1306,7 +1359,7 @@ inline void nk_shapes_write_transport_metal_(device uchar *results, device float
                                       nk_shapes_packed_header_f16_metal_(opened.column_packed)->frame, pair_rotation);
     device float *pair_output = rotations + opened.pair * 9;
     for (uint cell = 0; cell != 9; ++cell)
-        pair_output[cell] = pair_rotation[opened.swapped ? cell % 3 * 3 + cell / 3 : cell];
+        pair_output[cell] = finite ? pair_rotation[opened.swapped ? cell % 3 * 3 + cell / 3 : cell] : NAN;
 }
 
 /** Solves flips @p rank , @p rank + @p simdgroups , … of a pair of F16 packs on one simdgroup, over
@@ -1326,10 +1379,12 @@ inline float nk_wassersteinprocrustes_flips_simdgroup_packed_f16_metal_(device u
     // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹, as the launcher passes it
     nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_((device uchar *)scratch, max(rows, columns),
                                                                            row_packed, column_packed, 0x1p-50f);
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
     float best = INFINITY, parity_best = INFINITY;
     for (uint flip = rank; flip < 8; flip += simdgroups) {
-        float cost = rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-        if (rows && columns)
+        // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
+        float cost = !finite ? NAN : rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (finite && rows && columns)
             cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation, nullptr, 0, parity_best);
         if (records && lane == 0) {
             threadgroup float *record = records + flip * nk_shapes_record_metal_k;
@@ -1352,12 +1407,15 @@ inline float nk_wassersteinprocrustes_simdgroup_packed_f16_metal_(device uchar c
                                                                   device uchar const *b_packed, device void *scratch,
                                                                   threadgroup float *records, uint rank,
                                                                   uint simdgroups, uint lane) {
+    if (!nk_shapes_packs_finite_f16_metal_(a_packed, b_packed)) return NAN;
+    float const unit = nk_shapes_unit_f16_metal_(nk_shapes_column_first_f16_metal_(a_packed, b_packed) ? b_packed
+                                                                                                       : a_packed);
     float best = nk_wassersteinprocrustes_flips_simdgroup_packed_f16_metal_(a_packed, b_packed, scratch, records, rank,
                                                                             simdgroups, lane);
     if (simdgroups == 1) {
         // Lane 0 wrote the records, which a caller may read on any lane
         simdgroup_barrier(mem_flags::mem_threadgroup);
-        return precise::sqrt(best);
+        return unit * precise::sqrt(best);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     best = records[0];
@@ -1367,7 +1425,7 @@ inline float nk_wassersteinprocrustes_simdgroup_packed_f16_metal_(device uchar c
     }
     // No simdgroup records its next pair before every one has read these
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    return precise::sqrt(best);
+    return unit * precise::sqrt(best);
 }
 
 /*  Each launch's workspace opens with a head per pair, @c head_bytes apart: its flip and start
@@ -1389,8 +1447,11 @@ kernel void nk_wassersteinprocrustes_packed_f16_metal_kernel_(
         uint const flip = uint(item & 7);
         device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
         device coherent(device) float *records = (device coherent(device) float *)(head + 2);
-        float cost = opened.rows == opened.columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-        if (opened.rows && opened.columns) {
+        // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
+        bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
+        float cost = !finite ? NAN : opened.rows == opened.columns ? 0 : INFINITY;
+        float rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (finite && opened.rows && opened.columns) {
             float parity_best = INFINITY;
             // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
             nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_(
@@ -1452,7 +1513,7 @@ inline nk_shapes_gromov_metal_t nk_shapes_gromov_f16_metal_(uint largest, thread
     uint const distance_bits = min((62 - cell_bits) / 2, 24u), mass_bits = 32 - clz(max(cells - 1, 1u));
     uint const solver_bits = min(42u, 62 - cell_bits), gradient_bits = 2 * distance_bits + mass_bits;
     float const reach = 2 * fmax(nk_shapes_packed_header_f16_metal_(row_packed)->max_radius,
-                                 nk_shapes_packed_header_f16_metal_(column_packed)->max_radius);
+                                 nk_shapes_packed_header_f16_metal_(column_packed)->max_radius * network.column_factor);
     int const reach_exponent = int((as_type<uint>(reach) >> 23) & 0xFF) - 126;
     gromov.distance_scale = as_type<float>(uint(clamp(127 + int(distance_bits) - reach_exponent, 1, 254)) << 23);
     gromov.gradient_shift = gradient_bits > solver_bits ? gradient_bits - solver_bits : 0;
@@ -1682,8 +1743,8 @@ inline float nk_gromovwassersteins_starts_f16_metal_(thread nk_shapes_network_me
         simdgroup_barrier(mem_flags::mem_device);
         nk_shapes_distances_f16_metal_(network.row_axes, network.row_stride, rows, gromov.distance_scale,
                                        gromov.row_distances, lane);
-        nk_shapes_distances_f16_metal_(network.column_axes, network.column_stride, columns, gromov.distance_scale,
-                                       gromov.column_distances, lane);
+        nk_shapes_distances_f16_metal_(network.column_axes, network.column_stride, columns,
+                                       gromov.distance_scale * network.column_factor, gromov.column_distances, lane);
         simdgroup_barrier(mem_flags::mem_device);
         if (lane == 0)
             spreads = nk_shapes_distance_spread_f16_metal_(gromov.row_distances, rows) +
@@ -1740,11 +1801,13 @@ inline float nk_gromovwassersteins_simdgroup_packed_f16_metal_(device uchar cons
     nk_shapes_network_metal_t network = nk_shapes_network_f16_metal_(slot, largest, row_packed, column_packed,
                                                                      0x1p-50f);
     nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(largest, network, row_packed, column_packed);
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
     float kept_costs[2] = {INFINITY, INFINITY};
     for (uint flip = rank; flip < 8; flip += simdgroups) {
         uint const mirrored = popcount(flip) & 1;
-        float cost = rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-        if (rows && columns)
+        // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
+        float cost = !finite ? NAN : rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (finite && rows && columns)
             cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation,
                                                             mirrored ? gromov.improper_plan : gromov.proper_plan,
                                                             gromov.plan_stride, kept_costs[mirrored]);
@@ -1792,8 +1855,9 @@ inline float nk_gromovwassersteins_simdgroup_packed_f16_metal_(device uchar cons
         // No simdgroup records its next pair before every one has read these
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    if (!finite) return NAN;
     if (!rows || !columns) return rows == columns ? 0 : INFINITY;
-    return precise::sqrt(fmax(best, 0.0f)) / 2;
+    return nk_shapes_unit_f16_metal_(row_packed) * precise::sqrt(best < 0 ? 0 : best) / 2;
 }
 
 /** The flips of Gromov-Wasserstein, one item per simdgroup, each leaving its record and best plan
@@ -1812,8 +1876,11 @@ kernel void nk_gromovwassersteins_flips_packed_f16_metal_kernel_(
         nk_shapes_transport_pair_metal_(a_table, b_table, arguments, item >> 3, opened);
         uint const flip = uint(item & 7);
         device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
-        float cost = opened.rows == opened.columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-        if (opened.rows && opened.columns) {
+        // A non-finite pair's NaN cost compares with nothing, so no start reads an unwritten plan
+        bool const finite = nk_shapes_packs_finite_f16_metal_(opened.row_packed, opened.column_packed);
+        float cost = !finite ? NAN : opened.rows == opened.columns ? 0 : INFINITY;
+        float rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (finite && opened.rows && opened.columns) {
             uint const largest = max(opened.rows, opened.columns);
             float parity_best = INFINITY;
             // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
@@ -1889,7 +1956,7 @@ kernel void nk_gromovwassersteins_packed_f16_metal_kernel_(
         float inner[9];
         for (uint cell = 0; cell != 9; ++cell) inner[cell] = records[best_record * nk_shapes_record_metal_k + 1 + cell];
         float const distance = !opened.rows || !opened.columns ? (opened.rows == opened.columns ? 0 : INFINITY)
-                                                               : precise::sqrt(fmax(least, 0.0f)) / 2;
+                                                               : precise::sqrt(least < 0 ? 0 : least) / 2;
         nk_shapes_write_transport_metal_(results, rotations, arguments, opened, distance, inner);
     }
 }

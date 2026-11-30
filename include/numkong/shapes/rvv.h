@@ -205,12 +205,15 @@ NUMKONG_INLINE vfloat32m2_t nk_shapes_least_flips_f32m1_rvv_(vfloat32m1x8_t near
     return __riscv_vle32_v_f32m2(least, 8);
 }
 
-/** One @c f16 outer point in f32, as the 3 lanes of a strided load across the axes. */
+/** One @c f16 outer point in f32 times @p outer_factor , as the 3 lanes of a strided load across
+ *  the axes. */
 NUMKONG_INLINE void nk_shapes_outer_point_f16_rvv_(nk_f16_t const *outer_axes, nk_size_t outer_stride,
-                                                   nk_size_t outer_index, nk_f32_t *outer_point) {
+                                                   nk_size_t outer_index, nk_f32_t outer_factor,
+                                                   nk_f32_t *outer_point) {
     vuint16m1_t const bits_u16m1 = __riscv_vlse16_v_u16m1((nk_u16_t const *)outer_axes + outer_index,
                                                           outer_stride * sizeof(nk_u16_t), 3);
-    __riscv_vse32_v_f32m2(outer_point, nk_f16m1_to_f32m2_rvv_(bits_u16m1, 3), 3);
+    __riscv_vse32_v_f32m2(outer_point, __riscv_vfmul_vf_f32m2(nk_f16m1_to_f32m2_rvv_(bits_u16m1, 3), outer_factor, 3),
+                          3);
 }
 
 /** A register pair of @c f16 coordinates widened to f32. */
@@ -218,11 +221,13 @@ NUMKONG_INLINE vfloat32m2_t nk_shapes_load_axis_f16_rvv_(nk_u16_t const *bits, n
     return nk_f16m1_to_f32m2_rvv_(__riscv_vle16_v_u16m1(bits, vector_length), vector_length);
 }
 
-/** One outer point's sweep of @c f16 inner points, each load widened to a register pair that runs
- *  one register after the other. Lanes past the last point stay infinite, so they never win. */
+/** One outer point's sweep of @c f16 inner points, each load widened to a register pair times
+ *  @p inner_factor that runs one register after the other. Lanes past the last point stay infinite,
+ *  so they never win. */
 NUMKONG_INLINE vfloat32m1x8_t nk_shapes_sweep_nearest_f16_rvv_(nk_f32_t const *outer_point, nk_f16_t const *inner_axes,
                                                                nk_size_t inner_stride, nk_size_t inner_count,
-                                                               vfloat32m1_t infinity_f32m1, nk_size_t full_length) {
+                                                               nk_f32_t inner_factor, vfloat32m1_t infinity_f32m1,
+                                                               nk_size_t full_length) {
     nk_u16_t const *inner_x = (nk_u16_t const *)inner_axes, *inner_y = inner_x + inner_stride;
     nk_u16_t const *inner_z = inner_y + inner_stride;
     nk_size_t const pair_length = 2 * full_length, pairs_end = inner_count & ~(pair_length - 1);
@@ -231,9 +236,12 @@ NUMKONG_INLINE vfloat32m1x8_t nk_shapes_sweep_nearest_f16_rvv_(nk_f32_t const *o
                                                                infinity_f32m1, infinity_f32m1, infinity_f32m1,
                                                                infinity_f32m1, infinity_f32m1);
     for (nk_size_t inner_index = 0; inner_index != pairs_end; inner_index += pair_length) {
-        vfloat32m2_t const pair_x_f32m2 = nk_shapes_load_axis_f16_rvv_(inner_x + inner_index, pair_length);
-        vfloat32m2_t const pair_y_f32m2 = nk_shapes_load_axis_f16_rvv_(inner_y + inner_index, pair_length);
-        vfloat32m2_t const pair_z_f32m2 = nk_shapes_load_axis_f16_rvv_(inner_z + inner_index, pair_length);
+        vfloat32m2_t const pair_x_f32m2 = __riscv_vfmul_vf_f32m2(
+            nk_shapes_load_axis_f16_rvv_(inner_x + inner_index, pair_length), inner_factor, pair_length);
+        vfloat32m2_t const pair_y_f32m2 = __riscv_vfmul_vf_f32m2(
+            nk_shapes_load_axis_f16_rvv_(inner_y + inner_index, pair_length), inner_factor, pair_length);
+        vfloat32m2_t const pair_z_f32m2 = __riscv_vfmul_vf_f32m2(
+            nk_shapes_load_axis_f16_rvv_(inner_z + inner_index, pair_length), inner_factor, pair_length);
         nearest_f32m1x8 = nk_shapes_lower_nearest_f32m1_rvv_(
             nearest_f32m1x8, outer_x, outer_y, outer_z, __riscv_vget_v_f32m2_f32m1(pair_x_f32m2, 0),
             __riscv_vget_v_f32m2_f32m1(pair_y_f32m2, 0), __riscv_vget_v_f32m2_f32m1(pair_z_f32m2, 0), full_length);
@@ -245,11 +253,14 @@ NUMKONG_INLINE vfloat32m1x8_t nk_shapes_sweep_nearest_f16_rvv_(nk_f32_t const *o
         nk_size_t const left = inner_count - pairs_end;
         vfloat32m2_t const infinity_f32m2 = __riscv_vcreate_v_f32m1_f32m2(infinity_f32m1, infinity_f32m1);
         vfloat32m2_t const pair_x_f32m2 = __riscv_vmv_v_v_f32m2_tu(
-            infinity_f32m2, nk_shapes_load_axis_f16_rvv_(inner_x + pairs_end, left), left);
+            infinity_f32m2,
+            __riscv_vfmul_vf_f32m2(nk_shapes_load_axis_f16_rvv_(inner_x + pairs_end, left), inner_factor, left), left);
         vfloat32m2_t const pair_y_f32m2 = __riscv_vmv_v_v_f32m2_tu(
-            infinity_f32m2, nk_shapes_load_axis_f16_rvv_(inner_y + pairs_end, left), left);
+            infinity_f32m2,
+            __riscv_vfmul_vf_f32m2(nk_shapes_load_axis_f16_rvv_(inner_y + pairs_end, left), inner_factor, left), left);
         vfloat32m2_t const pair_z_f32m2 = __riscv_vmv_v_v_f32m2_tu(
-            infinity_f32m2, nk_shapes_load_axis_f16_rvv_(inner_z + pairs_end, left), left);
+            infinity_f32m2,
+            __riscv_vfmul_vf_f32m2(nk_shapes_load_axis_f16_rvv_(inner_z + pairs_end, left), inner_factor, left), left);
         nearest_f32m1x8 = nk_shapes_lower_nearest_f32m1_rvv_(
             nearest_f32m1x8, outer_x, outer_y, outer_z, __riscv_vget_v_f32m2_f32m1(pair_x_f32m2, 0),
             __riscv_vget_v_f32m2_f32m1(pair_y_f32m2, 0), __riscv_vget_v_f32m2_f32m1(pair_z_f32m2, 0), full_length);
@@ -304,19 +315,14 @@ NUMKONG_INLINE nk_f32_t nk_shapes_reverse_sum_f32_rvv_(nk_f32_t const *reverse, 
     return __riscv_vfmv_f_s_f32m1_f32(sum_f32m1);
 }
 
-/** Fused Chamfer flips of @c f16 packs in f32 lanes. The 3 axes past the reverse minima hold the
- *  inner cloud widened once per pair, so the sweeps neither convert nor change the vector type. */
-NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f16_rvv_(void const *row_packed, void const *column_packed,
-                                                            nk_f32_t limit, void *workspace, nk_size_t workspace_bytes,
-                                                            nk_f32_t *chamfers) {
-    nk_shapes_mutual_f16_t views;
-    nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(row_packed, column_packed, workspace, workspace_bytes,
-                                                                  chamfers, &views);
-    if (status != nk_success_k || !views.outer_count) return status;
-    nk_size_t const reverse_stride = views.reverse_stride, inner_count = views.inner_count;
-    if (workspace_bytes < 11 * reverse_stride * sizeof(nk_f32_t)) return nk_unexpected_dimensions_k;
-    nk_f32_t *reverse_minima = views.reverse_minima, *inner_axes = reverse_minima + 8 * reverse_stride;
-    nk_u16_t const *inner_bits = (nk_u16_t const *)views.inner_axes;
+/** Fused Chamfer flips of the @c f16 pair @p views opened, in f32 lanes on the pair's unit. The 3
+ *  axes past the reverse minima hold the inner cloud widened and moved onto the unit once per pair,
+ *  so the sweeps neither convert nor change the vector type. */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f16_rvv_(nk_shapes_mutual_f16_t const *views, nk_f32_t limit,
+                                                     nk_f32_t *chamfers) {
+    nk_size_t const reverse_stride = views->reverse_stride, inner_count = views->inner_count;
+    nk_f32_t *reverse_minima = views->reverse_minima, *inner_axes = reverse_minima + 8 * reverse_stride;
+    nk_u16_t const *inner_bits = (nk_u16_t const *)views->inner_axes;
     nk_size_t vector_length;
     for (nk_size_t index = 0; index < 8 * reverse_stride; index += vector_length) {
         vector_length = __riscv_vsetvl_e32m8(8 * reverse_stride - index);
@@ -328,17 +334,21 @@ NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f16_rvv_(void const *row_pack
             vector_length = __riscv_vsetvl_e16m1(inner_count - index);
             __riscv_vse32_v_f32m2(
                 inner_axes + axis * reverse_stride + index,
-                nk_shapes_load_axis_f16_rvv_(inner_bits + axis * views.inner_stride + index, vector_length),
+                __riscv_vfmul_vf_f32m2(
+                    nk_shapes_load_axis_f16_rvv_(inner_bits + axis * views->inner_stride + index, vector_length),
+                    views->inner_factor, vector_length),
                 vector_length);
         }
     nk_size_t const full_length = __riscv_vsetvlmax_e32m1();
     vfloat32m1_t const infinity_f32m1 = __riscv_vfmv_v_f_f32m1(NUMKONG_F32_INF, full_length);
-    nk_f32_t const outer_points = (nk_f32_t)views.outer_count, inner_points = (nk_f32_t)inner_count;
-    nk_f32_t const threshold = 2 * limit * outer_points;
+    nk_f32_t const outer_points = (nk_f32_t)views->outer_count, inner_points = (nk_f32_t)inner_count;
+    nk_f32_t const unit_limit = limit / views->unit;
+    nk_f32_t const threshold = 2 * unit_limit * outer_points;
     vfloat32m2_t sums_f32m2 = __riscv_vfmv_v_f_f32m2(0, 8);
     nk_f32_t outer_point[3], sums[8];
-    for (nk_size_t outer_index = 0; outer_index != views.outer_count; ++outer_index) {
-        nk_shapes_outer_point_f16_rvv_(views.outer_axes, views.outer_stride, outer_index, outer_point);
+    for (nk_size_t outer_index = 0; outer_index != views->outer_count; ++outer_index) {
+        nk_shapes_outer_point_f16_rvv_(views->outer_axes, views->outer_stride, outer_index, views->outer_factor,
+                                       outer_point);
         vfloat32m1x8_t const nearest_f32m1x8 = nk_shapes_sweep_mutual_f32m1_rvv_(
             outer_point, inner_axes, inner_count, reverse_minima, reverse_stride, infinity_f32m1, full_length);
         sums_f32m2 = __riscv_vfadd_vv_f32m2(
@@ -347,20 +357,19 @@ NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f16_rvv_(void const *row_pack
             8);
         if (__riscv_vcpop_m_b16(__riscv_vmfgt_vf_f32m2_b16(sums_f32m2, threshold, 8), 8) == 8) {
             __riscv_vse32_v_f32m2(sums, sums_f32m2, 8);
-            if (nk_shapes_mutual_past_limit_f32_serial_(sums, outer_points, limit, chamfers)) return nk_success_k;
+            if (nk_shapes_mutual_past_limit_f32_serial_(sums, outer_points, unit_limit, views->unit, chamfers)) return;
         }
     }
     __riscv_vse32_v_f32m2(sums, sums_f32m2, 8);
     for (int flip = 0; flip != 8; ++flip) {
         nk_f32_t const reverse_sum = nk_shapes_reverse_sum_f32_rvv_(reverse_minima + flip * reverse_stride,
                                                                     inner_count);
-        chamfers[flip] = (sums[flip] / outer_points + reverse_sum / inner_points) / 2;
+        chamfers[flip] = (sums[flip] / outer_points + reverse_sum / inner_points) / 2 * views->unit;
     }
-    return nk_success_k;
 }
 
-/** Hausdorff flips of @c f16 packs in f32 lanes: a pair stops once every flip's farthest square
- *  passes @p limit , whose square rounds, so the distance confirms it. */
+/** Hausdorff flips of @c f16 packs in f32 lanes on the pair's unit: a pair stops once every flip's
+ *  farthest square passes @p limit , whose square rounds, so the distance confirms it. */
 NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_rvv_(void const *row_packed, void const *column_packed,
                                                        nk_f32_t limit, nk_f32_t *hausdorffs) {
     nk_size_t const rows = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;
@@ -369,9 +378,12 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_rvv_(void const *row_packed, v
         for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = rows == columns ? 0 : NUMKONG_F32_INF;
         return;
     }
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
     nk_f32_t const gap = nk_shapes_radius_gap_f32_serial_(row_packed, column_packed);
+    limit /= unit;
     if (gap > limit) {
-        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap;
+        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap * unit;
         return;
     }
     nk_size_t row_stride, column_stride;
@@ -389,10 +401,11 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_rvv_(void const *row_packed, v
         nk_size_t const outer_stride = direction ? column_stride : row_stride;
         nk_size_t const inner_stride = direction ? row_stride : column_stride;
         nk_size_t const outer_count = direction ? columns : rows, inner_count = direction ? rows : columns;
+        nk_f32_t const outer_factor = factors[direction], inner_factor = factors[!direction];
         for (nk_size_t outer_index = 0; outer_index != outer_count && !rejected; ++outer_index) {
-            nk_shapes_outer_point_f16_rvv_(outer_axes, outer_stride, outer_index, outer_point);
+            nk_shapes_outer_point_f16_rvv_(outer_axes, outer_stride, outer_index, outer_factor, outer_point);
             vfloat32m1x8_t const nearest_f32m1x8 = nk_shapes_sweep_nearest_f16_rvv_(
-                outer_point, inner_axes, inner_stride, inner_count, infinity_f32m1, full_length);
+                outer_point, inner_axes, inner_stride, inner_count, inner_factor, infinity_f32m1, full_length);
             farthest_f32m2 = __riscv_vfmax_vv_f32m2(
                 farthest_f32m2, nk_shapes_least_flips_f32m1_rvv_(nearest_f32m1x8, infinity_f32m1, full_length), 8);
             nk_f32_t const least = __riscv_vfmv_f_s_f32m1_f32(
@@ -400,7 +413,7 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_rvv_(void const *row_packed, v
             rejected = least > limit_squared && nk_sqrt_f32_rvv_(least) > limit;
         }
     }
-    __riscv_vse32_v_f32m2(hausdorffs, __riscv_vfsqrt_v_f32m2(farthest_f32m2, 8), 8);
+    __riscv_vse32_v_f32m2(hausdorffs, __riscv_vfmul_vf_f32m2(__riscv_vfsqrt_v_f32m2(farthest_f32m2, 8), unit, 8), 8);
 }
 
 /** The parts of the 8 flips' squared distances from one outer point to @p vector_length inner
@@ -539,16 +552,20 @@ NUMKONG_INLINE vfloat64m4_t nk_shapes_least_flips_f64m1_rvv_(vfloat64m1x8_t near
     return __riscv_vle64_v_f64m4(least, 8);
 }
 
-/** A register pair of @c f32 coordinates widened to f64. */
-NUMKONG_INLINE vfloat64m2_t nk_shapes_load_axis_f32_rvv_(nk_f32_t const *axis, nk_size_t vector_length) {
-    return __riscv_vfwcvt_f_f_v_f64m2(__riscv_vle32_v_f32m1(axis, vector_length), vector_length);
+/** A register pair of @c f32 coordinates widened to f64, times @p factor . */
+NUMKONG_INLINE vfloat64m2_t nk_shapes_load_axis_f32_rvv_(nk_f32_t const *axis, nk_f64_t factor,
+                                                         nk_size_t vector_length) {
+    return __riscv_vfmul_vf_f64m2(__riscv_vfwcvt_f_f_v_f64m2(__riscv_vle32_v_f32m1(axis, vector_length), vector_length),
+                                  factor, vector_length);
 }
 
-/** One outer point's sweep of @c f32 inner points, each load widened to a register pair that runs
- *  one register after the other. Lanes past the last point stay infinite, so they never win. */
+/** One outer point's sweep of @c f32 inner points, each load widened to a register pair times
+ *  @p inner_factor that runs one register after the other. Lanes past the last point stay infinite,
+ *  so they never win. */
 NUMKONG_INLINE vfloat64m1x8_t nk_shapes_sweep_nearest_f32_rvv_(nk_f64_t const *outer_point, nk_f32_t const *inner_axes,
                                                                nk_size_t inner_stride, nk_size_t inner_count,
-                                                               vfloat64m1_t infinity_f64m1, nk_size_t full_length) {
+                                                               nk_f64_t inner_factor, vfloat64m1_t infinity_f64m1,
+                                                               nk_size_t full_length) {
     nk_f32_t const *inner_x = inner_axes, *inner_y = inner_x + inner_stride, *inner_z = inner_y + inner_stride;
     nk_size_t const pair_length = 2 * full_length, pairs_end = inner_count & ~(pair_length - 1);
     nk_f64_t const outer_x = outer_point[0], outer_y = outer_point[1], outer_z = outer_point[2];
@@ -556,9 +573,12 @@ NUMKONG_INLINE vfloat64m1x8_t nk_shapes_sweep_nearest_f32_rvv_(nk_f64_t const *o
                                                                infinity_f64m1, infinity_f64m1, infinity_f64m1,
                                                                infinity_f64m1, infinity_f64m1);
     for (nk_size_t inner_index = 0; inner_index != pairs_end; inner_index += pair_length) {
-        vfloat64m2_t const pair_x_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_x + inner_index, pair_length);
-        vfloat64m2_t const pair_y_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_y + inner_index, pair_length);
-        vfloat64m2_t const pair_z_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_z + inner_index, pair_length);
+        vfloat64m2_t const pair_x_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_x + inner_index, inner_factor,
+                                                                       pair_length);
+        vfloat64m2_t const pair_y_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_y + inner_index, inner_factor,
+                                                                       pair_length);
+        vfloat64m2_t const pair_z_f64m2 = nk_shapes_load_axis_f32_rvv_(inner_z + inner_index, inner_factor,
+                                                                       pair_length);
         nearest_f64m1x8 = nk_shapes_lower_nearest_f64m1_rvv_(
             nearest_f64m1x8, outer_x, outer_y, outer_z, __riscv_vget_v_f64m2_f64m1(pair_x_f64m2, 0),
             __riscv_vget_v_f64m2_f64m1(pair_y_f64m2, 0), __riscv_vget_v_f64m2_f64m1(pair_z_f64m2, 0), full_length);
@@ -570,11 +590,11 @@ NUMKONG_INLINE vfloat64m1x8_t nk_shapes_sweep_nearest_f32_rvv_(nk_f64_t const *o
         nk_size_t const left = inner_count - pairs_end;
         vfloat64m2_t const infinity_f64m2 = __riscv_vcreate_v_f64m1_f64m2(infinity_f64m1, infinity_f64m1);
         vfloat64m2_t const pair_x_f64m2 = __riscv_vmv_v_v_f64m2_tu(
-            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_x + pairs_end, left), left);
+            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_x + pairs_end, inner_factor, left), left);
         vfloat64m2_t const pair_y_f64m2 = __riscv_vmv_v_v_f64m2_tu(
-            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_y + pairs_end, left), left);
+            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_y + pairs_end, inner_factor, left), left);
         vfloat64m2_t const pair_z_f64m2 = __riscv_vmv_v_v_f64m2_tu(
-            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_z + pairs_end, left), left);
+            infinity_f64m2, nk_shapes_load_axis_f32_rvv_(inner_z + pairs_end, inner_factor, left), left);
         nearest_f64m1x8 = nk_shapes_lower_nearest_f64m1_rvv_(
             nearest_f64m1x8, outer_x, outer_y, outer_z, __riscv_vget_v_f64m2_f64m1(pair_x_f64m2, 0),
             __riscv_vget_v_f64m2_f64m1(pair_y_f64m2, 0), __riscv_vget_v_f64m2_f64m1(pair_z_f64m2, 0), full_length);
@@ -629,18 +649,12 @@ NUMKONG_INLINE nk_f64_t nk_shapes_reverse_sum_f64_rvv_(nk_f64_t const *reverse, 
     return __riscv_vfmv_f_s_f64m1_f64(sum_f64m1);
 }
 
-/** Fused Chamfer flips of @c f32 packs in f64 lanes, widening the inner cloud once per pair as the
- *  @c f16 ones do. */
-NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f32_rvv_(void const *row_packed, void const *column_packed,
-                                                            nk_f64_t limit, void *workspace, nk_size_t workspace_bytes,
-                                                            nk_f64_t *chamfers) {
-    nk_shapes_mutual_f32_t views;
-    nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(row_packed, column_packed, workspace, workspace_bytes,
-                                                                  chamfers, &views);
-    if (status != nk_success_k || !views.outer_count) return status;
-    nk_size_t const reverse_stride = views.reverse_stride, inner_count = views.inner_count;
-    if (workspace_bytes < 11 * reverse_stride * sizeof(nk_f64_t)) return nk_unexpected_dimensions_k;
-    nk_f64_t *reverse_minima = views.reverse_minima, *inner_axes = reverse_minima + 8 * reverse_stride;
+/** Fused Chamfer flips of the @c f32 pair @p views opened, in f64 lanes on the pair's unit,
+ *  widening the inner cloud once per pair as the @c f16 ones do. */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f32_rvv_(nk_shapes_mutual_f32_t const *views, nk_f64_t limit,
+                                                     nk_f64_t *chamfers) {
+    nk_size_t const reverse_stride = views->reverse_stride, inner_count = views->inner_count;
+    nk_f64_t *reverse_minima = views->reverse_minima, *inner_axes = reverse_minima + 8 * reverse_stride;
     nk_size_t vector_length;
     for (nk_size_t index = 0; index < 8 * reverse_stride; index += vector_length) {
         vector_length = __riscv_vsetvl_e64m8(8 * reverse_stride - index);
@@ -650,21 +664,22 @@ NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f32_rvv_(void const *row_pack
     for (nk_size_t axis = 0; axis != 3; ++axis)
         for (nk_size_t index = 0; index < inner_count; index += vector_length) {
             vector_length = __riscv_vsetvl_e32m1(inner_count - index);
-            __riscv_vse64_v_f64m2(
-                inner_axes + axis * reverse_stride + index,
-                nk_shapes_load_axis_f32_rvv_(views.inner_axes + axis * views.inner_stride + index, vector_length),
-                vector_length);
+            __riscv_vse64_v_f64m2(inner_axes + axis * reverse_stride + index,
+                                  nk_shapes_load_axis_f32_rvv_(views->inner_axes + axis * views->inner_stride + index,
+                                                               views->inner_factor, vector_length),
+                                  vector_length);
         }
     nk_size_t const full_length = __riscv_vsetvlmax_e64m1();
     vfloat64m1_t const infinity_f64m1 = __riscv_vfmv_v_f_f64m1(NUMKONG_F64_INF, full_length);
-    nk_f64_t const outer_points = (nk_f64_t)views.outer_count, inner_points = (nk_f64_t)inner_count;
-    nk_f64_t const threshold = 2 * limit * outer_points;
+    nk_f64_t const outer_points = (nk_f64_t)views->outer_count, inner_points = (nk_f64_t)inner_count;
+    nk_f64_t const unit_limit = limit / views->unit;
+    nk_f64_t const threshold = 2 * unit_limit * outer_points;
     vfloat64m4_t sums_f64m4 = __riscv_vfmv_v_f_f64m4(0, 8);
     nk_f64_t outer_point[3], sums[8];
-    for (nk_size_t outer_index = 0; outer_index != views.outer_count; ++outer_index) {
-        outer_point[0] = views.outer_axes[outer_index],
-        outer_point[1] = views.outer_axes[views.outer_stride + outer_index];
-        outer_point[2] = views.outer_axes[2 * views.outer_stride + outer_index];
+    for (nk_size_t outer_index = 0; outer_index != views->outer_count; ++outer_index) {
+        outer_point[0] = views->outer_axes[outer_index] * views->outer_factor;
+        outer_point[1] = views->outer_axes[views->outer_stride + outer_index] * views->outer_factor;
+        outer_point[2] = views->outer_axes[2 * views->outer_stride + outer_index] * views->outer_factor;
         vfloat64m1x8_t const nearest_f64m1x8 = nk_shapes_sweep_mutual_f64m1_rvv_(
             outer_point, inner_axes, inner_count, reverse_minima, reverse_stride, infinity_f64m1, full_length);
         sums_f64m4 = __riscv_vfadd_vv_f64m4(
@@ -673,16 +688,15 @@ NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f32_rvv_(void const *row_pack
             8);
         if (__riscv_vcpop_m_b16(__riscv_vmfgt_vf_f64m4_b16(sums_f64m4, threshold, 8), 8) == 8) {
             __riscv_vse64_v_f64m4(sums, sums_f64m4, 8);
-            if (nk_shapes_mutual_past_limit_f64_serial_(sums, outer_points, limit, chamfers)) return nk_success_k;
+            if (nk_shapes_mutual_past_limit_f64_serial_(sums, outer_points, unit_limit, views->unit, chamfers)) return;
         }
     }
     __riscv_vse64_v_f64m4(sums, sums_f64m4, 8);
     for (int flip = 0; flip != 8; ++flip) {
         nk_f64_t const reverse_sum = nk_shapes_reverse_sum_f64_rvv_(reverse_minima + flip * reverse_stride,
                                                                     inner_count);
-        chamfers[flip] = (sums[flip] / outer_points + reverse_sum / inner_points) / 2;
+        chamfers[flip] = (sums[flip] / outer_points + reverse_sum / inner_points) / 2 * views->unit;
     }
-    return nk_success_k;
 }
 
 /** Hausdorff flips of @c f32 packs in f64 lanes, stopping as the @c f16 pair does. */
@@ -694,9 +708,12 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_rvv_(void const *row_packed, v
         for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = rows == columns ? 0 : NUMKONG_F64_INF;
         return;
     }
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_f64_t const gap = nk_shapes_radius_gap_f64_serial_(row_packed, column_packed);
+    limit /= unit;
     if (gap > limit) {
-        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap;
+        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap * unit;
         return;
     }
     nk_size_t row_stride, column_stride;
@@ -714,11 +731,13 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_rvv_(void const *row_packed, v
         nk_size_t const outer_stride = direction ? column_stride : row_stride;
         nk_size_t const inner_stride = direction ? row_stride : column_stride;
         nk_size_t const outer_count = direction ? columns : rows, inner_count = direction ? rows : columns;
+        nk_f64_t const outer_factor = factors[direction], inner_factor = factors[!direction];
         for (nk_size_t outer_index = 0; outer_index != outer_count && !rejected; ++outer_index) {
-            outer_point[0] = outer_axes[outer_index], outer_point[1] = outer_axes[outer_stride + outer_index];
-            outer_point[2] = outer_axes[2 * outer_stride + outer_index];
+            outer_point[0] = outer_axes[outer_index] * outer_factor;
+            outer_point[1] = outer_axes[outer_stride + outer_index] * outer_factor;
+            outer_point[2] = outer_axes[2 * outer_stride + outer_index] * outer_factor;
             vfloat64m1x8_t const nearest_f64m1x8 = nk_shapes_sweep_nearest_f32_rvv_(
-                outer_point, inner_axes, inner_stride, inner_count, infinity_f64m1, full_length);
+                outer_point, inner_axes, inner_stride, inner_count, inner_factor, infinity_f64m1, full_length);
             farthest_f64m4 = __riscv_vfmax_vv_f64m4(
                 farthest_f64m4, nk_shapes_least_flips_f64m1_rvv_(nearest_f64m1x8, infinity_f64m1, full_length), 8);
             nk_f64_t const least = __riscv_vfmv_f_s_f64m1_f64(
@@ -726,7 +745,7 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_rvv_(void const *row_packed, v
             rejected = least > limit_squared && nk_sqrt_f64_rvv_(least) > limit;
         }
     }
-    __riscv_vse64_v_f64m4(hausdorffs, __riscv_vfsqrt_v_f64m4(farthest_f64m4, 8), 8);
+    __riscv_vse64_v_f64m4(hausdorffs, __riscv_vfmul_vf_f64m4(__riscv_vfsqrt_v_f64m4(farthest_f64m4, 8), unit, 8), 8);
 }
 
 /** Squared distances from a row point to rotated column points in fused multiply-adds, which also
@@ -1590,18 +1609,23 @@ NUMKONG_INLINE void nk_shapes_pack_f32_rvv_(nk_f32_t const *points, nk_size_t co
 NUMKONG_API nk_status_t nk_shapes_pack_f16_rvv(nk_f16_t const *points, nk_size_t count, void *packed,
                                                nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_shapes_moments_f16_rvv_(points, count, centroid, covariance);
     nk_shapes_pack_f16_rvv_(points, count, centroid, covariance, 1, packed);
+    nk_f32_t const scale = nk_shapes_safe_scale_f16_serial_(points, count, centroid, packed);
+    if (scale != 1) nk_shapes_pack_f16_rvv_(points, count, centroid, covariance, scale, packed);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_rvv(nk_f16_t const *points, nk_size_t count, void *packed,
                                                           nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_f32_t const radius = nk_shapes_moments_f16_rvv_(points, count, centroid, covariance);
-    nk_shapes_pack_f16_rvv_(points, count, centroid, covariance, radius > 0 ? radius : 1, packed);
+    nk_shapes_pack_f16_rvv_(points, count, centroid, covariance, nk_shapes_normalized_scale_f32_serial_(radius),
+                            packed);
     return nk_success_k;
 }
 
@@ -1611,6 +1635,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_f32_rvv(nk_f32_t const *points, nk_size_t
     nk_f64_t centroid[3], covariance[6];
     nk_shapes_moments_f32_rvv_(points, count, centroid, covariance);
     nk_shapes_pack_f32_rvv_(points, count, centroid, covariance, 1, packed);
+    nk_f64_t const scale = nk_shapes_safe_scale_f32_serial_(points, count, centroid, packed);
+    if (scale != 1) nk_shapes_pack_f32_rvv_(points, count, centroid, covariance, scale, packed);
     return nk_success_k;
 }
 
@@ -1619,7 +1645,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_rvv(nk_f32_t const *points
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t centroid[3], covariance[6];
     nk_f64_t const radius = nk_shapes_moments_f32_rvv_(points, count, centroid, covariance);
-    nk_shapes_pack_f32_rvv_(points, count, centroid, covariance, radius > 0 ? radius : 1, packed);
+    nk_shapes_pack_f32_rvv_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
+                            packed);
     return nk_success_k;
 }
 
@@ -1633,11 +1660,18 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_rvv(void const *const *a_packed, 
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_status_t const status = nk_shapes_chamfer_flips_f16_rvv_(a_packed[row], b_packed[column], pair_limit,
-                                                                        workspace, workspace_bytes, chamfers);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_shapes_mutual_f16_t views;
+            nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(a_packed[row], b_packed[column], workspace,
+                                                                          workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            // The flips widen the inner cloud into 3 more axes past the 8 of reverse minima
+            if (views.outer_count && workspace_bytes < 11 * views.reverse_stride * sizeof(nk_f32_t))
+                return nk_unexpected_dimensions_k;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            if (views.outer_count) nk_shapes_chamfer_flips_f16_rvv_(&views, pair_limit, chamfers);
+            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -1653,9 +1687,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_rvv(void const *const *a_packed
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_hausdorff_flips_f16_rvv_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f32_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -1671,11 +1708,18 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_rvv(void const *const *a_packed, 
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_status_t const status = nk_shapes_chamfer_flips_f32_rvv_(a_packed[row], b_packed[column], pair_limit,
-                                                                        workspace, workspace_bytes, chamfers);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_shapes_mutual_f32_t views;
+            nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(a_packed[row], b_packed[column], workspace,
+                                                                          workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            // The flips widen the inner cloud into 3 more axes past the 8 of reverse minima
+            if (views.outer_count && workspace_bytes < 11 * views.reverse_stride * sizeof(nk_f64_t))
+                return nk_unexpected_dimensions_k;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            if (views.outer_count) nk_shapes_chamfer_flips_f32_rvv_(&views, pair_limit, chamfers);
+            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -1691,9 +1735,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_rvv(void const *const *a_packed
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_hausdorff_flips_f32_rvv_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -1713,12 +1760,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rvv(void const *cons
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_rvv_(
-                    &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_rvv_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f16_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1738,16 +1788,20 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_rvv(void const *const *
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views)) {
                 nk_f32_t const loss = nk_shapes_gromov_wasserstein_f16_rvv_(
                     &views, pair.rows, pair.columns, pair.tolerance,
-                    ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius,
-                    ((nk_shapes_packed_header_f32_t const *)pair.column_packed)->max_radius, pair.inner);
-                results_row[column] = nk_sqrt_f32_serial_(loss > 0 ? loss : 0) / 2;
+                    ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius * pair.factors[0],
+                    ((nk_shapes_packed_header_f32_t const *)pair.column_packed)->max_radius * pair.factors[1],
+                    pair.inner);
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(loss < 0 ? 0 : loss) / 2;
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f16_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1767,12 +1821,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rvv(void const *cons
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
             if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_rvv_(
-                    &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_rvv_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1794,22 +1851,31 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rvv(void const *const *
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride);
+        nk_f64_t cached_factor = 1;
+        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
+            int const opened = nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views);
+            // The cached matrix is this row's cloud at its factor, on whichever side it is solved
+            if (opened && pair.factors[pair.swapped] != cached_factor)
+                nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
+                                                views.points_stride, cached_distances),
+                    cached_factor = pair.factors[pair.swapped];
+            if (opened) {
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.row_points : views.column_points,
                                                 pair.swapped ? pair.rows : pair.columns, views.points_stride,
                                                 pair_distances);
                 nk_f64_t const loss = nk_shapes_gromov_wasserstein_f32_rvv_(
                     &views, pair.rows, pair.columns, pair.tolerance, pair.swapped ? pair_distances : cached_distances,
                     pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
+                results_row[column] = pair.unit * (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1832,9 +1898,15 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_rvv_(void const *packed) {
     return nk_shapes_sum_lanes_f32m2_rvv_(norm_f32m2, max_vector_length);
 }
 
-/** Superposed RMSD of one pair of @c f16 packs with Ga + Gb in @p norms_squared, M in @c f32. */
-NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_rvv_(void const *row_packed, void const *column_packed,
-                                               nk_f32_t norms_squared) {
+/** Superposed RMSD of one pair of @c f16 packs with Ga and Gb in @p row_norm and @p column_norm ,
+ *  M in @c f32, both frames on the larger unit. */
+NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_rvv_(void const *row_packed, void const *column_packed, nk_f32_t row_norm,
+                                               nk_f32_t column_norm) {
+    nk_f32_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f32_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
     nk_size_t const count = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1865,17 +1937,20 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_rvv_(void const *row_packed, void cons
         zy_f32m2 = __riscv_vfmacc_vv_f32m2_tu(zy_f32m2, a_z_f32m2, b_y_f32m2, vector_length);
         zz_f32m2 = __riscv_vfmacc_vv_f32m2_tu(zz_f32m2, a_z_f32m2, b_z_f32m2, vector_length);
     }
-    nk_f32_t const cross_covariance[9] = {nk_shapes_sum_lanes_f32m2_rvv_(xx_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(xy_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(xz_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(yx_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(yy_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(yz_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(zx_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(zy_f32m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f32m2_rvv_(zz_f32m2, max_vector_length)};
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
+    nk_f32_t const cross_factor = factors[0] * factors[1];
+    nk_f32_t const cross_covariance[9] = {nk_shapes_sum_lanes_f32m2_rvv_(xx_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(xy_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(xz_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(yx_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(yy_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(yz_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(zx_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(zy_f32m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f32m2_rvv_(zz_f32m2, max_vector_length) * cross_factor};
+    nk_f32_t const norms_squared = row_norm * factors[0] * factors[0] + column_norm * factors[1] * factors[1];
     nk_f32_t const residual = nk_rmsds_folded_f32_serial_(cross_covariance, norms_squared);
-    return nk_sqrt_f32_rvv_(residual / (nk_f32_t)count);
+    return unit * nk_sqrt_f32_rvv_(residual / (nk_f32_t)count);
 }
 
 /** A register group of @c f32 coordinates widened to f64. */
@@ -1886,6 +1961,11 @@ NUMKONG_INLINE vfloat64m2_t nk_rmsds_load_axis_f32_rvv_(nk_f32_t const *axis, nk
 /** Superposed RMSD of one pair of @c f32 packs: H in @c f64, then the residuals in plain @c f64,
  *  a register group per step. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_rvv_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1916,37 +1996,55 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_rvv_(void const *row_packed, void cons
         zy_f64m2 = __riscv_vfmacc_vv_f64m2_tu(zy_f64m2, b_z_f64m2, a_y_f64m2, vector_length);
         zz_f64m2 = __riscv_vfmacc_vv_f64m2_tu(zz_f64m2, b_z_f64m2, a_z_f64m2, vector_length);
     }
-    nk_f64_t const cross_covariance[9] = {nk_shapes_sum_lanes_f64m2_rvv_(xx_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(xy_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(xz_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(yx_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(yy_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(yz_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(zx_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(zy_f64m2, max_vector_length),
-                                          nk_shapes_sum_lanes_f64m2_rvv_(zz_f64m2, max_vector_length)};
-    nk_f64_t rotation[9];
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
+    nk_f64_t const cross_factor = factors[0] * factors[1];
+    nk_f64_t const cross_covariance[9] = {nk_shapes_sum_lanes_f64m2_rvv_(xx_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(xy_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(xz_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(yx_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(yy_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(yz_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(zx_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(zy_f64m2, max_vector_length) * cross_factor,
+                                          nk_shapes_sum_lanes_f64m2_rvv_(zz_f64m2, max_vector_length) * cross_factor};
+    nk_f64_t rotation[9], factored_rotation[9];
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
+    // The residuals start from the frame on the unit, R or Rᵀ times the other frame's factor
+    int const transposed = factors[0] != 1;
+    nk_f32_t const *base_x = transposed ? b_x : a_x, *other_x = transposed ? a_x : b_x;
+    nk_f32_t const *other_y = other_x + axis_stride, *other_z = other_y + axis_stride;
+    for (int cell = 0; cell != 9; ++cell)
+        factored_rotation[cell] = (transposed ? rotation[cell % 3 * 3 + cell / 3] : rotation[cell]) *
+                                  factors[!transposed];
     vfloat64m2_t sum_f64m2 = zero_f64m2;
     for (nk_size_t index = 0, vector_length; index < count; index += vector_length) {
         vector_length = __riscv_vsetvl_e32m1(count - index);
-        vfloat64m2_t const b_x_f64m2 = nk_rmsds_load_axis_f32_rvv_(b_x + index, vector_length);
-        vfloat64m2_t const b_y_f64m2 = nk_rmsds_load_axis_f32_rvv_(b_y + index, vector_length);
-        vfloat64m2_t const b_z_f64m2 = nk_rmsds_load_axis_f32_rvv_(b_z + index, vector_length);
+        vfloat64m2_t const other_x_f64m2 = nk_rmsds_load_axis_f32_rvv_(other_x + index, vector_length);
+        vfloat64m2_t const other_y_f64m2 = nk_rmsds_load_axis_f32_rvv_(other_y + index, vector_length);
+        vfloat64m2_t const other_z_f64m2 = nk_rmsds_load_axis_f32_rvv_(other_z + index, vector_length);
         for (int axis = 0; axis != 3; ++axis) {
-            vfloat64m2_t residual_f64m2 = nk_rmsds_load_axis_f32_rvv_(a_x + axis * axis_stride + index, vector_length);
-            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, rotation[axis * 3 + 0], b_x_f64m2, vector_length);
-            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, rotation[axis * 3 + 1], b_y_f64m2, vector_length);
-            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, rotation[axis * 3 + 2], b_z_f64m2, vector_length);
+            vfloat64m2_t residual_f64m2 = nk_rmsds_load_axis_f32_rvv_(base_x + axis * axis_stride + index,
+                                                                      vector_length);
+            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, factored_rotation[axis * 3 + 0], other_x_f64m2,
+                                                      vector_length);
+            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, factored_rotation[axis * 3 + 1], other_y_f64m2,
+                                                      vector_length);
+            residual_f64m2 = __riscv_vfnmsac_vf_f64m2(residual_f64m2, factored_rotation[axis * 3 + 2], other_z_f64m2,
+                                                      vector_length);
             sum_f64m2 = __riscv_vfmacc_vv_f64m2_tu(sum_f64m2, residual_f64m2, residual_f64m2, vector_length);
         }
     }
-    return nk_sqrt_f64_rvv_(nk_shapes_sum_lanes_f64m2_rvv_(sum_f64m2, max_vector_length) / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_rvv_(nk_shapes_sum_lanes_f64m2_rvv_(sum_f64m2, max_vector_length) / (nk_f64_t)count);
 }
 
 /** Superposed RMSD of one pair of @c f64 packs, like the @c f32 pair with H and the residuals
  *  compensated, a register per step. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_rvv_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1979,29 +2077,44 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_rvv_(void const *row_packed, void cons
         nk_dot2_f64m1_rvv_(&zy_f64m1, &zy_error_f64m1, b_z_f64m1, a_y_f64m1, vector_length);
         nk_dot2_f64m1_rvv_(&zz_f64m1, &zz_error_f64m1, b_z_f64m1, a_z_f64m1, vector_length);
     }
-    nk_f64_t const cross_covariance[9] = {
-        nk_dot_stable_sum_f64m1_rvv_(xx_f64m1, xx_error_f64m1), nk_dot_stable_sum_f64m1_rvv_(xy_f64m1, xy_error_f64m1),
-        nk_dot_stable_sum_f64m1_rvv_(xz_f64m1, xz_error_f64m1), nk_dot_stable_sum_f64m1_rvv_(yx_f64m1, yx_error_f64m1),
-        nk_dot_stable_sum_f64m1_rvv_(yy_f64m1, yy_error_f64m1), nk_dot_stable_sum_f64m1_rvv_(yz_f64m1, yz_error_f64m1),
-        nk_dot_stable_sum_f64m1_rvv_(zx_f64m1, zx_error_f64m1), nk_dot_stable_sum_f64m1_rvv_(zy_f64m1, zy_error_f64m1),
-        nk_dot_stable_sum_f64m1_rvv_(zz_f64m1, zz_error_f64m1)};
-    nk_f64_t rotation[9];
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
+    nk_f64_t const cross_factor = factors[0] * factors[1];
+    nk_f64_t const cross_covariance[9] = {nk_dot_stable_sum_f64m1_rvv_(xx_f64m1, xx_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(xy_f64m1, xy_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(xz_f64m1, xz_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(yx_f64m1, yx_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(yy_f64m1, yy_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(yz_f64m1, yz_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(zx_f64m1, zx_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(zy_f64m1, zy_error_f64m1) * cross_factor,
+                                          nk_dot_stable_sum_f64m1_rvv_(zz_f64m1, zz_error_f64m1) * cross_factor};
+    nk_f64_t rotation[9], factored_rotation[9];
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
+    // The residuals start from the frame on the unit, R or Rᵀ times the other frame's factor
+    int const transposed = factors[0] != 1;
+    nk_f64_t const *base_x = transposed ? b_x : a_x, *other_x = transposed ? a_x : b_x;
+    nk_f64_t const *other_y = other_x + axis_stride, *other_z = other_y + axis_stride;
+    for (int cell = 0; cell != 9; ++cell)
+        factored_rotation[cell] = (transposed ? rotation[cell % 3 * 3 + cell / 3] : rotation[cell]) *
+                                  factors[!transposed];
     vfloat64m1_t sum_f64m1 = zero_f64m1, compensation_f64m1 = zero_f64m1;
     for (nk_size_t index = 0, vector_length; index < count; index += vector_length) {
         vector_length = __riscv_vsetvl_e64m1(count - index);
-        vfloat64m1_t const b_x_f64m1 = __riscv_vle64_v_f64m1(b_x + index, vector_length);
-        vfloat64m1_t const b_y_f64m1 = __riscv_vle64_v_f64m1(b_y + index, vector_length);
-        vfloat64m1_t const b_z_f64m1 = __riscv_vle64_v_f64m1(b_z + index, vector_length);
+        vfloat64m1_t const other_x_f64m1 = __riscv_vle64_v_f64m1(other_x + index, vector_length);
+        vfloat64m1_t const other_y_f64m1 = __riscv_vle64_v_f64m1(other_y + index, vector_length);
+        vfloat64m1_t const other_z_f64m1 = __riscv_vle64_v_f64m1(other_z + index, vector_length);
         for (int axis = 0; axis != 3; ++axis) {
-            vfloat64m1_t residual_f64m1 = __riscv_vle64_v_f64m1(a_x + axis * axis_stride + index, vector_length);
-            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, rotation[axis * 3 + 0], b_x_f64m1, vector_length);
-            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, rotation[axis * 3 + 1], b_y_f64m1, vector_length);
-            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, rotation[axis * 3 + 2], b_z_f64m1, vector_length);
+            vfloat64m1_t residual_f64m1 = __riscv_vle64_v_f64m1(base_x + axis * axis_stride + index, vector_length);
+            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, factored_rotation[axis * 3 + 0], other_x_f64m1,
+                                                      vector_length);
+            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, factored_rotation[axis * 3 + 1], other_y_f64m1,
+                                                      vector_length);
+            residual_f64m1 = __riscv_vfnmsac_vf_f64m1(residual_f64m1, factored_rotation[axis * 3 + 2], other_z_f64m1,
+                                                      vector_length);
             nk_dot2_f64m1_rvv_(&sum_f64m1, &compensation_f64m1, residual_f64m1, residual_f64m1, vector_length);
         }
     }
-    return nk_sqrt_f64_rvv_(nk_dot_stable_sum_f64m1_rvv_(sum_f64m1, compensation_f64m1) / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_rvv_(nk_dot_stable_sum_f64m1_rvv_(sum_f64m1, compensation_f64m1) / (nk_f64_t)count);
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_rvv(void const *const *a_packed, nk_size_t rows,
@@ -2058,12 +2171,12 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_rvv(void const *const *a_packed, nk_
                                              : columns;
             for (nk_size_t column = column_begin; column != column_end; ++column)
                 column_norms[column - column_begin] = nk_rmsds_norm_f16_rvv_(b_packed[column]);
-            for (nk_size_t row = row_begin; row != row_end; ++row) {
-                nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
-                for (nk_size_t column = column_begin; column != column_end; ++column)
-                    results_row[column] = nk_rmsds_pair_f16_rvv_(
-                        a_packed[row], b_packed[column],
-                        row_norms[row - row_begin] + column_norms[column - column_begin]);
+            nk_size_t const tile_columns = column_end - column_begin;
+            for (nk_size_t cell = 0; cell != (row_end - row_begin) * tile_columns; ++cell) {
+                nk_size_t const row = row_begin + cell / tile_columns, column = column_begin + cell % tile_columns;
+                nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+                results_row[column] = nk_rmsds_pair_f16_rvv_(
+                    a_packed[row], b_packed[column], row_norms[row - row_begin], column_norms[column - column_begin]);
             }
         }
     }
@@ -2071,6 +2184,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_rvv(void const *const *a_packed, nk_
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f16_rvv(nk_size_t points, nk_size_t *bytes) {
+    if (!nk_shapes_pack_fits_f16_serial_(points)) return nk_unexpected_dimensions_k;
     *bytes = nk_shapes_packed_bytes_f16_serial_(points);
     return nk_success_k;
 }

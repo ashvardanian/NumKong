@@ -79,8 +79,11 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f32_rocm_(void const *a_packed,
                                                            unsigned lane, nk_f64_t *flip_distances) {
     nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
     nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F64_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f32_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f64_nan_() : a_count == b_count ? 0 : NUMKONG_F64_INF;
         return;
     }
     nk_size_t a_stride, b_stride;
@@ -93,15 +96,20 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f32_rocm_(void const *a_packed,
         nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);
+        nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f64_t const squared_unit = inner_unit * inner_unit;
         nk_f64_t const count = (nk_f64_t)outer_count;
         nk_f64_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             nk_f64_t distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f32_simt_(outer_axes[point], outer_axes[outer_stride + point],
-                                                    outer_axes[2 * outer_stride + point], inner_axes, inner_stride,
-                                                    inner_count, live_flips, distances);
+                nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
+                                                    outer_axes[outer_stride + point] * outer_factor,
+                                                    outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
+                                                    inner_stride, inner_count, live_flips, squared_unit, distances);
                 for (int flip = 0; flip != 8; ++flip) distances[flip] = __dsqrt_rn(distances[flip]);
             }
             for (int flip = 0; flip != 8; ++flip) {
@@ -138,8 +146,11 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_rocm_(void const *a_packed,
                                                            unsigned lane, nk_f32_t *flip_distances) {
     nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
     nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F32_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f16_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f32_nan_() : a_count == b_count ? 0 : NUMKONG_F32_INF;
         return;
     }
     nk_size_t a_stride, b_stride;
@@ -152,6 +163,10 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_rocm_(void const *a_packed,
         nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
+        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f32_t const squared_unit = inner_unit * inner_unit;
         nk_f32_t const count = (nk_f32_t)outer_count;
         nk_f32_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         for (nk_size_t first = 0; first < outer_count; first += 32) {
@@ -159,10 +174,10 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_rocm_(void const *a_packed,
             nk_f32_t distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             if (point < outer_count) {
                 nk_shapes_nearest_squares_f16_simt_(
-                    nk_shapes_coordinate_f16_simt_(outer_axes + point),
-                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point),
-                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point), inner_axes, inner_stride,
-                    inner_count, live_flips, distances);
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
+                    inner_stride, inner_count, live_flips, squared_unit, distances);
                 for (int flip = 0; flip != 8; ++flip) distances[flip] = __fsqrt_rn(distances[flip]);
             }
             for (int flip = 0; flip != 8; ++flip) {
@@ -200,8 +215,11 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f32_rocm_(void const *a_packe
                                                              unsigned lane, nk_f64_t *flip_distances) {
     nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
     nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F64_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f32_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f64_nan_() : a_count == b_count ? 0 : NUMKONG_F64_INF;
         return;
     }
     nk_f64_t const bound = nk_hausdorff_bound_packed_f32_simt_(a_packed, b_packed);
@@ -218,12 +236,17 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f32_rocm_(void const *a_packe
         nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);
+        nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f64_t const squared_unit = inner_unit * inner_unit;
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f32_simt_(outer_axes[point], outer_axes[outer_stride + point],
-                                                    outer_axes[2 * outer_stride + point], inner_axes, inner_stride,
-                                                    inner_count, 0xFF, nearest);
+                nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
+                                                    outer_axes[outer_stride + point] * outer_factor,
+                                                    outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
+                                                    inner_stride, inner_count, 0xFF, squared_unit, nearest);
                 for (int flip = 0; flip != 8; ++flip)
                     farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];
             }
@@ -263,8 +286,11 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f16_rocm_(void const *a_packe
                                                              unsigned lane, nk_f32_t *flip_distances) {
     nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
     nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F32_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f16_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f32_nan_() : a_count == b_count ? 0 : NUMKONG_F32_INF;
         return;
     }
     nk_f32_t const bound = nk_hausdorff_bound_packed_f16_simt_(a_packed, b_packed);
@@ -281,14 +307,18 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f16_rocm_(void const *a_packe
         nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
+        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f32_t const squared_unit = inner_unit * inner_unit;
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             if (point < outer_count) {
                 nk_shapes_nearest_squares_f16_simt_(
-                    nk_shapes_coordinate_f16_simt_(outer_axes + point),
-                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point),
-                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point), inner_axes, inner_stride,
-                    inner_count, 0xFF, nearest);
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
+                    inner_stride, inner_count, 0xFF, squared_unit, nearest);
                 for (int flip = 0; flip != 8; ++flip)
                     farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];
             }
@@ -700,7 +730,7 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         nk_size_t const columns = ((nk_shapes_packed_header_f64_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
         if ((rows > columns ? rows : columns) > schedule.class_limit) {
-            nk_f64_t const unsolvable = NUMKONG_F64_INF - NUMKONG_F64_INF;
+            nk_f64_t const unsolvable = nk_f64_nan_();
             if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, &unsolvable);
             continue;
         }
@@ -736,7 +766,7 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
         if ((rows > columns ? rows : columns) > schedule.class_limit) {
-            nk_f32_t const unsolvable = NUMKONG_F32_INF - NUMKONG_F32_INF;
+            nk_f32_t const unsolvable = nk_f32_nan_();
             if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, &unsolvable);
             continue;
         }

@@ -1652,11 +1652,14 @@ struct error_stats_t {
 
     /** Records one result against its reference, failing on NaN or when the error exceeds @p bound
      *  plus the rounding into @p actual_type_. Past that type's finite range, a saturated or
-     *  overflowed result of the reference's sign is exact, and non-finite references are only
-     *  counted, as @c accumulate_scalar does. */
+     *  overflowed result of the reference's sign is exact. Non-finite references hold to IEEE: a
+     *  NaN reference demands a NaN result, and an infinite one an infinity of its sign. */
     template <typename actual_type_, typename expected_type_>
-    void accumulate_bounded(actual_type_ actual, expected_type_ expected, nk_f64_t bound) noexcept {
+    void accumulate_bounded(actual_type_ actual, expected_type_ expected, nk_f64_t bound,
+                            std::source_location where = std::source_location::current()) noexcept {
         nk_f64_t const result = to_double(actual), reference = to_double(expected);
+        if (std::isnan(reference)) expect_true(std::isnan(result), "a NaN reference gave a number", where);
+        if (std::isinf(reference)) expect_true(result == reference, "an infinite reference gave another", where);
         if (!std::isfinite(reference)) return accumulate_scalar(actual, reference);
         nk_f64_t const limit = to_double(actual_type_::finite_max());
         bool const saturated = std::fabs(reference) > limit && std::fabs(result) >= limit &&
@@ -2065,6 +2068,7 @@ void run_each_cases();
 void run_trigonometry_cases();
 void run_geospatial_cases();
 void run_shapes_cases();
+void run_shapes_fast_math_cases();
 void run_sparse_cases();
 void run_vector_cases();
 void run_tensor_cases();

@@ -138,14 +138,25 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
     for (uint pair = thread_index; pair < frames * frames; pair += threads) {
         uint const row = pair / frames, column = pair % frames;
         if (row_begin + row >= arguments.rows || column_begin + column >= arguments.columns) continue;
+        device uchar const *row_pack = reinterpret_cast<device uchar const *>(packs[0][row]);
+        device uchar const *column_pack = reinterpret_cast<device uchar const *>(packs[1][column]);
+        // Both frames fold on the larger unit, and a non-finite coordinate propagates as NaN
+        float const row_unit = nk_shapes_unit_f16_metal_(row_pack);
+        float const column_unit = nk_shapes_unit_f16_metal_(column_pack);
+        float const unit = fmax(row_unit, column_unit), row_factor = row_unit / unit;
+        float const column_factor = column_unit / unit;
         float cross_covariance[9];
         for (uint row_axis = 0; row_axis != 3; ++row_axis)
             for (uint column_axis = 0; column_axis != 3; ++column_axis)
                 cross_covariance[row_axis * 3 + column_axis] =
-                    products[row_axis * frames + row][column_axis * frames + column];
-        float const residual = nk_rmsds_folded_f32_metal_(cross_covariance, norms[0][row] + norms[1][column]);
+                    products[row_axis * frames + row][column_axis * frames + column] * row_factor * column_factor;
+        float const residual = nk_rmsds_folded_f32_metal_(
+            cross_covariance,
+            norms[0][row] * row_factor * row_factor + norms[1][column] * column_factor * column_factor);
         device float *results_row = (device float *)(results + (row_begin + row) * arguments.results_stride);
-        results_row[column_begin + column] = points ? precise::sqrt(precise::divide(residual, float(points))) : 0.0f;
+        results_row[column_begin + column] = !nk_shapes_packs_finite_f16_metal_(row_pack, column_pack) ? NAN
+                                             : points ? unit * precise::sqrt(precise::divide(residual, float(points)))
+                                                      : 0.0f;
     }
 }
 
@@ -158,6 +169,16 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
 inline float nk_shapes_scale_apple10_(float largest_radius) {
     int const exponent = int((as_type<uint>(largest_radius) >> 23) & 0xFF) - 127 - 6;
     return exponent > 0 ? as_type<float>(uint(127 - exponent) << 23) : 1.0f;
+}
+
+/** The largest radius either direction of a pair stages, on the inner cloud's unit: both clouds'
+ *  largest radii in input units over the smaller unit, or the larger radius for in-range clouds. */
+inline float nk_shapes_reach_apple10_(device uchar const *row_packed, device uchar const *column_packed) {
+    float const row_unit = nk_shapes_unit_f16_metal_(row_packed);
+    float const column_unit = nk_shapes_unit_f16_metal_(column_packed);
+    float const row_radius = nk_shapes_packed_header_f16_metal_(row_packed)->max_radius * row_unit;
+    float const column_radius = nk_shapes_packed_header_f16_metal_(column_packed)->max_radius * column_unit;
+    return fmax(row_radius, column_radius) / fmin(row_unit, column_unit);
 }
 
 /** One packed point scaled by @p scale and rounded into F16, with its squared norm summed in F32
@@ -228,6 +249,9 @@ inline void nk_shapes_nearest_distances_f16_apple10_(device uchar const *outer_p
     device half const *outer_axes = nk_shapes_packed_axes_f16_metal_(outer_packed, outer_stride);
     device half const *inner_axes = nk_shapes_packed_axes_f16_metal_(inner_packed, inner_stride);
     float const inner_reach = nk_shapes_packed_header_f16_metal_(inner_packed)->max_radius * scale;
+    // The pass runs on the inner cloud's unit, with the outer points moved onto it
+    float const inner_unit = nk_shapes_unit_f16_metal_(inner_packed);
+    float const outer_factor = nk_shapes_unit_f16_metal_(outer_packed) / inner_unit;
     // Two threads share each outer row, the first scanning columns 0-31, the second 32-63
     uint const row = thread_index / 2, half_index = thread_index % 2;
 
@@ -246,14 +270,14 @@ inline void nk_shapes_nearest_distances_f16_apple10_(device uchar const *outer_p
     half coordinates[3], norm_high, norm_low;
     float norm;
     if (thread_index < side) {
-        nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + thread_index, outer_count, scale,
-                                     coordinates, norm, norm_high, norm_low);
+        nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + thread_index, outer_count,
+                                     scale * outer_factor, coordinates, norm, norm_high, norm_low);
         half const row_values[depth] = {coordinates[0], coordinates[1], coordinates[2], norm_high, norm_low, 1, 1};
         for (uint value = 0; value != depth; ++value) outer_stage[thread_index][value] = row_values[value];
     }
     // Each thread's tolerance follows the norm of the row it scans, not the one it staged
-    nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + row, outer_count, scale, coordinates, norm,
-                                 norm_high, norm_low);
+    nk_shapes_point_f16_apple10_(outer_axes, outer_stride, outer_first + row, outer_count, scale * outer_factor,
+                                 coordinates, norm, norm_high, norm_low);
     // Rounding of the 7-term expansion and the split norms, with room for the accelerators
     float const tolerance = 0x1p-19f * (norm + inner_reach * inner_reach);
     float least[8], others[8];
@@ -294,8 +318,9 @@ inline void nk_shapes_nearest_distances_f16_apple10_(device uchar const *outer_p
     }
     uint const point = outer_first + row;
     if (point < outer_count) {
-        float const outer_x = outer_axes[point], outer_y = outer_axes[outer_stride + point],
-                    outer_z = outer_axes[2 * outer_stride + point];
+        float const outer_x = outer_axes[point] * outer_factor;
+        float const outer_y = outer_axes[outer_stride + point] * outer_factor;
+        float const outer_z = outer_axes[2 * outer_stride + point] * outer_factor;
         // Each half finishes four flips
         for (uint flips = live_flips & (0xFu << (half_index * 4)); flips; flips &= flips - 1) {
             uint const flip = ctz(flips);
@@ -303,7 +328,8 @@ inline void nk_shapes_nearest_distances_f16_apple10_(device uchar const *outer_p
             uint const begin = rescan ? 0 : groups[flip] * group_points;
             uint const end = rescan ? inner_count : min(begin + group_points, inner_count);
             distances[flip] = precise::sqrt(nk_shapes_nearest_square_f16_metal_(outer_x, outer_y, outer_z, inner_axes,
-                                                                                inner_stride, begin, end, flip));
+                                                                                inner_stride, begin, end, flip)) *
+                              inner_unit;
         }
     }
 }
@@ -392,11 +418,12 @@ kernel void nk_chamfers_packed_f16_apple10_kernel_(
     device nk_shapes_packed_header_f32_metal_t const *row_header = nk_shapes_packed_header_f16_metal_(row_packed);
     device nk_shapes_packed_header_f32_metal_t const *column_header = nk_shapes_packed_header_f16_metal_(column_packed);
     uint const rows = row_header->points, columns = column_header->points;
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
     float flip_distances[8];
-    if (!rows || !columns)
-        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
+    if (!finite || !rows || !columns)
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = !finite ? NAN : rows == columns ? 0 : INFINITY;
     else {
-        float const scale = nk_shapes_scale_apple10_(fmax(row_header->max_radius, column_header->max_radius));
+        float const scale = nk_shapes_scale_apple10_(nk_shapes_reach_apple10_(row_packed, column_packed));
         float means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         uint live_flips = 0xFF; // Flips that may still end within the limit, alike on every thread
         nk_chamfer_direction_f16_apple10_(row_packed, column_packed, scale, arguments.limit, thread_index, simdgroup,
@@ -430,13 +457,14 @@ kernel void nk_hausdorffs_packed_f16_apple10_kernel_(
     device nk_shapes_packed_header_f32_metal_t const *column_header = nk_shapes_packed_header_f16_metal_(column_packed);
     uint const rows = row_header->points, columns = column_header->points;
     float const gap = nk_hausdorff_bound_packed_f16_metal_(row_packed, column_packed);
+    bool const finite = nk_shapes_packs_finite_f16_metal_(row_packed, column_packed);
     float flip_distances[8];
-    if (!rows || !columns)
-        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = rows == columns ? 0 : INFINITY;
+    if (!finite || !rows || !columns)
+        for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = !finite ? NAN : rows == columns ? 0 : INFINITY;
     else if (gap > arguments.limit)
         for (uint flip = 0; flip != 8; ++flip) flip_distances[flip] = gap;
     else {
-        float const scale = nk_shapes_scale_apple10_(fmax(row_header->max_radius, column_header->max_radius));
+        float const scale = nk_shapes_scale_apple10_(nk_shapes_reach_apple10_(row_packed, column_packed));
         float maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         uint live_flips = 0xFF; // Flips that may still end within the limit, alike on every thread
         nk_hausdorff_direction_f16_apple10_(row_packed, column_packed, scale, arguments.limit, thread_index, simdgroup,

@@ -384,18 +384,22 @@ void run_cross_cuda_cases() {
                     nk_attention_rope_bf16_cuda);
     run_kernel_case("nk_attention_rope_e4m3_cuda", test_attention_rope<e4m3_t, cuda_backend_t>, cuda,
                     nk_attention_rope_e4m3_cuda);
-    run_kernel_case("nk_wassersteinprocrustes_packed_f32_cuda",
-                    test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t>, cuda,
-                    nk_wassersteinprocrustes_workspace_size_f32_cuda, nk_wassersteinprocrustes_packed_f32_cuda);
-    run_kernel_case("nk_wassersteinprocrustes_packed_f16_cuda",
-                    test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t>, cuda,
-                    nk_wassersteinprocrustes_workspace_size_f16_cuda, nk_wassersteinprocrustes_packed_f16_cuda);
-    run_kernel_case("nk_gromovwassersteins_packed_f32_cuda",
-                    test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t>, cuda,
-                    nk_gromovwassersteins_workspace_size_f32_cuda, nk_gromovwassersteins_packed_f32_cuda);
-    run_kernel_case("nk_gromovwassersteins_packed_f16_cuda",
-                    test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t>, cuda,
-                    nk_gromovwassersteins_workspace_size_f16_cuda, nk_gromovwassersteins_packed_f16_cuda);
+    run_kernel_case(
+        "nk_wassersteinprocrustes_packed_f32_cuda",
+        test_transport_packed<f32_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, warp_pack_f32_cuda>,
+        cuda, nk_wassersteinprocrustes_workspace_size_f32_cuda, nk_wassersteinprocrustes_packed_f32_cuda);
+    run_kernel_case(
+        "nk_wassersteinprocrustes_packed_f16_cuda",
+        test_transport_packed<f16_t, nk_kernel_wassersteinprocrustes_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+        cuda, nk_wassersteinprocrustes_workspace_size_f16_cuda, nk_wassersteinprocrustes_packed_f16_cuda);
+    run_kernel_case(
+        "nk_gromovwassersteins_packed_f32_cuda",
+        test_transport_packed<f32_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, warp_pack_f32_cuda>, cuda,
+        nk_gromovwassersteins_workspace_size_f32_cuda, nk_gromovwassersteins_packed_f32_cuda);
+    run_kernel_case(
+        "nk_gromovwassersteins_packed_f16_cuda",
+        test_transport_packed<f16_t, nk_kernel_gromovwassersteins_packed_k, cuda_backend_t, warp_pack_f16_cuda>, cuda,
+        nk_gromovwassersteins_workspace_size_f16_cuda, nk_gromovwassersteins_packed_f16_cuda);
     run_kernel_case("nk_haversines_packed_f64_cuda",
                     test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k, cuda_backend_t>, cuda,
                     nk_haversines_pack_size_f64_cuda, nk_haversines_pack_f64_cuda, nk_haversines_packed_f64_cuda);
@@ -1340,14 +1344,14 @@ void run_cross_cuda_cases() {
                     nk_attention_pack_size_bf16_blackwell, nk_attention_pack_bf16_blackwell,
                     with_workspace(nk_attention_packed_gradients_bf16_blackwell,
                                    nk_attention_packed_gradients_workspace_bf16_blackwell));
-    run_kernel_case("nk_rmsds_packed_f16_blackwell", test_rmsds_packed<f16_t, cuda_backend_t>, blackwell,
-                    nk_rmsds_packed_f16_blackwell);
+    run_kernel_case("nk_rmsds_packed_f16_blackwell", test_rmsds_packed<f16_t, cuda_backend_t, warp_pack_f16_cuda>,
+                    blackwell, nk_rmsds_packed_f16_blackwell);
     run_kernel_case("nk_chamfers_packed_f16_blackwell",
-                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t>, blackwell,
-                    nk_chamfers_packed_f16_blackwell);
+                    test_shapes_flips<f16_t, nk_kernel_chamfers_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+                    blackwell, nk_chamfers_packed_f16_blackwell);
     run_kernel_case("nk_hausdorffs_packed_f16_blackwell",
-                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t>, blackwell,
-                    nk_hausdorffs_packed_f16_blackwell);
+                    test_shapes_flips<f16_t, nk_kernel_hausdorffs_packed_k, cuda_backend_t, warp_pack_f16_cuda>,
+                    blackwell, nk_hausdorffs_packed_f16_blackwell);
 #endif // NUMKONG_TARGET_BLACKWELL
 
 #if NUMKONG_TARGET_BLACKWELLRTX

@@ -48,6 +48,10 @@ typedef struct nk_shapes_packed_header_f32_t {
 
     /** Largest packed point norm. */
     nk_f32_t max_radius;
+
+    /** A quarter of the RMS radius a normalized pack divided by when it overflowed into an infinite
+     *  @c scale , which unpacking restores through, or 0. */
+    nk_f32_t quarter_scale;
 } nk_shapes_packed_header_f32_t;
 
 /** Opens every pack of @c f32 points; the x, y and z arrays of @c f32 follow. */
@@ -70,6 +74,10 @@ typedef struct nk_shapes_packed_header_f64_t {
 
     /** Largest packed point norm. */
     nk_f64_t max_radius;
+
+    /** A quarter of the RMS radius a normalized pack divided by when it overflowed into an infinite
+     *  @c scale , which unpacking restores through, or 0. */
+    nk_f64_t quarter_scale;
 } nk_shapes_packed_header_f64_t;
 
 /** The x array of a pack of @c f16 points, with the elements from each axis to the next. */
@@ -314,9 +322,18 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
         q[8] = (-1 + 2 * sin_half_2_sq) * (-1 + 2 * sin_half_3_sq);                                                  \
     }
 
-#define nk_define_svd3x3_(type, compute_sqrt)                                                                  \
-    NUMKONG_INLINE void nk_svd3x3_##type##_serial_(nk_##type##_t const *a, nk_##type##_t *svd_left,            \
+#define nk_define_svd3x3_(type, compute_sqrt, limit)                                                           \
+    NUMKONG_INLINE void nk_svd3x3_##type##_serial_(nk_##type##_t const *input, nk_##type##_t *svd_left,        \
                                                    nk_##type##_t *svd_diagonal, nk_##type##_t *svd_right) {    \
+        /* Past @p limit Jacobi's squares of Aᵀ * A overflow, so A shrinks by a power of two, which          \
+         * keeps both factors and scales the singular values back */                                           \
+        nk_##type##_t a[9], largest = 0, shrink = 1;                                                           \
+        for (int cell = 0; cell != 9; ++cell) {                                                                \
+            nk_##type##_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];                      \
+            largest = magnitude > largest ? magnitude : largest;                                               \
+        }                                                                                                      \
+        while (largest * shrink > (limit)) shrink *= (nk_##type##_t)0x1p-16;                                   \
+        for (int cell = 0; cell != 9; ++cell) a[cell] = input[cell] * shrink;                                  \
         /* Compute Aᵀ * A (symmetric) */                                                                       \
         nk_##type##_t ata[6];                                                                                  \
         ata[0] = nk_sum_three_squares_##type##_serial_(a[0], a[3], a[6]);                                      \
@@ -362,9 +379,9 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
         /* Q-only QR: extract U (the orthogonal factor); R is unused by SVD */                                 \
         nk_qr_orthogonal_factor_##type##_serial_(product, svd_left);                                           \
         /* Singular values go on diagonal positions [0], [4], [8]; callers never read the rest */              \
-        svd_diagonal[0] = compute_sqrt(singular_value_squared_0);                                              \
-        svd_diagonal[4] = compute_sqrt(singular_value_squared_1);                                              \
-        svd_diagonal[8] = compute_sqrt(singular_value_squared_2);                                              \
+        svd_diagonal[0] = compute_sqrt(singular_value_squared_0) / shrink;                                     \
+        svd_diagonal[4] = compute_sqrt(singular_value_squared_1) / shrink;                                     \
+        svd_diagonal[8] = compute_sqrt(singular_value_squared_2) / shrink;                                     \
     }
 
 #define nk_define_det3x3_(type)                                                          \
@@ -481,7 +498,7 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32
     nk_jacobi_rescale_f32_serial_(nk_rsqrt_f32_serial_(length_squared), quaternion);
 }
 
-nk_define_svd3x3_(f32, nk_sqrt_f32_serial_)
+nk_define_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
 nk_define_det3x3_(f32)
 
 nk_define_cond_swap_(f64)
@@ -506,7 +523,7 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f64_serial_(nk_f64_t *matrix, nk_f64
     nk_jacobi_rescale_f64_serial_(nk_rsqrt_f64_serial_(length_squared), quaternion);
 }
 
-nk_define_svd3x3_(f64, nk_sqrt_f64_serial_)
+nk_define_svd3x3_(f64, nk_sqrt_f64_serial_, 0x1p253)
 nk_define_det3x3_(f64)
 
 /** A cloud's centroid and the 6 unique entries of its covariance in the order Jacobi takes them,
@@ -570,11 +587,28 @@ NUMKONG_INLINE nk_f64_t nk_shapes_moments_f32_serial_(nk_f32_t const *points, nk
     return coincident ? 0 : nk_sqrt_f64_serial_(covariance[0] + covariance[2] + covariance[5]);
 }
 
+/** Whether @p x is finite, read from its exponent bits, which fast-math flags can't fold. */
+NUMKONG_INLINE int nk_shapes_finite_f64_serial_(nk_f64_t x) {
+    nk_u64_t bits;
+    nk_copy_bytes_(&bits, &x, sizeof(bits));
+    return (bits & 0x7FF0000000000000ull) != 0x7FF0000000000000ull;
+}
+
+/** @copydoc nk_shapes_finite_f64_serial_ */
+NUMKONG_INLINE int nk_shapes_finite_f32_serial_(nk_f32_t x) {
+    nk_u32_t bits;
+    nk_copy_bytes_(&bits, &x, sizeof(bits));
+    return (bits & 0x7F800000u) != 0x7F800000u;
+}
+
 /** The moments of a cloud of @c f64 points, like the @c f32 ones with the centroid and the
- *  covariance summed by TwoSum and Dot2. */
+ *  covariance summed by TwoSum and Dot2. Past 2²⁵⁰ Jacobi's products of squares would overflow, so
+ *  such a cloud's covariance sums its centered points times the power of two that brings its
+ *  largest coordinate to [1, 2), which keeps the frame it fixes, and so does its centroid when its
+ *  plain sums overflow. */
 NUMKONG_INLINE nk_f64_t nk_shapes_moments_f64_serial_(nk_f64_t const *points, nk_size_t count, nk_f64_t *centroid,
                                                       nk_f64_t *covariance) {
-    nk_f64_t x, y, z, sums[3] = {0, 0, 0}, sum_compensations[3] = {0, 0, 0};
+    nk_f64_t x, y, z, sums[3] = {0, 0, 0}, sum_compensations[3] = {0, 0, 0}, largest = 0;
     nk_f64_t compensations[6] = {0, 0, 0, 0, 0, 0};
     centroid[0] = 0, centroid[1] = 0, centroid[2] = 0;
     for (int entry = 0; entry != 6; ++entry) covariance[entry] = 0;
@@ -582,16 +616,37 @@ NUMKONG_INLINE nk_f64_t nk_shapes_moments_f64_serial_(nk_f64_t const *points, nk
     int coincident = 1;
     for (nk_size_t index = 0; index != count; ++index) {
         // A Dot2 step by one is a TwoSum
-        for (int axis = 0; axis != 3; ++axis)
+        for (int axis = 0; axis != 3; ++axis) {
             nk_dot2_f64_serial_(&sums[axis], &sum_compensations[axis], points[index * 3 + axis], 1);
+            nk_f64_t const magnitude = nk_f64_abs_(points[index * 3 + axis]);
+            largest = magnitude > largest ? magnitude : largest;
+        }
         coincident &= points[index * 3 + 0] == points[0] && points[index * 3 + 1] == points[1] &&
                       points[index * 3 + 2] == points[2];
     }
-    nk_f64_t const points_count = (nk_f64_t)count;
-    for (int axis = 0; axis != 3; ++axis) centroid[axis] = (sums[axis] + sum_compensations[axis]) / points_count;
+    nk_fui64_t prescale, magnitude;
+    prescale.f = 1, magnitude.f = largest;
+    // The top binade takes 2⁻¹⁰²², the least normal power, which brings it to [2, 4) instead
+    nk_u64_t const exponent = magnitude.u >> 52;
+    if (largest > 0x1p250 && exponent < 2047) prescale.u = (exponent == 2046 ? 1ull : 2046ull - exponent) << 52;
+    // Sums past the range of f64, or Dot2 splits overflowing near it, restart over the coordinates
+    // times the prescale
+    int overflowed = 0;
+    for (int axis = 0; axis != 3; ++axis)
+        overflowed |= !nk_shapes_finite_f64_serial_(sums[axis]) ||
+                      !nk_shapes_finite_f64_serial_(sum_compensations[axis]);
+    if (overflowed && nk_shapes_finite_f64_serial_(largest)) {
+        for (int axis = 0; axis != 3; ++axis) sums[axis] = 0, sum_compensations[axis] = 0;
+        for (nk_size_t index = 0; index != count * 3; ++index)
+            nk_dot2_f64_serial_(&sums[index % 3], &sum_compensations[index % 3], points[index] * prescale.f, 1);
+    }
+    nk_f64_t const points_count = (nk_f64_t)count, unscale = overflowed ? prescale.f : 1;
+    for (int axis = 0; axis != 3; ++axis)
+        centroid[axis] = (sums[axis] + sum_compensations[axis]) / points_count / unscale;
     for (nk_size_t index = 0; index != count; ++index) {
-        x = points[index * 3 + 0] - centroid[0], y = points[index * 3 + 1] - centroid[1];
-        z = points[index * 3 + 2] - centroid[2];
+        x = points[index * 3 + 0] * prescale.f - centroid[0] * prescale.f;
+        y = points[index * 3 + 1] * prescale.f - centroid[1] * prescale.f;
+        z = points[index * 3 + 2] * prescale.f - centroid[2] * prescale.f;
         nk_dot2_f64_serial_(&covariance[0], &compensations[0], x, x);
         nk_dot2_f64_serial_(&covariance[1], &compensations[1], y, x);
         nk_dot2_f64_serial_(&covariance[2], &compensations[2], y, y);
@@ -601,7 +656,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_moments_f64_serial_(nk_f64_t const *points, nk
     }
     for (int entry = 0; entry != 6; ++entry)
         covariance[entry] = (covariance[entry] + compensations[entry]) / points_count;
-    return coincident ? 0 : nk_sqrt_f64_serial_(covariance[0] + covariance[2] + covariance[5]);
+    return coincident ? 0 : nk_sqrt_f64_serial_(covariance[0] + covariance[2] + covariance[5]) / prescale.f;
 }
 
 /** The 6 unique second moments of a pack's stored points in the order Jacobi takes them, xx, yx,
@@ -739,7 +794,9 @@ NUMKONG_INLINE void nk_shapes_close_pack_f32_serial_(nk_shapes_packed_header_f32
     header->points = (nk_u32_t)count;
     header->centroid[0] = centroid[0], header->centroid[1] = centroid[1], header->centroid[2] = centroid[2];
     header->spreads[0] = moments[0], header->spreads[1] = moments[2], header->spreads[2] = moments[5];
-    header->max_radius = max_radius;
+    // A non-finite stored point leaves the spreads non-finite, and the largest radius NaN
+    header->max_radius = nk_shapes_finite_f32_serial_(moments[0] + moments[2] + moments[5]) ? max_radius
+                                                                                            : nk_f32_nan_();
 }
 
 /** Sorts the eigenvectors of a Jacobi @p quaternion by the diagonal of @p spreads into @p basis
@@ -821,19 +878,180 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
     header->points = (nk_u64_t)count;
     header->centroid[0] = centroid[0], header->centroid[1] = centroid[1], header->centroid[2] = centroid[2];
     header->spreads[0] = moments[0], header->spreads[1] = moments[2], header->spreads[2] = moments[5];
-    header->max_radius = max_radius;
+    // A non-finite stored point leaves the spreads non-finite, and the largest radius NaN
+    header->max_radius = nk_shapes_finite_f64_serial_(moments[0] + moments[2] + moments[5]) ? max_radius
+                                                                                            : nk_f64_nan_();
+}
+
+/** Whether two packs hold only finite points, as their largest radii tell. Otherwise writes NaN to
+ *  @p result and, unless null, to the 9 entries of @p rotation , as a non-finite coordinate
+ *  propagates through every kind. */
+NUMKONG_INLINE int nk_shapes_packs_finite_f32_serial_(void const *row_packed, void const *column_packed,
+                                                      nk_f32_t *result, nk_f32_t *rotation) {
+    nk_f32_t const row_radius = ((nk_shapes_packed_header_f32_t const *)row_packed)->max_radius;
+    nk_f32_t const column_radius = ((nk_shapes_packed_header_f32_t const *)column_packed)->max_radius;
+    if (nk_shapes_finite_f32_serial_(row_radius) & nk_shapes_finite_f32_serial_(column_radius)) return 1;
+    *result = nk_f32_nan_();
+    if (rotation)
+        for (int cell = 0; cell != 9; ++cell) rotation[cell] = nk_f32_nan_();
+    return 0;
+}
+
+/** @copydoc nk_shapes_packs_finite_f32_serial_ */
+NUMKONG_INLINE int nk_shapes_packs_finite_f64_serial_(void const *row_packed, void const *column_packed,
+                                                      nk_f64_t *result, nk_f32_t *rotation) {
+    nk_f64_t const row_radius = ((nk_shapes_packed_header_f64_t const *)row_packed)->max_radius;
+    nk_f64_t const column_radius = ((nk_shapes_packed_header_f64_t const *)column_packed)->max_radius;
+    if (nk_shapes_finite_f64_serial_(row_radius) & nk_shapes_finite_f64_serial_(column_radius)) return 1;
+    *result = nk_f64_nan_();
+    if (rotation)
+        for (int cell = 0; cell != 9; ++cell) rotation[cell] = nk_f32_nan_();
+    return 0;
+}
+
+/** The unit of a pack's points, which its distances multiply them by: the scale of a plain pack
+ *  that divided them by a power of two past 1 to keep them and their squares finite, or 1, as
+ *  @c nk_shapes_pack_normalized_f64_best keeps normalized scales off such powers. */
+NUMKONG_INLINE nk_f32_t nk_shapes_unit_f32_serial_(void const *packed) {
+    nk_fui32_t bits;
+    bits.f = ((nk_shapes_packed_header_f32_t const *)packed)->scale;
+    return bits.u > 0x3F800000u && bits.u < 0x7F800000u && !(bits.u & 0x007FFFFFu) ? bits.f : 1;
+}
+
+/** @copydoc nk_shapes_unit_f32_serial_ */
+NUMKONG_INLINE nk_f64_t nk_shapes_unit_f64_serial_(void const *packed) {
+    nk_fui64_t bits;
+    bits.f = ((nk_shapes_packed_header_f64_t const *)packed)->scale;
+    return bits.u > 0x3FF0000000000000ull && bits.u < 0x7FF0000000000000ull && !(bits.u & 0x000FFFFFFFFFFFFFull)
+               ? bits.f
+               : 1;
+}
+
+/** The unit two packs' distances share, the larger of their own, with what each pack's points
+ *  multiply by onto it in @p factors , row first: powers of two, all 1 for in-range clouds. */
+NUMKONG_INLINE nk_f32_t nk_shapes_pair_unit_f32_serial_(void const *row_packed, void const *column_packed,
+                                                        nk_f32_t *factors) {
+    nk_f32_t const row_unit = nk_shapes_unit_f32_serial_(row_packed);
+    nk_f32_t const column_unit = nk_shapes_unit_f32_serial_(column_packed);
+    nk_f32_t const unit = row_unit > column_unit ? row_unit : column_unit;
+    factors[0] = row_unit / unit, factors[1] = column_unit / unit;
+    return unit;
+}
+
+/** @copydoc nk_shapes_pair_unit_f32_serial_ */
+NUMKONG_INLINE nk_f64_t nk_shapes_pair_unit_f64_serial_(void const *row_packed, void const *column_packed,
+                                                        nk_f64_t *factors) {
+    nk_f64_t const row_unit = nk_shapes_unit_f64_serial_(row_packed);
+    nk_f64_t const column_unit = nk_shapes_unit_f64_serial_(column_packed);
+    nk_f64_t const unit = row_unit > column_unit ? row_unit : column_unit;
+    factors[0] = row_unit / unit, factors[1] = column_unit / unit;
+    return unit;
+}
+
+/** What a normalized pack divides by, from the RMS @p radius , as
+ *  @c nk_shapes_pack_normalized_f64_best documents it. */
+NUMKONG_INLINE nk_f32_t nk_shapes_normalized_scale_f32_serial_(nk_f32_t radius) {
+    nk_fui32_t bits;
+    bits.f = radius;
+    if (bits.u > 0x3F800000u && bits.u < 0x7F800000u && !(bits.u & 0x007FFFFFu)) ++bits.u;
+    return bits.u - 1 < 0x7F800000u ? bits.f : 1;
+}
+
+/** @copydoc nk_shapes_normalized_scale_f32_serial_ */
+NUMKONG_INLINE nk_f64_t nk_shapes_normalized_scale_f64_serial_(nk_f64_t radius) {
+    nk_fui64_t bits;
+    bits.f = radius;
+    if (bits.u > 0x3FF0000000000000ull && bits.u < 0x7FF0000000000000ull && !(bits.u & 0x000FFFFFFFFFFFFFull)) ++bits.u;
+    return bits.u - 1 < 0x7FF0000000000000ull ? bits.f : 1;
+}
+
+/** What a plain pack of @c f16 points divides them by: 1, unless packing them by 1 stored an
+ *  overflowed point while their @p centroid stayed finite. Then the least power of two that brings
+ *  their largest centered norm under 65408, so every rotated point rounds into @c f16. */
+NUMKONG_INLINE nk_f32_t nk_shapes_safe_scale_f16_serial_(nk_f16_t const *points, nk_size_t count,
+                                                         nk_f32_t const *centroid, void const *packed) {
+    nk_f32_t const max_radius = ((nk_shapes_packed_header_f32_t const *)packed)->max_radius;
+    if (nk_shapes_finite_f32_serial_(max_radius) ||
+        !nk_shapes_finite_f32_serial_(centroid[0] + centroid[1] + centroid[2]))
+        return 1;
+    nk_f32_t centered[3], largest = 0, scale = 1;
+    for (nk_size_t index = 0; index != count; ++index) {
+        for (int axis = 0; axis != 3; ++axis)
+            nk_f16_to_f32_serial_(points + index * 3 + axis, &centered[axis]), centered[axis] -= centroid[axis];
+        nk_f32_t const norm_squared = nk_sum_three_squares_f32_serial_(centered[0], centered[1], centered[2]);
+        largest = norm_squared > largest ? norm_squared : largest;
+    }
+    while (nk_sqrt_f32_serial_(largest) > 0x1.ffp15f * scale) scale *= 2;
+    return scale;
+}
+
+/** What a plain pack of @c f32 points divides them by, as @ref nk_shapes_safe_scale_f16_serial_
+ *  picks it, bringing their largest centered norm under 0x1.ffp127. */
+NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f32_serial_(nk_f32_t const *points, nk_size_t count,
+                                                         nk_f64_t const *centroid, void const *packed) {
+    nk_f64_t const max_radius = ((nk_shapes_packed_header_f64_t const *)packed)->max_radius;
+    if (nk_shapes_finite_f64_serial_(max_radius) ||
+        !nk_shapes_finite_f64_serial_(centroid[0] + centroid[1] + centroid[2]))
+        return 1;
+    nk_f64_t centered[3], largest = 0, scale = 1;
+    for (nk_size_t index = 0; index != count; ++index) {
+        for (int axis = 0; axis != 3; ++axis) centered[axis] = points[index * 3 + axis] - centroid[axis];
+        nk_f64_t const norm_squared = nk_sum_three_squares_f64_serial_(centered[0], centered[1], centered[2]);
+        largest = norm_squared > largest ? norm_squared : largest;
+    }
+    while (nk_sqrt_f64_serial_(largest) > 0x1.ffp127 * scale) scale *= 2;
+    return scale;
+}
+
+/** What a plain pack of @c f64 points divides them by: 1, unless packing them by 1 left a largest
+ *  radius past 2¹⁰⁰, where sums of squares could overflow, while their @p centroid stayed finite,
+ *  as their RMS radius need not. Then the least power of two that brings their largest centered
+ *  norm under 2¹⁰⁰, each square summed after a 2⁻⁶⁰⁰ prescale, so none overflows. */
+NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f64_serial_(nk_f64_t const *points, nk_size_t count,
+                                                         nk_f64_t const *centroid, void const *packed) {
+    nk_f64_t const max_radius = ((nk_shapes_packed_header_f64_t const *)packed)->max_radius;
+    if (nk_shapes_finite_f64_serial_(max_radius) && max_radius <= 0x1p100) return 1;
+    if (!nk_shapes_finite_f64_serial_(centroid[0]) || !nk_shapes_finite_f64_serial_(centroid[1]) ||
+        !nk_shapes_finite_f64_serial_(centroid[2]))
+        return 1;
+    nk_f64_t centered[3], largest = 0, scale = 1;
+    for (nk_size_t index = 0; index != count; ++index) {
+        for (int axis = 0; axis != 3; ++axis)
+            centered[axis] = points[index * 3 + axis] * 0x1p-600 - centroid[axis] * 0x1p-600;
+        nk_f64_t const norm_squared = nk_sum_three_squares_f64_serial_(centered[0], centered[1], centered[2]);
+        largest = norm_squared > largest ? norm_squared : largest;
+    }
+    while (nk_sqrt_f64_serial_(largest) > 0x1p-500 * scale) scale *= 2;
+    return scale;
 }
 
 /** The routines settling tied eigenvalues by higher moments, for the serial and SIMT packs. */
 #define nk_define_shapes_settle_(input_type, math_type, load_and_convert, compute_sqrt, compute_rsqrt, tie_tolerance,  \
                                  qualifier, suffix)                                                                    \
-    qualifier void nk_shapes_centered_##input_type##_##suffix##_(nk_##input_type##_t const *points, nk_size_t index,   \
-                                                                 nk_##math_type##_t const *centroid,                   \
-                                                                 nk_##math_type##_t *centered) {                       \
+    qualifier void nk_shapes_centered_##input_type##_##suffix##_(                                                      \
+        nk_##input_type##_t const *points, nk_size_t index, nk_##math_type##_t const *centroid,                        \
+        nk_##math_type##_t prescale, nk_##math_type##_t *centered) {                                                   \
         load_and_convert(points + index * 3 + 0, &centered[0]),                                                        \
             load_and_convert(points + index * 3 + 1, &centered[1]);                                                    \
         load_and_convert(points + index * 3 + 2, &centered[2]);                                                        \
-        centered[0] -= centroid[0], centered[1] -= centroid[1], centered[2] -= centroid[2];                            \
+        for (int axis = 0; axis != 3; ++axis) centered[axis] = centered[axis] * prescale - centroid[axis] * prescale;  \
+    }                                                                                                                  \
+    /* The power of two, at most 1, bringing every centered coordinate under 8 in f32 or 2⁴⁸ in                    \
+     * f64, so the 18th powers that squared harmonics reach stay finite. It reads the points halved,                   \
+     * which keeps differences of opposite f64 extremes finite */                                                      \
+    qualifier nk_##math_type##_t nk_shapes_settle_prescale_##input_type##_##suffix##_(                                 \
+        nk_##input_type##_t const *points, nk_size_t count, nk_##math_type##_t const *centroid) {                      \
+        nk_##math_type##_t const ceiling = sizeof(nk_##math_type##_t) == sizeof(nk_f32_t) ? 4 : 0x1p47;                \
+        nk_##math_type##_t centered[3], largest = 0, prescale = 1;                                                     \
+        for (nk_size_t index = 0; index != count; ++index) {                                                           \
+            nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, 0.5, centered);                     \
+            for (int axis = 0; axis != 3; ++axis) {                                                                    \
+                nk_##math_type##_t const magnitude = centered[axis] < 0 ? -centered[axis] : centered[axis];            \
+                largest = magnitude > largest ? magnitude : largest;                                                   \
+            }                                                                                                          \
+        }                                                                                                              \
+        while (largest * prescale > ceiling) prescale *= 0.5;                                                          \
+        return prescale;                                                                                               \
     }                                                                                                                  \
     qualifier nk_##math_type##_t nk_shapes_dot_##input_type##_##suffix##_(nk_##math_type##_t const *left,              \
                                                                           nk_##math_type##_t const *right) {           \
@@ -875,8 +1093,10 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
                                                                    nk_##math_type##_t const *centroid,                 \
                                                                    nk_##math_type##_t *basis) {                        \
         nk_##math_type##_t centered[3], height, distance, product, cubes = 0, cube_magnitudes = 0;                     \
+        nk_##math_type##_t const prescale = nk_shapes_settle_prescale_##input_type##_##suffix##_(points, count,        \
+                                                                                                 centroid);            \
         for (nk_size_t index = 0; index != count; ++index) {                                                           \
-            nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, centered);                          \
+            nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, prescale, centered);                \
             height = nk_shapes_dot_##input_type##_##suffix##_(basis + 6, centered);                                    \
             product = height * height, product *= height, cubes += product;                                            \
             distance = compute_sqrt(nk_shapes_dot_##input_type##_##suffix##_(centered, centered));                     \
@@ -890,7 +1110,7 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
         for (int entry = 0; entry != 16; ++entry)                                                                      \
             harmonics[entry][0] = 0, harmonics[entry][1] = 0, magnitudes[entry] = 0;                                   \
         for (nk_size_t index = 0; index != count; ++index) {                                                           \
-            nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, centered);                          \
+            nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, prescale, centered);                \
             nk_##math_type##_t const along = nk_shapes_dot_##input_type##_##suffix##_(basis, centered),                \
                                      across = nk_shapes_dot_##input_type##_##suffix##_(basis + 3, centered);           \
             height = nk_shapes_dot_##input_type##_##suffix##_(basis + 6, centered);                                    \
@@ -965,15 +1185,17 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
                                                                   nk_##math_type##_t *basis) {                         \
         nk_##math_type##_t centered[3], candidate[3], product, cube_magnitudes = 0, best_cubes = 0, best_quartics = 0; \
         nk_size_t cubes_index = count, quartics_index = count;                                                         \
+        nk_##math_type##_t const prescale = nk_shapes_settle_prescale_##input_type##_##suffix##_(points, count,        \
+                                                                                                 centroid);            \
         for (nk_size_t candidate_index = 0; candidate_index != count; ++candidate_index) {                             \
-            nk_shapes_centered_##input_type##_##suffix##_(points, candidate_index, centroid, candidate);               \
+            nk_shapes_centered_##input_type##_##suffix##_(points, candidate_index, centroid, prescale, candidate);     \
             nk_##math_type##_t const length_squared = nk_shapes_dot_##input_type##_##suffix##_(candidate, candidate),  \
                                      length = compute_sqrt(length_squared);                                            \
             product = length_squared * length, cube_magnitudes += product;                                             \
             if (!(length_squared > 0)) continue;                                                                       \
             nk_##math_type##_t cubes = 0, quartics = 0;                                                                \
             for (nk_size_t index = 0; index != count; ++index) {                                                       \
-                nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, centered);                      \
+                nk_shapes_centered_##input_type##_##suffix##_(points, index, centroid, prescale, centered);            \
                 nk_##math_type##_t const projection = nk_shapes_dot_##input_type##_##suffix##_(centered, candidate),   \
                                          square = projection * projection;                                             \
                 product = square * projection, cubes += product, product = square * square, quartics += product;       \
@@ -986,7 +1208,7 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
         nk_size_t const chosen = best_cubes > tie_tolerance * cube_magnitudes ? cubes_index : quartics_index;          \
         if (chosen == count) return;                                                                                   \
         nk_##math_type##_t axis[3], least_alignment = 2, alignment, inverse;                                           \
-        nk_shapes_centered_##input_type##_##suffix##_(points, chosen, centroid, axis);                                 \
+        nk_shapes_centered_##input_type##_##suffix##_(points, chosen, centroid, prescale, axis);                       \
         inverse = compute_rsqrt(nk_shapes_dot_##input_type##_##suffix##_(axis, axis));                                 \
         axis[0] *= inverse, axis[1] *= inverse, axis[2] *= inverse;                                                    \
         /* a starts from the row least aligned with c, which keeps most of its length */                               \
@@ -1045,13 +1267,37 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
         else if (upper_tied || lower_tied)                                                                            \
             nk_shapes_turn_plane_##input_type##_serial_(points, count, centroid, basis);                              \
         nk_shapes_frame_##math_type##_serial_(basis, upper_tied, header->frame, axes);                                \
-        /* Dividing 𝑄 by the scale divides every rotated point, and dividing by 1 changes no bit */                   \
-        for (int cell = 0; cell != 9; ++cell) axes[cell] /= scale;                                                    \
+        /* Rescaled clouds halve points before centering, so opposite f64 extremes stay finite */                     \
+        nk_##math_type##_t prescale = scale >= 2 ? 0.5 : 1, divisor = scale * prescale;                               \
+        /* An RMS past the range, an infinite scale, divides prescaled points by its Dot2 sum */                      \
+        if (!nk_shapes_finite_##math_type##_serial_(scale)) {                                                         \
+            nk_##math_type##_t centered[3], sum = 0, compensation = 0;                                                \
+            prescale = sizeof(nk_##math_type##_t) == sizeof(nk_f32_t) ? 0x1p-60 : 0x1p-600;                           \
+            for (nk_size_t index = 0; index != count; ++index) {                                                      \
+                nk_shapes_centered_##input_type##_serial_(points, index, centroid, prescale, centered);               \
+                for (int axis = 0; axis != 3; ++axis) {                                                               \
+                    nk_##math_type##_t const square = centered[axis] * centered[axis], next = sum + square;           \
+                    nk_##math_type##_t const recovered = next - sum;                                                  \
+                    compensation += (sum - (next - recovered)) + (square - recovered) +                               \
+                                    nk_fma_##math_type##_serial_(centered[axis], centered[axis], -square);            \
+                    sum = next;                                                                                       \
+                }                                                                                                     \
+            }                                                                                                         \
+            divisor = compute_sqrt((sum + compensation) / (nk_##math_type##_t)count);                                 \
+            header->quarter_scale = divisor * ((nk_##math_type##_t)0.25 / prescale);                                  \
+        }                                                                                                             \
+        /* Narrower inputs divide 𝑄 once, as their wider math type keeps its entries normal */                        \
+        int const divides_points = sizeof(nk_##input_type##_t) == sizeof(nk_f64_t);                                   \
+        if (!divides_points)                                                                                          \
+            for (int cell = 0; cell != 9; ++cell) axes[cell] /= divisor;                                              \
         nk_##math_type##_t rotated[3], moments[6];                                                                    \
         for (nk_size_t index = 0; index != count; ++index) {                                                          \
             load_and_convert(points + index * 3 + 0, &x), load_and_convert(points + index * 3 + 1, &y);               \
             load_and_convert(points + index * 3 + 2, &z);                                                             \
-            x -= centroid[0], y -= centroid[1], z -= centroid[2];                                                     \
+            x = x * prescale - centroid[0] * prescale, y = y * prescale - centroid[1] * prescale;                     \
+            z = z * prescale - centroid[2] * prescale;                                                                \
+            /* f64 divides each centered point instead, and dividing by 1 changes no bit */                           \
+            if (divides_points) x /= divisor, y /= divisor, z /= divisor;                                             \
             for (int axis = 0; axis != 3; ++axis) {                                                                   \
                 rotated[axis] = axes[axis * 3 + 0] * x;                                                               \
                 product = axes[axis * 3 + 1] * y, rotated[axis] += product;                                           \
@@ -1073,8 +1319,18 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
         nk_size_t const count = (nk_size_t)header->points;                                                            \
         nk_##math_type##_t axes[9], packed_point[3], restored, product;                                               \
         nk_quaternion_to_mat3x3_##math_type##_serial_(header->frame, axes);                                           \
+        nk_##math_type##_t const largest = sizeof(nk_##math_type##_t) == sizeof(nk_f32_t) ? 0x1.fffffep125            \
+                                                                                          : 0x1.fffffffffffffp1021;   \
+        nk_##math_type##_t reach = header->max_radius * header->scale;                                                \
+        for (int axis = 0; axis != 3; ++axis)                                                                         \
+            reach += header->centroid[axis] < 0 ? -header->centroid[axis] : header->centroid[axis];                   \
+        /* Points that may restore past a quarter of the range restore in clamped quarters */                         \
+        int const infinite_scale = !nk_shapes_finite_##math_type##_serial_(header->scale);                            \
+        int const quartered = infinite_scale || reach > largest;                                                      \
+        nk_##math_type##_t const unit = quartered ? (nk_##math_type##_t)0.25 : 1;                                     \
+        nk_##math_type##_t const axes_scale = infinite_scale ? header->quarter_scale : header->scale * unit;          \
         /* Scaling 𝑄 scales every restored offset, and scaling by 1 changes no bit */                                 \
-        for (int cell = 0; cell != 9; ++cell) axes[cell] *= header->scale;                                            \
+        for (int cell = 0; cell != 9; ++cell) axes[cell] *= axes_scale;                                               \
         for (nk_size_t index = 0; index != count; ++index) {                                                          \
             for (int axis = 0; axis != 3; ++axis)                                                                     \
                 load_and_convert(packed_x + axis * axis_stride + index, &packed_point[axis]);                         \
@@ -1082,7 +1338,8 @@ NUMKONG_INLINE void nk_shapes_close_pack_f64_serial_(nk_shapes_packed_header_f64
                 restored = axes[axis] * packed_point[0];                                                              \
                 product = axes[3 + axis] * packed_point[1], restored += product;                                      \
                 product = axes[6 + axis] * packed_point[2], restored += product;                                      \
-                restored += header->centroid[axis];                                                                   \
+                restored += header->centroid[axis] * unit;                                                            \
+                if (quartered) restored = nk_max_of_two(-largest, nk_min_of_two(restored, largest)) * 4;              \
                 convert_and_store(&restored, points + index * 3 + axis);                                              \
             }                                                                                                         \
         }                                                                                                             \
@@ -1153,23 +1410,27 @@ nk_define_shapes_headers_(f32)
 nk_define_shapes_headers_(f64)
 
 /** One directed pass of Chamfer and Hausdorff under the 8 axis flips: adds each outer point's
- *  distance to its nearest inner point onto @p sums and raises @p maxima to it. The squared
- *  differences and sums read the same from either point, so swapped clouds swap the passes. */
+ *  distance to its nearest inner point onto @p sums and raises @p maxima to it, each cloud's
+ *  points times its factor onto the pair's unit. The squared differences and sums read the same
+ *  from either point, so swapped clouds swap the passes. */
 #define nk_define_shapes_nearest_(input_type, math_type, load_and_convert, compute_sqrt, infinity)                    \
     NUMKONG_INLINE void nk_shapes_nearest_##input_type##_serial_(                                                     \
         nk_##input_type##_t const *outer_axes, nk_size_t outer_stride, nk_size_t outer_count,                         \
         nk_##input_type##_t const *inner_axes, nk_size_t inner_stride, nk_size_t inner_count,                         \
-        nk_##math_type##_t *sums, nk_##math_type##_t *maxima) {                                                       \
+        nk_##math_type##_t outer_factor, nk_##math_type##_t inner_factor, nk_##math_type##_t *sums,                   \
+        nk_##math_type##_t *maxima) {                                                                                 \
         nk_##math_type##_t outer_x, outer_y, outer_z, inner_x, inner_y, inner_z, nearest[8];                          \
         for (nk_size_t outer_index = 0; outer_index != outer_count; ++outer_index) {                                  \
             load_and_convert(outer_axes + outer_index, &outer_x);                                                     \
             load_and_convert(outer_axes + outer_stride + outer_index, &outer_y);                                      \
             load_and_convert(outer_axes + 2 * outer_stride + outer_index, &outer_z);                                  \
+            outer_x *= outer_factor, outer_y *= outer_factor, outer_z *= outer_factor;                                \
             for (int flip = 0; flip != 8; ++flip) nearest[flip] = infinity;                                           \
             for (nk_size_t inner_index = 0; inner_index != inner_count; ++inner_index) {                              \
                 load_and_convert(inner_axes + inner_index, &inner_x);                                                 \
                 load_and_convert(inner_axes + inner_stride + inner_index, &inner_y);                                  \
                 load_and_convert(inner_axes + 2 * inner_stride + inner_index, &inner_z);                              \
+                inner_x *= inner_factor, inner_y *= inner_factor, inner_z *= inner_factor;                            \
                 /* A flip negates an inner axis, turning its difference into a sum */                                 \
                 nk_##math_type##_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;                     \
                 nk_##math_type##_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;                     \
@@ -1199,16 +1460,18 @@ nk_define_shapes_nearest_(f32, f64, nk_assign_from_to_, nk_sqrt_f64_serial_, NUM
  *  compensated, which keeps a Chamfer distance a few roundings off at any cloud size. */
 NUMKONG_INLINE void nk_shapes_nearest_f64_serial_(nk_f64_t const *outer_axes, nk_size_t outer_stride,
                                                   nk_size_t outer_count, nk_f64_t const *inner_axes,
-                                                  nk_size_t inner_stride, nk_size_t inner_count, nk_f64_t *sums,
-                                                  nk_f64_t *maxima) {
+                                                  nk_size_t inner_stride, nk_size_t inner_count, nk_f64_t outer_factor,
+                                                  nk_f64_t inner_factor, nk_f64_t *sums, nk_f64_t *maxima) {
     nk_f64_t compensations[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];
     for (nk_size_t outer_index = 0; outer_index != outer_count; ++outer_index) {
-        nk_f64_t const outer_x = outer_axes[outer_index], outer_y = outer_axes[outer_stride + outer_index];
-        nk_f64_t const outer_z = outer_axes[2 * outer_stride + outer_index];
+        nk_f64_t const outer_x = outer_axes[outer_index] * outer_factor;
+        nk_f64_t const outer_y = outer_axes[outer_stride + outer_index] * outer_factor;
+        nk_f64_t const outer_z = outer_axes[2 * outer_stride + outer_index] * outer_factor;
         for (int flip = 0; flip != 8; ++flip) nearest[flip] = NUMKONG_F64_INF;
         for (nk_size_t inner_index = 0; inner_index != inner_count; ++inner_index) {
-            nk_f64_t const inner_x = inner_axes[inner_index], inner_y = inner_axes[inner_stride + inner_index];
-            nk_f64_t const inner_z = inner_axes[2 * inner_stride + inner_index];
+            nk_f64_t const inner_x = inner_axes[inner_index] * inner_factor;
+            nk_f64_t const inner_y = inner_axes[inner_stride + inner_index] * inner_factor;
+            nk_f64_t const inner_z = inner_axes[2 * inner_stride + inner_index] * inner_factor;
             // A flip negates an inner axis, turning its difference into a sum
             nk_f64_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;
             nk_f64_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;
@@ -1491,7 +1754,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
     typedef struct nk_shapes_pair_##input_type##_serial_t {                                                            \
         void const *row_packed, *column_packed;                                                                        \
         nk_size_t rows, columns;                                                                                       \
-        nk_##math_type##_t inner[9];                                                                                   \
+        nk_##math_type##_t inner[9], unit, factors[2];                                                                 \
         nk_shapes_state_##input_type##_t tolerance;                                                                    \
         int swapped;                                                                                                   \
     } nk_shapes_pair_##input_type##_serial_t;                                                                          \
@@ -3348,61 +3611,68 @@ NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f64_serial_(nk_shapes_works
 /** The canonical order of a transport pair, by points, spreads, radius and then packed bytes, so
  *  swapping the sides solves the same problem; the widening of a pack into workspace points; and
  *  the opening of a pair in that order, which returns 0 on an empty cloud and widens none. */
-#define nk_define_shapes_transport_(input_type, math_type, state_type, load_and_convert)                           \
-    NUMKONG_INLINE int nk_shapes_column_first_##input_type##_serial_(void const *row_packed,                       \
-                                                                     void const *column_packed) {                  \
-        nk_shapes_packed_header_##math_type##_t const *row_header =                                                \
-            (nk_shapes_packed_header_##math_type##_t const *)row_packed;                                           \
-        nk_shapes_packed_header_##math_type##_t const *column_header =                                             \
-            (nk_shapes_packed_header_##math_type##_t const *)column_packed;                                        \
-        if (row_header->points != column_header->points) return column_header->points < row_header->points;        \
-        for (int axis = 0; axis != 3; ++axis)                                                                      \
-            if (row_header->spreads[axis] != column_header->spreads[axis])                                         \
-                return column_header->spreads[axis] < row_header->spreads[axis];                                   \
-        if (row_header->max_radius != column_header->max_radius)                                                   \
-            return column_header->max_radius < row_header->max_radius;                                             \
-        nk_size_t axis_stride;                                                                                     \
-        nk_u8_t const *row_bytes = (nk_u8_t const *)nk_shapes_packed_axes_##input_type##_serial_(row_packed,       \
-                                                                                                 &axis_stride);    \
-        nk_u8_t const *column_bytes = (nk_u8_t const *)nk_shapes_packed_axes_##input_type##_serial_(column_packed, \
-                                                                                                    &axis_stride); \
-        nk_size_t const axis_bytes = axis_stride * sizeof(nk_##input_type##_t);                                    \
-        nk_size_t const points_bytes = (nk_size_t)row_header->points * sizeof(nk_##input_type##_t);                \
-        for (nk_size_t axis_offset = 0; axis_offset != 3 * axis_bytes; axis_offset += axis_bytes)                  \
-            for (nk_size_t byte_index = axis_offset; byte_index != axis_offset + points_bytes; ++byte_index)       \
-                if (row_bytes[byte_index] != column_bytes[byte_index])                                             \
-                    return column_bytes[byte_index] < row_bytes[byte_index];                                       \
-        return 0;                                                                                                  \
-    }                                                                                                              \
-    NUMKONG_INLINE void nk_shapes_widen_##input_type##_serial_(void const *packed, nk_##math_type##_t *points,     \
-                                                               nk_size_t points_stride) {                          \
-        nk_size_t axis_stride;                                                                                     \
-        nk_##input_type##_t const *axes = nk_shapes_packed_axes_##input_type##_serial_(packed, &axis_stride);      \
-        nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_##math_type##_t const *)packed)->points;      \
-        for (int axis = 0; axis != 3; ++axis)                                                                      \
-            for (nk_size_t index = 0; index != count; ++index)                                                     \
-                load_and_convert(axes + axis * axis_stride + index, points + axis * points_stride + index);        \
-    }                                                                                                              \
-    NUMKONG_INLINE int nk_shapes_pair_open_##input_type##_serial_(                                                 \
-        nk_shapes_pair_##state_type##_serial_t *pair, void const *a_packed, void const *b_packed,                  \
-        nk_shapes_workspace_##state_type##_serial_t *views) {                                                      \
-        pair->swapped = nk_shapes_column_first_##input_type##_serial_(a_packed, b_packed);                         \
-        pair->row_packed = pair->swapped ? b_packed : a_packed;                                                    \
-        pair->column_packed = pair->swapped ? a_packed : b_packed;                                                 \
-        nk_shapes_packed_header_##math_type##_t const *row_header =                                                \
-            (nk_shapes_packed_header_##math_type##_t const *)pair->row_packed;                                     \
-        nk_shapes_packed_header_##math_type##_t const *column_header =                                             \
-            (nk_shapes_packed_header_##math_type##_t const *)pair->column_packed;                                  \
-        pair->rows = (nk_size_t)row_header->points, pair->columns = (nk_size_t)column_header->points;              \
-        for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = cell % 4 ? 0 : 1;                                \
-        if (!pair->rows || !pair->columns) return 0;                                                               \
-        nk_shapes_widen_##input_type##_serial_(pair->row_packed, views->row_points, views->points_stride);         \
-        nk_shapes_widen_##input_type##_serial_(pair->column_packed, views->column_points, views->points_stride);   \
-        nk_##math_type##_t const radii = row_header->max_radius + column_header->max_radius;                       \
-        nk_size_t const points = pair->rows + pair->columns;                                                       \
-        pair->tolerance = nk_shapes_pair_tolerance_##state_type##_serial_(                                         \
-            views, radii * radii, points, nk_shapes_transport_roundings_(nk_##input_type##_k, points));            \
-        return 1;                                                                                                  \
+#define nk_define_shapes_transport_(input_type, math_type, state_type, load_and_convert)                              \
+    NUMKONG_INLINE int nk_shapes_column_first_##input_type##_serial_(void const *row_packed,                          \
+                                                                     void const *column_packed) {                     \
+        nk_shapes_packed_header_##math_type##_t const *row_header =                                                   \
+            (nk_shapes_packed_header_##math_type##_t const *)row_packed;                                              \
+        nk_shapes_packed_header_##math_type##_t const *column_header =                                                \
+            (nk_shapes_packed_header_##math_type##_t const *)column_packed;                                           \
+        if (row_header->points != column_header->points) return column_header->points < row_header->points;           \
+        for (int axis = 0; axis != 3; ++axis)                                                                         \
+            if (row_header->spreads[axis] != column_header->spreads[axis])                                            \
+                return column_header->spreads[axis] < row_header->spreads[axis];                                      \
+        if (row_header->max_radius != column_header->max_radius)                                                      \
+            return column_header->max_radius < row_header->max_radius;                                                \
+        nk_size_t axis_stride;                                                                                        \
+        nk_u8_t const *row_bytes = (nk_u8_t const *)nk_shapes_packed_axes_##input_type##_serial_(row_packed,          \
+                                                                                                 &axis_stride);       \
+        nk_u8_t const *column_bytes = (nk_u8_t const *)nk_shapes_packed_axes_##input_type##_serial_(column_packed,    \
+                                                                                                    &axis_stride);    \
+        nk_size_t const axis_bytes = axis_stride * sizeof(nk_##input_type##_t);                                       \
+        nk_size_t const points_bytes = (nk_size_t)row_header->points * sizeof(nk_##input_type##_t);                   \
+        for (nk_size_t axis_offset = 0; axis_offset != 3 * axis_bytes; axis_offset += axis_bytes)                     \
+            for (nk_size_t byte_index = axis_offset; byte_index != axis_offset + points_bytes; ++byte_index)          \
+                if (row_bytes[byte_index] != column_bytes[byte_index])                                                \
+                    return column_bytes[byte_index] < row_bytes[byte_index];                                          \
+        return column_header->scale < row_header->scale;                                                              \
+    }                                                                                                                 \
+    NUMKONG_INLINE void nk_shapes_widen_##input_type##_serial_(void const *packed, nk_##math_type##_t *points,        \
+                                                               nk_size_t points_stride, nk_##math_type##_t factor) {  \
+        nk_size_t axis_stride;                                                                                        \
+        nk_##input_type##_t const *axes = nk_shapes_packed_axes_##input_type##_serial_(packed, &axis_stride);         \
+        nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_##math_type##_t const *)packed)->points;         \
+        for (int axis = 0; axis != 3; ++axis)                                                                         \
+            for (nk_size_t index = 0; index != count; ++index) {                                                      \
+                nk_##math_type##_t *point = points + axis * points_stride + index;                                    \
+                load_and_convert(axes + axis * axis_stride + index, point);                                           \
+                *point *= factor;                                                                                     \
+            }                                                                                                         \
+    }                                                                                                                 \
+    NUMKONG_INLINE int nk_shapes_pair_open_##input_type##_serial_(                                                    \
+        nk_shapes_pair_##state_type##_serial_t *pair, void const *a_packed, void const *b_packed,                     \
+        nk_shapes_workspace_##state_type##_serial_t *views) {                                                         \
+        pair->swapped = nk_shapes_column_first_##input_type##_serial_(a_packed, b_packed);                            \
+        pair->row_packed = pair->swapped ? b_packed : a_packed;                                                       \
+        pair->column_packed = pair->swapped ? a_packed : b_packed;                                                    \
+        nk_shapes_packed_header_##math_type##_t const *row_header =                                                   \
+            (nk_shapes_packed_header_##math_type##_t const *)pair->row_packed;                                        \
+        nk_shapes_packed_header_##math_type##_t const *column_header =                                                \
+            (nk_shapes_packed_header_##math_type##_t const *)pair->column_packed;                                     \
+        pair->rows = (nk_size_t)row_header->points, pair->columns = (nk_size_t)column_header->points;                 \
+        for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = cell % 4 ? 0 : 1;                                   \
+        pair->unit = nk_shapes_pair_unit_##math_type##_serial_(pair->row_packed, pair->column_packed, pair->factors); \
+        if (!pair->rows || !pair->columns) return 0;                                                                  \
+        nk_shapes_widen_##input_type##_serial_(pair->row_packed, views->row_points, views->points_stride,             \
+                                               pair->factors[0]);                                                     \
+        nk_shapes_widen_##input_type##_serial_(pair->column_packed, views->column_points, views->points_stride,       \
+                                               pair->factors[1]);                                                     \
+        nk_##math_type##_t const radii = row_header->max_radius * pair->factors[0] +                                  \
+                                         column_header->max_radius * pair->factors[1];                                \
+        nk_size_t const points = pair->rows + pair->columns;                                                          \
+        pair->tolerance = nk_shapes_pair_tolerance_##state_type##_serial_(                                            \
+            views, radii * radii, points, nk_shapes_transport_roundings_(nk_##input_type##_k, points));               \
+        return 1;                                                                                                     \
     }
 
 nk_define_shapes_transport_(f16, f32, f16, nk_f16_to_f32_serial_)
@@ -3411,72 +3681,84 @@ nk_define_shapes_transport_(f64, f64, f64, nk_assign_from_to_)
 
 /** The @c _serial pack, pack-reading, unpack and workspace-size kernels of one input type, which
  *  every capability shares. */
-#define nk_define_shapes_(input_type, math_type)                                                                      \
-    NUMKONG_API nk_status_t nk_shapes_pack_size_##input_type##_serial(nk_size_t points, nk_size_t *bytes) {           \
-        *bytes = nk_shapes_packed_bytes_##input_type##_serial_(points);                                               \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_shapes_pack_##input_type##_serial(nk_##input_type##_t const *points, nk_size_t count,  \
-                                                                 void *packed, nk_stream_t stream) {                  \
-        nk_assert_(stream == NUMKONG_NULL);                                                                           \
-        nk_##math_type##_t centroid[3], covariance[6];                                                                \
-        nk_shapes_moments_##input_type##_serial_(points, count, centroid, covariance);                                \
-        nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance, 1, packed);                        \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_shapes_pack_normalized_##input_type##_serial(                                          \
-        nk_##input_type##_t const *points, nk_size_t count, void *packed, nk_stream_t stream) {                       \
-        nk_assert_(stream == NUMKONG_NULL);                                                                           \
-        nk_##math_type##_t centroid[3], covariance[6];                                                                \
-        nk_##math_type##_t const radius = nk_shapes_moments_##input_type##_serial_(points, count, centroid,           \
-                                                                                   covariance);                       \
-        nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance, radius > 0 ? radius : 1, packed);  \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_shapes_packed_shape_##input_type##_serial(                                             \
-        void const *packed, nk_size_t *points, nk_##math_type##_t *centroid, nk_##math_type##_t *frame,               \
-        nk_##math_type##_t *scale, nk_##math_type##_t *spreads, nk_##math_type##_t *max_radius, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                                           \
-        nk_shapes_packed_header_##math_type##_t const *header =                                                       \
-            (nk_shapes_packed_header_##math_type##_t const *)packed;                                                  \
-        if (points) *points = (nk_size_t)header->points;                                                              \
-        for (int axis = 0; axis != 3; ++axis) {                                                                       \
-            if (centroid) centroid[axis] = header->centroid[axis];                                                    \
-            if (spreads) spreads[axis] = header->spreads[axis];                                                       \
-        }                                                                                                             \
-        for (int component = 0; component != 4; ++component)                                                          \
-            if (frame) frame[component] = header->frame[component];                                                   \
-        if (scale) *scale = header->scale;                                                                            \
-        if (max_radius) *max_radius = header->max_radius;                                                             \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_shapes_unpack_##input_type##_serial(void const *packed, nk_##input_type##_t *points,   \
-                                                                   nk_stream_t stream) {                              \
-        nk_assert_(stream == NUMKONG_NULL);                                                                           \
-        nk_shapes_unpack_##input_type##_serial_(packed, points);                                                      \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_chamfers_workspace_size_##input_type##_serial(                                         \
-        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                            \
-        *bytes = nk_chamfers_workspace_bytes_##input_type##_serial_(row_points, column_points);                       \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_##input_type##_serial(                            \
-        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                            \
-        *bytes = nk_wassersteinprocrustes_workspace_bytes_##input_type##_serial_(row_points, column_points);          \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_##input_type##_serial(                               \
-        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                            \
-        *bytes = nk_gromovwassersteins_workspace_bytes_##input_type##_serial_(row_points, column_points);             \
-        return nk_success_k;                                                                                          \
+#define nk_define_shapes_(input_type, math_type)                                                                       \
+    NUMKONG_API nk_status_t nk_shapes_pack_size_##input_type##_serial(nk_size_t points, nk_size_t *bytes) {            \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(points))                              \
+            return nk_unexpected_dimensions_k;                                                                         \
+        *bytes = nk_shapes_packed_bytes_##input_type##_serial_(points);                                                \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_shapes_pack_##input_type##_serial(nk_##input_type##_t const *points, nk_size_t count,   \
+                                                                 void *packed, nk_stream_t stream) {                   \
+        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(count))                               \
+            return nk_unexpected_dimensions_k;                                                                         \
+        nk_##math_type##_t centroid[3], covariance[6];                                                                 \
+        nk_shapes_moments_##input_type##_serial_(points, count, centroid, covariance);                                 \
+        nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance, 1, packed);                         \
+        nk_##math_type##_t const scale = nk_shapes_safe_scale_##input_type##_serial_(points, count, centroid, packed); \
+        if (scale != 1) nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance, scale, packed);     \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_shapes_pack_normalized_##input_type##_serial(                                           \
+        nk_##input_type##_t const *points, nk_size_t count, void *packed, nk_stream_t stream) {                        \
+        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        if (sizeof(nk_##input_type##_t) == 2 && !nk_shapes_pack_fits_f16_serial_(count))                               \
+            return nk_unexpected_dimensions_k;                                                                         \
+        nk_##math_type##_t centroid[3], covariance[6];                                                                 \
+        nk_##math_type##_t const radius = nk_shapes_moments_##input_type##_serial_(points, count, centroid,            \
+                                                                                   covariance);                        \
+        nk_shapes_pack_##input_type##_serial_(points, count, centroid, covariance,                                     \
+                                              nk_shapes_normalized_scale_##math_type##_serial_(radius), packed);       \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_shapes_packed_shape_##input_type##_serial(                                              \
+        void const *packed, nk_size_t *points, nk_##math_type##_t *centroid, nk_##math_type##_t *frame,                \
+        nk_##math_type##_t *scale, nk_##math_type##_t *spreads, nk_##math_type##_t *max_radius, nk_stream_t stream) {  \
+        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        nk_shapes_packed_header_##math_type##_t const *header =                                                        \
+            (nk_shapes_packed_header_##math_type##_t const *)packed;                                                   \
+        nk_##math_type##_t const unit = nk_shapes_unit_##math_type##_serial_(packed);                                  \
+        if (points) *points = (nk_size_t)header->points;                                                               \
+        for (int axis = 0; axis != 3; ++axis) {                                                                        \
+            if (centroid) centroid[axis] = header->centroid[axis];                                                     \
+            if (spreads) spreads[axis] = header->spreads[axis] * unit * unit;                                          \
+        }                                                                                                              \
+        for (int component = 0; component != 4; ++component)                                                           \
+            if (frame) frame[component] = header->frame[component];                                                    \
+        if (scale) *scale = header->scale;                                                                             \
+        if (max_radius) *max_radius = header->max_radius * unit;                                                       \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_shapes_unpack_##input_type##_serial(void const *packed, nk_##input_type##_t *points,    \
+                                                                   nk_stream_t stream) {                               \
+        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        nk_shapes_unpack_##input_type##_serial_(packed, points);                                                       \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_chamfers_workspace_size_##input_type##_serial(                                          \
+        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                             \
+        *bytes = nk_chamfers_workspace_bytes_##input_type##_serial_(row_points, column_points);                        \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_##input_type##_serial(                             \
+        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                             \
+        *bytes = nk_wassersteinprocrustes_workspace_bytes_##input_type##_serial_(row_points, column_points);           \
+        return nk_success_k;                                                                                           \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_##input_type##_serial(                                \
+        nk_size_t row_points, nk_size_t column_points, nk_size_t *bytes) {                                             \
+        *bytes = nk_gromovwassersteins_workspace_bytes_##input_type##_serial_(row_points, column_points);              \
+        return nk_success_k;                                                                                           \
     }
 
-/** A lower bound of two packs' Hausdorff distance: the gap between their largest norms, less 8
- *  roundings of those norms, as each is stored 3 off and the gap and computed distance add 5. */
+/** A lower bound of two packs' Hausdorff distance on their unit: the gap between their largest
+ *  norms, less 8 roundings, as each is stored 3 off and the gap and computed distance add 5. */
 NUMKONG_INLINE nk_f32_t nk_shapes_radius_gap_f32_serial_(void const *row_packed, void const *column_packed) {
-    nk_f32_t const row_radius = ((nk_shapes_packed_header_f32_t const *)row_packed)->max_radius;
-    nk_f32_t const column_radius = ((nk_shapes_packed_header_f32_t const *)column_packed)->max_radius;
+    nk_f32_t factors[2];
+    nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
+    nk_f32_t const row_radius = ((nk_shapes_packed_header_f32_t const *)row_packed)->max_radius * factors[0];
+    nk_f32_t const column_radius = ((nk_shapes_packed_header_f32_t const *)column_packed)->max_radius * factors[1];
     nk_f32_t const slack = 8 * 0x1p-24f * (row_radius + column_radius);
     nk_f32_t const gap = nk_f32_abs_(row_radius - column_radius) - slack;
     return gap > 0 ? gap : 0;
@@ -3484,8 +3766,10 @@ NUMKONG_INLINE nk_f32_t nk_shapes_radius_gap_f32_serial_(void const *row_packed,
 
 /** @copydoc nk_shapes_radius_gap_f32_serial_ */
 NUMKONG_INLINE nk_f64_t nk_shapes_radius_gap_f64_serial_(void const *row_packed, void const *column_packed) {
-    nk_f64_t const row_radius = ((nk_shapes_packed_header_f64_t const *)row_packed)->max_radius;
-    nk_f64_t const column_radius = ((nk_shapes_packed_header_f64_t const *)column_packed)->max_radius;
+    nk_f64_t factors[2];
+    nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    nk_f64_t const row_radius = ((nk_shapes_packed_header_f64_t const *)row_packed)->max_radius * factors[0];
+    nk_f64_t const column_radius = ((nk_shapes_packed_header_f64_t const *)column_packed)->max_radius * factors[1];
     nk_f64_t const slack = 8 * 0x1p-53 * (row_radius + column_radius);
     nk_f64_t const difference = row_radius - column_radius;
     nk_f64_t const gap = (difference < 0 ? -difference : difference) - slack;
@@ -3495,7 +3779,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_radius_gap_f64_serial_(void const *row_packed,
 /** Chamfer flips of @c f16 packs through a nearest pass each way; past @p limit after the
  *  first direction it skips the second, leaving per-flip lower bounds. */
 NUMKONG_INLINE void nk_shapes_chamfer_directed_f16_serial_(void const *row_packed, void const *column_packed,
-                                                           nk_f32_t limit, nk_f32_t *chamfers) {
+                                                           nk_f32_t const *factors, nk_f32_t limit,
+                                                           nk_f32_t *chamfers) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f32_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f32_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3507,8 +3792,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f16_serial_(void const *row_packe
     nk_f16_t const *column_axes = nk_shapes_packed_axes_f16_serial_(column_packed, &column_stride);
     nk_f32_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f32_t forward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    nk_shapes_nearest_f16_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  forward_maxima);
+    nk_shapes_nearest_f16_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, forward_maxima);
     nk_f32_t const row_count = (nk_f32_t)rows, column_count = (nk_f32_t)columns;
     nk_f32_t least = NUMKONG_F32_INF;
     for (int flip = 0; flip != 8; ++flip) {
@@ -3516,8 +3801,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f16_serial_(void const *row_packe
         least = chamfers[flip] < least ? chamfers[flip] : least;
     }
     if (least > limit) return;
-    nk_shapes_nearest_f16_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f16_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         chamfers[flip] = (forward_sums[flip] / row_count + backward_sums[flip] / column_count) / 2;
 }
@@ -3525,7 +3810,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f16_serial_(void const *row_packe
 /** Hausdorff flips of @c f16 packs through a nearest pass each way, stopping as the Chamfer
  *  one does, and before reading a point when the packs' largest norms alone settle it. */
 NUMKONG_INLINE void nk_shapes_hausdorff_directed_f16_serial_(void const *row_packed, void const *column_packed,
-                                                             nk_f32_t limit, nk_f32_t *hausdorffs) {
+                                                             nk_f32_t const *factors, nk_f32_t limit,
+                                                             nk_f32_t *hausdorffs) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f32_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f32_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3543,13 +3829,13 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f16_serial_(void const *row_pac
     nk_f32_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f32_t backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = 0;
-    nk_shapes_nearest_f16_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  hausdorffs);
+    nk_shapes_nearest_f16_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, hausdorffs);
     nk_f32_t least = NUMKONG_F32_INF;
     for (int flip = 0; flip != 8; ++flip) least = hausdorffs[flip] < least ? hausdorffs[flip] : least;
     if (least > limit) return;
-    nk_shapes_nearest_f16_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f16_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         hausdorffs[flip] = backward_maxima[flip] > hausdorffs[flip] ? backward_maxima[flip] : hausdorffs[flip];
 }
@@ -3557,7 +3843,8 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f16_serial_(void const *row_pac
 /** Chamfer flips of @c f32 packs through a nearest pass each way; past @p limit after the
  *  first direction it skips the second, leaving per-flip lower bounds. */
 NUMKONG_INLINE void nk_shapes_chamfer_directed_f32_serial_(void const *row_packed, void const *column_packed,
-                                                           nk_f64_t limit, nk_f64_t *chamfers) {
+                                                           nk_f64_t const *factors, nk_f64_t limit,
+                                                           nk_f64_t *chamfers) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f64_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3569,8 +3856,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f32_serial_(void const *row_packe
     nk_f32_t const *column_axes = nk_shapes_packed_axes_f32_serial_(column_packed, &column_stride);
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t forward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    nk_shapes_nearest_f32_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  forward_maxima);
+    nk_shapes_nearest_f32_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, forward_maxima);
     nk_f64_t const row_count = (nk_f64_t)rows, column_count = (nk_f64_t)columns;
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) {
@@ -3578,8 +3865,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f32_serial_(void const *row_packe
         least = chamfers[flip] < least ? chamfers[flip] : least;
     }
     if (least > limit) return;
-    nk_shapes_nearest_f32_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f32_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         chamfers[flip] = (forward_sums[flip] / row_count + backward_sums[flip] / column_count) / 2;
 }
@@ -3587,7 +3874,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f32_serial_(void const *row_packe
 /** Hausdorff flips of @c f32 packs through a nearest pass each way, stopping as the Chamfer
  *  one does, and before reading a point when the packs' largest norms alone settle it. */
 NUMKONG_INLINE void nk_shapes_hausdorff_directed_f32_serial_(void const *row_packed, void const *column_packed,
-                                                             nk_f64_t limit, nk_f64_t *hausdorffs) {
+                                                             nk_f64_t const *factors, nk_f64_t limit,
+                                                             nk_f64_t *hausdorffs) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f64_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3605,13 +3893,13 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f32_serial_(void const *row_pac
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = 0;
-    nk_shapes_nearest_f32_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  hausdorffs);
+    nk_shapes_nearest_f32_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, hausdorffs);
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) least = hausdorffs[flip] < least ? hausdorffs[flip] : least;
     if (least > limit) return;
-    nk_shapes_nearest_f32_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f32_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         hausdorffs[flip] = backward_maxima[flip] > hausdorffs[flip] ? backward_maxima[flip] : hausdorffs[flip];
 }
@@ -3619,7 +3907,8 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f32_serial_(void const *row_pac
 /** Chamfer flips of @c f64 packs through a nearest pass each way; past @p limit after the
  *  first direction it skips the second, leaving per-flip lower bounds. */
 NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_serial_(void const *row_packed, void const *column_packed,
-                                                           nk_f64_t limit, nk_f64_t *chamfers) {
+                                                           nk_f64_t const *factors, nk_f64_t limit,
+                                                           nk_f64_t *chamfers) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f64_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3631,8 +3920,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_serial_(void const *row_packe
     nk_f64_t const *column_axes = nk_shapes_packed_axes_f64_serial_(column_packed, &column_stride);
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t forward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    nk_shapes_nearest_f64_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  forward_maxima);
+    nk_shapes_nearest_f64_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, forward_maxima);
     nk_f64_t const row_count = (nk_f64_t)rows, column_count = (nk_f64_t)columns;
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) {
@@ -3640,8 +3929,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_serial_(void const *row_packe
         least = chamfers[flip] < least ? chamfers[flip] : least;
     }
     if (least > limit) return;
-    nk_shapes_nearest_f64_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f64_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         chamfers[flip] = (forward_sums[flip] / row_count + backward_sums[flip] / column_count) / 2;
 }
@@ -3649,7 +3938,8 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_serial_(void const *row_packe
 /** Hausdorff flips of @c f64 packs through a nearest pass each way, stopping as the Chamfer
  *  one does, and before reading a point when the packs' largest norms alone settle it. */
 NUMKONG_INLINE void nk_shapes_hausdorff_directed_f64_serial_(void const *row_packed, void const *column_packed,
-                                                             nk_f64_t limit, nk_f64_t *hausdorffs) {
+                                                             nk_f64_t const *factors, nk_f64_t limit,
+                                                             nk_f64_t *hausdorffs) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     nk_size_t const columns = (nk_size_t)((nk_shapes_packed_header_f64_t const *)column_packed)->points;
     if (!rows || !columns) {
@@ -3667,15 +3957,71 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f64_serial_(void const *row_pac
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = 0;
-    nk_shapes_nearest_f64_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                  hausdorffs);
+    nk_shapes_nearest_f64_serial_(row_axes, row_stride, rows, column_axes, column_stride, columns, factors[0],
+                                  factors[1], forward_sums, hausdorffs);
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) least = hausdorffs[flip] < least ? hausdorffs[flip] : least;
     if (least > limit) return;
-    nk_shapes_nearest_f64_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                  backward_maxima);
+    nk_shapes_nearest_f64_serial_(column_axes, column_stride, columns, row_axes, row_stride, rows, factors[1],
+                                  factors[0], backward_sums, backward_maxima);
     for (int flip = 0; flip != 8; ++flip)
         hausdorffs[flip] = backward_maxima[flip] > hausdorffs[flip] ? backward_maxima[flip] : hausdorffs[flip];
+}
+
+/** Chamfer flips of a pair of @c f16 packs, the directed passes on the pair's unit with @p limit
+ *  moved onto it, then each flip moved back, all by exact powers of two. Every capability scores
+ *  pairs past the unit of in-range clouds here. */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f16_serial_(void const *row_packed, void const *column_packed,
+                                                        nk_f32_t limit, nk_f32_t *chamfers) {
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
+    nk_shapes_chamfer_directed_f16_serial_(row_packed, column_packed, factors, limit / unit, chamfers);
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
+}
+
+/** @copydoc nk_shapes_chamfer_flips_f16_serial_ */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f32_serial_(void const *row_packed, void const *column_packed,
+                                                        nk_f64_t limit, nk_f64_t *chamfers) {
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    nk_shapes_chamfer_directed_f32_serial_(row_packed, column_packed, factors, limit / unit, chamfers);
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
+}
+
+/** @copydoc nk_shapes_chamfer_flips_f16_serial_ */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f64_serial_(void const *row_packed, void const *column_packed,
+                                                        nk_f64_t limit, nk_f64_t *chamfers) {
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    nk_shapes_chamfer_directed_f64_serial_(row_packed, column_packed, factors, limit / unit, chamfers);
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
+}
+
+/** @copydoc nk_shapes_chamfer_flips_f16_serial_ */
+NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_serial_(void const *row_packed, void const *column_packed,
+                                                          nk_f32_t limit, nk_f32_t *hausdorffs) {
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
+    nk_shapes_hausdorff_directed_f16_serial_(row_packed, column_packed, factors, limit / unit, hausdorffs);
+    for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] *= unit;
+}
+
+/** @copydoc nk_shapes_chamfer_flips_f16_serial_ */
+NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_serial_(void const *row_packed, void const *column_packed,
+                                                          nk_f64_t limit, nk_f64_t *hausdorffs) {
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    nk_shapes_hausdorff_directed_f32_serial_(row_packed, column_packed, factors, limit / unit, hausdorffs);
+    for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] *= unit;
+}
+
+/** @copydoc nk_shapes_chamfer_flips_f16_serial_ */
+NUMKONG_INLINE void nk_shapes_hausdorff_flips_f64_serial_(void const *row_packed, void const *column_packed,
+                                                          nk_f64_t limit, nk_f64_t *hausdorffs) {
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    nk_shapes_hausdorff_directed_f64_serial_(row_packed, column_packed, factors, limit / unit, hausdorffs);
+    for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] *= unit;
 }
 
 /** One fused Chamfer pair in canonical order: the cloud sorting first turns inner, so swapped sides
@@ -3683,6 +4029,10 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f64_serial_(void const *row_pac
 typedef struct nk_shapes_mutual_f16_t {
     nk_f16_t const *outer_axes, *inner_axes;
     nk_size_t outer_stride, inner_stride, outer_count, inner_count, reverse_stride;
+
+    /** The pair's unit and what each cloud's points multiply by onto it, as
+     *  @c nk_shapes_pair_unit_f32_serial_ gives them. */
+    nk_f32_t unit, outer_factor, inner_factor;
     nk_f32_t *reverse_minima;
 } nk_shapes_mutual_f16_t;
 
@@ -3708,6 +4058,9 @@ NUMKONG_INLINE nk_status_t nk_shapes_mutual_begin_f16_serial_(void const *row_pa
     if (workspace_bytes < 8 * reverse_bytes) return nk_unexpected_dimensions_k;
     views->outer_axes = nk_shapes_packed_axes_f16_serial_(outer_packed, &views->outer_stride);
     views->inner_axes = nk_shapes_packed_axes_f16_serial_(inner_packed, &views->inner_stride);
+    nk_f32_t factors[2];
+    views->unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
+    views->inner_factor = factors[swapped], views->outer_factor = factors[!swapped];
     views->outer_count = swapped ? rows : columns, views->inner_count = inner_count;
     views->reverse_minima = (nk_f32_t *)workspace, views->reverse_stride = reverse_bytes / sizeof(nk_f32_t);
     return nk_success_k;
@@ -3718,6 +4071,10 @@ NUMKONG_INLINE nk_status_t nk_shapes_mutual_begin_f16_serial_(void const *row_pa
 typedef struct nk_shapes_mutual_f32_t {
     nk_f32_t const *outer_axes, *inner_axes;
     nk_size_t outer_stride, inner_stride, outer_count, inner_count, reverse_stride;
+
+    /** The pair's unit and what each cloud's points multiply by onto it, as
+     *  @c nk_shapes_pair_unit_f64_serial_ gives them. */
+    nk_f64_t unit, outer_factor, inner_factor;
     nk_f64_t *reverse_minima;
 } nk_shapes_mutual_f32_t;
 
@@ -3743,32 +4100,39 @@ NUMKONG_INLINE nk_status_t nk_shapes_mutual_begin_f32_serial_(void const *row_pa
     if (workspace_bytes < 8 * reverse_bytes) return nk_unexpected_dimensions_k;
     views->outer_axes = nk_shapes_packed_axes_f32_serial_(outer_packed, &views->outer_stride);
     views->inner_axes = nk_shapes_packed_axes_f32_serial_(inner_packed, &views->inner_stride);
+    nk_f64_t factors[2];
+    views->unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    views->inner_factor = factors[swapped], views->outer_factor = factors[!swapped];
     views->outer_count = swapped ? rows : columns, views->inner_count = inner_count;
     views->reverse_minima = (nk_f64_t *)workspace, views->reverse_stride = reverse_bytes / sizeof(nk_f64_t);
     return nk_success_k;
 }
 
-/** Whether every flip's finished rows pass @p limit , leaving those lower bounds in @p chamfers .
- *  Only the rows bound a pair, since the reverse minima still fall. */
+/** Whether every flip's finished rows pass @p limit on the pair's @p unit , leaving those lower
+ *  bounds times @p unit in @p chamfers . Only the rows bound a pair, as the reverse minima still
+ *  fall while the outer points sweep. */
 NUMKONG_INLINE int nk_shapes_mutual_past_limit_f32_serial_(nk_f32_t const *sums, nk_f32_t outer_points, nk_f32_t limit,
-                                                           nk_f32_t *chamfers) {
+                                                           nk_f32_t unit, nk_f32_t *chamfers) {
     nk_f32_t partial = chamfers[0] = sums[0] / outer_points / 2;
     for (int flip = 1; flip != 8; ++flip) {
         chamfers[flip] = sums[flip] / outer_points / 2;
         partial = chamfers[flip] < partial ? chamfers[flip] : partial;
     }
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
     return partial > limit;
 }
 
-/** Whether every flip's finished rows pass @p limit , leaving those lower bounds in @p chamfers .
- *  Only the rows bound a pair, since the reverse minima still fall. */
+/** Whether every flip's finished rows pass @p limit on the pair's @p unit , leaving those lower
+ *  bounds times @p unit in @p chamfers . Only the rows bound a pair, as the reverse minima still
+ *  fall while the outer points sweep. */
 NUMKONG_INLINE int nk_shapes_mutual_past_limit_f64_serial_(nk_f64_t const *sums, nk_f64_t outer_points, nk_f64_t limit,
-                                                           nk_f64_t *chamfers) {
+                                                           nk_f64_t unit, nk_f64_t *chamfers) {
     nk_f64_t partial = chamfers[0] = sums[0] / outer_points / 2;
     for (int flip = 1; flip != 8; ++flip) {
         chamfers[flip] = sums[flip] / outer_points / 2;
         partial = chamfers[flip] < partial ? chamfers[flip] : partial;
     }
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
     return partial > limit;
 }
 
@@ -3893,7 +4257,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_folded_f32_serial_(nk_f32_t const *cross_covari
         for (int cell = 0; cell != 9; ++cell) trace += rotation[cell] * cross_covariance[cell];
         residual = norms_squared - 2 * trace;
     }
-    return residual > 0 ? residual : 0;
+    return residual < 0 ? 0 : residual;
 }
 
 /** The proper rotation R minimizing Σ‖aᵢ − R × bᵢ‖², from the SVD of H = Σ bᵢ × aᵢᵀ, row major. */
@@ -3943,11 +4307,18 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_serial_(void const *packed) {
     return norm;
 }
 
-/** Superposed RMSD of one pair of @c f16 packs with Ga + Gb in @p norms_squared, M in @c f32. */
-NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_serial_(void const *row_packed, void const *column_packed,
-                                                  nk_f32_t norms_squared) {
+/** Superposed RMSD of one pair of @c f16 packs with Ga and Gb in @p row_norm and @p column_norm ,
+ *  M in @c f32. Frames whose scales hold units past 1 fold on the larger unit. */
+NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_serial_(void const *row_packed, void const *column_packed, nk_f32_t row_norm,
+                                                  nk_f32_t column_norm) {
+    nk_f32_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f32_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
     nk_size_t const count = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;
     if (!count) return 0;
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
+    nk_f32_t const norms_squared = row_norm * factors[0] * factors[0] + column_norm * factors[1] * factors[1];
     nk_size_t axis_stride;
     nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_serial_(row_packed, &axis_stride);
     nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_serial_(column_packed, &axis_stride);
@@ -3955,21 +4326,27 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_serial_(void const *row_packed, void c
     for (nk_size_t index = 0; index != count; ++index) {
         for (int axis = 0; axis != 3; ++axis)
             nk_f16_to_f32_serial_(a_axes + axis * axis_stride + index, &a[axis]),
-                nk_f16_to_f32_serial_(b_axes + axis * axis_stride + index, &b[axis]);
+                nk_f16_to_f32_serial_(b_axes + axis * axis_stride + index, &b[axis]), a[axis] *= factors[0],
+                b[axis] *= factors[1];
         for (int row = 0; row != 3; ++row)
             for (int column = 0; column != 3; ++column)
                 product = a[row] * b[column], cross_covariance[row * 3 + column] += product;
     }
     nk_f32_t const residual = nk_rmsds_folded_f32_serial_(cross_covariance, norms_squared);
-    return nk_sqrt_f32_serial_(residual / (nk_f32_t)count);
+    return unit * nk_sqrt_f32_serial_(residual / (nk_f32_t)count);
 }
 
 /** Superposed RMSD of one pair of @c f32 packs: H in @c f64, its Kabsch rotation, then a second
  *  pass summing the residuals directly in plain @c f64, as the fold would cancel to √ε of @c f64
  *  once the frames align. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_serial_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t axis_stride;
     nk_f32_t const *a_axes = nk_shapes_packed_axes_f32_serial_(row_packed, &axis_stride);
     nk_f32_t const *b_axes = nk_shapes_packed_axes_f32_serial_(column_packed, &axis_stride);
@@ -3977,27 +4354,33 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_serial_(void const *row_packed, void c
     for (nk_size_t index = 0; index != count; ++index)
         for (int column = 0; column != 3; ++column)
             for (int row = 0; row != 3; ++row)
-                product = (nk_f64_t)b_axes[column * axis_stride + index] * (nk_f64_t)a_axes[row * axis_stride + index],
+                product = (nk_f64_t)b_axes[column * axis_stride + index] * factors[1] *
+                          ((nk_f64_t)a_axes[row * axis_stride + index] * factors[0]),
                 cross_covariance[column * 3 + row] += product;
     nk_f64_t rotation[9];
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
     nk_f64_t sum = 0;
     for (nk_size_t index = 0; index != count; ++index)
         for (int axis = 0; axis != 3; ++axis) {
-            nk_f64_t residual = a_axes[axis * axis_stride + index];
+            nk_f64_t residual = a_axes[axis * axis_stride + index] * factors[0];
             for (int column = 0; column != 3; ++column)
-                product = rotation[axis * 3 + column] * (nk_f64_t)b_axes[column * axis_stride + index],
+                product = rotation[axis * 3 + column] * ((nk_f64_t)b_axes[column * axis_stride + index] * factors[1]),
                 residual -= product;
             product = residual * residual, sum += product;
         }
-    return nk_sqrt_f64_serial_(sum / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_serial_(sum / (nk_f64_t)count);
 }
 
 /** Superposed RMSD of one pair of @c f64 packs, like the @c f32 pair with H and the residuals
  *  compensated. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_serial_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t axis_stride;
     nk_f64_t const *a_axes = nk_shapes_packed_axes_f64_serial_(row_packed, &axis_stride);
     nk_f64_t const *b_axes = nk_shapes_packed_axes_f64_serial_(column_packed, &axis_stride);
@@ -4006,19 +4389,21 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_serial_(void const *row_packed, void c
         for (int column = 0; column != 3; ++column)
             for (int row = 0; row != 3; ++row)
                 nk_dot2_f64_serial_(&sums[column * 3 + row], &compensations[column * 3 + row],
-                                    b_axes[column * axis_stride + index], a_axes[row * axis_stride + index]);
+                                    b_axes[column * axis_stride + index] * factors[1],
+                                    a_axes[row * axis_stride + index] * factors[0]);
     nk_f64_t cross_covariance[9], rotation[9], product;
     for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = sums[cell] + compensations[cell];
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
     nk_f64_t sum = 0, compensation = 0;
     for (nk_size_t index = 0; index != count; ++index)
         for (int axis = 0; axis != 3; ++axis) {
-            nk_f64_t residual = a_axes[axis * axis_stride + index];
+            nk_f64_t residual = a_axes[axis * axis_stride + index] * factors[0];
             for (int column = 0; column != 3; ++column)
-                product = rotation[axis * 3 + column] * b_axes[column * axis_stride + index], residual -= product;
+                product = rotation[axis * 3 + column] * (b_axes[column * axis_stride + index] * factors[1]),
+                residual -= product;
             nk_dot2_f64_serial_(&sum, &compensation, residual, residual);
         }
-    return nk_sqrt_f64_serial_(nk_f64_compensated_sum_(sum, compensation) / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_serial_(nk_f64_compensated_sum_(sum, compensation) / (nk_f64_t)count);
 }
 
 /** The bytes a pack and each transport's workspace take for one input type, the sizing rule every
@@ -4049,6 +4434,15 @@ nk_define_shapes_sizes_(f64, f64, f64)
 nk_define_shapes_sizes_(f32, f64, f64)
 nk_define_shapes_sizes_(f16, f32, f16)
 
+/** Whether a pack of @p points @c f16 points counts them in its 32 bits and sizes its bytes in a
+ *  @c nk_size_t , the header and three aligned axes included. */
+NUMKONG_INLINE int nk_shapes_pack_fits_f16_serial_(nk_size_t points) {
+    nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_f32_t),
+                                                                 nk_shapes_alignment_k);
+    nk_size_t const axis_bytes = (NUMKONG_SIZE_MAX - header_bytes) / 3 / nk_shapes_alignment_k * nk_shapes_alignment_k;
+    return (nk_u64_t)points <= NUMKONG_U32_MAX && points <= axis_bytes / sizeof(nk_f16_t);
+}
+
 #if NUMKONG_TARGET_SERIAL
 NUMKONG_API nk_status_t nk_chamfers_packed_f64_serial(void const *const *a_packed, nk_size_t rows,
                                                       void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
@@ -4067,9 +4461,11 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f64_serial(void const *const *a_packe
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_chamfer_directed_f64_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_chamfer_flips_f64_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
+            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -4086,9 +4482,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_serial(void const *const *a_pac
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_hausdorff_directed_f64_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_hausdorff_flips_f64_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -4111,9 +4510,11 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_serial(void const *const *a_packe
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_chamfer_directed_f32_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_chamfer_flips_f32_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
+            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -4130,9 +4531,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_serial(void const *const *a_pac
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_hausdorff_directed_f32_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_hausdorff_flips_f32_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -4155,9 +4559,11 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_serial(void const *const *a_packe
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_chamfer_directed_f16_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
-            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_chamfer_flips_f16_serial_(a_packed[row], b_packed[column], pair_limit, chamfers);
+            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -4174,9 +4580,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_serial(void const *const *a_pac
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_hausdorff_directed_f16_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_hausdorff_flips_f16_serial_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f32_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -4208,12 +4617,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_serial(void const *c
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
             if (nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f64_serial_(
-                    &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f64_serial_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4235,22 +4647,31 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_serial(void const *cons
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f64_serial_(a_packed[row], views.row_points, views.points_stride);
+        nk_f64_t cached_factor = 1;
+        nk_shapes_widen_f64_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
+            int const opened = nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views);
+            // The cached matrix is this row's cloud at its factor, on whichever side it is solved
+            if (opened && pair.factors[pair.swapped] != cached_factor)
+                nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
+                                                views.points_stride, cached_distances),
+                    cached_factor = pair.factors[pair.swapped];
+            if (opened) {
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.row_points : views.column_points,
                                                 pair.swapped ? pair.rows : pair.columns, views.points_stride,
                                                 pair_distances);
                 nk_f64_t const loss = nk_shapes_gromov_wasserstein_f64_serial_(
                     &views, pair.rows, pair.columns, pair.tolerance, pair.swapped ? pair_distances : cached_distances,
                     pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
+                results_row[column] = pair.unit * (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4270,12 +4691,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_serial(void const *c
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
             if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_serial_(
-                    &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_serial_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4297,22 +4721,31 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_serial(void const *cons
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride);
+        nk_f64_t cached_factor = 1;
+        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
+            int const opened = nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views);
+            // The cached matrix is this row's cloud at its factor, on whichever side it is solved
+            if (opened && pair.factors[pair.swapped] != cached_factor)
+                nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
+                                                views.points_stride, cached_distances),
+                    cached_factor = pair.factors[pair.swapped];
+            if (opened) {
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.row_points : views.column_points,
                                                 pair.swapped ? pair.rows : pair.columns, views.points_stride,
                                                 pair_distances);
                 nk_f64_t const loss = nk_shapes_gromov_wasserstein_f32_serial_(
                     &views, pair.rows, pair.columns, pair.tolerance, pair.swapped ? pair_distances : cached_distances,
                     pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
+                results_row[column] = pair.unit * (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4332,12 +4765,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_serial(void const *c
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_serial_(
-                    &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_serial_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f16_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4357,16 +4793,20 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_serial(void const *cons
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views)) {
                 nk_f32_t const loss = nk_shapes_gromov_wasserstein_f16_serial_(
                     &views, pair.rows, pair.columns, pair.tolerance,
-                    ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius,
-                    ((nk_shapes_packed_header_f32_t const *)pair.column_packed)->max_radius, pair.inner);
-                results_row[column] = nk_sqrt_f32_serial_(loss > 0 ? loss : 0) / 2;
+                    ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius * pair.factors[0],
+                    ((nk_shapes_packed_header_f32_t const *)pair.column_packed)->max_radius * pair.factors[1],
+                    pair.inner);
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(loss < 0 ? 0 : loss) / 2;
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f16_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -4426,12 +4866,12 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_serial(void const *const *a_packed, 
                                              : columns;
             for (nk_size_t column = column_begin; column != column_end; ++column)
                 column_norms[column - column_begin] = nk_rmsds_norm_f16_serial_(b_packed[column]);
-            for (nk_size_t row = row_begin; row != row_end; ++row) {
-                nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
-                for (nk_size_t column = column_begin; column != column_end; ++column)
-                    results_row[column] = nk_rmsds_pair_f16_serial_(
-                        a_packed[row], b_packed[column],
-                        row_norms[row - row_begin] + column_norms[column - column_begin]);
+            nk_size_t const tile_columns = column_end - column_begin;
+            for (nk_size_t cell = 0; cell != (row_end - row_begin) * tile_columns; ++cell) {
+                nk_size_t const row = row_begin + cell / tile_columns, column = column_begin + cell % tile_columns;
+                nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+                results_row[column] = nk_rmsds_pair_f16_serial_(
+                    a_packed[row], b_packed[column], row_norms[row - row_begin], column_norms[column - column_begin]);
             }
         }
     }

@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
 
     run_dispatch_cases();
     run_cross_serial_cases();
+    run_shapes_fast_math_cases();
     run_cross_x8664_cases();
     run_cross_x8664amx_cases();
     run_cross_arm64_cases();
