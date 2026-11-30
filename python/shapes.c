@@ -469,7 +469,8 @@ typedef struct shapes_pack_task_t {
     nk_stream_t stream;
 } shapes_pack_task_t;
 
-static nk_status_t shapes_pack_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t shapes_pack_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     shapes_pack_task_t const *task = (shapes_pack_task_t const *)context;
     shapes_pack_source_t const *source = &task->sources[tile_index];
     return task->kernel(source->points, source->count, source->pack, task->stream);
@@ -739,7 +740,8 @@ static nk_status_t shapes_packed_block_(shapes_packed_task_t const *task, nk_siz
                                                                     task->workspace_bytes, task->stream);
 }
 
-static nk_status_t shapes_packed_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t shapes_packed_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     shapes_packed_task_t const *task = (shapes_packed_task_t const *)context;
     nk_size_t const pairs = task->rows * task->columns;
     nk_size_t pair = tile_index * pairs / task->windows;
@@ -906,7 +908,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
                                            .windows = windows,
                                            .stream = stream};
         PyThreadState *save = PyEval_SaveThread();
-        status = on_gpu ? shapes_packed_tile_(0, (void *)&task)
+        status = on_gpu ? shapes_packed_tile_(0, 0, (void *)&task)
                         : nk_parallel_for_tiles(windows, threads, shapes_packed_tile_, (void *)&task);
         PyEval_RestoreThread(save);
     }

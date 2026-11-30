@@ -5035,7 +5035,7 @@ int elementwise_prepare_out(                                                    
     }
 
     // In-place: the (possibly strided) out buffer joins the operand set that bounds the tail.
-    if (!nk_get_buffer(out_obj, out_buffer, PyBUF_STRIDES | PyBUF_FORMAT, out_backing)) return 0;
+    if (!nk_get_buffer(out_obj, out_buffer, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, out_backing)) return 0;
     if (!buffers_shapes_match(a, out_buffer)) return 0;
     nk_dtype_t out_dtype = resolve_nk_dtype_in_py_buffer(out_buffer);
     if (out_dtype != dtype) {

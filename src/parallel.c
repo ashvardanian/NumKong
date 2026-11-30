@@ -7,6 +7,10 @@
  *  One shared tile counter drives every backend, so dynamic scheduling and the thread-count cap
  *  behave identically no matter which pool runs the tiles.
  */
+
+/** Opens @c sched_getaffinity and @c CPU_COUNT, which glibc and musl hide outside GNU sources. */
+#define _GNU_SOURCE
+
 #include "parallel.h"
 
 #if NUMKONG_OS_APPLE_
@@ -15,6 +19,7 @@
 #elif NUMKONG_OS_WINDOWS_
 #include <windows.h> // `CreateThreadpoolWork`, part of kernel32
 #else
+#include <sched.h> // `sched_getaffinity`, `CPU_COUNT`
 #include <unistd.h> // `sysconf`
 #if defined(_OPENMP)
 #include <omp.h>
@@ -35,23 +40,30 @@
 
 #pragma region Tile Queue
 
-/** Tiles remaining, the body that consumes them, and the first failure. */
+/** Tiles remaining, the body that consumes them, the next worker index, and the first failure. */
 typedef struct nk_tile_queue_t {
     nk_tile_body_t body;
     void *context;
     nk_size_t tile_count;
 #if defined(_MSC_VER)
     volatile long long next_tile;
+    volatile long long next_worker;
     volatile long failure;
 #else
     nk_size_t next_tile;
+    nk_size_t next_worker;
     nk_status_t failure;
 #endif
 } nk_tile_queue_t;
 
-/** Claim and run tiles until the queue is empty or some tile failed, keeping the first failure.
- *  Safe to call from every worker at once. */
+/** Claim a worker index, then claim and run tiles until the queue is empty or some tile failed,
+ *  keeping the first failure. Safe to call from every worker at once, once per worker. */
 static void nk_tile_queue_drain_(nk_tile_queue_t *queue) {
+#if defined(_MSC_VER)
+    nk_size_t const worker_index = (nk_size_t)_InterlockedExchangeAdd64(&queue->next_worker, 1);
+#else
+    nk_size_t const worker_index = __atomic_fetch_add(&queue->next_worker, 1, __ATOMIC_RELAXED);
+#endif
     for (;;) {
 #if defined(_MSC_VER)
         if (queue->failure != nk_success_k) return;
@@ -61,7 +73,7 @@ static void nk_tile_queue_drain_(nk_tile_queue_t *queue) {
         nk_size_t const tile_index = __atomic_fetch_add(&queue->next_tile, 1, __ATOMIC_RELAXED);
 #endif
         if (tile_index >= queue->tile_count) return;
-        nk_status_t const status = queue->body(tile_index, queue->context);
+        nk_status_t const status = queue->body(tile_index, worker_index, queue->context);
         if (status == nk_success_k) continue;
 #if defined(_MSC_VER)
         _InterlockedCompareExchange(&queue->failure, (long)status, (long)nk_success_k);
@@ -81,7 +93,7 @@ static void nk_tile_queue_drain_(nk_tile_queue_t *queue) {
 
 #if NUMKONG_OS_APPLE_
 
-/** libdispatch hands each worker an index it does not need; the queue picks its tiles. */
+/** The queue hands out worker indices as on the other pools, so libdispatch's own goes unused. */
 static void nk_tile_worker_dispatch_(void *context, size_t worker_index) {
     nk_unused_(worker_index);
     nk_tile_queue_drain_((nk_tile_queue_t *)context);
@@ -108,6 +120,12 @@ nk_size_t nk_parallel_concurrency(void) {
 #if NUMKONG_OS_WINDOWS_
     DWORD const count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     return count ? (nk_size_t)count : 1;
+#elif NUMKONG_OS_LINUX_
+    // A `taskset` or cgroup mask narrows the processors this process may run on below those online.
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) return (nk_size_t)CPU_COUNT(&allowed);
+    long const count = sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 0 ? (nk_size_t)count : 1;
 #elif defined(_SC_NPROCESSORS_ONLN)
     long const count = sysconf(_SC_NPROCESSORS_ONLN);
     return count > 0 ? (nk_size_t)count : 1;
@@ -124,7 +142,7 @@ nk_status_t nk_parallel_for_tiles(nk_size_t tile_count, nk_size_t threads, nk_ti
     // A single worker needs no pool, no atomics, and no launch latency.
     if (threads <= 1) {
         for (nk_size_t tile_index = 0; tile_index < tile_count; ++tile_index) {
-            nk_status_t const status = body(tile_index, context);
+            nk_status_t const status = body(tile_index, 0, context);
             if (status != nk_success_k) return status;
         }
         return nk_success_k;
@@ -137,7 +155,7 @@ nk_status_t nk_parallel_for_tiles(nk_size_t tile_count, nk_size_t threads, nk_ti
 #pragma omp parallel for schedule(dynamic, 1) num_threads((int)threads)
     for (long long tile_index = 0; tile_index < tile_limit; ++tile_index) {
         if (__atomic_load_n(&failure, __ATOMIC_RELAXED) != nk_success_k) continue;
-        nk_status_t const status = body((nk_size_t)tile_index, context);
+        nk_status_t const status = body((nk_size_t)tile_index, (nk_size_t)omp_get_thread_num(), context);
         nk_status_t expected = nk_success_k;
         if (status != nk_success_k)
             __atomic_compare_exchange_n(&failure, &expected, status, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
@@ -149,6 +167,7 @@ nk_status_t nk_parallel_for_tiles(nk_size_t tile_count, nk_size_t threads, nk_ti
     queue.context = context;
     queue.tile_count = tile_count;
     queue.next_tile = 0;
+    queue.next_worker = 0;
     queue.failure = nk_success_k;
 
 #if NUMKONG_OS_APPLE_
@@ -184,7 +203,8 @@ nk_status_t nk_parallel_for_tiles(nk_size_t tile_count, nk_size_t threads, nk_ti
 
 #pragma region Dots Tiles
 
-static nk_status_t nk_dots_pack_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t nk_dots_pack_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     nk_dots_pack_task_t const *task = (nk_dots_pack_task_t const *)context;
     nk_size_t const columns_begin = tile_index * NUMKONG_PARALLEL_PACKED_TILE;
     nk_size_t const columns_end = nk_min_of_two(columns_begin + NUMKONG_PARALLEL_PACKED_TILE, task->columns);
@@ -198,7 +218,8 @@ nk_status_t nk_parallel_dots_pack(nk_dots_pack_task_t const *task, nk_size_t thr
     return nk_parallel_for_tiles(tile_count ? tile_count : 1, threads, nk_dots_pack_tile_, (void *)task);
 }
 
-static nk_status_t nk_dots_packed_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t nk_dots_packed_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     nk_dots_packed_task_t const *task = (nk_dots_packed_task_t const *)context;
     nk_size_t const first_row = tile_index * NUMKONG_PARALLEL_PACKED_TILE;
     nk_size_t const rows = nk_min_of_two((nk_size_t)NUMKONG_PARALLEL_PACKED_TILE, task->rows - first_row);
@@ -215,7 +236,8 @@ nk_status_t nk_parallel_dots_packed(nk_dots_packed_task_t const *task, nk_size_t
                                  nk_dots_packed_tile_, (void *)task);
 }
 
-static nk_status_t nk_dots_symmetric_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t nk_dots_symmetric_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     nk_dots_symmetric_task_t const *task = (nk_dots_symmetric_task_t const *)context;
     nk_size_t const tile_begin = task->rows_begin + tile_index * NUMKONG_PARALLEL_SYMMETRIC_TILE;
     nk_size_t const tile_end = nk_min_of_two(tile_begin + NUMKONG_PARALLEL_SYMMETRIC_TILE, task->rows_end);

@@ -342,7 +342,8 @@ typedef struct sqeuclideans3d_task_t {
     nk_stream_t stream;
 } sqeuclideans3d_task_t;
 
-static nk_status_t sqeuclideans3d_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t sqeuclideans3d_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     sqeuclideans3d_task_t const *task = (sqeuclideans3d_task_t const *)context;
     nk_size_t const first_row = tile_index * NUMKONG_PARALLEL_PACKED_TILE;
     nk_size_t const rows = nk_min_of_two((nk_size_t)NUMKONG_PARALLEL_PACKED_TILE, task->rows - first_row);

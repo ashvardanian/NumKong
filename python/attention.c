@@ -34,7 +34,8 @@ typedef struct attention_pack_task_t {
     nk_stream_t stream;
 } attention_pack_task_t;
 
-static nk_status_t attention_pack_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t attention_pack_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     attention_pack_task_t const *task = (attention_pack_task_t const *)context;
     return task->kernel(task->key_value_head_count, task->depth, task->key_offsets, task->key_lengths,
                         task->segment_count, task->keys, task->key_stride, task->values, task->value_stride,
@@ -69,7 +70,8 @@ typedef struct attention_task_t {
     nk_size_t tasks_begin, task_count, window_count;
 } attention_task_t;
 
-static nk_status_t attention_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t attention_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     attention_task_t const *task = (attention_task_t const *)context;
     attention_arguments_t const *arguments = &task->arguments;
     nk_size_t const tasks_begin = task->tasks_begin + task->task_count * tile_index / task->window_count;
@@ -94,7 +96,8 @@ typedef struct attention_gradients_task_t {
     nk_size_t key_value_gradient_stride;
 } attention_gradients_task_t;
 
-static nk_status_t attention_gradients_tile_(nk_size_t tile_index, void *context) {
+static nk_status_t attention_gradients_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
     attention_gradients_task_t const *task = (attention_gradients_task_t const *)context;
     attention_arguments_t const *arguments = &task->arguments;
     return task->kernel(arguments->head_count, arguments->key_value_head_count, arguments->depth,
@@ -840,7 +843,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
         // A GPU covers every row itself, in one launch, and its packed header is not host memory
         task.window_count = 1;
         PyThreadState *save = PyEval_SaveThread();
-        nk_status_t const status = attention_tile_(0, &task);
+        nk_status_t const status = attention_tile_(0, 0, &task);
         PyEval_RestoreThread(save);
         check_status(status);
         return attention_buffers_release_(&buffers);

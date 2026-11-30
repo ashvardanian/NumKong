@@ -8,7 +8,188 @@
  *  operations extracted from numkong.c.
  */
 #include "each.h"
+#include "parallel.h" // `nk_parallel_for_tiles`
 #include "tensor.h"
+
+/** Values a tile of a split elementwise call covers, so a tile is a few L1-sized strips. */
+static nk_size_t const each_tile_values_ = 8192;
+
+/** Leading member of every split call: its slices cover [0, @c count) in steps of @c tile. */
+typedef struct each_split_t each_split_t;
+typedef nk_status_t (*each_slice_t)(each_split_t const *split, nk_size_t begin, nk_size_t end);
+struct each_split_t {
+    each_slice_t slice;
+    nk_size_t count;
+    nk_size_t tile;
+};
+
+static nk_status_t each_split_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    nk_unused_(worker_index);
+    each_split_t const *split = (each_split_t const *)context;
+    nk_size_t const begin = tile_index * split->tile;
+    return split->slice(split, begin, nk_min_of_two(begin + split->tile, split->count));
+}
+
+/** Runs the slices of @p split on @p threads workers, 0 for the affinity mask, inline on one. */
+static nk_status_t each_split_run_(each_split_t const *split, nk_size_t threads) {
+    if (threads == 1 || split->count <= split->tile) return split->slice(split, 0, split->count);
+    nk_size_t const tiles = nk_size_divide_round_up_(split->count, split->tile);
+    return nk_parallel_for_tiles(tiles, threads, each_split_tile_, (void *)split);
+}
+
+/** An operand of a row-tiled call: @c rows rows of @c width bytes, @c stride bytes apart. */
+typedef struct {
+    char const *data;
+    nk_size_t rows, width;
+    Py_ssize_t stride;
+} each_rows_span_t;
+
+/** The lowest address @p span touches, and the one past its highest, for strides of either sign.
+ *  Addresses compare as integers, since spans may come from unrelated allocations. */
+static void each_rows_bounds_(each_rows_span_t span, uintptr_t *low, uintptr_t *high) {
+    Py_ssize_t const reach = (Py_ssize_t)(span.rows - 1) * span.stride;
+    *low = (uintptr_t)span.data - (uintptr_t)(reach < 0 ? -reach : 0);
+    *high = (uintptr_t)span.data + (uintptr_t)(reach < 0 ? 0 : reach) + span.width;
+}
+
+/** Whether @p first and @p second share any byte, where an empty span shares none. */
+static int each_rows_overlap_(each_rows_span_t first, each_rows_span_t second) {
+    if (!first.data || !first.rows || !first.width || !second.data || !second.rows || !second.width) return 0;
+    uintptr_t first_low, first_high, second_low, second_high;
+    each_rows_bounds_(first, &first_low, &first_high);
+    each_rows_bounds_(second, &second_low, &second_high);
+    return first_low < second_high && second_low < first_high;
+}
+
+/** Whether tiles of different rows can share bytes of @p output: its own rows overlap or run in
+ *  reverse, or a row of one of @p count @p others overlaps an output row at another index.
+ *  Same-row aliases, like an output written over its input or two column slices of one fused
+ *  buffer, share none. */
+static int each_rows_shared_(each_rows_span_t output, each_rows_span_t const *others, nk_size_t count) {
+    if (!output.data || !output.rows || !output.width) return 0;
+    if (output.rows > 1 && output.stride < (Py_ssize_t)output.width) return 1;
+    for (nk_size_t index = 0; index != count; ++index) {
+        each_rows_span_t const other = others[index];
+        if (!each_rows_overlap_(output, other)) continue;
+        if (other.stride != output.stride || other.rows != output.rows) return 1;
+        // Rows at neighboring indices stay apart, so rows further apart do too
+        Py_ssize_t const offset = (Py_ssize_t)((uintptr_t)other.data - (uintptr_t)output.data);
+        if (offset < (Py_ssize_t)output.width - output.stride || offset > output.stride - (Py_ssize_t)other.width)
+            return 1;
+    }
+    return 0;
+}
+
+/** Row tile of about @c each_tile_values_ values for rows of @p row_values values. */
+static nk_size_t each_rows_tile_(nk_size_t row_values) {
+    return row_values >= each_tile_values_ ? 1 : each_tile_values_ / (row_values ? row_values : 1);
+}
+
+/** Parses a non-negative count, like @c threads=, where 0 means every core of the affinity mask. */
+static int each_parse_count_(PyObject *value, nk_size_t *result) {
+    Py_ssize_t const count = PyLong_AsSsize_t(value);
+    if (count == -1 && PyErr_Occurred()) return 0;
+    if (count < 0) {
+        PyErr_SetString(PyExc_ValueError, "expected a non-negative count");
+        return 0;
+    }
+    *result = (nk_size_t)count;
+    return 1;
+}
+
+/** One N-D elementwise call split along its outermost axis, with up to 4 operands, output last. */
+typedef struct {
+    each_split_t split;
+    nk_kernel_punned_t kernel;
+    nk_dtype_t dtype;
+    nk_stream_t stream;
+    nk_scalar_buffer_t const *alpha;
+    nk_scalar_buffer_t const *beta;
+    Py_ssize_t const *shape;
+    Py_ssize_t const *strides[4];
+    char *data[4];
+    size_t rank;
+    size_t contiguous_tail;
+} each_nd_t;
+
+/** The shape and operand pointers of positions [begin, end) of the outermost axis of @p nd. */
+static void each_nd_window_(each_nd_t const *nd, nk_size_t begin, nk_size_t end, Py_ssize_t *shape, char **data) {
+    for (size_t dimension = 0; dimension < nd->rank; ++dimension) shape[dimension] = nd->shape[dimension];
+    for (size_t operand = 0; operand < 4; ++operand) data[operand] = nd->data[operand];
+    if (!nd->rank) return;
+    shape[0] = (Py_ssize_t)(end - begin);
+    for (size_t operand = 0; operand < 4; ++operand)
+        if (data[operand]) data[operand] += (Py_ssize_t)begin * nd->strides[operand][0];
+}
+
+static nk_status_t each_fma_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_nd_t const *nd = (each_nd_t const *)split;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    char *data[4];
+    each_nd_window_(nd, begin, end, shape, data);
+    return each_fma_recursive((nk_each_fma_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], data[3],
+                              nd->alpha, nd->beta, shape, nd->strides[0], nd->strides[1], nd->strides[2],
+                              nd->strides[3], nd->rank, nd->contiguous_tail);
+}
+
+static nk_status_t each_blend_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_nd_t const *nd = (each_nd_t const *)split;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    char *data[4];
+    each_nd_window_(nd, begin, end, shape, data);
+    return each_blend_recursive((nk_each_blend_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], nd->alpha,
+                                nd->beta, shape, nd->strides[0], nd->strides[1], nd->strides[2], nd->rank,
+                                nd->contiguous_tail);
+}
+
+static nk_status_t each_scale_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_nd_t const *nd = (each_nd_t const *)split;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    char *data[4];
+    each_nd_window_(nd, begin, end, shape, data);
+    return each_scale_recursive((nk_each_scale_punned_t)nd->kernel, nd->stream, data[0], data[1], nd->alpha, nd->beta,
+                                shape, nd->strides[0], nd->strides[1], nd->rank, nd->contiguous_tail);
+}
+
+static nk_status_t each_sum_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_nd_t const *nd = (each_nd_t const *)split;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    char *data[4];
+    each_nd_window_(nd, begin, end, shape, data);
+    return each_sum_recursive((nk_each_sum_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], shape,
+                              nd->strides[0], nd->strides[1], nd->strides[2], nd->rank, nd->contiguous_tail);
+}
+
+/** Runs @p nd through @p slice on @p threads workers, in tiles of whole outermost positions, or on
+ *  one when tiles could share bytes of the output, the last operand. */
+static nk_status_t each_nd_run_(each_nd_t *nd, each_slice_t slice, nk_size_t threads) {
+    nk_size_t inner = 1;
+    for (size_t dimension = 1; dimension < nd->rank; ++dimension) inner *= (nk_size_t)nd->shape[dimension];
+    for (size_t dimension = 0; dimension < nd->rank; ++dimension)
+        if (!nd->shape[dimension]) return nk_success_k;
+    each_rows_span_t spans[4];
+    nk_size_t operands = 0;
+    for (; operands != 4 && nd->data[operands]; ++operands) {
+        // A position spans its signed inner extents plus one value of the dtype
+        Py_ssize_t const *strides = nd->strides[operands];
+        Py_ssize_t low = 0, high = 0;
+        for (size_t dimension = 1; dimension < nd->rank; ++dimension) {
+            Py_ssize_t const extent = strides[dimension] * (nd->shape[dimension] - 1);
+            if (extent < 0) low += extent;
+            else high += extent;
+            // A reversed inner axis reads its row from the far end, which these bounds don't order
+            if (strides[dimension] < 0) threads = 1;
+        }
+        nk_size_t const value_width = nk_max_of_two(nk_dtype_bytes_per_value(nd->dtype), (nk_size_t)1);
+        spans[operands] = (each_rows_span_t) {nd->data[operands] + low, nd->rank ? (nk_size_t)nd->shape[0] : 1,
+                                              (nk_size_t)(high - low) + value_width, nd->rank ? strides[0] : 0};
+    }
+    if (operands && each_rows_shared_(spans[operands - 1], spans, operands - 1)) threads = 1;
+    nd->split.slice = slice;
+    nd->split.count = nd->rank ? (nk_size_t)nd->shape[0] : 1;
+    nd->split.tile = each_rows_tile_(inner);
+    return each_split_run_(&nd->split, threads);
+}
 
 /**
  *  @brief Reject a packed output whose layout the writeback cannot address.
@@ -25,7 +206,7 @@ static int validate_cast_writeback_target(Py_buffer const *out_buffer, nk_dtype_
 
 /** Acquire an @c out buffer, packed last axis counted in logical dimensions, like the inputs. */
 static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing) {
-    if (!nk_get_buffer(out_obj, out_buffer, PyBUF_STRIDES | PyBUF_FORMAT, out_backing)) return 0;
+    if (!nk_get_buffer(out_obj, out_buffer, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, out_backing)) return 0;
     return nk_buffer_logical_shape(out_buffer, resolve_nk_dtype_in_py_buffer(out_buffer), out_backing);
 }
 
@@ -34,6 +215,82 @@ static void flush_cast_staging(char const *staging, nk_dtype_t compute_dtype, Py
                                nk_dtype_t out_dtype) {
     cast_into_strided(staging, compute_dtype, out_buffer->buf, out_dtype, (size_t)out_buffer->ndim, out_buffer->shape,
                       out_buffer->strides);
+}
+
+/**
+ *  @brief Reads @p buffer as rows of a contiguous last axis of @p dtype values, as the row ops do.
+ *
+ *  Leading axes must be C-contiguous, so one stride walks every row; a vector is one row.
+ *  Returns 0 with a Python error set.
+ */
+static int each_rows_of_(Py_buffer const *buffer, nk_dtype_t dtype, char const *name, nk_size_t *rows,
+                         nk_size_t *columns, nk_size_t *stride) {
+    int const rank = buffer->ndim;
+    if (rank < 1 || rank > NUMKONG_TENSOR_MAX_RANK) {
+        PyErr_Format(PyExc_ValueError, "%s has unsupported rank %d", name, rank);
+        return 0;
+    }
+    if (resolve_nk_dtype_in_py_buffer(buffer) != dtype) {
+        PyErr_Format(PyExc_TypeError, "%s must be %s", name, nk_dtype_python_name(dtype));
+        return 0;
+    }
+    if ((size_t)buffer->strides[rank - 1] != nk_dtype_bytes_per_value(dtype)) {
+        PyErr_Format(PyExc_ValueError, "%s needs a contiguous last axis", name);
+        return 0;
+    }
+    for (int dimension = 0; dimension + 2 < rank; ++dimension)
+        if (buffer->strides[dimension] != buffer->shape[dimension + 1] * buffer->strides[dimension + 1]) {
+            PyErr_Format(PyExc_ValueError, "%s needs C-contiguous leading axes", name);
+            return 0;
+        }
+    // Strides reach the kernels as byte counts, which are never negative
+    for (int dimension = 0; dimension < rank; ++dimension)
+        if (buffer->strides[dimension] < 0) {
+            PyErr_Format(PyExc_ValueError, "%s needs non-negative strides", name);
+            return 0;
+        }
+    *rows = 1;
+    for (int dimension = 0; dimension + 1 < rank; ++dimension) *rows *= (nk_size_t)buffer->shape[dimension];
+    *columns = (nk_size_t)buffer->shape[rank - 1];
+    *stride = rank >= 2 ? (nk_size_t)buffer->strides[rank - 2] : 0;
+    return 1;
+}
+
+/** One grouped RMSNorm or RMScast over rows, sliced by rows. */
+typedef struct {
+    each_split_t split;
+    nk_each_rmsnorm_punned_t kernel;
+    char const *x;
+    nk_f32_t const *gamma;
+    char *y;
+    nk_size_t groups, columns, x_stride, y_stride;
+    nk_f32_t epsilon;
+    nk_stream_t stream;
+} each_rmsnorm_t;
+
+static nk_status_t each_rmsnorm_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_rmsnorm_t const *call = (each_rmsnorm_t const *)split;
+    return call->kernel(call->x + begin * call->x_stride, call->gamma, call->y + begin * call->y_stride, end - begin,
+                        call->groups, call->columns, call->x_stride, call->y_stride, call->epsilon, call->stream);
+}
+
+/** One fused SwiGLU over rows, sliced by rows; a NULL @c up is plain SiLU. */
+typedef struct {
+    each_split_t split;
+    nk_each_swiglu_punned_t kernel;
+    char const *gate;
+    char const *up;
+    char *y;
+    nk_size_t columns, gate_stride, up_stride, y_stride;
+    nk_f32_t gate_scale, output_scale;
+    nk_stream_t stream;
+} each_swiglu_t;
+
+static nk_status_t each_swiglu_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_swiglu_t const *call = (each_swiglu_t const *)split;
+    return call->kernel(call->gate + begin * call->gate_stride, call->up ? call->up + begin * call->up_stride : NULL,
+                        call->y + begin * call->y_stride, end - begin, call->columns, call->gate_stride,
+                        call->up_stride, call->y_stride, call->gate_scale, call->output_scale, call->stream);
 }
 
 /**
@@ -83,6 +340,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     nk_dtype_t dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer a_buffer, b_buffer, c_buffer, out_buffer;
     nk_buffer_backing_t a_backing, b_backing, c_backing, out_backing;
@@ -93,8 +351,8 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 3 || args_count > 9) {
-        PyErr_Format(PyExc_TypeError, "Function expects 3-9 arguments, got %zd", args_count);
+    if (args_count < 3 || args_count > 10) {
+        PyErr_Format(PyExc_TypeError, "Function expects 3-10 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 4) {
@@ -119,6 +377,9 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -186,10 +447,17 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     {
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = each_fma_recursive(kernel, stream, a_buffer.buf, b_buffer.buf, c_buffer.buf,
-                                                      result_data, &alpha_buf, &beta_buf, a_buffer.shape,
-                                                      a_buffer.strides, b_buffer.strides, c_buffer.strides,
-                                                      result_strides, a_buffer.ndim, contiguous_tail);
+        each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
+                        .stream = stream,
+                        .dtype = dtype,
+                        .alpha = &alpha_buf,
+                        .beta = &beta_buf,
+                        .shape = a_buffer.shape,
+                        .strides = {a_buffer.strides, b_buffer.strides, c_buffer.strides, result_strides},
+                        .data = {a_buffer.buf, b_buffer.buf, c_buffer.buf, result_data},
+                        .rank = (size_t)a_buffer.ndim,
+                        .contiguous_tail = (size_t)contiguous_tail};
+        nk_status_t const status = each_nd_run_(&nd, each_fma_slice_, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -235,6 +503,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     nk_dtype_t dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer a_buffer, b_buffer, out_buffer;
     nk_buffer_backing_t a_backing, b_backing, out_backing;
@@ -244,8 +513,8 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 2 || args_count > 8) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-8 arguments, got %zd", args_count);
+    if (args_count < 2 || args_count > 9) {
+        PyErr_Format(PyExc_TypeError, "Function expects 2-9 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 3) {
@@ -269,6 +538,9 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -334,10 +606,17 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     {
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = each_blend_recursive(
-            kernel, stream, a_buffer.buf, b_buffer.buf, result_data, &alpha_buf, &beta_buf, //
-            a_buffer.shape, a_buffer.strides, b_buffer.strides, result_strides,             //
-            a_buffer.ndim, contiguous_tail);
+        each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
+                        .stream = stream,
+                        .dtype = dtype,
+                        .alpha = &alpha_buf,
+                        .beta = &beta_buf,
+                        .shape = a_buffer.shape,
+                        .strides = {a_buffer.strides, b_buffer.strides, result_strides},
+                        .data = {a_buffer.buf, b_buffer.buf, result_data},
+                        .rank = (size_t)a_buffer.ndim,
+                        .contiguous_tail = (size_t)contiguous_tail};
+        nk_status_t const status = each_nd_run_(&nd, each_blend_slice_, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -380,6 +659,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     nk_dtype_t dtype = nk_dtype_unknown_k;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
@@ -388,8 +668,8 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 1 || args_count > 7) {
-        PyErr_Format(PyExc_TypeError, "Function expects 1-7 arguments, got %zd", args_count);
+    if (args_count < 1 || args_count > 8) {
+        PyErr_Format(PyExc_TypeError, "Function expects 1-8 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -412,6 +692,9 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "alpha") == 0 && !alpha_obj) { alpha_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "beta") == 0 && !beta_obj) { beta_obj = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -469,9 +752,17 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     {
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = each_scale_recursive(kernel, stream, a_buffer.buf, result_data, &alpha_buf,
-                                                        &beta_buf, a_buffer.shape, a_buffer.strides, result_strides,
-                                                        a_buffer.ndim, contiguous_tail);
+        each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
+                        .stream = stream,
+                        .dtype = dtype,
+                        .alpha = &alpha_buf,
+                        .beta = &beta_buf,
+                        .shape = a_buffer.shape,
+                        .strides = {a_buffer.strides, result_strides},
+                        .data = {a_buffer.buf, result_data},
+                        .rank = (size_t)a_buffer.ndim,
+                        .contiguous_tail = (size_t)contiguous_tail};
+        nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -507,6 +798,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     PyObject *groups_obj = NULL, *epsilon_value = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer x_buffer, gamma_buffer, out_buffer;
     nk_buffer_backing_t x_backing, gamma_backing, out_backing;
@@ -517,8 +809,8 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 1 || args_count > 7) {
-        PyErr_Format(PyExc_TypeError, "Function expects 1-7 arguments, got %zd", args_count);
+    if (args_count < 1 || args_count > 8) {
+        PyErr_Format(PyExc_TypeError, "Function expects 1-8 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -534,6 +826,9 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) out_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0 && !groups_obj) groups_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0 && !epsilon_value) epsilon_value = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -564,27 +859,14 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         PyErr_Format(PyExc_TypeError, "rmsnorm supports f32, bf16, e4m3; got '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
-    int const rank = x_buffer.ndim;
     size_t const elem = nk_dtype_bytes_per_value(dtype);
-    nk_size_t const width = (nk_size_t)x_buffer.shape[rank - 1];
-    if ((size_t)x_buffer.strides[rank - 1] != elem) {
-        PyErr_SetString(PyExc_ValueError, "rmsnorm requires the last axis to be contiguous");
-        goto cleanup;
-    }
+    nk_size_t rows, width, x_stride, y_stride, out_rows, out_width;
+    if (!each_rows_of_(&x_buffer, dtype, "x", &rows, &width, &x_stride)) goto cleanup;
     if (groups == 0 || width % groups != 0) {
         PyErr_Format(PyExc_ValueError, "last axis (%zu) not divisible by groups (%zu)", (size_t)width, (size_t)groups);
         goto cleanup;
     }
     nk_size_t const columns = width / groups;
-    nk_size_t rows = 1;
-    for (int d = 0; d < rank - 1; ++d) rows *= (nk_size_t)x_buffer.shape[d];
-    for (int d = 0; d + 2 < rank; ++d) {
-        if (x_buffer.strides[d] != x_buffer.shape[d + 1] * x_buffer.strides[d + 1]) {
-            PyErr_SetString(PyExc_ValueError, "rmsnorm requires C-contiguous leading axes for rank > 2");
-            goto cleanup;
-        }
-    }
-    nk_size_t const x_stride = rank >= 2 ? (nk_size_t)x_buffer.strides[rank - 2] : 0;
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
@@ -618,12 +900,39 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
                                  &result_data, result_strides, &contiguous_tail, &return_obj))
         goto cleanup;
-    nk_size_t const y_stride = rank >= 2 ? (nk_size_t)result_strides[rank - 2] : 0;
+    y_stride = x_buffer.ndim >= 2 ? (nk_size_t)result_strides[x_buffer.ndim - 2] : 0;
+    if (out_obj && out_obj != Py_None && !each_rows_of_(&out_buffer, dtype, "out", &out_rows, &out_width, &y_stride)) {
+        Py_CLEAR(return_obj);
+        goto cleanup;
+    }
 
     {
+        each_rmsnorm_t const call = {.split = {each_rmsnorm_slice_, rows, each_rows_tile_(groups * columns)},
+                                     .kernel = kernel,
+                                     .x = (char const *)x_buffer.buf,
+                                     .gamma = gamma_ptr,
+                                     .y = result_data,
+                                     .groups = groups,
+                                     .columns = columns,
+                                     .x_stride = x_stride,
+                                     .y_stride = y_stride,
+                                     .epsilon = epsilon,
+                                     .stream = stream};
+        // An output whose rows share bytes with another row keeps the tiles on one thread
+        nk_size_t const output_value_bytes = nk_max_of_two((nk_size_t)nk_dtype_bytes_per_value(dtype), (nk_size_t)1);
+        each_rows_span_t const input_spans[] = {{call.x, rows, groups * columns * elem, (Py_ssize_t)x_stride},
+                                                {(char const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
+        each_rows_span_t const output_span = {call.y, rows, groups * columns * output_value_bytes,
+                                              (Py_ssize_t)y_stride};
+        // Every row reads the whole gain, so no row may write over it
+        if (each_rows_overlap_(output_span, input_spans[1])) {
+            PyErr_SetString(PyExc_ValueError, "out must stay apart from gamma");
+            Py_CLEAR(return_obj);
+            goto cleanup;
+        }
+        if (each_rows_shared_(output_span, input_spans, 1)) threads = 1;
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = kernel(x_buffer.buf, gamma_ptr, result_data, rows, groups, columns, x_stride,
-                                          y_stride, epsilon, stream);
+        nk_status_t const status = each_split_run_(&call.split, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -664,6 +973,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     PyObject *groups_obj = NULL, *epsilon_value = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer x_buffer, gamma_buffer, out_buffer;
     nk_buffer_backing_t x_backing, gamma_backing, out_backing;
@@ -674,8 +984,8 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 2 || args_count > 8) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-8 arguments, got %zd", args_count);
+    if (args_count < 2 || args_count > 9) {
+        PyErr_Format(PyExc_TypeError, "Function expects 2-9 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -692,6 +1002,9 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) out_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0 && !groups_obj) groups_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0 && !epsilon_value) epsilon_value = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
     if (!dtype_obj) {
@@ -729,27 +1042,14 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
                      nk_dtype_python_name(nk_dot_output_dtype(dtype)), nk_dtype_python_name(input_dtype));
         goto cleanup;
     }
-    int const rank = x_buffer.ndim;
     size_t const elem = nk_dtype_bytes_per_value(input_dtype);
-    nk_size_t const width = (nk_size_t)x_buffer.shape[rank - 1];
-    if ((size_t)x_buffer.strides[rank - 1] != elem) {
-        PyErr_SetString(PyExc_ValueError, "rmscast requires the last axis to be contiguous");
-        goto cleanup;
-    }
+    nk_size_t rows, width, x_stride, y_stride, out_rows, out_width;
+    if (!each_rows_of_(&x_buffer, input_dtype, "x", &rows, &width, &x_stride)) goto cleanup;
     if (width % groups != 0) {
         PyErr_Format(PyExc_ValueError, "last axis (%zu) not divisible by groups (%zu)", (size_t)width, (size_t)groups);
         goto cleanup;
     }
     nk_size_t const columns = width / groups;
-    nk_size_t rows = 1;
-    for (int d = 0; d < rank - 1; ++d) rows *= (nk_size_t)x_buffer.shape[d];
-    for (int d = 0; d + 2 < rank; ++d) {
-        if (x_buffer.strides[d] != x_buffer.shape[d + 1] * x_buffer.strides[d + 1]) {
-            PyErr_SetString(PyExc_ValueError, "rmscast requires C-contiguous leading axes for rank > 2");
-            goto cleanup;
-        }
-    }
-    nk_size_t const x_stride = rank >= 2 ? (nk_size_t)x_buffer.strides[rank - 2] : 0;
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
@@ -782,12 +1082,39 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
                                  &result_data, result_strides, &contiguous_tail, &return_obj))
         goto cleanup;
-    nk_size_t const y_stride = rank >= 2 ? (nk_size_t)result_strides[rank - 2] : 0;
+    y_stride = x_buffer.ndim >= 2 ? (nk_size_t)result_strides[x_buffer.ndim - 2] : 0;
+    if (out_obj && out_obj != Py_None && !each_rows_of_(&out_buffer, dtype, "out", &out_rows, &out_width, &y_stride)) {
+        Py_CLEAR(return_obj);
+        goto cleanup;
+    }
 
     {
+        each_rmsnorm_t const call = {.split = {each_rmsnorm_slice_, rows, each_rows_tile_(groups * columns)},
+                                     .kernel = kernel,
+                                     .x = (char const *)x_buffer.buf,
+                                     .gamma = gamma_ptr,
+                                     .y = result_data,
+                                     .groups = groups,
+                                     .columns = columns,
+                                     .x_stride = x_stride,
+                                     .y_stride = y_stride,
+                                     .epsilon = epsilon,
+                                     .stream = stream};
+        // An output whose rows share bytes with another row keeps the tiles on one thread
+        nk_size_t const output_value_bytes = nk_max_of_two((nk_size_t)nk_dtype_bytes_per_value(dtype), (nk_size_t)1);
+        each_rows_span_t const input_spans[] = {{call.x, rows, groups * columns * elem, (Py_ssize_t)x_stride},
+                                                {(char const *)call.gamma, 1, columns * sizeof(nk_f32_t), 0}};
+        each_rows_span_t const output_span = {call.y, rows, groups * columns * output_value_bytes,
+                                              (Py_ssize_t)y_stride};
+        // Every row reads the whole gain, so no row may write over it
+        if (each_rows_overlap_(output_span, input_spans[1])) {
+            PyErr_SetString(PyExc_ValueError, "out must stay apart from gamma");
+            Py_CLEAR(return_obj);
+            goto cleanup;
+        }
+        if (each_rows_shared_(output_span, input_spans, 1)) threads = 1;
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = kernel(x_buffer.buf, gamma_ptr, result_data, rows, groups, columns, x_stride,
-                                          y_stride, epsilon, stream);
+        nk_status_t const status = each_split_run_(&call.split, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -821,6 +1148,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     PyObject *gate_obj = NULL, *up_obj = NULL, *out_obj = NULL, *gate_scale_value = NULL, *output_scale_value = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_buffer gate_buffer, up_buffer, out_buffer;
     nk_buffer_backing_t gate_backing, up_backing, out_backing;
@@ -831,8 +1159,8 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 1 || args_count > 7) {
-        PyErr_Format(PyExc_TypeError, "Function expects 1-7 arguments, got %zd", args_count);
+    if (args_count < 1 || args_count > 8) {
+        PyErr_Format(PyExc_TypeError, "Function expects 1-8 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -850,6 +1178,9 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
             gate_scale_value = value;
         else if (PyUnicode_CompareWithASCIIString(key, "output_scale") == 0 && !output_scale_value)
             output_scale_value = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
     if (up_obj == Py_None) up_obj = NULL;
@@ -876,22 +1207,8 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
         PyErr_Format(PyExc_TypeError, "swiglu supports f32, bf16, e4m3; got '%s'", nk_dtype_python_name(dtype));
         goto cleanup;
     }
-    int const rank = gate_buffer.ndim;
-    size_t const elem = nk_dtype_bytes_per_value(dtype);
-    nk_size_t const columns = (nk_size_t)gate_buffer.shape[rank - 1];
-    if ((size_t)gate_buffer.strides[rank - 1] != elem) {
-        PyErr_SetString(PyExc_ValueError, "swiglu requires the last axis to be contiguous");
-        goto cleanup;
-    }
-    nk_size_t rows = 1;
-    for (int d = 0; d < rank - 1; ++d) rows *= (nk_size_t)gate_buffer.shape[d];
-    for (int d = 0; d + 2 < rank; ++d) {
-        if (gate_buffer.strides[d] != gate_buffer.shape[d + 1] * gate_buffer.strides[d + 1]) {
-            PyErr_SetString(PyExc_ValueError, "swiglu requires C-contiguous leading axes for rank > 2");
-            goto cleanup;
-        }
-    }
-    nk_size_t const gate_stride = rank >= 2 ? (nk_size_t)gate_buffer.strides[rank - 2] : 0;
+    nk_size_t rows, columns, gate_stride, y_stride, other_rows, other_columns;
+    if (!each_rows_of_(&gate_buffer, dtype, "gate", &rows, &columns, &gate_stride)) goto cleanup;
 
     void const *up_ptr = NUMKONG_NULL;
     nk_size_t up_stride = 0;
@@ -903,12 +1220,8 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
             PyErr_SetString(PyExc_TypeError, "up dtype must match gate dtype");
             goto cleanup;
         }
-        if ((size_t)up_buffer.strides[rank - 1] != elem) {
-            PyErr_SetString(PyExc_ValueError, "swiglu requires up's last axis to be contiguous");
-            goto cleanup;
-        }
+        if (!each_rows_of_(&up_buffer, dtype, "up", &other_rows, &other_columns, &up_stride)) goto cleanup;
         up_ptr = up_buffer.buf;
-        up_stride = rank >= 2 ? (nk_size_t)up_buffer.strides[rank - 2] : 0;
     }
 
     nk_each_swiglu_punned_t kernel = NULL;
@@ -926,12 +1239,34 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
                                  &result_data, result_strides, &contiguous_tail, &return_obj))
         goto cleanup;
-    nk_size_t const y_stride = rank >= 2 ? (nk_size_t)result_strides[rank - 2] : 0;
+    y_stride = gate_buffer.ndim >= 2 ? (nk_size_t)result_strides[gate_buffer.ndim - 2] : 0;
+    if (out_obj && out_obj != Py_None &&
+        !each_rows_of_(&out_buffer, dtype, "out", &other_rows, &other_columns, &y_stride)) {
+        Py_CLEAR(return_obj);
+        goto cleanup;
+    }
 
     {
+        each_swiglu_t const call = {.split = {each_swiglu_slice_, rows, each_rows_tile_(columns)},
+                                    .kernel = kernel,
+                                    .gate = (char const *)gate_buffer.buf,
+                                    .up = (char const *)up_ptr,
+                                    .y = result_data,
+                                    .columns = columns,
+                                    .gate_stride = gate_stride,
+                                    .up_stride = up_stride,
+                                    .y_stride = y_stride,
+                                    .gate_scale = gate_scale,
+                                    .output_scale = output_scale,
+                                    .stream = stream};
+        // An output whose rows share bytes with another row keeps the tiles on one thread
+        nk_size_t const row_bytes = columns * nk_dtype_bytes_per_value(dtype);
+        each_rows_span_t const input_spans[] = {{call.gate, rows, row_bytes, (Py_ssize_t)gate_stride},
+                                                {call.up, rows, row_bytes, (Py_ssize_t)up_stride}};
+        if (each_rows_shared_((each_rows_span_t) {call.y, rows, row_bytes, (Py_ssize_t)y_stride}, input_spans, 2))
+            threads = 1;
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = kernel(gate_buffer.buf, up_ptr, result_data, rows, columns, gate_stride, up_stride,
-                                          y_stride, gate_scale, output_scale, stream);
+        nk_status_t const status = each_split_run_(&call.split, threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -960,7 +1295,7 @@ char const doc_add[] =                                                          
 
 /** Handle scalar + array addition: result = 1 * array + scalar. */
 static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                  nk_capability_t capabilities, nk_stream_t stream) {
+                                  nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
     PyObject *return_obj = NULL;
     char *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
@@ -1049,9 +1384,17 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     }
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = each_scale_recursive(scale_kernel, stream, a_buffer.buf, result_data, &alpha_buf,
-                                                    &beta_buf, a_buffer.shape, a_buffer.strides, result_strides,
-                                                    a_buffer.ndim, contiguous_tail);
+    each_nd_t nd = {.kernel = (nk_kernel_punned_t)scale_kernel,
+                    .stream = stream,
+                    .dtype = dtype,
+                    .alpha = &alpha_buf,
+                    .beta = &beta_buf,
+                    .shape = a_buffer.shape,
+                    .strides = {a_buffer.strides, result_strides},
+                    .data = {a_buffer.buf, result_data},
+                    .rank = (size_t)a_buffer.ndim,
+                    .contiguous_tail = (size_t)contiguous_tail};
+    nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, threads);
     if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -1065,7 +1408,7 @@ cleanup:
 
 /** Handle array + array addition using sum kernel with dtype promotion. */
 static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                 nk_capability_t capabilities, nk_stream_t stream) {
+                                 nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
     PyObject *return_obj = NULL;
     char *a_promoted = NULL;
     char *b_promoted = NULL;
@@ -1183,9 +1526,15 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     }
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = each_sum_recursive(sum_kernel, stream, a_promoted, b_promoted, result_data,
-                                                  a_buffer.shape, promoted_strides, promoted_strides, result_strides,
-                                                  rank, contiguous_tail);
+    each_nd_t nd = {.kernel = (nk_kernel_punned_t)sum_kernel,
+                    .stream = stream,
+                    .dtype = dtype,
+                    .shape = a_buffer.shape,
+                    .strides = {promoted_strides, promoted_strides, result_strides},
+                    .data = {a_promoted, b_promoted, result_data},
+                    .rank = (size_t)rank,
+                    .contiguous_tail = (size_t)contiguous_tail};
+    nk_status_t const status = each_nd_run_(&nd, each_sum_slice_, threads);
     if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -1208,11 +1557,12 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     PyObject *out_obj = NULL, *a_dtype_obj = NULL, *b_dtype_obj = NULL, *out_dtype_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 2 || args_count > 8) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-8 arguments, got %zd", args_count);
+    if (args_count < 2 || args_count > 9) {
+        PyErr_Format(PyExc_TypeError, "Function expects 2-9 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -1231,6 +1581,9 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         else if (PyUnicode_CompareWithASCIIString(key, "a_dtype") == 0 && !a_dtype_obj) { a_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "b_dtype") == 0 && !b_dtype_obj) { b_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -1246,11 +1599,11 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     if (a_is_scalar || b_is_scalar) {
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
-        return add_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream);
+        return add_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
     }
 
     // nk.add(np.float32([1,2,3]), np.float32([4,5,6])) → array + array
-    return add_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream);
+    return add_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
 }
 
 char const doc_multiply[] =                                                                  //
@@ -1271,7 +1624,8 @@ char const doc_multiply[] =                                                     
 
 /** Handle scalar * array multiplication: result = scalar * array + 0. */
 static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj,
-                                       PyObject *out_dtype_obj, nk_capability_t capabilities, nk_stream_t stream) {
+                                       PyObject *out_dtype_obj, nk_capability_t capabilities, nk_stream_t stream,
+                                       nk_size_t threads) {
     PyObject *return_obj = NULL;
     char *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
@@ -1360,9 +1714,17 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     }
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = each_scale_recursive(scale_kernel, stream, a_buffer.buf, result_data, &alpha_buf,
-                                                    &beta_buf, a_buffer.shape, a_buffer.strides, result_strides,
-                                                    a_buffer.ndim, contiguous_tail);
+    each_nd_t nd = {.kernel = (nk_kernel_punned_t)scale_kernel,
+                    .stream = stream,
+                    .dtype = dtype,
+                    .alpha = &alpha_buf,
+                    .beta = &beta_buf,
+                    .shape = a_buffer.shape,
+                    .strides = {a_buffer.strides, result_strides},
+                    .data = {a_buffer.buf, result_data},
+                    .rank = (size_t)a_buffer.ndim,
+                    .contiguous_tail = (size_t)contiguous_tail};
+    nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, threads);
     if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -1383,7 +1745,7 @@ static int out_zeroes_apart(Py_buffer const *out_buffer, char const *a, char con
 
 /** Handle array * array multiplication using fma kernel with dtype promotion. */
 static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                      nk_capability_t capabilities, nk_stream_t stream) {
+                                      nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
     PyObject *return_obj = NULL;
     char *a_promoted = NULL;
     char *b_promoted = NULL;
@@ -1512,9 +1874,17 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
     }
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = each_fma_recursive(
-        fma_kernel, stream, a_promoted, b_promoted, result_data, result_data, &alpha_buf, &beta_buf, a_buffer.shape,
-        promoted_strides, promoted_strides, result_strides, result_strides, rank, contiguous_tail);
+    each_nd_t nd = {.kernel = (nk_kernel_punned_t)fma_kernel,
+                    .stream = stream,
+                    .dtype = dtype,
+                    .alpha = &alpha_buf,
+                    .beta = &beta_buf,
+                    .shape = a_buffer.shape,
+                    .strides = {promoted_strides, promoted_strides, result_strides, result_strides},
+                    .data = {a_promoted, b_promoted, result_data, result_data},
+                    .rank = (size_t)rank,
+                    .contiguous_tail = (size_t)contiguous_tail};
+    nk_status_t const status = each_nd_run_(&nd, each_fma_slice_, threads);
     if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -1537,11 +1907,12 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
     PyObject *out_obj = NULL, *a_dtype_obj = NULL, *b_dtype_obj = NULL, *out_dtype_obj = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
 
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const args_count = positional_args_count + args_names_count;
-    if (args_count < 2 || args_count > 8) {
-        PyErr_Format(PyExc_TypeError, "Function expects 2-8 arguments, got %zd", args_count);
+    if (args_count < 2 || args_count > 9) {
+        PyErr_Format(PyExc_TypeError, "Function expects 2-9 arguments, got %zd", args_count);
         return NULL;
     }
     if (positional_args_count > 2) {
@@ -1560,6 +1931,9 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
         else if (PyUnicode_CompareWithASCIIString(key, "a_dtype") == 0 && !a_dtype_obj) { a_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "b_dtype") == 0 && !b_dtype_obj) { b_dtype_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
 
@@ -1575,9 +1949,613 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
     if (a_is_scalar || b_is_scalar) {
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
-        return multiply_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream);
+        return multiply_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
     }
 
     // nk.multiply(np.float32([1,2,3]), np.float32([4,5,6])) → array * array
-    return multiply_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream);
+    return multiply_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
+}
+
+/** Acquires @p given as an f32 output shaped like @p like, or allocates one, as a new reference. */
+static int each_f32_rows_out_(PyObject *given, Py_buffer const *like, char const *name, Py_buffer *view,
+                              nk_buffer_backing_t *backing, PyObject **object, char **data, nk_size_t *stride) {
+    if (given && given != Py_None) {
+        nk_size_t rows, columns;
+        if (!nk_get_buffer(given, view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, backing)) return 0;
+        if (!buffers_shapes_match(like, view) || !each_rows_of_(view, nk_f32_k, name, &rows, &columns, stride))
+            return 0;
+        Py_INCREF(given);
+        *object = given;
+        *data = (char *)view->buf;
+        return 1;
+    }
+    Tensor *tensor = Tensor_new(nk_f32_k, (size_t)like->ndim, like->shape);
+    if (!tensor) return 0;
+    *object = (PyObject *)tensor;
+    *data = tensor->data;
+    *stride = like->ndim >= 2 ? (nk_size_t)like->shape[like->ndim - 1] * sizeof(nk_f32_t) : 0;
+    return 1;
+}
+
+/** Acquires @p given as a contiguous f32 vector of @p count values, or allocates one. */
+static int each_f32_vector_out_(PyObject *given, nk_size_t count, char const *name, Py_buffer *view,
+                                nk_buffer_backing_t *backing, PyObject **object, nk_f32_t **data) {
+    if (given && given != Py_None) {
+        if (!nk_get_buffer(given, view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, backing)) return 0;
+        if (view->ndim != 1 || (nk_size_t)view->shape[0] != count || view->strides[0] != sizeof(nk_f32_t) ||
+            resolve_nk_dtype_in_py_buffer(view) != nk_f32_k) {
+            PyErr_Format(PyExc_ValueError, "%s must be a contiguous float32 vector of %zu values", name, (size_t)count);
+            return 0;
+        }
+        Py_INCREF(given);
+        *object = given;
+        *data = (nk_f32_t *)view->buf;
+        return 1;
+    }
+    Py_ssize_t const shape[1] = {(Py_ssize_t)count};
+    Tensor *tensor = Tensor_new(nk_f32_k, 1, shape);
+    if (!tensor) return 0;
+    *object = (PyObject *)tensor;
+    *data = (nk_f32_t *)tensor->data;
+    return 1;
+}
+
+static int each_parse_f32_(PyObject *value, nk_f32_t *result) {
+    double const parsed = PyFloat_AsDouble(value);
+    if (parsed == -1.0 && PyErr_Occurred()) return 0;
+    *result = (nk_f32_t)parsed;
+    return 1;
+}
+
+/** One SwiGLU gradients call over rows, sliced by rows; a NULL @c up is plain SiLU. */
+typedef struct {
+    each_split_t split;
+    nk_each_swiglu_gradients_punned_t kernel;
+    char const *gate;
+    char const *up;
+    char const *y_gradient;
+    char *gate_gradient;
+    char *up_gradient;
+    nk_size_t columns, gate_stride, up_stride, y_gradient_stride, gate_gradient_stride, up_gradient_stride;
+    nk_f32_t gate_scale, output_scale;
+    nk_stream_t stream;
+} each_swiglu_gradients_t;
+
+static nk_status_t each_swiglu_gradients_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_swiglu_gradients_t const *call = (each_swiglu_gradients_t const *)split;
+    return call->kernel(call->gate + begin * call->gate_stride, call->up ? call->up + begin * call->up_stride : NULL,
+                        (nk_f32_t const *)(call->y_gradient + begin * call->y_gradient_stride),
+                        (nk_f32_t *)(call->gate_gradient + begin * call->gate_gradient_stride),
+                        call->up ? (nk_f32_t *)(call->up_gradient + begin * call->up_gradient_stride) : NULL,
+                        end - begin, call->columns, call->gate_stride, call->up_stride, call->y_gradient_stride,
+                        call->gate_gradient_stride, call->up_gradient_stride, call->gate_scale, call->output_scale,
+                        call->stream);
+}
+
+char const doc_swiglu_gradients[] =                                                                        //
+    "Gradients of the fused SwiGLU of swiglu(), in float32, recomputed from its inputs.\n\n"               //
+    "Args:\n"                                                                                              //
+    "  gate (Tensor): The forward's gate of dtype float32, float16 or bfloat16; last axis contiguous.\n"   //
+    "  up (Tensor, optional): The forward's up, shaped and typed like gate; None for plain SiLU.\n"        //
+    "  y_gradient (Tensor): float32 gradient of the forward's output, shaped like gate.\n"                 //
+    "  gate_gradient (Tensor, optional): float32 output shaped like gate, maybe a slice of a wider one.\n" //
+    "  up_gradient (Tensor, optional): float32 output shaped like up.\n"                                   //
+    "  gate_scale (float, optional): The forward's gate scale, 1.0 by default.\n"                          //
+    "  output_scale (float, optional): The forward's output scale, 1.0 by default.\n"                      //
+    "  threads (int, optional): Threads over row tiles, 1 by default, 0 for every allowed core.\n\n"       //
+    "Returns:\n"                                                                                           //
+    "  tuple[Tensor, Optional[Tensor]]: The gate and up gradients, the given ones or new ones,\n"          //
+    "    with None for up under plain SiLU.\n\n"                                                           //
+    "Signature:\n"                                                                                         //
+    "  >>> def swiglu_gradients(gate, up, y_gradient, /, *, gate_gradient, up_gradient,\n"                 //
+    "  ...                      gate_scale, output_scale, threads) -> tuple: ...";
+
+PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                               PyObject *args_names_tuple) {
+    nk_unused_(self);
+    PyObject *result = NULL, *gate_gradient_object = NULL, *up_gradient_object = NULL;
+    PyObject *gate_gradient_given = NULL, *up_gradient_given = NULL;
+    nk_capability_t capabilities = nk_cap_cpus_k;
+    nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
+    nk_f32_t gate_scale = 1.0f, output_scale = 1.0f;
+    if (positional_args_count != 3) {
+        PyErr_SetString(PyExc_TypeError, "swiglu_gradients() takes gate, up and y_gradient positionally");
+        return NULL;
+    }
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t k = 0; k < args_names_count; ++k) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, k);
+        PyObject *const value = args[positional_args_count + k];
+        if (PyUnicode_CompareWithASCIIString(key, "gate_gradient") == 0) gate_gradient_given = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "up_gradient") == 0) up_gradient_given = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "gate_scale") == 0) {
+            if (!each_parse_f32_(value, &gate_scale)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "output_scale") == 0) {
+            if (!each_parse_f32_(value, &output_scale)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
+        else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
+    }
+    PyObject *const up_object = args[1] == Py_None ? NULL : args[1];
+
+    Py_buffer gate_buffer = {0}, up_buffer = {0}, y_gradient_buffer = {0}, gate_gradient_buffer = {0},
+              up_gradient_buffer = {0};
+    nk_buffer_backing_t gate_backing, up_backing, y_gradient_backing, gate_gradient_backing, up_gradient_backing;
+    each_swiglu_gradients_t call = {.gate_scale = gate_scale, .output_scale = output_scale, .stream = stream};
+    nk_size_t rows, columns, other_rows, other_columns;
+    if (!nk_get_buffer(args[0], &gate_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gate_backing)) goto cleanup;
+    nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&gate_buffer);
+    if (!each_rows_of_(&gate_buffer, dtype, "gate", &rows, &columns, &call.gate_stride)) goto cleanup;
+    if (up_object) {
+        if (!nk_get_buffer(up_object, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing) ||
+            !buffers_shapes_match(&gate_buffer, &up_buffer) ||
+            !each_rows_of_(&up_buffer, dtype, "up", &other_rows, &other_columns, &call.up_stride))
+            goto cleanup;
+        call.up = (char const *)up_buffer.buf;
+    }
+    if (!nk_get_buffer(args[2], &y_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &y_gradient_backing) ||
+        !buffers_shapes_match(&gate_buffer, &y_gradient_buffer) ||
+        !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
+                       &call.y_gradient_stride))
+        goto cleanup;
+    nk_find_kernel_punned(nk_kernel_each_swiglu_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
+                          &(nk_capability_t) {0});
+    if (!call.kernel) {
+        PyErr_Format(PyExc_LookupError, "No swiglu_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        goto cleanup;
+    }
+    if (!each_f32_rows_out_(gate_gradient_given, &gate_buffer, "gate_gradient", &gate_gradient_buffer,
+                            &gate_gradient_backing, &gate_gradient_object, &call.gate_gradient,
+                            &call.gate_gradient_stride))
+        goto cleanup;
+    if (up_object &&
+        !each_f32_rows_out_(up_gradient_given, &gate_buffer, "up_gradient", &up_gradient_buffer, &up_gradient_backing,
+                            &up_gradient_object, &call.up_gradient, &call.up_gradient_stride))
+        goto cleanup;
+
+    call.split = (each_split_t) {each_swiglu_gradients_slice_, rows, each_rows_tile_(columns)};
+    call.gate = (char const *)gate_buffer.buf;
+    call.y_gradient = (char const *)y_gradient_buffer.buf;
+    call.columns = columns;
+    {
+        nk_size_t const input_width = columns * nk_dtype_bytes_per_value(dtype), output_width = columns * 4;
+        each_rows_span_t const gate_span = {call.gate, rows, input_width, (Py_ssize_t)call.gate_stride},
+                               up_span = {call.up, rows, input_width, (Py_ssize_t)call.up_stride},
+                               y_gradient_span = {call.y_gradient, rows, output_width,
+                                                  (Py_ssize_t)call.y_gradient_stride},
+                               gate_gradient_span = {call.gate_gradient, rows, output_width,
+                                                     (Py_ssize_t)call.gate_gradient_stride},
+                               up_gradient_span = {call.up_gradient, rows, output_width,
+                                                   (Py_ssize_t)call.up_gradient_stride};
+        each_rows_span_t const gate_others[] = {gate_span, up_span, y_gradient_span, up_gradient_span};
+        each_rows_span_t const up_others[] = {gate_span, up_span, y_gradient_span, gate_gradient_span};
+        if (each_rows_shared_(gate_gradient_span, gate_others, 4) ||
+            (call.up_gradient && each_rows_shared_(up_gradient_span, up_others, 4)))
+            threads = 1;
+    }
+    {
+        PyThreadState *gil = PyEval_SaveThread();
+        nk_status_t const status = each_split_run_(&call.split, threads);
+        PyEval_RestoreThread(gil);
+        if (check_status(status))
+            result = PyTuple_Pack(2, gate_gradient_object, up_gradient_object ? up_gradient_object : Py_None);
+    }
+cleanup:
+    Py_XDECREF(gate_gradient_object);
+    Py_XDECREF(up_gradient_object);
+    PyBuffer_Release(&gate_buffer);
+    PyBuffer_Release(&up_buffer);
+    PyBuffer_Release(&y_gradient_buffer);
+    PyBuffer_Release(&gate_gradient_buffer);
+    PyBuffer_Release(&up_gradient_buffer);
+    return result;
+}
+
+/** Bytes of RMSNorm gain partials one call keeps on its stack, small enough for any thread's stack:
+ *  tiles past the first run in batches, each folded in tile order, so the sum ignores the batch. */
+enum { each_gamma_partials_bytes_k = 16 * 1024 };
+
+/** One RMSNorm gradients call over rows. With @c gamma_gradient, every slice is one tile of
+ *  @c split.tile rows: the first writes the gain's gradient, and the batch's tiles from
+ *  @c first_partial on write partials into @c gamma_partials, folded in order afterwards. */
+typedef struct {
+    each_split_t split;
+    nk_each_rmsnorm_gradients_punned_t kernel;
+    char const *x;
+    nk_f32_t const *gamma;
+    char const *y_gradient;
+    char *x_gradient;
+    nk_f32_t *gamma_gradient;
+    nk_f32_t *gamma_partials;
+    nk_size_t first_tile, first_partial;
+    nk_size_t groups, columns, x_stride, y_gradient_stride, x_gradient_stride;
+    nk_f32_t epsilon;
+    nk_stream_t stream;
+} each_rmsnorm_gradients_t;
+
+static nk_status_t each_rmsnorm_gradients_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_rmsnorm_gradients_t const *call = (each_rmsnorm_gradients_t const *)split;
+    nk_f32_t *gamma_gradient = call->gamma_gradient;
+    if (gamma_gradient && begin)
+        gamma_gradient = call->gamma_partials + (begin / split->tile - call->first_partial) * call->columns;
+    return call->kernel(call->x + begin * call->x_stride, call->gamma,
+                        (nk_f32_t const *)(call->y_gradient + begin * call->y_gradient_stride),
+                        (nk_f32_t *)(call->x_gradient + begin * call->x_gradient_stride), gamma_gradient, end - begin,
+                        call->groups, call->columns, call->x_stride, call->y_gradient_stride, call->x_gradient_stride,
+                        call->epsilon, call->stream);
+}
+
+/** One tile of the current batch of an RMSNorm gradients call. */
+static nk_status_t each_rmsnorm_gradients_batch_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
+    each_rmsnorm_gradients_t const *call = (each_rmsnorm_gradients_t const *)context;
+    return each_split_tile_(call->first_tile + tile_index, worker_index, (void *)&call->split);
+}
+
+/** Runs @p tiles tiles of @p call, @p batch of them at a time after the first, each batch's
+ *  partials folded into the gain's gradient in tile order. */
+static nk_status_t each_rmsnorm_gradients_batches_(each_rmsnorm_gradients_t *call, nk_size_t tiles, nk_size_t batch,
+                                                   nk_size_t threads, nk_capability_t capabilities) {
+    for (nk_size_t first = 0; first < tiles;) {
+        nk_size_t const last = nk_min_of_two(tiles, first ? first + batch : 1 + batch);
+        call->first_tile = first, call->first_partial = first ? first : 1;
+        nk_status_t status = nk_parallel_for_tiles(last - first, threads, each_rmsnorm_gradients_batch_tile_, call);
+        for (nk_size_t tile = call->first_partial; status == nk_success_k && call->gamma_gradient && tile < last;
+             ++tile)
+            status = nk_each_sum_f32_best(call->gamma_gradient,
+                                          call->gamma_partials + (tile - call->first_partial) * call->columns,
+                                          call->columns, call->gamma_gradient, capabilities, NULL);
+        if (status != nk_success_k) return status;
+        first = last;
+    }
+    return nk_success_k;
+}
+
+/** Whether all @p count values at @p values are finite. */
+static int each_f32_all_finite_(nk_f32_t const *values, nk_size_t count) {
+    for (nk_size_t index = 0; index != count; ++index)
+        if (!(values[index] - values[index] == 0)) return 0;
+    return 1;
+}
+
+char const doc_rmsnorm_gradients[] =                                                                         //
+    "Gradients of the grouped RMSNorm of rmsnorm(), in float32, recomputed from its input.\n\n"              //
+    "Args:\n"                                                                                                //
+    "  x (Tensor): The forward's input of dtype float32, float16 or bfloat16; last axis contiguous.\n"       //
+    "  gamma (Tensor, optional): The forward's float32 gain of length `columns`; None for unit scale.\n"     //
+    "  y_gradient (Tensor): float32 gradient of the forward's output, shaped like x.\n"                      //
+    "  out (Tensor, optional): float32 gradient of x, shaped like x, such as a slice of a wider one.\n"      //
+    "  gamma_gradient (Tensor, optional): float32 gradient of gamma, overwritten by the row sum.\n"          //
+    "  groups (int, optional): Independent sub-vectors per row, 1 by default.\n"                             //
+    "  epsilon (float, optional): The forward's variance epsilon, 1e-6 by default.\n"                        //
+    "  threads (int, optional): Threads over tiles of 256 rows, 1 by default, 0 for every allowed core.\n\n" //
+    "Notes:\n"                                                                                               //
+    "  The gamma gradient sums 256-row partials in a fixed order, so its bits do not depend on threads.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  tuple[Tensor, Optional[Tensor]]: The gradients of x and gamma, the given ones or new ones,\n"         //
+    "    with None for gamma when gamma is None.\n\n"                                                        //
+    "Signature:\n"                                                                                           //
+    "  >>> def rmsnorm_gradients(x, gamma, y_gradient, /, *, out, gamma_gradient, groups,\n"                 //
+    "  ...                       epsilon, threads) -> tuple: ...";
+
+PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                                PyObject *args_names_tuple) {
+    nk_unused_(self);
+    nk_size_t const gamma_tile_rows = 256;
+    PyObject *result = NULL, *x_gradient_object = NULL, *gamma_gradient_object = NULL;
+    PyObject *x_gradient_given = NULL, *gamma_gradient_given = NULL;
+    nk_capability_t capabilities = nk_cap_cpus_k;
+    nk_stream_t stream = NULL;
+    nk_size_t threads = 1, groups = 1;
+    nk_f32_t epsilon = 1e-6f;
+    if (positional_args_count != 3) {
+        PyErr_SetString(PyExc_TypeError, "rmsnorm_gradients() takes x, gamma and y_gradient positionally");
+        return NULL;
+    }
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t k = 0; k < args_names_count; ++k) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, k);
+        PyObject *const value = args[positional_args_count + k];
+        if (PyUnicode_CompareWithASCIIString(key, "out") == 0) x_gradient_given = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "gamma_gradient") == 0) gamma_gradient_given = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "groups") == 0) {
+            if (!each_parse_count_(value, &groups)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "epsilon") == 0) {
+            if (!each_parse_f32_(value, &epsilon)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
+        else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
+    }
+    PyObject *const gamma_object = args[1] == Py_None ? NULL : args[1];
+
+    Py_buffer x_buffer = {0}, gamma_buffer = {0}, y_gradient_buffer = {0}, x_gradient_buffer = {0},
+              gamma_gradient_buffer = {0};
+    nk_buffer_backing_t x_backing, gamma_backing, y_gradient_backing, x_gradient_backing, gamma_gradient_backing;
+    each_rmsnorm_gradients_t call = {.epsilon = epsilon, .stream = stream};
+    nk_size_t rows, width, other_rows, other_columns, gamma_stride;
+    if (!nk_get_buffer(args[0], &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing)) goto cleanup;
+    nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&x_buffer);
+    if (!each_rows_of_(&x_buffer, dtype, "x", &rows, &width, &call.x_stride)) goto cleanup;
+    if (!groups || width % groups) {
+        PyErr_Format(PyExc_ValueError, "last axis (%zu) not divisible by groups (%zu)", (size_t)width, (size_t)groups);
+        goto cleanup;
+    }
+    call.groups = groups;
+    call.columns = width / groups;
+    if (gamma_object) {
+        if (!nk_get_buffer(gamma_object, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing) ||
+            !each_rows_of_(&gamma_buffer, nk_f32_k, "gamma", &other_rows, &other_columns, &gamma_stride))
+            goto cleanup;
+        if (other_rows != 1 || other_columns != call.columns) {
+            PyErr_Format(PyExc_ValueError, "gamma must hold columns=%zu values", (size_t)call.columns);
+            goto cleanup;
+        }
+        call.gamma = (nk_f32_t const *)gamma_buffer.buf;
+    }
+    if (!nk_get_buffer(args[2], &y_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &y_gradient_backing) ||
+        !buffers_shapes_match(&x_buffer, &y_gradient_buffer) ||
+        !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
+                       &call.y_gradient_stride))
+        goto cleanup;
+    nk_find_kernel_punned(nk_kernel_each_rmsnorm_gradients_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
+                          &(nk_capability_t) {0});
+    if (!call.kernel) {
+        PyErr_Format(PyExc_LookupError, "No rmsnorm_gradients kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        goto cleanup;
+    }
+    if (!each_f32_rows_out_(x_gradient_given, &x_buffer, "out", &x_gradient_buffer, &x_gradient_backing,
+                            &x_gradient_object, &call.x_gradient, &call.x_gradient_stride))
+        goto cleanup;
+    nk_size_t const tile = gamma_object ? gamma_tile_rows : each_rows_tile_(width);
+    nk_size_t tiles = rows ? nk_size_divide_round_up_(rows, tile) : 1;
+    if (gamma_object &&
+        !each_f32_vector_out_(gamma_gradient_given, call.columns, "gamma_gradient", &gamma_gradient_buffer,
+                              &gamma_gradient_backing, &gamma_gradient_object, &call.gamma_gradient))
+        goto cleanup;
+
+    call.split = (each_split_t) {each_rmsnorm_gradients_slice_, rows, tile};
+    call.x = (char const *)x_buffer.buf;
+    call.y_gradient = (char const *)y_gradient_buffer.buf;
+    {
+        nk_size_t const input_width = width * nk_dtype_bytes_per_value(dtype), output_width = width * 4;
+        each_rows_span_t const x_gradient_span = {call.x_gradient, rows, output_width,
+                                                  (Py_ssize_t)call.x_gradient_stride};
+        each_rows_span_t const inputs[] = {{call.x, rows, input_width, (Py_ssize_t)call.x_stride},
+                                           {call.y_gradient, rows, output_width, (Py_ssize_t)call.y_gradient_stride},
+                                           {(char const *)call.gamma, 1, call.columns * sizeof(nk_f32_t), 0}};
+        each_rows_span_t const gamma_gradient_span = {(char const *)call.gamma_gradient, 1,
+                                                      call.columns * sizeof(nk_f32_t), 0};
+        // Every row reads the whole gain, and the gain's gradient is zeroed before the first row
+        if (each_rows_overlap_(x_gradient_span, inputs[2]) ||
+            each_rows_overlap_(x_gradient_span, gamma_gradient_span)) {
+            PyErr_SetString(PyExc_ValueError, "out must stay apart from gamma and gamma_gradient");
+            goto cleanup;
+        }
+        for (nk_size_t index = 0; index != 3; ++index)
+            if (each_rows_overlap_(gamma_gradient_span, inputs[index])) {
+                PyErr_SetString(PyExc_ValueError, "gamma_gradient must stay apart from x, y_gradient and gamma");
+                goto cleanup;
+            }
+        if (each_rows_shared_(x_gradient_span, inputs, 2)) threads = 1;
+        // An output over x or y_gradient leaves no originals for a retry, so it runs as one tile
+        if (call.gamma_gradient && tiles > 1 &&
+            (each_rows_overlap_(x_gradient_span, inputs[0]) || each_rows_overlap_(x_gradient_span, inputs[1])))
+            call.split.tile = rows, tiles = 1;
+    }
+    {
+        nk_f32_t stack_partials[each_gamma_partials_bytes_k / sizeof(nk_f32_t)];
+        nk_size_t const workers = threads ? threads : nk_parallel_concurrency();
+        nk_size_t const stack_batch = call.columns ? sizeof(stack_partials) / sizeof(nk_f32_t) / call.columns : tiles;
+        nk_size_t batch = call.gamma_gradient ? stack_batch : tiles;
+        // Several workers take every partial in one launch; one worker spills only past the stack
+        call.gamma_partials = stack_partials;
+        if (call.gamma_gradient && tiles > 1 && call.columns && stack_batch < tiles - 1 &&
+            (workers > 1 || !stack_batch)) {
+            batch = workers > 1 ? tiles - 1 : 1;
+            call.gamma_partials = (nk_f32_t *)PyMem_Malloc(batch * call.columns * sizeof(nk_f32_t));
+            if (!call.gamma_partials) {
+                PyErr_NoMemory();
+                goto cleanup;
+            }
+        }
+        PyThreadState *gil = PyEval_SaveThread();
+        nk_status_t status = each_rmsnorm_gradients_batches_(&call, tiles, batch, threads, capabilities);
+        // An overflow in one tile's gain gradient may cancel across tiles, so one tile retries
+        if (status == nk_success_k && call.gamma_gradient && tiles > 1 &&
+            !each_f32_all_finite_(call.gamma_gradient, call.columns)) {
+            call.split.tile = rows;
+            status = each_rmsnorm_gradients_batches_(&call, 1, 1, 1, capabilities);
+        }
+        PyEval_RestoreThread(gil);
+        if (call.gamma_partials != stack_partials) PyMem_Free(call.gamma_partials);
+        call.gamma_partials = NULL;
+        if (check_status(status))
+            result = PyTuple_Pack(2, x_gradient_object, gamma_gradient_object ? gamma_gradient_object : Py_None);
+    }
+cleanup:
+    Py_XDECREF(x_gradient_object);
+    Py_XDECREF(gamma_gradient_object);
+    PyBuffer_Release(&x_buffer);
+    PyBuffer_Release(&gamma_buffer);
+    PyBuffer_Release(&y_gradient_buffer);
+    PyBuffer_Release(&x_gradient_buffer);
+    PyBuffer_Release(&gamma_gradient_buffer);
+    return result;
+}
+
+/** One softmax cross-entropy call over rows of logits, sliced by rows. */
+typedef struct {
+    each_split_t split;
+    nk_each_crossentropy_punned_t kernel;
+    char const *logits;
+    nk_u32_t const *targets;
+    nk_f32_t *losses;
+    nk_f32_t *log_sum_exp;
+    char *logits_gradient;
+    nk_size_t classes, logits_stride, logits_gradient_stride;
+    nk_f32_t gradient_scale;
+    nk_stream_t stream;
+} each_crossentropy_t;
+
+static nk_status_t each_crossentropy_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+    each_crossentropy_t const *call = (each_crossentropy_t const *)split;
+    return call->kernel(
+        call->logits + begin * call->logits_stride, call->targets + begin, call->losses ? call->losses + begin : NULL,
+        call->log_sum_exp ? call->log_sum_exp + begin : NULL,
+        call->logits_gradient ? (nk_f32_t *)(call->logits_gradient + begin * call->logits_gradient_stride) : NULL,
+        end - begin, call->classes, call->logits_stride, call->logits_gradient_stride, call->gradient_scale,
+        call->stream);
+}
+
+/** Both cross-entropy verbs: one streaming pass per row writes the losses, the log-sum-exp and,
+ *  with @p gradients, the logits' gradient that @c out then names instead of the losses. */
+static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const positional_args_count,
+                                    PyObject *args_names_tuple, int gradients) {
+    PyObject *result = NULL, *out_object = NULL, *losses_object = NULL, *log_sum_exp_object = NULL;
+    PyObject *out_given = NULL, *losses_given = NULL, *log_sum_exp_given = NULL;
+    nk_capability_t capabilities = nk_cap_cpus_k;
+    nk_stream_t stream = NULL;
+    nk_size_t threads = 1;
+    nk_f32_t scale = 1.0f;
+    if (positional_args_count != 2) {
+        PyErr_SetString(PyExc_TypeError, "cross-entropy takes logits and targets positionally");
+        return NULL;
+    }
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t k = 0; k < args_names_count; ++k) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, k);
+        PyObject *const value = args[positional_args_count + k];
+        if (PyUnicode_CompareWithASCIIString(key, "out") == 0) out_given = value;
+        else if (PyUnicode_CompareWithASCIIString(key, "log_sum_exp") == 0) log_sum_exp_given = value;
+        else if (gradients && PyUnicode_CompareWithASCIIString(key, "losses") == 0) losses_given = value;
+        else if (gradients && PyUnicode_CompareWithASCIIString(key, "scale") == 0) {
+            if (!each_parse_f32_(value, &scale)) return NULL;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
+            if (!each_parse_count_(value, &threads)) return NULL;
+        }
+        else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
+    }
+    if (out_given == Py_None) out_given = NULL;
+    if (!gradients) losses_given = out_given;
+
+    Py_buffer logits_buffer = {0}, targets_buffer = {0}, out_buffer = {0}, losses_buffer = {0},
+              log_sum_exp_buffer = {0};
+    nk_buffer_backing_t logits_backing, targets_backing, out_backing, losses_backing, log_sum_exp_backing;
+    each_crossentropy_t call = {.gradient_scale = scale, .stream = stream};
+    nk_size_t rows;
+    if (!nk_get_buffer(args[0], &logits_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &logits_backing)) goto cleanup;
+    nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&logits_buffer);
+    if (!each_rows_of_(&logits_buffer, dtype, "logits", &rows, &call.classes, &call.logits_stride)) goto cleanup;
+    if (!nk_get_buffer(args[1], &targets_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &targets_backing)) goto cleanup;
+    nk_dtype_t const targets_dtype = resolve_nk_dtype_in_py_buffer(&targets_buffer);
+    if ((targets_dtype != nk_u32_k && targets_dtype != nk_i32_k) || targets_buffer.ndim != 1 ||
+        (nk_size_t)targets_buffer.shape[0] != rows || targets_buffer.strides[0] != sizeof(nk_u32_t)) {
+        PyErr_Format(PyExc_ValueError, "targets must be a contiguous uint32 or int32 vector of %zu rows", (size_t)rows);
+        goto cleanup;
+    }
+    call.targets = (nk_u32_t const *)targets_buffer.buf;
+    nk_find_kernel_punned(nk_kernel_each_crossentropy_k, dtype, capabilities, (nk_kernel_punned_t *)&call.kernel,
+                          &(nk_capability_t) {0});
+    if (!call.kernel) {
+        PyErr_Format(PyExc_LookupError, "No cross-entropy kernel for dtype '%s'", nk_dtype_python_name(dtype));
+        goto cleanup;
+    }
+    if (gradients && !each_f32_rows_out_(out_given, &logits_buffer, "out", &out_buffer, &out_backing, &out_object,
+                                         &call.logits_gradient, &call.logits_gradient_stride))
+        goto cleanup;
+    if ((losses_given || !gradients) && !each_f32_vector_out_(losses_given, rows, "losses", &losses_buffer,
+                                                              &losses_backing, &losses_object, &call.losses))
+        goto cleanup;
+    if (log_sum_exp_given && !each_f32_vector_out_(log_sum_exp_given, rows, "log_sum_exp", &log_sum_exp_buffer,
+                                                   &log_sum_exp_backing, &log_sum_exp_object, &call.log_sum_exp))
+        goto cleanup;
+
+    call.split = (each_split_t) {each_crossentropy_slice_, rows, each_rows_tile_(call.classes)};
+    call.logits = (char const *)logits_buffer.buf;
+    {
+        each_rows_span_t const spans[] = {
+            {call.logits, rows, call.classes * nk_dtype_bytes_per_value(dtype), (Py_ssize_t)call.logits_stride},
+            {(char const *)call.targets, rows, sizeof(nk_u32_t), sizeof(nk_u32_t)},
+            {call.logits_gradient, rows, call.classes * sizeof(nk_f32_t), (Py_ssize_t)call.logits_gradient_stride},
+            {(char const *)call.losses, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)},
+            {(char const *)call.log_sum_exp, rows, sizeof(nk_f32_t), sizeof(nk_f32_t)}};
+        for (nk_size_t output = 2; output != 5; ++output) {
+            each_rows_span_t others[4];
+            for (nk_size_t index = 0, kept = 0; index != 5; ++index)
+                if (index != output) others[kept++] = spans[index];
+            if (spans[output].data && each_rows_shared_(spans[output], others, 4)) threads = 1;
+        }
+    }
+    {
+        PyThreadState *gil = PyEval_SaveThread();
+        nk_status_t const status = each_split_run_(&call.split, threads);
+        PyEval_RestoreThread(gil);
+        if (check_status(status)) {
+            result = out_given ? Py_None : gradients ? out_object : losses_object;
+            Py_INCREF(result);
+        }
+    }
+cleanup:
+    Py_XDECREF(out_object);
+    Py_XDECREF(losses_object);
+    Py_XDECREF(log_sum_exp_object);
+    PyBuffer_Release(&logits_buffer);
+    PyBuffer_Release(&targets_buffer);
+    PyBuffer_Release(&out_buffer);
+    PyBuffer_Release(&losses_buffer);
+    PyBuffer_Release(&log_sum_exp_buffer);
+    return result;
+}
+
+char const doc_cross_entropy[] =                                                                      //
+    "Softmax cross-entropy of each row of logits against its target class, in float32.\n\n"           //
+    "Args:\n"                                                                                         //
+    "  logits (Tensor): Rows of class logits of dtype float32 or bfloat16; last axis contiguous.\n"   //
+    "  targets (Tensor): Contiguous uint32 or int32 target class per row; targets outside the\n"      //
+    "    classes, like -100 read as uint32, are ignored with a zero loss.\n"                          //
+    "  out (Tensor, optional): Contiguous float32 vector of the losses, one per row.\n"               //
+    "  log_sum_exp (Tensor, optional): Contiguous float32 vector receiving each row's log-sum-exp.\n" //
+    "  threads (int, optional): Threads over row tiles, 1 by default, 0 for every allowed core.\n\n"  //
+    "Returns:\n"                                                                                      //
+    "  Tensor: The losses if `out` is not provided.\n"                                                //
+    "  None: If `out` is provided.\n\n"                                                               //
+    "Signature:\n"                                                                                    //
+    "  >>> def cross_entropy(logits, targets, /, *, out, log_sum_exp, threads) -> Optional[Tensor]: ...";
+
+PyObject *api_cross_entropy(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                            PyObject *args_names_tuple) {
+    nk_unused_(self);
+    return each_crossentropy_(args, positional_args_count, args_names_tuple, 0);
+}
+
+char const doc_cross_entropy_gradients[] =                                                                //
+    "Gradient of the softmax cross-entropy of cross_entropy() for its logits, in float32:\n"              //
+    "scale * (softmax(logits) - one_hot(targets)), in the same single pass that finds the losses.\n\n"    //
+    "Args:\n"                                                                                             //
+    "  logits (Tensor): Rows of class logits of dtype float32 or bfloat16; last axis contiguous.\n"       //
+    "  targets (Tensor): Contiguous uint32 or int32 target class per row; rows of ignored targets\n"      //
+    "    get a zero gradient.\n"                                                                          //
+    "  out (Tensor, optional): float32 gradient shaped like logits; may be float32 logits themselves.\n"  //
+    "  losses (Tensor, optional): Contiguous float32 vector receiving each row's loss.\n"                 //
+    "  log_sum_exp (Tensor, optional): Contiguous float32 vector receiving each row's log-sum-exp.\n"     //
+    "  scale (float, optional): Multiplies every gradient, like 1 / rows for the mean, 1.0 by default.\n" //
+    "  threads (int, optional): Threads over row tiles, 1 by default, 0 for every allowed core.\n\n"      //
+    "Returns:\n"                                                                                          //
+    "  Tensor: The gradient if `out` is not provided.\n"                                                  //
+    "  None: If `out` is provided.\n\n"                                                                   //
+    "Signature:\n"                                                                                        //
+    "  >>> def cross_entropy_gradients(logits, targets, /, *, out, losses, log_sum_exp,\n"                //
+    "  ...                             scale, threads) -> Optional[Tensor]: ...";
+
+PyObject *api_cross_entropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
+                                      PyObject *args_names_tuple) {
+    nk_unused_(self);
+    return each_crossentropy_(args, positional_args_count, args_names_tuple, 1);
 }

@@ -500,6 +500,722 @@ NUMKONG_INLINE uint16x4_t nk_fma_u16x4_neon_(uint16x4_t a_u16x4, uint16x4_t b_u1
     return vqmovn_u32(vcvtnq_u32_f32(result_f32x4));
 }
 
+/** Loads @p count of at most 4 F32 values, zeroing the rest. */
+NUMKONG_INLINE float32x4_t nk_each_load_f32x4_neon_(nk_f32_t const *source, nk_size_t count) {
+    if (count >= 4) return vld1q_f32(source);
+    nk_b128_vec_t partial_vec;
+    nk_partial_load_b32x4_serial_(source, &partial_vec, count);
+    return partial_vec.f32x4;
+}
+
+/** Loads @p count of at most 4 F16 values widened to F32, zeroing the rest. */
+NUMKONG_INLINE float32x4_t nk_each_load_f16x4_to_f32x4_neon_(nk_f16_t const *source, nk_size_t count) {
+    if (count >= 4) return vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16((nk_u16_t const *)source)));
+    nk_b64_vec_t partial_vec;
+    nk_partial_load_b16x4_serial_(source, &partial_vec, count);
+    return vcvt_f32_f16(vreinterpret_f16_u16(partial_vec.u16x4));
+}
+
+/** Loads @p count of at most 4 BF16 values widened to F32, zeroing the rest. */
+NUMKONG_INLINE float32x4_t nk_each_load_bf16x4_to_f32x4_neon_(nk_bf16_t const *source, nk_size_t count) {
+    if (count >= 4) return nk_bf16x4_to_f32x4_neon_(vld1_u16((nk_u16_t const *)source));
+    nk_b64_vec_t partial_vec;
+    nk_partial_load_b16x4_serial_(source, &partial_vec, count);
+    return nk_bf16x4_to_f32x4_neon_(partial_vec.u16x4);
+}
+
+/** Stores the first @p count of at most 4 F32 values. */
+NUMKONG_INLINE void nk_each_store_f32x4_neon_(nk_f32_t *target, float32x4_t values_f32x4, nk_size_t count) {
+    if (count >= 4) {
+        vst1q_f32(target, values_f32x4);
+        return;
+    }
+    nk_b128_vec_t partial_vec;
+    partial_vec.f32x4 = values_f32x4;
+    nk_partial_store_b32x4_serial_(&partial_vec, target, count);
+}
+
+/** Keeps the first @p count of at most 4 lanes of @p values_f32x4 and fills the rest with −∞. */
+NUMKONG_INLINE float32x4_t nk_each_logits_tail_f32x4_neon_(float32x4_t values_f32x4, nk_size_t count) {
+    static nk_u32_t const lane_indices[4] = {0, 1, 2, 3};
+    uint32x4_t const kept_u32x4 = vcltq_u32(vld1q_u32(lane_indices), vdupq_n_u32((nk_u32_t)count));
+    return vbslq_f32(kept_u32x4, values_f32x4, vdupq_n_f32(-NUMKONG_F32_INF));
+}
+
+/** 2ˣ in two F64 lanes for x in [−1022, 1000], like @c nk_each_exp2_f64_serial_. */
+NUMKONG_INLINE float64x2_t nk_each_exp2_f64x2_neon_(float64x2_t x_f64x2) {
+    float64x2_t const whole_f64x2 = vrndnq_f64(x_f64x2);
+    float64x2_t const reduced_f64x2 = vsubq_f64(x_f64x2, whole_f64x2);
+    float64x2_t poly_f64x2 = vdupq_n_f64(1.52527338e-5);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(1.54035304e-4), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(1.33335581e-3), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(9.61812910e-3), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(5.55041087e-2), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(2.40226507e-1), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(6.93147181e-1), poly_f64x2, reduced_f64x2);
+    poly_f64x2 = vfmaq_f64(vdupq_n_f64(1.0), poly_f64x2, reduced_f64x2);
+    int64x2_t const power_i64x2 = vshlq_n_s64(vaddq_s64(vcvtq_s64_f64(whole_f64x2), vdupq_n_s64(1023)), 52);
+    return vmulq_f64(poly_f64x2, vreinterpretq_f64_s64(power_i64x2));
+}
+
+/** The SwiGLU gradients of two elements in F64, like @c nk_each_swiglu_gradients_f32_serial_. */
+NUMKONG_INLINE void nk_each_swiglu_gradients_f64x2_neon_(float64x2_t gate_f64x2, float64x2_t up_f64x2,
+                                                         float64x2_t y_gradient_f64x2, nk_f32_t gate_scale,
+                                                         nk_f32_t output_scale, float64x2_t *gate_gradient_f64x2,
+                                                         float64x2_t *up_gradient_f64x2) {
+    float64x2_t const one_f64x2 = vdupq_n_f64(1.0);
+    float64x2_t const scaled_gate_f64x2 = vmulq_n_f64(gate_f64x2, gate_scale);
+    // A NaN power clamps to the low end, and the NaN gate still reaches both gradients
+    float64x2_t const power_f64x2 = vminq_f64(
+        vmaxnmq_f64(vmulq_n_f64(scaled_gate_f64x2, -NUMKONG_F64_LOG2E_), vdupq_n_f64(-1022)), vdupq_n_f64(1000));
+    float64x2_t const exponential_f64x2 = nk_each_exp2_f64x2_neon_(power_f64x2);
+    float64x2_t const sigmoid_f64x2 = vdivq_f64(one_f64x2, vaddq_f64(one_f64x2, exponential_f64x2));
+    float64x2_t const scaled_gradient_f64x2 = vmulq_n_f64(y_gradient_f64x2, output_scale);
+    // Infinite gates take silu′'s limits, 1 above and −0 below, and silu(−∞) is −0
+    uint64x2_t const rising_u64x2 = vceqq_f64(scaled_gate_f64x2, vdupq_n_f64(NUMKONG_F64_INF));
+    uint64x2_t const falling_u64x2 = vceqq_f64(scaled_gate_f64x2, vdupq_n_f64(-NUMKONG_F64_INF));
+    float64x2_t const slope_f64x2 = vbslq_f64(
+        rising_u64x2, one_f64x2,
+        vbslq_f64(falling_u64x2, vdupq_n_f64(-0.0),
+                  vmulq_f64(vfmaq_f64(one_f64x2, scaled_gate_f64x2, vmulq_f64(exponential_f64x2, sigmoid_f64x2)),
+                            sigmoid_f64x2)));
+    float64x2_t const silu_f64x2 = vbslq_f64(falling_u64x2, vdupq_n_f64(-0.0),
+                                             vmulq_f64(scaled_gate_f64x2, sigmoid_f64x2));
+    *up_gradient_f64x2 = vmulq_f64(scaled_gradient_f64x2, silu_f64x2);
+    *gate_gradient_f64x2 = vmulq_f64(vmulq_f64(scaled_gradient_f64x2, vmulq_n_f64(up_f64x2, gate_scale)), slope_f64x2);
+}
+
+/** The SwiGLU gradients of four elements, like @c nk_each_swiglu_gradients_f32_serial_. In F32 when
+ *  every |z| ≤ 16, |t| ≤ 2⁶⁰ and |up × gate scale| ≤ 2⁶⁰, each also ≥ 2⁻³² unless its input is
+ *  zero, where no product leaves F32's range and σ multiplies last, else in F64, which non-finite
+ *  inputs also take. */
+NUMKONG_INLINE void nk_each_swiglu_gradients_f32x4_neon_(float32x4_t gate_f32x4, float32x4_t up_f32x4,
+                                                         float32x4_t y_gradient_f32x4, nk_f32_t gate_scale,
+                                                         nk_f32_t output_scale, float32x4_t *gate_gradient_f32x4,
+                                                         float32x4_t *up_gradient_f32x4) {
+    float32x4_t const one_f32x4 = vdupq_n_f32(1.0f);
+    float32x4_t const scaled_gate_f32x4 = vmulq_n_f32(gate_f32x4, gate_scale);
+    float32x4_t const scaled_gradient_f32x4 = vmulq_n_f32(y_gradient_f32x4, output_scale);
+    float32x4_t const scaled_up_f32x4 = vmulq_n_f32(up_f32x4, gate_scale);
+    float32x4_t const range_f32x4 = vdupq_n_f32(0x1p60f), floor_f32x4 = vdupq_n_f32(0x1p-32f);
+    // Each factor stays at or above 2⁻³² unless its input is zero, so no product underflows early
+    uint32x4_t const lifted_u32x4 = vandq_u32(
+        vorrq_u32(vcageq_f32(scaled_gate_f32x4, floor_f32x4), vceqzq_f32(gate_f32x4)),
+        vandq_u32(vorrq_u32(vcageq_f32(scaled_gradient_f32x4, floor_f32x4), vceqzq_f32(y_gradient_f32x4)),
+                  vorrq_u32(vcageq_f32(scaled_up_f32x4, floor_f32x4), vceqzq_f32(up_f32x4))));
+    uint32x4_t const narrow_u32x4 = vandq_u32(
+        lifted_u32x4,
+        vandq_u32(vcaleq_f32(scaled_gate_f32x4, vdupq_n_f32(16.0f)),
+                  vandq_u32(vcaleq_f32(scaled_gradient_f32x4, range_f32x4), vcaleq_f32(scaled_up_f32x4, range_f32x4))));
+    if (vminvq_u32(narrow_u32x4)) {
+        float32x4_t const exponential_f32x4 = nk_exp2_f32x4_neon_(vmulq_n_f32(scaled_gate_f32x4, -NUMKONG_F32_LOG2E_));
+        float32x4_t const sigmoid_f32x4 = vdivq_f32(one_f32x4, vaddq_f32(one_f32x4, exponential_f32x4));
+        float32x4_t const slope_f32x4 = vfmaq_f32(one_f32x4, scaled_gate_f32x4,
+                                                  vmulq_f32(exponential_f32x4, sigmoid_f32x4));
+        *up_gradient_f32x4 = vmulq_f32(vmulq_f32(scaled_gradient_f32x4, scaled_gate_f32x4), sigmoid_f32x4);
+        *gate_gradient_f32x4 = vmulq_f32(vmulq_f32(vmulq_f32(scaled_gradient_f32x4, scaled_up_f32x4), slope_f32x4),
+                                         sigmoid_f32x4);
+        return;
+    }
+    float64x2_t gate_gradient_f64x2[2], up_gradient_f64x2[2];
+    nk_each_swiglu_gradients_f64x2_neon_(vcvt_f64_f32(vget_low_f32(gate_f32x4)), vcvt_f64_f32(vget_low_f32(up_f32x4)),
+                                         vcvt_f64_f32(vget_low_f32(y_gradient_f32x4)), gate_scale, output_scale,
+                                         &gate_gradient_f64x2[0], &up_gradient_f64x2[0]);
+    nk_each_swiglu_gradients_f64x2_neon_(vcvt_high_f64_f32(gate_f32x4), vcvt_high_f64_f32(up_f32x4),
+                                         vcvt_high_f64_f32(y_gradient_f32x4), gate_scale, output_scale,
+                                         &gate_gradient_f64x2[1], &up_gradient_f64x2[1]);
+    *gate_gradient_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(gate_gradient_f64x2[0]), gate_gradient_f64x2[1]);
+    *up_gradient_f32x4 = vcvt_high_f32_f64(vcvt_f32_f64(up_gradient_f64x2[0]), up_gradient_f64x2[1]);
+}
+
+/** Sums the squares of @p columns F32 values and their products with γ ⊙ dy in F64 lanes, from
+ *  γ ⊙ dy formed in F32, and finds the finite largest |dy| and the largest and the smallest
+ *  |γ × dy|, the smallest only where dy is nonzero. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_moments_f32_neon_(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                                nk_f32_t const *y_gradient, nk_size_t columns,
+                                                                nk_f64_t *sum_squares, nk_f64_t *sum_products,
+                                                                nk_f32_t *largest_gradient, nk_f32_t *largest_gained,
+                                                                nk_f32_t *smallest_gained) {
+    float64x2_t squares_low_f64x2 = vdupq_n_f64(0), squares_high_f64x2 = vdupq_n_f64(0);
+    float64x2_t products_low_f64x2 = vdupq_n_f64(0), products_high_f64x2 = vdupq_n_f64(0);
+    float32x4_t largest_gradient_f32x4 = vdupq_n_f32(0), largest_gained_f32x4 = vdupq_n_f32(0);
+    float32x4_t smallest_gained_f32x4 = vdupq_n_f32(NUMKONG_F32_INF);
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const x_f32x4 = nk_each_load_f32x4_neon_(x + column, tail);
+        float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient + column, tail);
+        float32x4_t const gained_f32x4 =
+            gamma ? vmulq_f32(y_gradient_f32x4, nk_each_load_f32x4_neon_(gamma + column, tail)) : y_gradient_f32x4;
+        float64x2_t const x_low_f64x2 = vcvt_f64_f32(vget_low_f32(x_f32x4)), x_high_f64x2 = vcvt_high_f64_f32(x_f32x4);
+        squares_low_f64x2 = vfmaq_f64(squares_low_f64x2, x_low_f64x2, x_low_f64x2);
+        squares_high_f64x2 = vfmaq_f64(squares_high_f64x2, x_high_f64x2, x_high_f64x2);
+        products_low_f64x2 = vfmaq_f64(products_low_f64x2, vcvt_f64_f32(vget_low_f32(gained_f32x4)), x_low_f64x2);
+        products_high_f64x2 = vfmaq_f64(products_high_f64x2, vcvt_high_f64_f32(gained_f32x4), x_high_f64x2);
+        largest_gradient_f32x4 = vmaxq_f32(
+            largest_gradient_f32x4, vbslq_f32(vcltq_f32(vabsq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF)),
+                                              vabsq_f32(y_gradient_f32x4), vdupq_n_f32(0)));
+        largest_gained_f32x4 = vmaxq_f32(largest_gained_f32x4, vabsq_f32(gained_f32x4));
+        smallest_gained_f32x4 = vminq_f32(
+            smallest_gained_f32x4,
+            vbslq_f32(vceqzq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF), vabsq_f32(gained_f32x4)));
+    }
+    *sum_squares = vaddvq_f64(vaddq_f64(squares_low_f64x2, squares_high_f64x2));
+    *sum_products = vaddvq_f64(vaddq_f64(products_low_f64x2, products_high_f64x2));
+    *largest_gradient = vmaxvq_f32(largest_gradient_f32x4);
+    *largest_gained = vmaxvq_f32(largest_gained_f32x4);
+    *smallest_gained = vminvq_f32(smallest_gained_f32x4);
+}
+
+/** Sums the squares of @p columns F32 values and their products with γ ⊙ dy in F64 lanes, with
+ *  γ ⊙ dy formed in F64 too, for the vectors whose F32 products left F32's range. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_wide_moments_neon_(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                                 nk_f32_t const *y_gradient, nk_size_t columns,
+                                                                 nk_f64_t *sum_squares, nk_f64_t *sum_products) {
+    float64x2_t squares_low_f64x2 = vdupq_n_f64(0), squares_high_f64x2 = vdupq_n_f64(0);
+    float64x2_t products_low_f64x2 = vdupq_n_f64(0), products_high_f64x2 = vdupq_n_f64(0);
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const x_f32x4 = nk_each_load_f32x4_neon_(x + column, tail);
+        float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient + column, tail);
+        float64x2_t gained_low_f64x2 = vcvt_f64_f32(vget_low_f32(y_gradient_f32x4)),
+                    gained_high_f64x2 = vcvt_high_f64_f32(y_gradient_f32x4);
+        if (gamma) {
+            float32x4_t const gain_f32x4 = nk_each_load_f32x4_neon_(gamma + column, tail);
+            gained_low_f64x2 = vmulq_f64(gained_low_f64x2, vcvt_f64_f32(vget_low_f32(gain_f32x4)));
+            gained_high_f64x2 = vmulq_f64(gained_high_f64x2, vcvt_high_f64_f32(gain_f32x4));
+        }
+        float64x2_t const x_low_f64x2 = vcvt_f64_f32(vget_low_f32(x_f32x4)), x_high_f64x2 = vcvt_high_f64_f32(x_f32x4);
+        squares_low_f64x2 = vfmaq_f64(squares_low_f64x2, x_low_f64x2, x_low_f64x2);
+        squares_high_f64x2 = vfmaq_f64(squares_high_f64x2, x_high_f64x2, x_high_f64x2);
+        products_low_f64x2 = vfmaq_f64(products_low_f64x2, gained_low_f64x2, x_low_f64x2);
+        products_high_f64x2 = vfmaq_f64(products_high_f64x2, gained_high_f64x2, x_high_f64x2);
+    }
+    *sum_squares = vaddvq_f64(vaddq_f64(squares_low_f64x2, squares_high_f64x2));
+    *sum_products = vaddvq_f64(vaddq_f64(products_low_f64x2, products_high_f64x2));
+}
+
+/** Sums the squares of @p columns F16 values and their products with γ ⊙ dy in F32, over 64-column
+ *  chunks like the forward's sum of squares, and finds the finite largest |dy| and the largest and
+ *  smallest |γ × dy|, the smallest only where dy is nonzero. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_moments_f16_neon_(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                                nk_f32_t const *y_gradient, nk_size_t columns,
+                                                                nk_f32_t *sum_squares, nk_f32_t *sum_products,
+                                                                nk_f32_t *largest_gradient, nk_f32_t *largest_gained,
+                                                                nk_f32_t *smallest_gained) {
+    float32x4_t squares_f32x4 = vdupq_n_f32(0), products_f32x4 = vdupq_n_f32(0);
+    float32x4_t largest_gradient_f32x4 = vdupq_n_f32(0), largest_gained_f32x4 = vdupq_n_f32(0);
+    float32x4_t smallest_gained_f32x4 = vdupq_n_f32(NUMKONG_F32_INF);
+    nk_size_t column = 0;
+    for (; column + 64 <= columns; column += 64) {
+        float32x4_t chunk_squares_f32x4[2] = {vdupq_n_f32(0), vdupq_n_f32(0)};
+        float32x4_t chunk_products_f32x4[2] = {vdupq_n_f32(0), vdupq_n_f32(0)};
+        for (nk_size_t offset = column; offset != column + 64; offset += 8) {
+            uint16x8_t const x_u16x8 = vld1q_u16((nk_u16_t const *)(x + offset));
+            float32x4_t const x_f32x4[2] = {vcvt_f32_f16(vreinterpret_f16_u16(vget_low_u16(x_u16x8))),
+                                            vcvt_high_f32_f16(vreinterpretq_f16_u16(x_u16x8))};
+            for (nk_size_t half = 0; half != 2; ++half) {
+                float32x4_t const y_gradient_f32x4 = vld1q_f32(y_gradient + offset + half * 4);
+                float32x4_t const gained_f32x4 = gamma
+                                                     ? vmulq_f32(y_gradient_f32x4, vld1q_f32(gamma + offset + half * 4))
+                                                     : y_gradient_f32x4;
+                chunk_squares_f32x4[half] = vfmaq_f32(chunk_squares_f32x4[half], x_f32x4[half], x_f32x4[half]);
+                chunk_products_f32x4[half] = vfmaq_f32(chunk_products_f32x4[half], gained_f32x4, x_f32x4[half]);
+                largest_gradient_f32x4 = vmaxq_f32(
+                    largest_gradient_f32x4,
+                    vbslq_f32(vcltq_f32(vabsq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF)),
+                              vabsq_f32(y_gradient_f32x4), vdupq_n_f32(0)));
+                largest_gained_f32x4 = vmaxq_f32(largest_gained_f32x4, vabsq_f32(gained_f32x4));
+                smallest_gained_f32x4 = vminq_f32(
+                    smallest_gained_f32x4,
+                    vbslq_f32(vceqzq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF), vabsq_f32(gained_f32x4)));
+            }
+        }
+        squares_f32x4 = vaddq_f32(squares_f32x4, vaddq_f32(chunk_squares_f32x4[0], chunk_squares_f32x4[1]));
+        products_f32x4 = vaddq_f32(products_f32x4, vaddq_f32(chunk_products_f32x4[0], chunk_products_f32x4[1]));
+    }
+    float32x4_t tail_squares_f32x4 = vdupq_n_f32(0), tail_products_f32x4 = vdupq_n_f32(0);
+    for (; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const x_f32x4 = nk_each_load_f16x4_to_f32x4_neon_(x + column, tail);
+        float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient + column, tail);
+        float32x4_t const gained_f32x4 =
+            gamma ? vmulq_f32(y_gradient_f32x4, nk_each_load_f32x4_neon_(gamma + column, tail)) : y_gradient_f32x4;
+        tail_squares_f32x4 = vfmaq_f32(tail_squares_f32x4, x_f32x4, x_f32x4);
+        tail_products_f32x4 = vfmaq_f32(tail_products_f32x4, gained_f32x4, x_f32x4);
+        largest_gradient_f32x4 = vmaxq_f32(
+            largest_gradient_f32x4, vbslq_f32(vcltq_f32(vabsq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF)),
+                                              vabsq_f32(y_gradient_f32x4), vdupq_n_f32(0)));
+        largest_gained_f32x4 = vmaxq_f32(largest_gained_f32x4, vabsq_f32(gained_f32x4));
+        smallest_gained_f32x4 = vminq_f32(
+            smallest_gained_f32x4,
+            vbslq_f32(vceqzq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF), vabsq_f32(gained_f32x4)));
+    }
+    *sum_squares = vaddvq_f32(vaddq_f32(squares_f32x4, tail_squares_f32x4));
+    *sum_products = vaddvq_f32(vaddq_f32(products_f32x4, tail_products_f32x4));
+    *largest_gradient = vmaxvq_f32(largest_gradient_f32x4);
+    *largest_gained = vmaxvq_f32(largest_gained_f32x4);
+    *smallest_gained = vminvq_f32(smallest_gained_f32x4);
+}
+
+/** Sums the squares of @p columns BF16 values and their products with γ ⊙ dy in F32, over 64-column
+ *  chunks like the forward's sum of squares, and finds the finite largest |dy| and the largest and
+ *  smallest |γ × dy|, the smallest only where dy is nonzero. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_moments_bf16_neon_(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                                 nk_f32_t const *y_gradient, nk_size_t columns,
+                                                                 nk_f32_t *sum_squares, nk_f32_t *sum_products,
+                                                                 nk_f32_t *largest_gradient, nk_f32_t *largest_gained,
+                                                                 nk_f32_t *smallest_gained) {
+    float32x4_t squares_f32x4 = vdupq_n_f32(0), products_f32x4 = vdupq_n_f32(0);
+    float32x4_t largest_gradient_f32x4 = vdupq_n_f32(0), largest_gained_f32x4 = vdupq_n_f32(0);
+    float32x4_t smallest_gained_f32x4 = vdupq_n_f32(NUMKONG_F32_INF);
+    nk_size_t column = 0;
+    for (; column + 64 <= columns; column += 64) {
+        float32x4_t chunk_squares_f32x4[2] = {vdupq_n_f32(0), vdupq_n_f32(0)};
+        float32x4_t chunk_products_f32x4[2] = {vdupq_n_f32(0), vdupq_n_f32(0)};
+        for (nk_size_t offset = column; offset != column + 64; offset += 8) {
+            uint16x8_t const x_u16x8 = vld1q_u16((nk_u16_t const *)(x + offset));
+            float32x4_t const x_f32x4[2] = {nk_bf16x4_to_f32x4_neon_(vget_low_u16(x_u16x8)),
+                                            nk_bf16x4_to_f32x4_neon_(vget_high_u16(x_u16x8))};
+            for (nk_size_t half = 0; half != 2; ++half) {
+                float32x4_t const y_gradient_f32x4 = vld1q_f32(y_gradient + offset + half * 4);
+                float32x4_t const gained_f32x4 = gamma
+                                                     ? vmulq_f32(y_gradient_f32x4, vld1q_f32(gamma + offset + half * 4))
+                                                     : y_gradient_f32x4;
+                chunk_squares_f32x4[half] = vfmaq_f32(chunk_squares_f32x4[half], x_f32x4[half], x_f32x4[half]);
+                chunk_products_f32x4[half] = vfmaq_f32(chunk_products_f32x4[half], gained_f32x4, x_f32x4[half]);
+                largest_gradient_f32x4 = vmaxq_f32(
+                    largest_gradient_f32x4,
+                    vbslq_f32(vcltq_f32(vabsq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF)),
+                              vabsq_f32(y_gradient_f32x4), vdupq_n_f32(0)));
+                largest_gained_f32x4 = vmaxq_f32(largest_gained_f32x4, vabsq_f32(gained_f32x4));
+                smallest_gained_f32x4 = vminq_f32(
+                    smallest_gained_f32x4,
+                    vbslq_f32(vceqzq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF), vabsq_f32(gained_f32x4)));
+            }
+        }
+        squares_f32x4 = vaddq_f32(squares_f32x4, vaddq_f32(chunk_squares_f32x4[0], chunk_squares_f32x4[1]));
+        products_f32x4 = vaddq_f32(products_f32x4, vaddq_f32(chunk_products_f32x4[0], chunk_products_f32x4[1]));
+    }
+    float32x4_t tail_squares_f32x4 = vdupq_n_f32(0), tail_products_f32x4 = vdupq_n_f32(0);
+    for (; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const x_f32x4 = nk_each_load_bf16x4_to_f32x4_neon_(x + column, tail);
+        float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient + column, tail);
+        float32x4_t const gained_f32x4 =
+            gamma ? vmulq_f32(y_gradient_f32x4, nk_each_load_f32x4_neon_(gamma + column, tail)) : y_gradient_f32x4;
+        tail_squares_f32x4 = vfmaq_f32(tail_squares_f32x4, x_f32x4, x_f32x4);
+        tail_products_f32x4 = vfmaq_f32(tail_products_f32x4, gained_f32x4, x_f32x4);
+        largest_gradient_f32x4 = vmaxq_f32(
+            largest_gradient_f32x4, vbslq_f32(vcltq_f32(vabsq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF)),
+                                              vabsq_f32(y_gradient_f32x4), vdupq_n_f32(0)));
+        largest_gained_f32x4 = vmaxq_f32(largest_gained_f32x4, vabsq_f32(gained_f32x4));
+        smallest_gained_f32x4 = vminq_f32(
+            smallest_gained_f32x4,
+            vbslq_f32(vceqzq_f32(y_gradient_f32x4), vdupq_n_f32(NUMKONG_F32_INF), vabsq_f32(gained_f32x4)));
+    }
+    *sum_squares = vaddvq_f32(vaddq_f32(squares_f32x4, tail_squares_f32x4));
+    *sum_products = vaddvq_f32(vaddq_f32(products_f32x4, tail_products_f32x4));
+    *largest_gradient = vmaxvq_f32(largest_gradient_f32x4);
+    *largest_gained = vmaxvq_f32(largest_gained_f32x4);
+    *smallest_gained = vminvq_f32(smallest_gained_f32x4);
+}
+
+/** Multiplies @p count F32 values at @p values by @p factor, as the gain's base changes. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_scale_neon_(nk_f32_t *values, nk_size_t count, nk_f32_t factor) {
+    float32x4_t const factor_f32x4 = vdupq_n_f32(factor);
+    for (nk_size_t index = 0; index < count; index += 4)
+        nk_each_store_f32x4_neon_(values + index,
+                                  vmulq_f32(nk_each_load_f32x4_neon_(values + index, count - index), factor_f32x4),
+                                  count - index);
+}
+
+/** RMSNorm gradients of @p columns F32 values in F64 lanes, for a vector the F32 pass would carry
+ *  out of F32's range: dx = (γ × dy − x × s × c) × s, adding dy × x × s × @p gamma_scale to
+ *  @p gamma_gradient, which holds the gain's gradient divided by a power of two. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_wide_neon_(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                         nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                         nk_f32_t *gamma_gradient, nk_size_t columns,
+                                                         nk_f64_t inverse_rms, nk_f64_t correction,
+                                                         nk_f64_t gamma_scale) {
+    float64x2_t const inverse_rms_f64x2 = vdupq_n_f64(inverse_rms), correction_f64x2 = vdupq_n_f64(correction);
+    float64x2_t const gamma_scale_f64x2 = vdupq_n_f64(gamma_scale);
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const x_f32x4 = nk_each_load_f32x4_neon_(x + column, tail);
+        float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient + column, tail);
+        float32x4_t const gain_f32x4 = gamma ? nk_each_load_f32x4_neon_(gamma + column, tail) : vdupq_n_f32(1.0f);
+        float64x2_t const y_gradient_f64x2[2] = {vcvt_f64_f32(vget_low_f32(y_gradient_f32x4)),
+                                                 vcvt_high_f64_f32(y_gradient_f32x4)};
+        float64x2_t const normalized_f64x2[2] = {vmulq_f64(vcvt_f64_f32(vget_low_f32(x_f32x4)), inverse_rms_f64x2),
+                                                 vmulq_f64(vcvt_high_f64_f32(x_f32x4), inverse_rms_f64x2)};
+        float64x2_t const gained_f64x2[2] = {vmulq_f64(vcvt_f64_f32(vget_low_f32(gain_f32x4)), y_gradient_f64x2[0]),
+                                             vmulq_f64(vcvt_high_f64_f32(gain_f32x4), y_gradient_f64x2[1])};
+        float64x2_t const x_gradient_f64x2[2] = {
+            vmulq_f64(vfmsq_f64(gained_f64x2[0], normalized_f64x2[0], correction_f64x2), inverse_rms_f64x2),
+            vmulq_f64(vfmsq_f64(gained_f64x2[1], normalized_f64x2[1], correction_f64x2), inverse_rms_f64x2)};
+        nk_each_store_f32x4_neon_(x_gradient + column,
+                                  vcvt_high_f32_f64(vcvt_f32_f64(x_gradient_f64x2[0]), x_gradient_f64x2[1]), tail);
+        if (!gamma_gradient) continue;
+        float32x4_t const summed_f32x4 = nk_each_load_f32x4_neon_(gamma_gradient + column, tail);
+        float64x2_t const summed_f64x2[2] = {
+            vfmaq_f64(vcvt_f64_f32(vget_low_f32(summed_f32x4)), vmulq_f64(y_gradient_f64x2[0], gamma_scale_f64x2),
+                      normalized_f64x2[0]),
+            vfmaq_f64(vcvt_high_f64_f32(summed_f32x4), vmulq_f64(y_gradient_f64x2[1], gamma_scale_f64x2),
+                      normalized_f64x2[1])};
+        nk_each_store_f32x4_neon_(gamma_gradient + column,
+                                  vcvt_high_f32_f64(vcvt_f32_f64(summed_f64x2[0]), summed_f64x2[1]), tail);
+    }
+}
+
+/** RMSNorm gradients of one F32 vector in F64, from moments with γ ⊙ dy formed in F64. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_wide_f32_neon_(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                             nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                             nk_f32_t *gamma_gradient, nk_size_t columns,
+                                                             nk_f32_t epsilon, nk_f64_t gamma_scale) {
+    nk_f64_t sum_squares, sum_products;
+    nk_each_rmsnorm_gradients_wide_moments_neon_(x, gamma, y_gradient, columns, &sum_squares, &sum_products);
+    nk_f64_t const inverse_rms = nk_rsqrt_f64_neon_(sum_squares / (nk_f64_t)columns + epsilon);
+    nk_each_rmsnorm_gradients_wide_neon_(x, gamma, y_gradient, x_gradient, gamma_gradient, columns, inverse_rms,
+                                         inverse_rms * sum_products / (nk_f64_t)columns, gamma_scale);
+}
+
+/** RMSNorm gradients of one F16 vector in F64, widening it 64 values at a time. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_wide_f16_neon_(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                             nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                             nk_f32_t *gamma_gradient, nk_size_t columns,
+                                                             nk_f32_t epsilon, nk_f64_t gamma_scale) {
+    nk_f32_t widened[64];
+    nk_f64_t sum_squares = 0, sum_products = 0;
+    for (nk_size_t first = 0; first < columns; first += 64) {
+        nk_size_t const count = columns - first < 64 ? columns - first : 64;
+        for (nk_size_t column = 0; column < count; column += 4)
+            nk_each_store_f32x4_neon_(widened + column,
+                                      nk_each_load_f16x4_to_f32x4_neon_(x + first + column, count - column), 4);
+        nk_f64_t chunk_squares, chunk_products;
+        nk_each_rmsnorm_gradients_wide_moments_neon_(widened, gamma ? gamma + first : gamma, y_gradient + first, count,
+                                                     &chunk_squares, &chunk_products);
+        sum_squares += chunk_squares, sum_products += chunk_products;
+    }
+    nk_f64_t const inverse_rms = nk_rsqrt_f64_neon_(sum_squares / (nk_f64_t)columns + epsilon);
+    nk_f64_t const correction = inverse_rms * sum_products / (nk_f64_t)columns;
+    for (nk_size_t first = 0; first < columns; first += 64) {
+        nk_size_t const count = columns - first < 64 ? columns - first : 64;
+        for (nk_size_t column = 0; column < count; column += 4)
+            nk_each_store_f32x4_neon_(widened + column,
+                                      nk_each_load_f16x4_to_f32x4_neon_(x + first + column, count - column), 4);
+        nk_each_rmsnorm_gradients_wide_neon_(
+            widened, gamma ? gamma + first : gamma, y_gradient + first, x_gradient + first,
+            gamma_gradient ? gamma_gradient + first : gamma_gradient, count, inverse_rms, correction, gamma_scale);
+    }
+}
+
+/** RMSNorm gradients of one BF16 vector in F64, widening it 64 values at a time. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_wide_bf16_neon_(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t columns,
+                                                              nk_f32_t epsilon, nk_f64_t gamma_scale) {
+    nk_f32_t widened[64];
+    nk_f64_t sum_squares = 0, sum_products = 0;
+    for (nk_size_t first = 0; first < columns; first += 64) {
+        nk_size_t const count = columns - first < 64 ? columns - first : 64;
+        for (nk_size_t column = 0; column < count; column += 4)
+            nk_each_store_f32x4_neon_(widened + column,
+                                      nk_each_load_bf16x4_to_f32x4_neon_(x + first + column, count - column), 4);
+        nk_f64_t chunk_squares, chunk_products;
+        nk_each_rmsnorm_gradients_wide_moments_neon_(widened, gamma ? gamma + first : gamma, y_gradient + first, count,
+                                                     &chunk_squares, &chunk_products);
+        sum_squares += chunk_squares, sum_products += chunk_products;
+    }
+    nk_f64_t const inverse_rms = nk_rsqrt_f64_neon_(sum_squares / (nk_f64_t)columns + epsilon);
+    nk_f64_t const correction = inverse_rms * sum_products / (nk_f64_t)columns;
+    for (nk_size_t first = 0; first < columns; first += 64) {
+        nk_size_t const count = columns - first < 64 ? columns - first : 64;
+        for (nk_size_t column = 0; column < count; column += 4)
+            nk_each_store_f32x4_neon_(widened + column,
+                                      nk_each_load_bf16x4_to_f32x4_neon_(x + first + column, count - column), 4);
+        nk_each_rmsnorm_gradients_wide_neon_(
+            widened, gamma ? gamma + first : gamma, y_gradient + first, x_gradient + first,
+            gamma_gradient ? gamma_gradient + first : gamma_gradient, count, inverse_rms, correction, gamma_scale);
+    }
+}
+
+/** RMSNorm gradients of up to 4 F32 vectors sharing one pass over @p gamma_gradient: the sums
+ *  of each vector, then every input gradient, with s × Σ(g × x) / columns as its correction.
+ *  Vectors out of F32's range, or past a raise of @p gamma_base, the power of two dividing the
+ *  gain's gradient, take the F64 path instead, one at a time and in order. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_block_f32_neon_(nk_f32_t const *const *x_vectors,
+                                                              nk_f32_t const *const *y_gradient_vectors,
+                                                              nk_f32_t *const *x_gradient_vectors, nk_size_t count,
+                                                              nk_f32_t const *gamma, nk_f32_t *gamma_gradient,
+                                                              nk_size_t columns, nk_f32_t epsilon,
+                                                              nk_i32_t *gamma_base) {
+    nk_f32_t inverse_rms[4], correction[4], largest_gradient[4];
+    nk_f64_t wide_inverse_rms[4], wide_correction[4];
+    int reusable[4];
+    int flagged[4], narrow = *gamma_base == 0;
+    for (nk_size_t vector = 0; vector != count; ++vector) {
+        nk_f64_t sum_squares, sum_products;
+        nk_f32_t largest_gained, smallest_gained;
+        nk_each_rmsnorm_gradients_moments_f32_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector], columns,
+                                                    &sum_squares, &sum_products, &largest_gradient[vector],
+                                                    &largest_gained, &smallest_gained);
+        wide_inverse_rms[vector] = nk_rsqrt_f64_neon_(sum_squares / (nk_f64_t)columns + epsilon);
+        wide_correction[vector] = wide_inverse_rms[vector] * sum_products / (nk_f64_t)columns;
+        inverse_rms[vector] = (nk_f32_t)wide_inverse_rms[vector];
+        correction[vector] = (nk_f32_t)wide_correction[vector];
+        // F64 sums of F32 products that stayed inside F32's range serve the F64 path as they are
+        reusable[vector] = largest_gained <= 0x1p126f && smallest_gained >= 0x1p-126f;
+        flagged[vector] = !nk_each_rmsnorm_gradients_narrow_serial_(inverse_rms[vector], correction[vector],
+                                                                    largest_gained, smallest_gained, columns);
+        narrow &= !flagged[vector] && !(gamma_gradient && nk_each_rmsnorm_gradients_rebase_serial_(
+                                                              largest_gradient[vector], columns, *gamma_base));
+    }
+    for (nk_size_t vector = 0; !narrow && vector != count; ++vector) {
+        nk_i32_t const raise = gamma_gradient ? nk_each_rmsnorm_gradients_rebase_serial_(largest_gradient[vector],
+                                                                                         columns, *gamma_base)
+                                              : 0;
+        if (raise) nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(-raise));
+        *gamma_base += raise;
+        if (!flagged[vector] && *gamma_base == 0)
+            nk_each_rmsnorm_gradients_block_f32_neon_(x_vectors + vector, y_gradient_vectors + vector,
+                                                      x_gradient_vectors + vector, 1, gamma, gamma_gradient, columns,
+                                                      epsilon, gamma_base);
+        else if (reusable[vector])
+            nk_each_rmsnorm_gradients_wide_neon_(
+                x_vectors[vector], gamma, y_gradient_vectors[vector], x_gradient_vectors[vector], gamma_gradient,
+                columns, wide_inverse_rms[vector], wide_correction[vector], nk_each_power_f32_serial_(-*gamma_base));
+        else
+            nk_each_rmsnorm_gradients_wide_f32_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector],
+                                                     x_gradient_vectors[vector], gamma_gradient, columns, epsilon,
+                                                     nk_each_power_f32_serial_(-*gamma_base));
+    }
+    if (!narrow) return;
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const gain_f32x4 = gamma ? nk_each_load_f32x4_neon_(gamma + column, tail) : vdupq_n_f32(1.0f);
+        float32x4_t gamma_gradient_f32x4 = gamma_gradient ? nk_each_load_f32x4_neon_(gamma_gradient + column, tail)
+                                                          : vdupq_n_f32(0);
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient_vectors[vector] + column, tail);
+            float32x4_t const inverse_rms_f32x4 = vdupq_n_f32(inverse_rms[vector]);
+            float32x4_t const normalized_f32x4 = vmulq_f32(nk_each_load_f32x4_neon_(x_vectors[vector] + column, tail),
+                                                           inverse_rms_f32x4);
+            float32x4_t const x_gradient_f32x4 = vmulq_f32(
+                vfmsq_f32(vmulq_f32(y_gradient_f32x4, gain_f32x4), normalized_f32x4, vdupq_n_f32(correction[vector])),
+                inverse_rms_f32x4);
+            nk_each_store_f32x4_neon_(x_gradient_vectors[vector] + column, x_gradient_f32x4, tail);
+            gamma_gradient_f32x4 = vfmaq_f32(gamma_gradient_f32x4, y_gradient_f32x4, normalized_f32x4);
+        }
+        if (gamma_gradient) nk_each_store_f32x4_neon_(gamma_gradient + column, gamma_gradient_f32x4, tail);
+    }
+}
+
+/** RMSNorm gradients of up to 4 F16 vectors sharing one pass over @p gamma_gradient: the sums
+ *  of each vector, then every input gradient, with s × Σ(g × x) / columns as its correction.
+ *  Vectors out of F32's range, or past a raise of @p gamma_base, the power of two dividing the
+ *  gain's gradient, take the F64 path instead, one at a time and in order. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_block_f16_neon_(nk_f16_t const *const *x_vectors,
+                                                              nk_f32_t const *const *y_gradient_vectors,
+                                                              nk_f32_t *const *x_gradient_vectors, nk_size_t count,
+                                                              nk_f32_t const *gamma, nk_f32_t *gamma_gradient,
+                                                              nk_size_t columns, nk_f32_t epsilon,
+                                                              nk_i32_t *gamma_base) {
+    nk_f32_t inverse_rms[4], correction[4], largest_gradient[4];
+    int flagged[4], narrow = *gamma_base == 0;
+    for (nk_size_t vector = 0; vector != count; ++vector) {
+        nk_f32_t sum_squares, sum_products, largest_gained, smallest_gained;
+        nk_each_rmsnorm_gradients_moments_f16_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector], columns,
+                                                    &sum_squares, &sum_products, &largest_gradient[vector],
+                                                    &largest_gained, &smallest_gained);
+        inverse_rms[vector] = nk_rsqrt_f32_neon_(sum_squares / (nk_f32_t)columns + epsilon);
+        correction[vector] = inverse_rms[vector] * sum_products / (nk_f32_t)columns;
+        // A sum of squares this small has dropped the squares that rounded away below F32's range
+        flagged[vector] = !nk_each_rmsnorm_gradients_narrow_serial_(inverse_rms[vector], correction[vector],
+                                                                    largest_gained, smallest_gained, columns) ||
+                          sum_squares < 0x1p-100f;
+        narrow &= !flagged[vector] && !(gamma_gradient && nk_each_rmsnorm_gradients_rebase_serial_(
+                                                              largest_gradient[vector], columns, *gamma_base));
+    }
+    for (nk_size_t vector = 0; !narrow && vector != count; ++vector) {
+        nk_i32_t const raise = gamma_gradient ? nk_each_rmsnorm_gradients_rebase_serial_(largest_gradient[vector],
+                                                                                         columns, *gamma_base)
+                                              : 0;
+        if (raise) nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(-raise));
+        *gamma_base += raise;
+        if (!flagged[vector] && *gamma_base == 0)
+            nk_each_rmsnorm_gradients_block_f16_neon_(x_vectors + vector, y_gradient_vectors + vector,
+                                                      x_gradient_vectors + vector, 1, gamma, gamma_gradient, columns,
+                                                      epsilon, gamma_base);
+        else
+            nk_each_rmsnorm_gradients_wide_f16_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector],
+                                                     x_gradient_vectors[vector], gamma_gradient, columns, epsilon,
+                                                     nk_each_power_f32_serial_(-*gamma_base));
+    }
+    if (!narrow) return;
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const gain_f32x4 = gamma ? nk_each_load_f32x4_neon_(gamma + column, tail) : vdupq_n_f32(1.0f);
+        float32x4_t gamma_gradient_f32x4 = gamma_gradient ? nk_each_load_f32x4_neon_(gamma_gradient + column, tail)
+                                                          : vdupq_n_f32(0);
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient_vectors[vector] + column, tail);
+            float32x4_t const inverse_rms_f32x4 = vdupq_n_f32(inverse_rms[vector]);
+            float32x4_t const normalized_f32x4 = vmulq_f32(
+                nk_each_load_f16x4_to_f32x4_neon_(x_vectors[vector] + column, tail), inverse_rms_f32x4);
+            float32x4_t const x_gradient_f32x4 = vmulq_f32(
+                vfmsq_f32(vmulq_f32(y_gradient_f32x4, gain_f32x4), normalized_f32x4, vdupq_n_f32(correction[vector])),
+                inverse_rms_f32x4);
+            nk_each_store_f32x4_neon_(x_gradient_vectors[vector] + column, x_gradient_f32x4, tail);
+            gamma_gradient_f32x4 = vfmaq_f32(gamma_gradient_f32x4, y_gradient_f32x4, normalized_f32x4);
+        }
+        if (gamma_gradient) nk_each_store_f32x4_neon_(gamma_gradient + column, gamma_gradient_f32x4, tail);
+    }
+}
+
+/** RMSNorm gradients of up to 4 BF16 vectors sharing one pass over @p gamma_gradient: the sums
+ *  of each vector, then every input gradient, with s × Σ(g × x) / columns as its correction.
+ *  Vectors out of F32's range, or past a raise of @p gamma_base, the power of two dividing the
+ *  gain's gradient, take the F64 path instead, one at a time and in order. */
+NUMKONG_INLINE void nk_each_rmsnorm_gradients_block_bf16_neon_(nk_bf16_t const *const *x_vectors,
+                                                               nk_f32_t const *const *y_gradient_vectors,
+                                                               nk_f32_t *const *x_gradient_vectors, nk_size_t count,
+                                                               nk_f32_t const *gamma, nk_f32_t *gamma_gradient,
+                                                               nk_size_t columns, nk_f32_t epsilon,
+                                                               nk_i32_t *gamma_base) {
+    nk_f32_t inverse_rms[4], correction[4], largest_gradient[4];
+    int flagged[4], narrow = *gamma_base == 0;
+    for (nk_size_t vector = 0; vector != count; ++vector) {
+        nk_f32_t sum_squares, sum_products, largest_gained, smallest_gained;
+        nk_each_rmsnorm_gradients_moments_bf16_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector], columns,
+                                                     &sum_squares, &sum_products, &largest_gradient[vector],
+                                                     &largest_gained, &smallest_gained);
+        inverse_rms[vector] = nk_rsqrt_f32_neon_(sum_squares / (nk_f32_t)columns + epsilon);
+        correction[vector] = inverse_rms[vector] * sum_products / (nk_f32_t)columns;
+        // A sum of squares this small has dropped the squares that rounded away below F32's range
+        flagged[vector] = !nk_each_rmsnorm_gradients_narrow_serial_(inverse_rms[vector], correction[vector],
+                                                                    largest_gained, smallest_gained, columns) ||
+                          sum_squares < 0x1p-100f;
+        narrow &= !flagged[vector] && !(gamma_gradient && nk_each_rmsnorm_gradients_rebase_serial_(
+                                                              largest_gradient[vector], columns, *gamma_base));
+    }
+    for (nk_size_t vector = 0; !narrow && vector != count; ++vector) {
+        nk_i32_t const raise = gamma_gradient ? nk_each_rmsnorm_gradients_rebase_serial_(largest_gradient[vector],
+                                                                                         columns, *gamma_base)
+                                              : 0;
+        if (raise) nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(-raise));
+        *gamma_base += raise;
+        if (!flagged[vector] && *gamma_base == 0)
+            nk_each_rmsnorm_gradients_block_bf16_neon_(x_vectors + vector, y_gradient_vectors + vector,
+                                                       x_gradient_vectors + vector, 1, gamma, gamma_gradient, columns,
+                                                       epsilon, gamma_base);
+        else
+            nk_each_rmsnorm_gradients_wide_bf16_neon_(x_vectors[vector], gamma, y_gradient_vectors[vector],
+                                                      x_gradient_vectors[vector], gamma_gradient, columns, epsilon,
+                                                      nk_each_power_f32_serial_(-*gamma_base));
+    }
+    if (!narrow) return;
+    for (nk_size_t column = 0; column < columns; column += 4) {
+        nk_size_t const tail = columns - column;
+        float32x4_t const gain_f32x4 = gamma ? nk_each_load_f32x4_neon_(gamma + column, tail) : vdupq_n_f32(1.0f);
+        float32x4_t gamma_gradient_f32x4 = gamma_gradient ? nk_each_load_f32x4_neon_(gamma_gradient + column, tail)
+                                                          : vdupq_n_f32(0);
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            float32x4_t const y_gradient_f32x4 = nk_each_load_f32x4_neon_(y_gradient_vectors[vector] + column, tail);
+            float32x4_t const inverse_rms_f32x4 = vdupq_n_f32(inverse_rms[vector]);
+            float32x4_t const normalized_f32x4 = vmulq_f32(
+                nk_each_load_bf16x4_to_f32x4_neon_(x_vectors[vector] + column, tail), inverse_rms_f32x4);
+            float32x4_t const x_gradient_f32x4 = vmulq_f32(
+                vfmsq_f32(vmulq_f32(y_gradient_f32x4, gain_f32x4), normalized_f32x4, vdupq_n_f32(correction[vector])),
+                inverse_rms_f32x4);
+            nk_each_store_f32x4_neon_(x_gradient_vectors[vector] + column, x_gradient_f32x4, tail);
+            gamma_gradient_f32x4 = vfmaq_f32(gamma_gradient_f32x4, y_gradient_f32x4, normalized_f32x4);
+        }
+        if (gamma_gradient) nk_each_store_f32x4_neon_(gamma_gradient + column, gamma_gradient_f32x4, tail);
+    }
+}
+
+/** Folds @p count of at most 256 F32 logits into 16 lanes of running maxima and of the sums of
+ *  exponentials relative to them, rescaling each sum once. */
+NUMKONG_INLINE void nk_each_crossentropy_chunk_f32_neon_(nk_f32_t const *logits, nk_size_t count,
+                                                         float32x4_t *maxima_f32x4, float32x4_t *sums_f32x4) {
+    float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
+    float32x4_t chunk_maxima_f32x4[4] = {maxima_f32x4[0], maxima_f32x4[1], maxima_f32x4[2], maxima_f32x4[3]};
+    nk_size_t column = 0;
+    for (; column + 16 <= count; column += 16)
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            chunk_maxima_f32x4[lanes] = vmaxq_f32(chunk_maxima_f32x4[lanes], vld1q_f32(logits + column + lanes * 4));
+    for (; column < count; column += 4)
+        chunk_maxima_f32x4[0] = vmaxq_f32(
+            chunk_maxima_f32x4[0],
+            nk_each_logits_tail_f32x4_neon_(nk_each_load_f32x4_neon_(logits + column, count - column), count - column));
+    float32x4_t shifts_f32x4[4];
+    for (nk_size_t lanes = 0; lanes != 4; ++lanes) {
+        uint32x4_t const empty_u32x4 = vceqq_f32(chunk_maxima_f32x4[lanes], vdupq_n_f32(-NUMKONG_F32_INF));
+        shifts_f32x4[lanes] = vbslq_f32(empty_u32x4, vdupq_n_f32(0), chunk_maxima_f32x4[lanes]);
+        sums_f32x4[lanes] = vmulq_f32(
+            sums_f32x4[lanes],
+            nk_exp2_f32x4_neon_(vmulq_f32(vsubq_f32(maxima_f32x4[lanes], shifts_f32x4[lanes]), log2e_f32x4)));
+        maxima_f32x4[lanes] = chunk_maxima_f32x4[lanes];
+    }
+    for (column = 0; column + 16 <= count; column += 16)
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            sums_f32x4[lanes] = vaddq_f32(
+                sums_f32x4[lanes],
+                nk_exp2_f32x4_neon_(
+                    vmulq_f32(vsubq_f32(vld1q_f32(logits + column + lanes * 4), shifts_f32x4[lanes]), log2e_f32x4)));
+    for (; column < count; column += 4)
+        sums_f32x4[0] = vaddq_f32(
+            sums_f32x4[0], nk_exp2_f32x4_neon_(vmulq_f32(
+                               vsubq_f32(nk_each_logits_tail_f32x4_neon_(
+                                             nk_each_load_f32x4_neon_(logits + column, count - column), count - column),
+                                         shifts_f32x4[0]),
+                               log2e_f32x4)));
+}
+
+/** Folds @p count of at most 256 BF16 logits into 16 lanes of running maxima and of the sums of
+ *  exponentials relative to them, rescaling each sum once. */
+NUMKONG_INLINE void nk_each_crossentropy_chunk_bf16_neon_(nk_bf16_t const *logits, nk_size_t count,
+                                                          float32x4_t *maxima_f32x4, float32x4_t *sums_f32x4) {
+    float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
+    float32x4_t chunk_maxima_f32x4[4] = {maxima_f32x4[0], maxima_f32x4[1], maxima_f32x4[2], maxima_f32x4[3]};
+    nk_size_t column = 0;
+    for (; column + 16 <= count; column += 16)
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            chunk_maxima_f32x4[lanes] = vmaxq_f32(
+                chunk_maxima_f32x4[lanes],
+                nk_bf16x4_to_f32x4_neon_(vld1_u16((nk_u16_t const *)(logits + column + lanes * 4))));
+    for (; column < count; column += 4)
+        chunk_maxima_f32x4[0] = vmaxq_f32(
+            chunk_maxima_f32x4[0],
+            nk_each_logits_tail_f32x4_neon_(nk_each_load_bf16x4_to_f32x4_neon_(logits + column, count - column),
+                                            count - column));
+    float32x4_t shifts_f32x4[4];
+    for (nk_size_t lanes = 0; lanes != 4; ++lanes) {
+        uint32x4_t const empty_u32x4 = vceqq_f32(chunk_maxima_f32x4[lanes], vdupq_n_f32(-NUMKONG_F32_INF));
+        shifts_f32x4[lanes] = vbslq_f32(empty_u32x4, vdupq_n_f32(0), chunk_maxima_f32x4[lanes]);
+        sums_f32x4[lanes] = vmulq_f32(
+            sums_f32x4[lanes],
+            nk_exp2_f32x4_neon_(vmulq_f32(vsubq_f32(maxima_f32x4[lanes], shifts_f32x4[lanes]), log2e_f32x4)));
+        maxima_f32x4[lanes] = chunk_maxima_f32x4[lanes];
+    }
+    for (column = 0; column + 16 <= count; column += 16)
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            sums_f32x4[lanes] = vaddq_f32(
+                sums_f32x4[lanes],
+                nk_exp2_f32x4_neon_(vmulq_f32(
+                    vsubq_f32(nk_bf16x4_to_f32x4_neon_(vld1_u16((nk_u16_t const *)(logits + column + lanes * 4))),
+                              shifts_f32x4[lanes]),
+                    log2e_f32x4)));
+    for (; column < count; column += 4)
+        sums_f32x4[0] = vaddq_f32(
+            sums_f32x4[0],
+            nk_exp2_f32x4_neon_(vmulq_f32(
+                vsubq_f32(nk_each_logits_tail_f32x4_neon_(
+                              nk_each_load_bf16x4_to_f32x4_neon_(logits + column, count - column), count - column),
+                          shifts_f32x4[0]),
+                log2e_f32x4)));
+}
+
 #if NUMKONG_TARGET_NEON
 NUMKONG_API nk_status_t nk_each_sum_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
@@ -2253,6 +2969,333 @@ NUMKONG_API nk_status_t nk_each_fma_e3m2_neon(nk_e3m2_t const *a, nk_e3m2_t cons
     }
     return nk_success_k;
 }
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_neon(nk_f32_t const *gate, nk_f32_t const *up,
+                                                          nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                          nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t gate_stride, nk_size_t up_stride,
+                                                          nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                          nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                          nk_f32_t output_scale, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
+        nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+                                       : NUMKONG_NULL;
+        for (nk_size_t column = 0; column < columns; column += 4) {
+            nk_size_t const tail = columns - column;
+            float32x4_t gate_gradient_f32x4, up_gradient_f32x4;
+            nk_each_swiglu_gradients_f32x4_neon_(
+                nk_each_load_f32x4_neon_(gate_row + column, tail),
+                up_row ? nk_each_load_f32x4_neon_(up_row + column, tail) : vdupq_n_f32(1.0f),
+                nk_each_load_f32x4_neon_(y_gradient_row + column, tail), gate_scale, output_scale, &gate_gradient_f32x4,
+                &up_gradient_f32x4);
+            nk_each_store_f32x4_neon_(gate_gradient_row + column, gate_gradient_f32x4, tail);
+            if (up_gradient_row) nk_each_store_f32x4_neon_(up_gradient_row + column, up_gradient_f32x4, tail);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_neon(nk_f16_t const *gate, nk_f16_t const *up,
+                                                          nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                          nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t gate_stride, nk_size_t up_stride,
+                                                          nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                          nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                          nk_f32_t output_scale, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
+        nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+                                       : NUMKONG_NULL;
+        for (nk_size_t column = 0; column < columns; column += 4) {
+            nk_size_t const tail = columns - column;
+            float32x4_t gate_gradient_f32x4, up_gradient_f32x4;
+            nk_each_swiglu_gradients_f32x4_neon_(
+                nk_each_load_f16x4_to_f32x4_neon_(gate_row + column, tail),
+                up_row ? nk_each_load_f16x4_to_f32x4_neon_(up_row + column, tail) : vdupq_n_f32(1.0f),
+                nk_each_load_f32x4_neon_(y_gradient_row + column, tail), gate_scale, output_scale, &gate_gradient_f32x4,
+                &up_gradient_f32x4);
+            nk_each_store_f32x4_neon_(gate_gradient_row + column, gate_gradient_f32x4, tail);
+            if (up_gradient_row) nk_each_store_f32x4_neon_(up_gradient_row + column, up_gradient_f32x4, tail);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_neon(nk_bf16_t const *gate, nk_bf16_t const *up,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                           nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t gate_stride, nk_size_t up_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                           nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                           nk_f32_t output_scale, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
+        nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
+        nk_f32_t const *y_gradient_row = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride);
+        nk_f32_t *gate_gradient_row = (nk_f32_t *)((nk_byte_t *)gate_gradient + row * gate_gradient_stride);
+        nk_f32_t *up_gradient_row = up ? (nk_f32_t *)((nk_byte_t *)up_gradient + row * up_gradient_stride)
+                                       : NUMKONG_NULL;
+        for (nk_size_t column = 0; column < columns; column += 4) {
+            nk_size_t const tail = columns - column;
+            float32x4_t gate_gradient_f32x4, up_gradient_f32x4;
+            nk_each_swiglu_gradients_f32x4_neon_(
+                nk_each_load_bf16x4_to_f32x4_neon_(gate_row + column, tail),
+                up_row ? nk_each_load_bf16x4_to_f32x4_neon_(up_row + column, tail) : vdupq_n_f32(1.0f),
+                nk_each_load_f32x4_neon_(y_gradient_row + column, tail), gate_scale, output_scale, &gate_gradient_f32x4,
+                &up_gradient_f32x4);
+            nk_each_store_f32x4_neon_(gate_gradient_row + column, gate_gradient_f32x4, tail);
+            if (up_gradient_row) nk_each_store_f32x4_neon_(up_gradient_row + column, up_gradient_f32x4, tail);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_neon(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t column = 0; gamma_gradient && column < columns; column += 4)
+        nk_each_store_f32x4_neon_(gamma_gradient + column, vdupq_n_f32(0), columns - column);
+    nk_size_t const vectors = rows * groups;
+    nk_i32_t gamma_base = 0;
+    for (nk_size_t first = 0; first < vectors; first += 4) {
+        nk_size_t const count = vectors - first < 4 ? vectors - first : 4;
+        nk_f32_t const *x_vectors[4];
+        nk_f32_t const *y_gradient_vectors[4];
+        nk_f32_t *x_gradient_vectors[4];
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
+            x_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
+                                         offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+        }
+        nk_each_rmsnorm_gradients_block_f32_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
+                                                  gamma_gradient, columns, epsilon, &gamma_base);
+    }
+    if (gamma_gradient && gamma_base)
+        nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(gamma_base));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_neon(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t column = 0; gamma_gradient && column < columns; column += 4)
+        nk_each_store_f32x4_neon_(gamma_gradient + column, vdupq_n_f32(0), columns - column);
+    nk_size_t const vectors = rows * groups;
+    nk_i32_t gamma_base = 0;
+    for (nk_size_t first = 0; first < vectors; first += 4) {
+        nk_size_t const count = vectors - first < 4 ? vectors - first : 4;
+        nk_f16_t const *x_vectors[4];
+        nk_f32_t const *y_gradient_vectors[4];
+        nk_f32_t *x_gradient_vectors[4];
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
+            x_vectors[vector] = (nk_f16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
+                                         offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+        }
+        nk_each_rmsnorm_gradients_block_f16_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
+                                                  gamma_gradient, columns, epsilon, &gamma_base);
+    }
+    if (gamma_gradient && gamma_base)
+        nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(gamma_base));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_neon(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                            nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                            nk_size_t columns, nk_size_t x_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                            nk_f32_t epsilon, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    for (nk_size_t column = 0; gamma_gradient && column < columns; column += 4)
+        nk_each_store_f32x4_neon_(gamma_gradient + column, vdupq_n_f32(0), columns - column);
+    nk_size_t const vectors = rows * groups;
+    nk_i32_t gamma_base = 0;
+    for (nk_size_t first = 0; first < vectors; first += 4) {
+        nk_size_t const count = vectors - first < 4 ? vectors - first : 4;
+        nk_bf16_t const *x_vectors[4];
+        nk_f32_t const *y_gradient_vectors[4];
+        nk_f32_t *x_gradient_vectors[4];
+        for (nk_size_t vector = 0; vector != count; ++vector) {
+            nk_size_t const row = (first + vector) / groups, offset = (first + vector) % groups * columns;
+            x_vectors[vector] = (nk_bf16_t const *)((nk_byte_t const *)x + row * x_stride) + offset;
+            y_gradient_vectors[vector] = (nk_f32_t const *)((nk_byte_t const *)y_gradient + row * y_gradient_stride) +
+                                         offset;
+            x_gradient_vectors[vector] = (nk_f32_t *)((nk_byte_t *)x_gradient + row * x_gradient_stride) + offset;
+        }
+        nk_each_rmsnorm_gradients_block_bf16_neon_(x_vectors, y_gradient_vectors, x_gradient_vectors, count, gamma,
+                                                   gamma_gradient, columns, epsilon, &gamma_base);
+    }
+    if (gamma_gradient && gamma_base)
+        nk_each_rmsnorm_gradients_scale_neon_(gamma_gradient, columns, nk_each_power_f32_serial_(gamma_base));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_neon(nk_f32_t const *logits, nk_u32_t const *targets, nk_f32_t *losses,
+                                                      nk_f32_t *log_sum_exp, nk_f32_t *logits_gradient, nk_size_t rows,
+                                                      nk_size_t classes, nk_size_t logits_stride,
+                                                      nk_size_t logits_gradient_stride, nk_f32_t gradient_scale,
+                                                      nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        float32x4_t maxima_f32x4[4], sums_f32x4[4];
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            maxima_f32x4[lanes] = vdupq_n_f32(-NUMKONG_F32_INF), sums_f32x4[lanes] = vdupq_n_f32(0);
+        for (nk_size_t start = 0; start < classes; start += 256)
+            nk_each_crossentropy_chunk_f32_neon_(logits_row + start, classes - start < 256 ? classes - start : 256,
+                                                 maxima_f32x4, sums_f32x4);
+        nk_f32_t const maximum = vmaxvq_f32(
+            vmaxq_f32(vmaxq_f32(maxima_f32x4[0], maxima_f32x4[1]), vmaxq_f32(maxima_f32x4[2], maxima_f32x4[3])));
+        float32x4_t const largest_f32x4 = vdupq_n_f32(maximum == -NUMKONG_F32_INF ? 0 : maximum);
+        float32x4_t sum_f32x4 = vdupq_n_f32(0);
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            sum_f32x4 = vfmaq_f32(
+                sum_f32x4, sums_f32x4[lanes],
+                nk_exp2_f32x4_neon_(vmulq_f32(vsubq_f32(maxima_f32x4[lanes], largest_f32x4), log2e_f32x4)));
+        nk_u32_t const target = targets[row];
+        nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
+        if (target < classes) target_logit = logits_row[target];
+        nk_f32_t const sum = vaddvq_f32(sum_f32x4);
+        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                            &row_log_sum_exp, &shift, &scale);
+        if (losses) losses[row] = loss;
+        if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
+        if (!logits_gradient) continue;
+        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        if (target >= classes) {
+            for (nk_size_t column = 0; column < classes; column += 4)
+                nk_each_store_f32x4_neon_(gradient_row + column, vdupq_n_f32(0), classes - column);
+            continue;
+        }
+        float32x4_t const shift_f32x4 = vdupq_n_f32(shift);
+        nk_u32_t const lane_indices[4] = {0, 1, 2, 3};
+        uint32x4_t const lanes_u32x4 = vld1q_u32(lane_indices);
+        float32x4_t others_f32x4 = vdupq_n_f32(0);
+        nk_size_t column = 0;
+        for (; column + 4 <= classes; column += 4) {
+            float32x4_t const exponential_f32x4 = nk_exp2_f32x4_neon_(
+                vmulq_f32(vsubq_f32(nk_each_load_f32x4_neon_(logits_row + column, 4), shift_f32x4), log2e_f32x4));
+            nk_each_store_f32x4_neon_(gradient_row + column, vmulq_n_f32(exponential_f32x4, scale), 4);
+            float32x4_t added_f32x4 = exponential_f32x4;
+            if (target - column < 4)
+                added_f32x4 = vbslq_f32(vceqq_u32(lanes_u32x4, vdupq_n_u32((nk_u32_t)(target - column))),
+                                        vdupq_n_f32(0), exponential_f32x4);
+            others_f32x4 = vaddq_f32(others_f32x4, added_f32x4);
+        }
+        if (column < classes) {
+            nk_size_t const tail = classes - column;
+            float32x4_t const exponential_f32x4 = nk_exp2_f32x4_neon_(
+                vmulq_f32(vsubq_f32(nk_each_load_f32x4_neon_(logits_row + column, tail), shift_f32x4), log2e_f32x4));
+            nk_each_store_f32x4_neon_(gradient_row + column, vmulq_n_f32(exponential_f32x4, scale), tail);
+            nk_u32_t const target_lane = target - column < 4 ? (nk_u32_t)(target - column) : 4;
+            uint32x4_t const others_u32x4 = vbicq_u32(vcltq_u32(lanes_u32x4, vdupq_n_u32((nk_u32_t)tail)),
+                                                      vceqq_u32(lanes_u32x4, vdupq_n_u32(target_lane)));
+            others_f32x4 = vaddq_f32(others_f32x4, vbslq_f32(others_u32x4, exponential_f32x4, vdupq_n_f32(0)));
+        }
+        // The target's gradient sums the others' weights, so it never rounds through 1
+        nk_f32_t const others = vaddvq_f32(others_f32x4);
+        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
+                               : scale != scale            ? scale
+                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_neon(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                       nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                       nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                       nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                       nk_f32_t gradient_scale, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    float32x4_t const log2e_f32x4 = vdupq_n_f32(NUMKONG_F32_LOG2E_);
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
+        float32x4_t maxima_f32x4[4], sums_f32x4[4];
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            maxima_f32x4[lanes] = vdupq_n_f32(-NUMKONG_F32_INF), sums_f32x4[lanes] = vdupq_n_f32(0);
+        for (nk_size_t start = 0; start < classes; start += 256)
+            nk_each_crossentropy_chunk_bf16_neon_(logits_row + start, classes - start < 256 ? classes - start : 256,
+                                                  maxima_f32x4, sums_f32x4);
+        nk_f32_t const maximum = vmaxvq_f32(
+            vmaxq_f32(vmaxq_f32(maxima_f32x4[0], maxima_f32x4[1]), vmaxq_f32(maxima_f32x4[2], maxima_f32x4[3])));
+        float32x4_t const largest_f32x4 = vdupq_n_f32(maximum == -NUMKONG_F32_INF ? 0 : maximum);
+        float32x4_t sum_f32x4 = vdupq_n_f32(0);
+        for (nk_size_t lanes = 0; lanes != 4; ++lanes)
+            sum_f32x4 = vfmaq_f32(
+                sum_f32x4, sums_f32x4[lanes],
+                nk_exp2_f32x4_neon_(vmulq_f32(vsubq_f32(maxima_f32x4[lanes], largest_f32x4), log2e_f32x4)));
+        nk_u32_t const target = targets[row];
+        nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
+        if (target < classes) nk_bf16_to_f32_serial_(logits_row + target, &target_logit);
+        nk_f32_t const sum = vaddvq_f32(sum_f32x4);
+        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                            &row_log_sum_exp, &shift, &scale);
+        if (losses) losses[row] = loss;
+        if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
+        if (!logits_gradient) continue;
+        nk_f32_t *gradient_row = (nk_f32_t *)((nk_byte_t *)logits_gradient + row * logits_gradient_stride);
+        if (target >= classes) {
+            for (nk_size_t column = 0; column < classes; column += 4)
+                nk_each_store_f32x4_neon_(gradient_row + column, vdupq_n_f32(0), classes - column);
+            continue;
+        }
+        float32x4_t const shift_f32x4 = vdupq_n_f32(shift);
+        nk_u32_t const lane_indices[4] = {0, 1, 2, 3};
+        uint32x4_t const lanes_u32x4 = vld1q_u32(lane_indices);
+        float32x4_t others_f32x4 = vdupq_n_f32(0);
+        nk_size_t column = 0;
+        for (; column + 4 <= classes; column += 4) {
+            float32x4_t const exponential_f32x4 = nk_exp2_f32x4_neon_(vmulq_f32(
+                vsubq_f32(nk_each_load_bf16x4_to_f32x4_neon_(logits_row + column, 4), shift_f32x4), log2e_f32x4));
+            nk_each_store_f32x4_neon_(gradient_row + column, vmulq_n_f32(exponential_f32x4, scale), 4);
+            float32x4_t added_f32x4 = exponential_f32x4;
+            if (target - column < 4)
+                added_f32x4 = vbslq_f32(vceqq_u32(lanes_u32x4, vdupq_n_u32((nk_u32_t)(target - column))),
+                                        vdupq_n_f32(0), exponential_f32x4);
+            others_f32x4 = vaddq_f32(others_f32x4, added_f32x4);
+        }
+        if (column < classes) {
+            nk_size_t const tail = classes - column;
+            float32x4_t const exponential_f32x4 = nk_exp2_f32x4_neon_(vmulq_f32(
+                vsubq_f32(nk_each_load_bf16x4_to_f32x4_neon_(logits_row + column, tail), shift_f32x4), log2e_f32x4));
+            nk_each_store_f32x4_neon_(gradient_row + column, vmulq_n_f32(exponential_f32x4, scale), tail);
+            nk_u32_t const target_lane = target - column < 4 ? (nk_u32_t)(target - column) : 4;
+            uint32x4_t const others_u32x4 = vbicq_u32(vcltq_u32(lanes_u32x4, vdupq_n_u32((nk_u32_t)tail)),
+                                                      vceqq_u32(lanes_u32x4, vdupq_n_u32(target_lane)));
+            others_f32x4 = vaddq_f32(others_f32x4, vbslq_f32(others_u32x4, exponential_f32x4, vdupq_n_f32(0)));
+        }
+        // The target's gradient sums the others' weights, so it never rounds through 1
+        nk_f32_t const others = vaddvq_f32(others_f32x4);
+        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
+                               : scale != scale            ? scale
+                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+    }
+    return nk_success_k;
+}
+
 #endif // NUMKONG_TARGET_NEON
 
 #if defined(__clang__)

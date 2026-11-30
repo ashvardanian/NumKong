@@ -498,6 +498,15 @@ typedef enum {
     /** Grouped RMSNorm of F32 dot products into the narrower type they came from. */
     nk_kernel_each_rmscast_k = 'u',
 
+    /** Gradients of SwiGLU, from the forward's gate and up inputs. */
+    nk_kernel_each_swiglu_gradients_k = '`',
+
+    /** Gradients of grouped RMSNorm, with the per-call partial of the gain's gradient. */
+    nk_kernel_each_rmsnorm_gradients_k = '|',
+
+    /** Softmax cross-entropy losses with their logits' gradient, in one pass per row. */
+    nk_kernel_each_crossentropy_k = '?',
+
     /** Element-wise sine. */
     nk_kernel_trig_sin_k = 'S',
 
@@ -719,6 +728,9 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_each_swiglu_k: return "each_swiglu";
     case nk_kernel_each_rmsnorm_k: return "each_rmsnorm";
     case nk_kernel_each_rmscast_k: return "each_rmscast";
+    case nk_kernel_each_swiglu_gradients_k: return "each_swiglu_gradients";
+    case nk_kernel_each_rmsnorm_gradients_k: return "each_rmsnorm_gradients";
+    case nk_kernel_each_crossentropy_k: return "each_crossentropy";
     case nk_kernel_trig_sin_k: return "trig_sin";
     case nk_kernel_trig_cos_k: return "trig_cos";
     case nk_kernel_trig_atan_k: return "trig_atan";
@@ -811,6 +823,9 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "each_swiglu")) return nk_kernel_each_swiglu_k;
     if (nk_same_literal_(name, length, "each_rmsnorm")) return nk_kernel_each_rmsnorm_k;
     if (nk_same_literal_(name, length, "each_rmscast")) return nk_kernel_each_rmscast_k;
+    if (nk_same_literal_(name, length, "each_swiglu_gradients")) return nk_kernel_each_swiglu_gradients_k;
+    if (nk_same_literal_(name, length, "each_rmsnorm_gradients")) return nk_kernel_each_rmsnorm_gradients_k;
+    if (nk_same_literal_(name, length, "each_crossentropy")) return nk_kernel_each_crossentropy_k;
     if (nk_same_literal_(name, length, "trig_sin")) return nk_kernel_trig_sin_k;
     if (nk_same_literal_(name, length, "trig_cos")) return nk_kernel_trig_cos_k;
     if (nk_same_literal_(name, length, "trig_atan")) return nk_kernel_trig_atan_k;
@@ -951,6 +966,26 @@ typedef nk_status_t (*nk_each_swiglu_punned_t)(void const *gate, void const *up,
                                                nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                nk_stream_t stream);
+
+typedef nk_status_t (*nk_each_swiglu_gradients_punned_t)(void const *gate, void const *up, nk_f32_t const *y_gradient,
+                                                         nk_f32_t *gate_gradient, nk_f32_t *up_gradient, nk_size_t rows,
+                                                         nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+                                                         nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                         nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                         nk_f32_t output_scale, nk_stream_t stream);
+
+typedef nk_status_t (*nk_each_rmsnorm_gradients_punned_t)(void const *x, nk_f32_t const *gamma,
+                                                          nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                          nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                          nk_size_t columns, nk_size_t x_stride,
+                                                          nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                          nk_f32_t epsilon, nk_stream_t stream);
+
+typedef nk_status_t (*nk_each_crossentropy_punned_t)(void const *logits, nk_u32_t const *targets, nk_f32_t *losses,
+                                                     nk_f32_t *log_sum_exp, nk_f32_t *logits_gradient, nk_size_t rows,
+                                                     nk_size_t classes, nk_size_t logits_stride,
+                                                     nk_size_t logits_gradient_stride, nk_f32_t gradient_scale,
+                                                     nk_stream_t stream);
 
 /** Pack sizes are host arithmetic, so they take no stream. */
 typedef nk_status_t (*nk_dots_pack_size_punned_t)(nk_size_t columns, nk_size_t depth, nk_size_t *bytes);
