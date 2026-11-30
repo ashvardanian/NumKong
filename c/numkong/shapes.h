@@ -1371,9 +1371,10 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *const *a_pack
                                                        nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_APPLE10
 
-/*  CUDA baseline on every NVIDIA device: exact transport by successive shortest paths, one block
- *  per flip of each pair, with the serial math types. Packs keep the serial layout, and the pack
- *  tables, packs, outputs and workspace are device memory. */
+/*  CUDA baseline on every NVIDIA device: exact transport by successive shortest paths between
+ *  equal clouds and by network simplex between unequal ones, one warp per flip of each pair, with
+ *  the serial math types. Packs keep the serial layout, and the pack tables, packs, outputs and
+ *  workspace are device memory. */
 #if NUMKONG_TARGET_CUDA
 /** @copydoc nk_rmsds_packed_f64_best */
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
@@ -1561,18 +1562,6 @@ NUMKONG_INLINE nk_f64_t nk_shapes_sum_error_bound(nk_dtype_t dtype) {
  *  @p dtype on each of 3 axes. */
 NUMKONG_INLINE nk_f64_t nk_shapes_pack_error_bound(nk_dtype_t dtype) {
     return 2 * 1.7320508075688772 * (dtype == nk_f64_k ? 0x1p-53 : dtype == nk_f32_k ? 0x1p-24 : 0x1p-11);
-}
-
-/** The transport pricing tolerance relative to (r_a + r_b)², in F64 roundoff, and its count of
- *  roundings: 16 for compensated F64 potentials, else twice @p points roundings for the path sums
- *  and one per lift or pivot, as the exit re-walks potentials from the plan. F16 potentials are
- *  exact 64-bit fixed point, whose grid unit sits under 1/128 of this tolerance, and keep it to
- *  break ties alike. */
-NUMKONG_CONSTEXPR nk_size_t nk_shapes_transport_roundings_(nk_dtype_t dtype, nk_size_t points) {
-    return dtype == nk_f64_k ? 16 : 2 * points;
-}
-NUMKONG_CONSTEXPR nk_f64_t nk_shapes_transport_tolerance_(nk_dtype_t dtype, nk_size_t points) {
-    return (nk_f64_t)nk_shapes_transport_roundings_(dtype, points) * nk_accumulation_error_bound(nk_f64_k);
 }
 
 /** Returns the error bound of Chamfer distances relative to the distance, over @p points roots. */

@@ -17,7 +17,6 @@
 #define NUMKONG_SHAPES_SERIAL_H
 
 #include "numkong/types.h"
-#include "numkong/shapes.h"        // `nk_shapes_pack_f16_serial`, `nk_shapes_unpack_f16_serial`
 #include "numkong/cast/serial.h"   // `nk_f16_to_f32_serial_`, `nk_f32_to_f16_serial_`
 #include "numkong/scalar/serial.h" // `nk_sqrt_f32_serial_`, `nk_rsqrt_f64_serial_`
 

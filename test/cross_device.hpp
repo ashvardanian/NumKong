@@ -294,16 +294,24 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                                             transport_layout_t::repeated_k, transport_layout_t::ring_k}) {
         auto const row_packs = device_transport_packs<scalar_type_>(backend, generator, layout, rows, points,
                                                                     row_coordinates, stats);
-        auto const column_packs = device_transport_packs<scalar_type_>(backend, generator, layout, columns, largest,
-                                                                       column_coordinates, stats);
+        auto column_packs = device_transport_packs<scalar_type_>(backend, generator, layout, columns, largest,
+                                                                 column_coordinates, stats);
+        std::vector<std::span<scalar_type_ const>> column_clouds = back_to_back_clouds(column_coordinates, columns,
+                                                                                       largest);
+        if constexpr (procrustes_k) {
+            // A last column of the rows' size gives the device's queue two populated size classes
+            column_clouds.back() = column_clouds.back().first(points * 3);
+            auto [shortened_packs, shortened_status] = nk::shapes_pack<scalar_type_>(column_clouds,
+                                                                                     allocator_of<char>(backend));
+            stats.expect_status(shortened_status);
+            column_packs = std::move(shortened_packs);
+        }
         backend.call(kernel, row_packs.data(), nk_size_t(rows), column_packs.data(), nk_size_t(columns),
                      results.raw_values_data(), columns * sizeof(raw_distance_t), rotations.raw_values_data(),
                      static_cast<void *>(workspace.raw_values_data()), bytes);
         if (!stats.expect_status(backend.synchronize())) return stats;
         std::vector<std::span<scalar_type_ const>> const row_clouds = back_to_back_clouds(row_coordinates, rows,
                                                                                           points);
-        std::vector<std::span<scalar_type_ const>> const column_clouds = back_to_back_clouds(column_coordinates,
-                                                                                             columns, largest);
         std::vector<shapes_reference_cloud_<reference_t>> const row_references =
             shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(row_clouds);
         std::vector<shapes_reference_cloud_<reference_t>> const column_references =

@@ -26,6 +26,9 @@ typedef struct ShapesPackedMatrix {
     /** Number of packed clouds, the pointers in @ref packs. */
     nk_size_t clouds;
 
+    /** The most points in any cloud, which sizes the transport workspaces without reading packs. */
+    nk_size_t largest;
+
     /** The mask @c copy placed the packs with, or @c nk_cap_cpus_k on the Python heap. */
     nk_capability_t capabilities;
 

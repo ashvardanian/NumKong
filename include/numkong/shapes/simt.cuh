@@ -29,8 +29,10 @@
  *  reductions through shuffles, wider ones through shared memory, and the 3 × 3 SVD repeats the
  *  serial McAdams iterations operation by operation.
  *
- *  The warp bodies score one pair on one warp in place, all 8 flips and 3 starts in turn over a
- *  scratch span the caller keeps, for a graph walk scoring a query against its candidates.
+ *  The warp bodies score one pair on a team of one warp or of every warp of the block, each warp
+ *  solving its share of the 8 flips and the starts of the plans it kept over a scratch span the
+ *  caller keeps per warp, for a graph walk scoring a query against its candidates. Every flip runs
+ *  on one 32-lane team, a whole warp, so a pair scores alike on any number of warps.
  */
 #ifndef NUMKONG_SHAPES_SIMT_CUH
 #define NUMKONG_SHAPES_SIMT_CUH
@@ -1981,8 +1983,10 @@ enum {
  *  @c class_slots , whose larger clouds hold at most @c class_ceiling points, which sizes its
  *  state, and the last one records those above @c class_limit as unsolvable. Without a list, a
  *  launch takes every pair of its chunk. With @c team_states , teams of blocks keep their state in
- *  global memory, @c team_stride bytes apart, at most @c teams of them; without, each block keeps
- *  its own in shared memory. */
+ *  global memory, @c team_stride bytes apart, at most @c teams of them. Without, one-warp blocks
+ *  take the @c items items from the @c queue word, the classes up to @c class_count largest first,
+ *  each block keeping its state at @c warp_scratch , @c warp_stride bytes per block, or in shared
+ *  memory for a zero stride. */
 typedef struct {
     void const *const *a_packed;
     void const *const *b_packed;
@@ -1998,6 +2002,9 @@ typedef struct {
     int gromov;
     unsigned char *team_states;
     nk_size_t team_stride, teams;
+    unsigned char *warp_scratch;
+    nk_size_t warp_stride, items;
+    nk_u32_t *queue;
 } nk_shapes_transport_schedule_simt_t;
 
 /** The blocks solving one item at a time, from @c first on, @c count teams apart: one block over
@@ -2025,10 +2032,17 @@ NUMKONG_INLINE nk_size_t nk_shapes_teams_simt_(nk_size_t largest, nk_size_t poin
 }
 
 /** Bytes of a Wasserstein-Procrustes workspace of @p slots pair slots for clouds of up to
- *  @p largest points: the teams, the class counts, a list of slots per class, and the slots. */
+ *  @p largest points: the class counts, the queue word and a spare that keeps the slots 8-byte
+ *  aligned, a list of slots per class, the slots, then the teams' states, which one-warp blocks
+ *  reuse as their warp slots. The teams take the whole budget their count is cut to, so the bytes
+ *  never shrink for a larger cloud and the largest cloud a workspace holds bisects. */
 NUMKONG_INLINE nk_size_t nk_shapes_workspace_bytes_simt_(nk_size_t slots, nk_size_t largest, nk_size_t point_bytes) {
-    return nk_shapes_teams_simt_(largest, point_bytes) * nk_shapes_team_stride_simt_(largest, point_bytes) +
-           nk_shapes_classes_simt_k * sizeof(nk_u32_t) * (1 + slots) + slots * nk_shapes_slot_bytes_simt_();
+    nk_size_t const team_stride = nk_shapes_team_stride_simt_(largest, point_bytes);
+    nk_size_t const all_teams = team_stride * nk_shapes_teams_simt_k;
+    nk_size_t const team_bytes = all_teams < (nk_size_t)nk_shapes_team_budget_simt_k ? all_teams
+                                                                                     : nk_shapes_team_budget_simt_k;
+    return (nk_shapes_classes_simt_k * (1 + slots) + 2) * sizeof(nk_u32_t) + slots * nk_shapes_slot_bytes_simt_() +
+           (team_bytes > team_stride ? team_bytes : team_stride);
 }
 
 /** The largest cloud of class @p class_index : 32, 48, 64, 96, 128 and on, two per doubling. */
@@ -2055,10 +2069,12 @@ NUMKONG_INLINE nk_size_t nk_gromov_slots_simt_(nk_size_t largest) {
 }
 
 /** Bytes of a Gromov-Wasserstein workspace for clouds of up to @p largest points of @p point_bytes
- *  per coordinate: the slots, then the teams. */
+ *  per coordinate: the slots, then the teams, which one-warp blocks reuse as their warp slots, and
+ *  last the queue word those blocks take their items from. */
 NUMKONG_INLINE nk_size_t nk_gromov_workspace_bytes_simt_(nk_size_t largest, nk_size_t point_bytes) {
     return nk_size_round_up_to_multiple_(nk_gromov_slots_simt_(largest) * nk_gromov_slot_bytes_simt_(largest), 256) +
-           nk_shapes_teams_simt_(largest, point_bytes) * nk_shapes_team_stride_simt_(largest, point_bytes);
+           nk_shapes_teams_simt_(largest, point_bytes) * nk_shapes_team_stride_simt_(largest, point_bytes) +
+           sizeof(nk_u32_t);
 }
 
 /** Whether the column pack of an f32 pair goes first in the canonical order of
@@ -2166,12 +2182,12 @@ NUMKONG_DEVICE int nk_shapes_find_team_simt_(nk_shapes_transport_schedule_simt_t
     return team->first < team->count;
 }
 
-/** Carves a team's network over the largest clouds of the launch, the block's scratch at @p shared
- *  and the state at @p state , and joins the team's blocks. */
+/** Carves a team's network over the pair's own clouds, as the warp entries carve theirs, the
+ *  block's scratch at @p shared and the state at @p state , and joins the team's blocks. */
 NUMKONG_DEVICE void nk_shapes_team_carve_simt_(nk_shapes_team_simt_t const *team, void *shared, void *state,
-                                               nk_u32_t largest, nk_u32_t rows, nk_u32_t columns, nk_size_t point_bytes,
+                                               nk_u32_t rows, nk_u32_t columns, nk_size_t point_bytes,
                                                nk_shapes_network_simt_t *network) {
-    nk_shapes_network_carve_simt_(shared, state, largest, largest, rows, columns, point_bytes, network);
+    nk_shapes_network_carve_simt_(shared, state, rows, columns, rows, columns, point_bytes, network);
     if (team->blocks != 1) nk_shapes_network_join_simt_(network, team->region, team->blocks, team->rank);
 }
 
@@ -2188,6 +2204,20 @@ NUMKONG_DEVICE void nk_shapes_classify_simt_(nk_shapes_transport_schedule_simt_t
     // The classifying launch fills the lists every solving launch then reads through `class_slots`.
     nk_u32_t *const lists = (nk_u32_t *)schedule->class_slots;
     lists[class_index * schedule->pairs + position] = (nk_u32_t)slot_index;
+}
+
+/** The slot of a queue launch's @p position th pair, walking the class lists from @c class_count
+ *  down so the largest clouds start first, or every pair of the chunk in turn without lists. Past
+ *  the last pair, @c pairs . */
+NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_simt_t const *schedule,
+                                                   nk_size_t position) {
+    if (!schedule->class_slots) return position < schedule->pairs ? position : schedule->pairs;
+    for (nk_size_t class_index = (nk_size_t)(schedule->class_count - schedule->class_counts) + 1; class_index--;) {
+        nk_size_t const count = schedule->class_counts[class_index];
+        if (position < count) return schedule->class_slots[class_index * schedule->pairs + position];
+        position -= count;
+    }
+    return schedule->pairs;
 }
 
 #pragma endregion Transport Schedules
@@ -2273,33 +2303,39 @@ NUMKONG_DEVICE void nk_shapes_record_f16_simt_(unsigned char *slot, nk_size_t of
 }
 
 /** The largest cloud a Wasserstein-Procrustes workspace of @p workspace_bytes holds with every pair
- *  slot, as the size queries lay it out. */
+ *  slot, as the size queries lay it out, bisected over their bytes, which grow with the cloud. */
 NUMKONG_INLINE nk_size_t nk_shapes_workspace_bound_simt_(nk_size_t workspace_bytes, nk_size_t point_bytes) {
-    nk_size_t largest = nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1);
-    while (largest &&
-           nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, largest, point_bytes) > workspace_bytes)
-        --largest;
-    return largest;
+    nk_size_t low = 0, high = (nk_size_t)nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1) + 1;
+    while (low + 1 < high) {
+        nk_size_t const middle = (low + high) / 2;
+        if (nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, middle, point_bytes) <= workspace_bytes)
+            low = middle;
+        else high = middle;
+    }
+    return low;
 }
 
 /** The flip whose plan starts @p start of an f32 pair, the best proper flip for 0 and mirrored for
- *  1, the first of equal ones as the serial solver keeps it. */
+ *  1, the first of equal ones as the serial solver keeps it, and the first of its kind when no cost
+ *  is below infinity. */
 NUMKONG_DEVICE int nk_gromov_start_flip_f32_simt_(nk_f64_t const *records, int start) {
-    int best = -1;
+    int best = start;
+    nk_f64_t best_cost = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) {
         int const mirrored = ((flip & 1) + ((flip >> 1) & 1) + ((flip >> 2) & 1)) & 1;
-        if (mirrored != start) continue;
-        if (best < 0 || records[flip * nk_shapes_record_simt_k] < records[best * nk_shapes_record_simt_k]) best = flip;
+        if (mirrored != start || !(records[flip * nk_shapes_record_simt_k] < best_cost)) continue;
+        best = flip, best_cost = records[flip * nk_shapes_record_simt_k];
     }
     return best;
 }
 
 NUMKONG_DEVICE int nk_gromov_start_flip_f16_simt_(nk_f32_t const *records, int start) {
-    int best = -1;
+    int best = start;
+    nk_f32_t best_cost = NUMKONG_F32_INF;
     for (int flip = 0; flip != 8; ++flip) {
         int const mirrored = ((flip & 1) + ((flip >> 1) & 1) + ((flip >> 2) & 1)) & 1;
-        if (mirrored != start) continue;
-        if (best < 0 || records[flip * nk_shapes_record_simt_k] < records[best * nk_shapes_record_simt_k]) best = flip;
+        if (mirrored != start || !(records[flip * nk_shapes_record_simt_k] < best_cost)) continue;
+        best = flip, best_cost = records[flip * nk_shapes_record_simt_k];
     }
     return best;
 }
@@ -2397,6 +2433,26 @@ NUMKONG_CONSTEXPR nk_size_t nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(n
            nk_shapes_gromov_bytes_simt_(points);
 }
 
+/** Bytes of the records the warps of a block share when the Wasserstein-Procrustes walker entry
+ *  runs on several of them: a cost and rotation per flip of an F16 pair. */
+NUMKONG_CONSTEXPR nk_size_t nk_wassersteinprocrustes_warp_records_bytes_f16_simt_(void) {
+    return 8 * nk_shapes_record_simt_k * sizeof(nk_f32_t);
+}
+
+NUMKONG_CONSTEXPR nk_size_t nk_wassersteinprocrustes_warp_records_bytes_f32_simt_(void) {
+    return 8 * nk_shapes_record_simt_k * sizeof(nk_f64_t);
+}
+
+/** Bytes of the records the warps of a block share for the Gromov-Wasserstein walker entry: the 8
+ *  flips', then a loss and fit per start of an F16 pair. */
+NUMKONG_CONSTEXPR nk_size_t nk_gromovwassersteins_warp_records_bytes_f16_simt_(void) {
+    return (8 + 3) * nk_shapes_record_simt_k * sizeof(nk_f32_t);
+}
+
+NUMKONG_CONSTEXPR nk_size_t nk_gromovwassersteins_warp_records_bytes_f32_simt_(void) {
+    return (8 + 3) * nk_shapes_record_simt_k * sizeof(nk_f64_t);
+}
+
 #pragma endregion Warp Transport
 
 #pragma region Chamfer and Hausdorff Schedules
@@ -2405,6 +2461,9 @@ enum {
 
     /** Threads of a Chamfer or Hausdorff block: one team of the warp bodies, a pair per block. */
     nk_shapes_lanes_simt_k = 32,
+
+    /** Threads of a block scoring one transport pair on the walker entry, a warp per flip. */
+    nk_shapes_pair_threads_simt_k = 8 * nk_shapes_lanes_simt_k,
 };
 
 /** One Chamfer, Hausdorff or RMSD launch: the packs, the outputs in the kind's dtype, and the limit
@@ -4233,8 +4292,14 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         void *shared, void *state, int *last) {                                                                        \
         unsigned parity = 0;                                                                                           \
         nk_u32_t const plan_arcs = 2 * schedule->class_ceiling;                                                        \
-        for (nk_size_t item = team->first; item < items; item += team->count) {                                        \
-            nk_size_t const slot_index = schedule->class_slots ? schedule->class_slots[item >> 3] : item >> 3;         \
+        for (nk_size_t step = team->first;; step += team->count) {                                                     \
+            /* Teams of blocks walk their class in step, one-warp blocks take queue items */                           \
+            nk_size_t const item = team->region ? step : nk_shapes_next_item_##vendor##_(schedule);                    \
+            if (item >= items) break;                                                                                  \
+            nk_size_t const slot_index = team->region && schedule->class_slots                                         \
+                                             ? schedule->class_slots[item >> 3]                                        \
+                                             : nk_shapes_item_slot_simt_(schedule, item >> 3);                         \
+            if (slot_index >= schedule->pairs) break;                                                                  \
             nk_size_t const pair = schedule->pair_begin + slot_index;                                                  \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const flip = (int)(item & 7);                                                                          \
@@ -4250,9 +4315,8 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             else {                                                                                                     \
                 nk_shapes_points_f32_simt_t points;                                                                    \
                 nk_shapes_network_simt_t network;                                                                      \
-                nk_shapes_team_carve_simt_(team, shared, state, schedule->class_ceiling, rows, columns,                \
-                                           sizeof(nk_f64_t), &network);                                                \
-                nk_shapes_points_carve_f32_simt_(state, schedule->class_ceiling, schedule->class_ceiling, &points);    \
+                nk_shapes_team_carve_simt_(team, shared, state, rows, columns, sizeof(nk_f64_t), &network);            \
+                nk_shapes_points_carve_f32_simt_(state, rows, columns, &points);                                       \
                 nk_f64_t const radii = ((nk_shapes_packed_header_f64_t const *)row_pack)->max_radius +                 \
                                        ((nk_shapes_packed_header_f64_t const *)column_pack)->max_radius;               \
                 nk_shapes_potentials_f64_simt_t potentials;                                                            \
@@ -4284,8 +4348,14 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         void *shared, void *state, int *last) {                                                                        \
         unsigned parity = 0;                                                                                           \
         nk_u32_t const plan_arcs = 2 * schedule->class_ceiling;                                                        \
-        for (nk_size_t item = team->first; item < items; item += team->count) {                                        \
-            nk_size_t const slot_index = schedule->class_slots ? schedule->class_slots[item >> 3] : item >> 3;         \
+        for (nk_size_t step = team->first;; step += team->count) {                                                     \
+            /* Teams of blocks walk their class in step, one-warp blocks take queue items */                           \
+            nk_size_t const item = team->region ? step : nk_shapes_next_item_##vendor##_(schedule);                    \
+            if (item >= items) break;                                                                                  \
+            nk_size_t const slot_index = team->region && schedule->class_slots                                         \
+                                             ? schedule->class_slots[item >> 3]                                        \
+                                             : nk_shapes_item_slot_simt_(schedule, item >> 3);                         \
+            if (slot_index >= schedule->pairs) break;                                                                  \
             nk_size_t const pair = schedule->pair_begin + slot_index;                                                  \
             unsigned char *slot = schedule->slots + slot_index * schedule->slot_stride;                                \
             int const flip = (int)(item & 7);                                                                          \
@@ -4301,9 +4371,8 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             else {                                                                                                     \
                 nk_shapes_points_f16_simt_t points;                                                                    \
                 nk_shapes_network_simt_t network;                                                                      \
-                nk_shapes_team_carve_simt_(team, shared, state, schedule->class_ceiling, rows, columns,                \
-                                           sizeof(nk_f32_t), &network);                                                \
-                nk_shapes_points_carve_f16_simt_(state, schedule->class_ceiling, schedule->class_ceiling, &points);    \
+                nk_shapes_team_carve_simt_(team, shared, state, rows, columns, sizeof(nk_f32_t), &network);            \
+                nk_shapes_points_carve_f16_simt_(state, rows, columns, &points);                                       \
                 nk_f32_t const radii = ((nk_shapes_packed_header_f32_t const *)row_pack)->max_radius +                 \
                                        ((nk_shapes_packed_header_f32_t const *)column_pack)->max_radius;               \
                 nk_shapes_network_fix_simt_(&network, radii * radii,                                                   \
@@ -4360,7 +4429,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                 nk_shapes_network_simt_t network;                                                                      \
                 nk_shapes_potentials_f64_simt_t potentials;                                                            \
                 nk_shapes_gromov_f32_simt_t gromov;                                                                    \
-                nk_shapes_team_carve_simt_(team, shared, state, schedule->class_ceiling, rows, columns, 0, &network);  \
+                nk_shapes_team_carve_simt_(team, shared, state, rows, columns, 0, &network);                           \
                 nk_shapes_gromov_carve_f32_simt_(slot + schedule->gromov_offset + start * schedule->gromov_stride,     \
                                                  schedule->class_ceiling, &gromov);                                    \
                 nk_f64_t const radii = ((nk_shapes_packed_header_f64_t const *)row_pack)->max_radius +                 \
@@ -4382,7 +4451,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                     int const flip = nk_gromov_start_flip_f32_simt_(flip_records, start);                              \
                     nk_shapes_network_load_##vendor##_(                                                                \
                         &network, (nk_u32_t const *)(slot + schedule->plans_offset) + flip * 3 * plan_arcs,            \
-                        plan_arcs);                                                                                    \
+                        network.arcs);                                                                                 \
                     nk_shapes_plan_start_f32_##vendor##_(&network, &gromov);                                           \
                 }                                                                                                      \
                 nk_f64_t const plan_score = nk_shapes_frank_wolfe_f32_##vendor##_(&network, &potentials, &gromov,      \
@@ -4432,7 +4501,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             else {                                                                                                     \
                 nk_shapes_network_simt_t network;                                                                      \
                 nk_shapes_gromov_f16_simt_t gromov;                                                                    \
-                nk_shapes_team_carve_simt_(team, shared, state, schedule->class_ceiling, rows, columns, 0, &network);  \
+                nk_shapes_team_carve_simt_(team, shared, state, rows, columns, 0, &network);                           \
                 nk_f32_t const larger_radius = row_header->max_radius > column_header->max_radius                      \
                                                    ? row_header->max_radius                                            \
                                                    : column_header->max_radius;                                        \
@@ -4456,7 +4525,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                     int const flip = nk_gromov_start_flip_f16_simt_(flip_records, start);                              \
                     nk_shapes_network_load_##vendor##_(                                                                \
                         &network, (nk_u32_t const *)(slot + schedule->plans_offset) + flip * 3 * plan_arcs,            \
-                        plan_arcs);                                                                                    \
+                        network.arcs);                                                                                 \
                     plan_score = nk_shapes_plan_start_f16_##vendor##_(&network, &gromov);                              \
                 }                                                                                                      \
                 loss = nk_shapes_frank_wolfe_f16_##vendor##_(&network, &gromov, &plan_score, &parity)                  \
@@ -4475,74 +4544,136 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
-    /* The Wasserstein-Procrustes distance between two packs of F16 points on a whole warp, as the                     \
-     *  packed kernels score a pair: every lane calls with the same packs, its own @p lane , and the                   \
-     *  warp's @p scratch of @c nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_ bytes on an                      \
-     *  8-byte boundary, and every lane returns the distance. */                                                       \
-    NUMKONG_DEVICE nk_f32_t nk_wassersteinprocrustes_warp_packed_f16_##vendor##_(                                      \
-        void const *a_packed, void const *b_packed, void *scratch, unsigned lane) {                                    \
+    /* Solves flips rank, rank + warps, … of a pair of F16 packs on one warp, over its own                           \
+     *  @p scratch of @c nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_ bytes for the larger                    \
+     *  cloud. When @p records is set, lane 0 leaves each flip's cost and rotation at its record,                      \
+     *  records + flip * nk_shapes_record_simt_k. Every lane returns the least cost over its flips.                    \
+     *  An empty pair solves nothing and still records every one of its flips, so no warp of the                       \
+     *  block leaves before a meeting. */                                                                              \
+    NUMKONG_DEVICE nk_f32_t nk_wassersteinprocrustes_flips_packed_f16_##vendor##_(                                     \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f32_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
         int const swapped = nk_shapes_column_first_f16_simt_(a_packed, b_packed);                                      \
         void const *row_pack = swapped ? b_packed : a_packed, *column_pack = swapped ? a_packed : b_packed;            \
         nk_u32_t const rows = ((nk_shapes_packed_header_f32_t const *)row_pack)->points;                               \
         nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)column_pack)->points;                         \
-        if (!rows || !columns) return rows == columns ? 0 : NUMKONG_F32_INF;                                           \
+        int const solvable = rows && columns;                                                                          \
         nk_shapes_points_f16_simt_t points;                                                                            \
         nk_shapes_network_simt_t network;                                                                              \
-        nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f32_t),           \
-                                      &network);                                                                       \
-        nk_shapes_network_warp_simt_(&network, lane);                                                                  \
-        nk_shapes_points_carve_f16_simt_(scratch, rows, columns, &points);                                             \
-        nk_f32_t const radii = ((nk_shapes_packed_header_f32_t const *)row_pack)->max_radius +                         \
-                               ((nk_shapes_packed_header_f32_t const *)column_pack)->max_radius;                       \
-        nk_shapes_network_fix_simt_(&network, radii * radii,                                                           \
-                                    nk_shapes_transport_tolerance_f16_simt_(radii, rows + columns));                   \
-        nk_size_t row_stride, column_stride;                                                                           \
-        nk_f16_t const *row_axes = nk_shapes_packed_axes_f16_simt_(row_pack, &row_stride);                             \
-        nk_f16_t const *column_axes = nk_shapes_packed_axes_f16_simt_(column_pack, &column_stride);                    \
-        nk_shapes_load_rows_f16_simt_(&network, &points, row_axes, row_stride, rows);                                  \
+        nk_size_t column_stride = 0;                                                                                   \
+        nk_f16_t const *column_axes = NUMKONG_NULL;                                                                    \
+        if (solvable) {                                                                                                \
+            nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f32_t),       \
+                                          &network);                                                                   \
+            nk_shapes_network_warp_simt_(&network, lane);                                                              \
+            nk_shapes_points_carve_f16_simt_(scratch, rows, columns, &points);                                         \
+            nk_f32_t const radii = ((nk_shapes_packed_header_f32_t const *)row_pack)->max_radius +                     \
+                                   ((nk_shapes_packed_header_f32_t const *)column_pack)->max_radius;                   \
+            nk_shapes_network_fix_simt_(&network, radii * radii,                                                       \
+                                        nk_shapes_transport_tolerance_f16_simt_(radii, rows + columns));               \
+            nk_size_t row_stride;                                                                                      \
+            nk_f16_t const *row_axes = nk_shapes_packed_axes_f16_simt_(row_pack, &row_stride);                         \
+            column_axes = nk_shapes_packed_axes_f16_simt_(column_pack, &column_stride);                                \
+            nk_shapes_load_rows_f16_simt_(&network, &points, row_axes, row_stride, rows);                              \
+        }                                                                                                              \
         nk_f32_t best = NUMKONG_F32_INF;                                                                               \
         unsigned parity = 0;                                                                                           \
-        for (int flip = 0; flip != 8; ++flip) {                                                                        \
-            nk_f32_t cost, rotation[9];                                                                                \
-            nk_wassersteinprocrustes_flip_f16_##vendor##_(&network, &points, column_axes, column_stride, flip, &cost,  \
-                                                          rotation, NUMKONG_NULL, &parity);                            \
+        for (unsigned flip = rank; flip < 8; flip += warps) {                                                          \
+            nk_f32_t cost = rows == columns ? 0 : NUMKONG_F32_INF, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};          \
+            if (solvable)                                                                                              \
+                nk_wassersteinprocrustes_flip_f16_##vendor##_(&network, &points, column_axes, column_stride,           \
+                                                              (int)flip, &cost, rotation, NUMKONG_NULL, &parity);      \
+            if (records && lane == 0) {                                                                                \
+                nk_f32_t *record = records + flip * nk_shapes_record_simt_k;                                           \
+                record[0] = cost;                                                                                      \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];                               \
+            }                                                                                                          \
             best = cost < best ? cost : best;                                                                          \
         }                                                                                                              \
+        return best;                                                                                                   \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The Wasserstein-Procrustes distance between two packs of F16 points on @p warps warps: 1, or                    \
+     *  every warp of the block, warp @p rank solving flips rank, rank + warps, … over its own                       \
+     *  @p scratch. Whenever set, @p records of 8 · nk_shapes_record_simt_k floats take each flip's                   \
+     *  cost and rotation, and several warps meet through them; one warp may pass NULL. Every                          \
+     *  lane of every warp returns the distance. */                                                                    \
+    NUMKONG_DEVICE nk_f32_t nk_wassersteinprocrustes_warp_packed_f16_##vendor##_(                                      \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f32_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
+        nk_f32_t best = nk_wassersteinprocrustes_flips_packed_f16_##vendor##_(a_packed, b_packed, scratch, records,    \
+                                                                              rank, warps, lane);                      \
+        if (warps == 1) return nk_sqrt_f32_simt_(best);                                                                \
+        __syncthreads();                                                                                               \
+        best = NUMKONG_F32_INF;                                                                                        \
+        for (int flip = 0; flip != 8; ++flip)                                                                          \
+            best = records[flip * nk_shapes_record_simt_k] < best ? records[flip * nk_shapes_record_simt_k] : best;    \
+        /* No warp scores its next pair into records before every warp has read them */                                \
+        __syncthreads();                                                                                               \
         return nk_sqrt_f32_simt_(best);                                                                                \
     }                                                                                                                  \
                                                                                                                        \
-    /* The Wasserstein-Procrustes distance between two packs of F32 points on a whole warp, over                       \
-     *  @c nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_ bytes of @p scratch . */                              \
-    NUMKONG_DEVICE nk_f64_t nk_wassersteinprocrustes_warp_packed_f32_##vendor##_(                                      \
-        void const *a_packed, void const *b_packed, void *scratch, unsigned lane) {                                    \
+    /* The same flips of a pair of F32 packs, with F64 records, over its own @p scratch of                             \
+     *  @c nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_ bytes for the larger cloud. */                        \
+    NUMKONG_DEVICE nk_f64_t nk_wassersteinprocrustes_flips_packed_f32_##vendor##_(                                     \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f64_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
         int const swapped = nk_shapes_column_first_f32_simt_(a_packed, b_packed);                                      \
         void const *row_pack = swapped ? b_packed : a_packed, *column_pack = swapped ? a_packed : b_packed;            \
         nk_u32_t const rows = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)row_pack)->points;                     \
         nk_u32_t const columns = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)column_pack)->points;               \
-        if (!rows || !columns) return rows == columns ? 0 : NUMKONG_F64_INF;                                           \
+        int const solvable = rows && columns;                                                                          \
         nk_shapes_points_f32_simt_t points;                                                                            \
         nk_shapes_network_simt_t network;                                                                              \
-        nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f64_t),           \
-                                      &network);                                                                       \
-        nk_shapes_network_warp_simt_(&network, lane);                                                                  \
-        nk_shapes_points_carve_f32_simt_(scratch, rows, columns, &points);                                             \
-        nk_f64_t const radii = ((nk_shapes_packed_header_f64_t const *)row_pack)->max_radius +                         \
-                               ((nk_shapes_packed_header_f64_t const *)column_pack)->max_radius;                       \
         nk_shapes_potentials_f64_simt_t potentials;                                                                    \
-        nk_shapes_potentials_carve_f64_simt_(                                                                          \
-            &network, radii * radii * nk_shapes_transport_tolerance_(nk_f32_k, rows + columns), &potentials);          \
-        nk_size_t row_stride, column_stride;                                                                           \
-        nk_f32_t const *row_axes = nk_shapes_packed_axes_f32_simt_(row_pack, &row_stride);                             \
-        nk_f32_t const *column_axes = nk_shapes_packed_axes_f32_simt_(column_pack, &column_stride);                    \
-        nk_shapes_load_rows_f32_simt_(&network, &points, row_axes, row_stride, rows);                                  \
+        nk_size_t column_stride = 0;                                                                                   \
+        nk_f32_t const *column_axes = NUMKONG_NULL;                                                                    \
+        if (solvable) {                                                                                                \
+            nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f64_t),       \
+                                          &network);                                                                   \
+            nk_shapes_network_warp_simt_(&network, lane);                                                              \
+            nk_shapes_points_carve_f32_simt_(scratch, rows, columns, &points);                                         \
+            nk_f64_t const radii = ((nk_shapes_packed_header_f64_t const *)row_pack)->max_radius +                     \
+                                   ((nk_shapes_packed_header_f64_t const *)column_pack)->max_radius;                   \
+            nk_shapes_potentials_carve_f64_simt_(                                                                      \
+                &network, radii * radii * nk_shapes_transport_tolerance_(nk_f32_k, rows + columns), &potentials);      \
+            nk_size_t row_stride;                                                                                      \
+            nk_f32_t const *row_axes = nk_shapes_packed_axes_f32_simt_(row_pack, &row_stride);                         \
+            column_axes = nk_shapes_packed_axes_f32_simt_(column_pack, &column_stride);                                \
+            nk_shapes_load_rows_f32_simt_(&network, &points, row_axes, row_stride, rows);                              \
+        }                                                                                                              \
         nk_f64_t best = NUMKONG_F64_INF;                                                                               \
         unsigned parity = 0;                                                                                           \
-        for (int flip = 0; flip != 8; ++flip) {                                                                        \
-            nk_f64_t cost, rotation[9];                                                                                \
-            nk_wassersteinprocrustes_flip_f32_##vendor##_(&network, &potentials, &points, column_axes, column_stride,  \
-                                                          flip, &cost, rotation, NUMKONG_NULL, &parity);               \
+        for (unsigned flip = rank; flip < 8; flip += warps) {                                                          \
+            nk_f64_t cost = rows == columns ? 0 : NUMKONG_F64_INF, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};          \
+            if (solvable)                                                                                              \
+                nk_wassersteinprocrustes_flip_f32_##vendor##_(&network, &potentials, &points, column_axes,             \
+                                                              column_stride, (int)flip, &cost, rotation, NUMKONG_NULL, \
+                                                              &parity);                                                \
+            if (records && lane == 0) {                                                                                \
+                nk_f64_t *record = records + flip * nk_shapes_record_simt_k;                                           \
+                record[0] = cost;                                                                                      \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];                               \
+            }                                                                                                          \
             best = cost < best ? cost : best;                                                                          \
         }                                                                                                              \
+        return best;                                                                                                   \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The Wasserstein-Procrustes distance between two packs of F32 points on @p warps warps, as the                   \
+     *  F16 entry shares its flips, over F64 @p records . */                                                           \
+    NUMKONG_DEVICE nk_f64_t nk_wassersteinprocrustes_warp_packed_f32_##vendor##_(                                      \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f64_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
+        nk_f64_t best = nk_wassersteinprocrustes_flips_packed_f32_##vendor##_(a_packed, b_packed, scratch, records,    \
+                                                                              rank, warps, lane);                      \
+        if (warps == 1) return nk_sqrt_f64_simt_(best);                                                                \
+        __syncthreads();                                                                                               \
+        best = NUMKONG_F64_INF;                                                                                        \
+        for (int flip = 0; flip != 8; ++flip)                                                                          \
+            best = records[flip * nk_shapes_record_simt_k] < best ? records[flip * nk_shapes_record_simt_k] : best;    \
+        /* No warp scores its next pair into records before every warp has read them */                                \
+        __syncthreads();                                                                                               \
         return nk_sqrt_f64_simt_(best);                                                                                \
     }                                                                                                                  \
                                                                                                                        \
@@ -4646,21 +4777,6 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         return 0;                                                                                                      \
     }                                                                                                                  \
                                                                                                                        \
-    /* The Gromov-Wasserstein distance between two packs of F16 points on a whole warp, as the                         \
-     *  packed kernels score a pair, over @c nk_gromovwassersteins_warp_scratch_bytes_f16_simt_                        \
-     *  bytes of @p scratch on an 8-byte boundary. */                                                                  \
-    NUMKONG_DEVICE nk_f32_t nk_gromovwassersteins_warp_packed_f16_##vendor##_(                                         \
-        void const *a_packed, void const *b_packed, void *scratch, unsigned lane) {                                    \
-        nk_f32_t records[3 * nk_shapes_record_simt_k];                                                                 \
-        if (!nk_gromovwassersteins_warp_starts_f16_##vendor##_(a_packed, b_packed, 0xFFFFFFFFu, scratch, lane, 0,      \
-                                                               records))                                               \
-            return records[0];                                                                                         \
-        nk_f32_t best = NUMKONG_F32_INF;                                                                               \
-        for (int start = 0; start != 3; ++start)                                                                       \
-            best = records[start * nk_shapes_record_simt_k] < best ? records[start * nk_shapes_record_simt_k] : best;  \
-        return nk_sqrt_f32_simt_(best) / 2;                                                                            \
-    }                                                                                                                  \
-                                                                                                                       \
     /* Every start of Gromov-Wasserstein between two packs of F32 points on a whole warp: the 8                        \
      *  flips of Wasserstein-Procrustes, then Frank-Wolfe from the best proper plan, the best                          \
      *  mirrored one and the product plan. Leaves each start's loss in @p records , and with                           \
@@ -4744,18 +4860,232 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         return 1;                                                                                                      \
     }                                                                                                                  \
                                                                                                                        \
-    /* The Gromov-Wasserstein distance between two packs of F32 points on a whole warp, as the                         \
-     *  packed kernels score a pair, over @c nk_gromovwassersteins_warp_scratch_bytes_f32_simt_                        \
-     *  bytes of @p scratch on an 8-byte boundary. */                                                                  \
+    /* The Gromov-Wasserstein distance between two packs of F16 points on @p warps warps: 1, or                        \
+     *  every warp of the block, warp @p rank solving flips rank, rank + warps, … and keeping its                    \
+     *  best proper and best mirrored plans in its own @p scratch of                                                   \
+     *  @c nk_gromovwassersteins_warp_scratch_bytes_f16_simt_ bytes. Frank-Wolfe then starts from                      \
+     *  the best proper plan on the warp that solved it, from the best mirrored one likewise, and                      \
+     *  from the product plan on warp 2 % warps. Whenever set, @p records of                                           \
+     *  (8 + 3) · nk_shapes_record_simt_k floats take each flip's record, then each start's loss and                  \
+     *  orthogonal fit, and several warps meet through them; one warp may pass NULL. Every lane of                     \
+     *  every warp returns the pair's distance. */                                                                     \
+    NUMKONG_DEVICE nk_f32_t nk_gromovwassersteins_warp_packed_f16_##vendor##_(                                         \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f32_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
+        int const swapped = nk_shapes_column_first_f16_simt_(a_packed, b_packed);                                      \
+        void const *row_pack = swapped ? b_packed : a_packed, *column_pack = swapped ? a_packed : b_packed;            \
+        nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)row_pack;             \
+        nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)column_pack;       \
+        nk_u32_t const rows = row_header->points, columns = column_header->points;                                     \
+        nk_u32_t const largest = rows > columns ? rows : columns, arcs = rows + columns;                               \
+        nk_f32_t const radii = row_header->max_radius + column_header->max_radius;                                     \
+        nk_f32_t const tolerance = nk_shapes_transport_tolerance_f16_simt_(radii, rows + columns);                     \
+        int const solvable = rows && columns;                                                                          \
+        nk_shapes_points_f16_simt_t points;                                                                            \
+        nk_shapes_network_simt_t network;                                                                              \
+        nk_u32_t *kept_plans = (nk_u32_t *)((nk_byte_t *)scratch +                                                     \
+                                            nk_wassersteinprocrustes_warp_scratch_bytes_f16_simt_(largest));           \
+        nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                             \
+        nk_size_t row_stride = 0, column_stride = 0;                                                                   \
+        nk_f16_t const *row_axes = NUMKONG_NULL, *column_axes = NUMKONG_NULL;                                          \
+        if (solvable) {                                                                                                \
+            nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f32_t),       \
+                                          &network);                                                                   \
+            nk_shapes_network_warp_simt_(&network, lane);                                                              \
+            nk_shapes_points_carve_f16_simt_(scratch, rows, columns, &points);                                         \
+            nk_shapes_network_fix_simt_(&network, radii * radii, tolerance);                                           \
+            row_axes = nk_shapes_packed_axes_f16_simt_(row_pack, &row_stride);                                         \
+            column_axes = nk_shapes_packed_axes_f16_simt_(column_pack, &column_stride);                                \
+            nk_shapes_load_rows_f16_simt_(&network, &points, row_axes, row_stride, rows);                              \
+        }                                                                                                              \
+        nk_f32_t kept_costs[2] = {NUMKONG_F32_INF, NUMKONG_F32_INF};                                                   \
+        unsigned parity = 0;                                                                                           \
+        for (unsigned flip = rank; flip < 8; flip += warps) {                                                          \
+            int const mirrored = ((flip & 1) + ((flip >> 1) & 1) + ((flip >> 2) & 1)) & 1;                             \
+            nk_f32_t cost = rows == columns ? 0 : NUMKONG_F32_INF, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};          \
+            if (solvable)                                                                                              \
+                nk_wassersteinprocrustes_flip_f16_##vendor##_(&network, &points, column_axes, column_stride,           \
+                                                              (int)flip, &cost, rotation, flight_plan, &parity);       \
+            if (records && lane == 0) {                                                                                \
+                nk_f32_t *record = records + flip * nk_shapes_record_simt_k;                                           \
+                record[0] = cost;                                                                                      \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];                               \
+            }                                                                                                          \
+            if (!(cost < kept_costs[mirrored])) continue;                                                              \
+            kept_costs[mirrored] = cost;                                                                               \
+            if (solvable) nk_shapes_keep_plan_##vendor##_(kept_plans + mirrored * 3 * arcs, flight_plan, arcs, lane);  \
+        }                                                                                                              \
+        /* A start runs on the warp that kept its plan, tied flips going to the first one */                           \
+        unsigned owners[3] = {0, 0, 2 % warps};                                                                        \
+        if (warps != 1) {                                                                                              \
+            __syncthreads();                                                                                           \
+            for (int start = 0; start != 2; ++start) {                                                                 \
+                int const flip = nk_gromov_start_flip_f16_simt_(records, start);                                       \
+                kept_costs[start] = records[flip * nk_shapes_record_simt_k], owners[start] = (unsigned)flip % warps;   \
+            }                                                                                                          \
+        }                                                                                                              \
+        /* Costs that compare with nothing, as f16 overflow or NaN gives, leave no start */                            \
+        int const started = solvable && (kept_costs[0] < NUMKONG_F32_INF || kept_costs[1] < NUMKONG_F32_INF);          \
+        nk_shapes_gromov_f16_simt_t gromov;                                                                            \
+        nk_i64_t spreads = 0;                                                                                          \
+        if (started && (owners[0] == rank || owners[1] == rank || owners[2] == rank)) {                                \
+            nk_f32_t const larger_radius = row_header->max_radius > column_header->max_radius                          \
+                                               ? row_header->max_radius                                                \
+                                               : column_header->max_radius;                                            \
+            nk_shapes_gromov_carve_f16_simt_(                                                                          \
+                (nk_byte_t *)kept_plans +                                                                              \
+                    nk_size_round_up_to_multiple_(3 * 3 * 2 * largest * sizeof(nk_u32_t), sizeof(nk_i64_t)),           \
+                largest, 2 * larger_radius, tolerance, &network, &gromov);                                             \
+            nk_shapes_distances_f16_##vendor##_(&network, row_axes, row_stride, rows, gromov.distance_scale,           \
+                                                gromov.row_distances);                                                 \
+            nk_shapes_distances_f16_##vendor##_(&network, column_axes, column_stride, columns, gromov.distance_scale,  \
+                                                gromov.column_distances);                                              \
+            spreads = nk_shapes_distance_spread_f16_##vendor##_(&network, gromov.row_distances, rows) +                \
+                      nk_shapes_distance_spread_f16_##vendor##_(&network, gromov.column_distances, columns);           \
+        }                                                                                                              \
+        nk_f32_t losses[3];                                                                                            \
+        for (int start = 0; start != 3; ++start) {                                                                     \
+            if (owners[start] != rank) continue;                                                                       \
+            nk_f32_t fit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                             \
+            losses[start] = solvable ? NUMKONG_F32_INF : rows == columns ? 0 : NUMKONG_F32_INF;                        \
+            if (started && (start == 2 || kept_costs[start] < NUMKONG_F32_INF)) {                                      \
+                nk_i64_t plan_score;                                                                                   \
+                if (start == 2) plan_score = nk_shapes_product_start_f16_##vendor##_(&network, &gromov);               \
+                else {                                                                                                 \
+                    nk_shapes_network_load_##vendor##_(&network, kept_plans + start * 3 * arcs, arcs);                 \
+                    plan_score = nk_shapes_plan_start_f16_##vendor##_(&network, &gromov);                              \
+                }                                                                                                      \
+                losses[start] = nk_shapes_frank_wolfe_f16_##vendor##_(&network, &gromov, &plan_score, &parity)         \
+                                    ? nk_shapes_gromov_loss_f16_simt_(&network, &gromov, spreads, plan_score)          \
+                                    : NUMKONG_F32_INF;                                                                 \
+                if (records)                                                                                           \
+                    nk_shapes_plan_fit_f16_##vendor##_(&network, &gromov, row_axes, row_stride, column_axes,           \
+                                                       column_stride, fit);                                            \
+            }                                                                                                          \
+            if (records && lane == 0) {                                                                                \
+                nk_f32_t *record = records + (8 + start) * nk_shapes_record_simt_k;                                    \
+                record[0] = losses[start];                                                                             \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = fit[cell];                                    \
+            }                                                                                                          \
+        }                                                                                                              \
+        if (warps != 1) {                                                                                              \
+            __syncthreads();                                                                                           \
+            for (int start = 0; start != 3; ++start) losses[start] = records[(8 + start) * nk_shapes_record_simt_k];   \
+            /* No warp scores its next pair into records before every warp has read them */                            \
+            __syncthreads();                                                                                           \
+        }                                                                                                              \
+        nk_f32_t best = NUMKONG_F32_INF;                                                                               \
+        for (int start = 0; start != 3; ++start) best = losses[start] < best ? losses[start] : best;                   \
+        return nk_sqrt_f32_simt_(best) / 2;                                                                            \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The Gromov-Wasserstein distance between two packs of F32 points on @p warps warps, as the                       \
+     *  F16 entry spreads its flips and starts, with F64 @p records , over its own @p scratch of                       \
+     *  @c nk_gromovwassersteins_warp_scratch_bytes_f32_simt_ bytes. */                                                \
     NUMKONG_DEVICE nk_f64_t nk_gromovwassersteins_warp_packed_f32_##vendor##_(                                         \
-        void const *a_packed, void const *b_packed, void *scratch, unsigned lane) {                                    \
-        nk_f64_t records[3 * nk_shapes_record_simt_k];                                                                 \
-        if (!nk_gromovwassersteins_warp_starts_f32_##vendor##_(a_packed, b_packed, 0xFFFFFFFFu, scratch, lane, 0,      \
-                                                               records))                                               \
-            return (nk_f64_t)records[0];                                                                               \
+        void const *a_packed, void const *b_packed, void *scratch, nk_f64_t *records, unsigned rank, unsigned warps,   \
+        unsigned lane) {                                                                                               \
+        int const swapped = nk_shapes_column_first_f32_simt_(a_packed, b_packed);                                      \
+        void const *row_pack = swapped ? b_packed : a_packed, *column_pack = swapped ? a_packed : b_packed;            \
+        nk_shapes_packed_header_f64_t const *row_header = (nk_shapes_packed_header_f64_t const *)row_pack;             \
+        nk_shapes_packed_header_f64_t const *column_header = (nk_shapes_packed_header_f64_t const *)column_pack;       \
+        nk_u32_t const rows = (nk_u32_t)row_header->points, columns = (nk_u32_t)column_header->points;                 \
+        nk_u32_t const largest = rows > columns ? rows : columns, arcs = rows + columns;                               \
+        int const solvable = rows && columns;                                                                          \
+        nk_shapes_points_f32_simt_t points;                                                                            \
+        nk_shapes_network_simt_t network;                                                                              \
+        nk_shapes_potentials_f64_simt_t potentials;                                                                    \
+        nk_u32_t *kept_plans = (nk_u32_t *)((nk_byte_t *)scratch +                                                     \
+                                            nk_wassersteinprocrustes_warp_scratch_bytes_f32_simt_(largest));           \
+        nk_u32_t *flight_plan = kept_plans + 2 * 3 * arcs;                                                             \
+        nk_size_t row_stride = 0, column_stride = 0;                                                                   \
+        nk_f32_t const *row_axes = NUMKONG_NULL, *column_axes = NUMKONG_NULL;                                          \
+        if (solvable) {                                                                                                \
+            nk_shapes_network_carve_simt_(NUMKONG_NULL, scratch, rows, columns, rows, columns, sizeof(nk_f64_t),       \
+                                          &network);                                                                   \
+            nk_shapes_network_warp_simt_(&network, lane);                                                              \
+            nk_shapes_points_carve_f32_simt_(scratch, rows, columns, &points);                                         \
+            nk_f64_t const radii = row_header->max_radius + column_header->max_radius;                                 \
+            nk_shapes_potentials_carve_f64_simt_(                                                                      \
+                &network, radii * radii * nk_shapes_transport_tolerance_(nk_f32_k, rows + columns), &potentials);      \
+            row_axes = nk_shapes_packed_axes_f32_simt_(row_pack, &row_stride);                                         \
+            column_axes = nk_shapes_packed_axes_f32_simt_(column_pack, &column_stride);                                \
+            nk_shapes_load_rows_f32_simt_(&network, &points, row_axes, row_stride, rows);                              \
+        }                                                                                                              \
+        nk_f64_t kept_costs[2] = {NUMKONG_F64_INF, NUMKONG_F64_INF};                                                   \
+        unsigned parity = 0;                                                                                           \
+        for (unsigned flip = rank; flip < 8; flip += warps) {                                                          \
+            int const mirrored = ((flip & 1) + ((flip >> 1) & 1) + ((flip >> 2) & 1)) & 1;                             \
+            nk_f64_t cost = rows == columns ? 0 : NUMKONG_F64_INF, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};          \
+            if (solvable)                                                                                              \
+                nk_wassersteinprocrustes_flip_f32_##vendor##_(&network, &potentials, &points, column_axes,             \
+                                                              column_stride, (int)flip, &cost, rotation, flight_plan,  \
+                                                              &parity);                                                \
+            if (records && lane == 0) {                                                                                \
+                nk_f64_t *record = records + flip * nk_shapes_record_simt_k;                                           \
+                record[0] = cost;                                                                                      \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];                               \
+            }                                                                                                          \
+            if (!(cost < kept_costs[mirrored])) continue;                                                              \
+            kept_costs[mirrored] = cost;                                                                               \
+            if (solvable) nk_shapes_keep_plan_##vendor##_(kept_plans + mirrored * 3 * arcs, flight_plan, arcs, lane);  \
+        }                                                                                                              \
+        unsigned owners[3] = {0, 0, 2 % warps};                                                                        \
+        if (warps != 1) {                                                                                              \
+            __syncthreads();                                                                                           \
+            for (int start = 0; start != 2; ++start) {                                                                 \
+                int const flip = nk_gromov_start_flip_f32_simt_(records, start);                                       \
+                kept_costs[start] = records[flip * nk_shapes_record_simt_k], owners[start] = (unsigned)flip % warps;   \
+            }                                                                                                          \
+        }                                                                                                              \
+        /* Costs that compare with nothing, as NaN points give, leave no start */                                      \
+        int const started = solvable && (kept_costs[0] < NUMKONG_F64_INF || kept_costs[1] < NUMKONG_F64_INF);          \
+        nk_shapes_gromov_f32_simt_t gromov;                                                                            \
+        nk_f64_t spreads = 0;                                                                                          \
+        if (started && (owners[0] == rank || owners[1] == rank || owners[2] == rank)) {                                \
+            nk_shapes_gromov_carve_f32_simt_(                                                                          \
+                (nk_byte_t *)kept_plans +                                                                              \
+                    nk_size_round_up_to_multiple_(3 * 3 * 2 * largest * sizeof(nk_u32_t), sizeof(nk_f64_t)),           \
+                largest, &gromov);                                                                                     \
+            nk_shapes_distances_f32_##vendor##_(&network, row_axes, row_stride, rows, gromov.row_distances);           \
+            nk_shapes_distances_f32_##vendor##_(&network, column_axes, column_stride, columns,                         \
+                                                gromov.column_distances);                                              \
+            nk_f64_t const row_spread = nk_shapes_distance_spread_f32_##vendor##_(&network, gromov.row_distances,      \
+                                                                                  rows);                               \
+            spreads = row_spread +                                                                                     \
+                      nk_shapes_distance_spread_f32_##vendor##_(&network, gromov.column_distances, columns);           \
+        }                                                                                                              \
+        nk_f64_t losses[3];                                                                                            \
+        for (int start = 0; start != 3; ++start) {                                                                     \
+            if (owners[start] != rank) continue;                                                                       \
+            nk_f64_t fit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                             \
+            losses[start] = solvable ? NUMKONG_F64_INF : rows == columns ? 0 : NUMKONG_F64_INF;                        \
+            if (started && (start == 2 || kept_costs[start] < NUMKONG_F64_INF)) {                                      \
+                if (start == 2) nk_shapes_product_start_f32_##vendor##_(&network, &gromov);                            \
+                else {                                                                                                 \
+                    nk_shapes_network_load_##vendor##_(&network, kept_plans + start * 3 * arcs, arcs);                 \
+                    nk_shapes_plan_start_f32_##vendor##_(&network, &gromov);                                           \
+                }                                                                                                      \
+                losses[start] = spreads -                                                                              \
+                                2 * nk_shapes_frank_wolfe_f32_##vendor##_(&network, &potentials, &gromov, &parity);    \
+                if (records)                                                                                           \
+                    nk_shapes_plan_fit_f32_##vendor##_(&network, &gromov, row_axes, row_stride, column_axes,           \
+                                                       column_stride, fit);                                            \
+            }                                                                                                          \
+            if (records && lane == 0) {                                                                                \
+                nk_f64_t *record = records + (8 + start) * nk_shapes_record_simt_k;                                    \
+                record[0] = losses[start];                                                                             \
+                for (int cell = 0; cell != 9; ++cell) record[1 + cell] = fit[cell];                                    \
+            }                                                                                                          \
+        }                                                                                                              \
+        if (warps != 1) {                                                                                              \
+            __syncthreads();                                                                                           \
+            for (int start = 0; start != 3; ++start) losses[start] = records[(8 + start) * nk_shapes_record_simt_k];   \
+            /* No warp scores its next pair into records before every warp has read them */                            \
+            __syncthreads();                                                                                           \
+        }                                                                                                              \
         nk_f64_t best = NUMKONG_F64_INF;                                                                               \
-        for (int start = 0; start != 3; ++start)                                                                       \
-            best = records[start * nk_shapes_record_simt_k] < best ? records[start * nk_shapes_record_simt_k] : best;  \
+        for (int start = 0; start != 3; ++start) best = losses[start] < best ? losses[start] : best;                   \
         return nk_sqrt_f64_simt_(best) / 2;                                                                            \
     }
 

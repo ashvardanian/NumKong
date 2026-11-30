@@ -209,7 +209,10 @@ for each flip:
 ```
 
 Apple GPUs have no `f64`, so the `f16` transport kernels on `metal` keep their potentials and gradients in 64-bit fixed point, where sums are exact and a negative reduced cost is never rounding, and `apple10` falls to them.
-A simdgroup solves each pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and its first lane pivoting.
+A simdgroup solves each flip of a pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and its first lane pivoting.
+The batched kernels spread a pair's 8 flips over the simdgroups of every threadgroup, and for Wasserstein-Procrustes the last flip to arrive at the pair's counter finishes it with the least flip.
+Gromov-Wasserstein runs its three Frank-Wolfe starts as the items of a second dispatch, each from its flip's plan, and the last start to arrive finishes the pair.
+The simdgroup entries a graph walk calls, `nk_wassersteinprocrustes_simdgroup_packed_f16_metal_` and `nk_gromovwassersteins_simdgroup_packed_f16_metal_`, run one pair on one simdgroup, or on every simdgroup of the threadgroup, which then meet in threadgroup memory.
 Pack tables, packs and outputs are unified memory, and a shared buffer's host address is never its GPU address, so the launcher resolves the allocations the packs lie in, at most 64 per call, and the kernels translate the tables through them.
 
 ### Exact Transport by Network Simplex
@@ -222,16 +225,19 @@ Each alternation round warm-starts from the previous basis, which stays primal f
 
 ### Transport on CUDA
 
-On `cuda`, every block solves one flip of one pair with the serial math types, and the last of a pair's 8 blocks picks the best flip in the serial order.
+On `cuda` and `rocm`, each queued flip runs on 32 lanes with the serial math types, a whole warp, while clouds past one block's reach still take teams of blocks, and the last of a pair's 8 flips to finish picks the best one in the serial order.
+The batched kernels give each flip to a one-warp block, and the warp entries a graph walk calls, `nk_wassersteinprocrustes_warp_packed_f16_cuda_` and `nk_gromovwassersteins_warp_packed_f16_cuda_`, run one pair on one warp, or on every warp of the block, which then meet in shared memory, so a pair scores alike either way.
 Clouds of equal size make an assignment problem, which successive shortest paths solve: Dijkstra over the reduced costs closes one column per step, each thread scanning its columns, and the potentials stay in `f64` like the serial duals.
 Each later round warm-starts from potentials that leave the last plan tight under the new rotation, and returns only the rows a cheaper column now undercuts.
 Clouds of unequal size make staircases of small flows, where one simplex pivot ships what takes shortest paths dozens of steps, so they run the serial network simplex, the block pricing spread over the team and the pivot on one thread.
-Gromov-Wasserstein runs one block per start of each pair after the flips, with the same solvers on the costs $-G$ and the vertex gradient as a sparse product by $D_y$, then a dense one by $D_x$.
+Gromov-Wasserstein starts from each flip's plan on the warp that solved it, with the same solvers on the costs $-G$ and the vertex gradient as a sparse product by $D_y$, then a dense one by $D_x$: clouds up to 192 points take a block per pair, 8 warps while the pairs leave the device idle and one warp once they fill it, and larger ones run a block per start after the flips.
 A plan never outgrows $n + m$ arcs, so ties of any kind, as in lattices, repeated points or symmetric shapes, solve like any other input: the simplex keeps a spanning tree, and shortest paths ship whole rows between equal clouds.
-The two solvers share one region of shared memory, as a pair runs only one of them.
-The workspace holds pair slots, each a counter and the records of its flips and starts, plus the dense matrices of Gromov-Wasserstein, and a call walks its pairs in launches of as many pairs as it holds slots.
-No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then launches once per class with the shared memory of its largest cloud, and the bytes of a Gromov-Wasserstein workspace grow with the clouds it was sized for, which bounds its launches.
-Pack tables, packs, outputs and workspace are device memory, and a pair beyond what 227 KiB of shared memory holds, 1448 points per side for `f32` and 1719 for `f16`, or beyond its Gromov-Wasserstein workspace, gets a NaN.
+The two solvers share one region of a warp's state, as a pair runs only one of them.
+The workspace holds pair slots, each a counter and the records of its flips and starts, plus the dense matrices of Gromov-Wasserstein, then the warps' states, and a call walks its pairs in chunks of as many pairs as it holds slots.
+No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then one launch takes their flips from a queue word, the largest clouds first, with each warp's state in the workspace, or in shared memory where that keeps as many warps resident.
+Clouds past one block's shared memory take teams of blocks over the workspace instead.
+The bytes of a workspace grow with the clouds it was sized for, which bounds its launches.
+Pack tables, packs, outputs and workspace are device memory, and a pair beyond the clouds its workspace was sized for gets a NaN.
 
 ### Canonical Pair Order
 

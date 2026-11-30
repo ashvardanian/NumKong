@@ -19,9 +19,10 @@
  *  each through the allocations the launcher resolved, as the host address of a shared buffer is
  *  never the address the GPU reads it at.
  *
- *  Transport runs the serial network simplex on one simdgroup per pair, whose lanes price arcs and
- *  whose first lane pivots while the rest wait at no cost. These GPUs have no F64, so the state F64
- *  holds on other capabilities is 64-bit fixed point here, each pair's in its slot of the caller's
+ *  Transport runs the serial network simplex on one simdgroup per flip, whose lanes price arcs and
+ *  whose first lane pivots while the rest wait at no cost, and the simdgroups of a pair's
+ *  threadgroup meet to keep the least. These GPUs have no F64, so the state F64 holds on other
+ *  capabilities is 64-bit fixed point here, each simdgroup's in its slot of the caller's
  *  workspace, where every sum is exact and a negative reduced cost is never rounding.
  */
 
@@ -52,9 +53,7 @@ struct nk_shapes_arguments_metal_t {
     ulong rows, columns, results_stride;
     uint blocks, rotations;
     float limit;
-    uint largest;
-    float tolerance;
-    ulong pair_begin, pair_end, slot_bytes;
+    ulong pair_begin, pair_end, slot_bytes, head_bytes;
     nk_shapes_block_metal_t block_list[nk_shapes_blocks_metal_k];
 };
 
@@ -766,6 +765,9 @@ kernel void nk_rmsds_packed_f16_metal_kernel_(
 /** A tree link that leads nowhere. */
 constant uint nk_shapes_no_node_metal_k = 0xFFFFFFFFu;
 
+/** Floats of a flip's or start's record: its least cost or loss, then its rotation's 9. */
+constant uint nk_shapes_record_metal_k = 10;
+
 /** One simdgroup's transport in its slot of the caller's workspace, between clouds of up to
  *  @c points_stride points: the potentials, the spanning tree over row then column nodes as the
  *  serial solver keeps it, the rotated column points, and the gradient that replaces the distances
@@ -1198,27 +1200,6 @@ inline float nk_wassersteinprocrustes_flip_f16_metal_(thread nk_shapes_network_m
     }
 }
 
-/** The least mean cost over the 8 flips, with its @p rotation of the column points, in every lane.
- *  Keeps the best proper and improper plans for Gromov-Wasserstein unless those are null, and their
- *  costs in @p kept_costs , which stay infinite for a kind no flip wrote. */
-inline float nk_wassersteinprocrustes_pair_f16_metal_(thread nk_shapes_network_metal_t const &network, uint lane,
-                                                      thread float *rotation, device uint *proper_plan,
-                                                      device uint *improper_plan, uint plan_stride,
-                                                      thread float *kept_costs) {
-    float best = INFINITY, flip_rotation[9];
-    kept_costs[0] = INFINITY, kept_costs[1] = INFINITY;
-    for (uint flip = 0; flip != 8; ++flip) {
-        bool const proper = !(popcount(flip) & 1);
-        float const flip_best = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, flip_rotation,
-                                                                         proper ? proper_plan : improper_plan,
-                                                                         plan_stride, kept_costs[proper ? 0 : 1]);
-        if (!(flip_best < best)) continue;
-        best = flip_best;
-        for (uint cell = 0; cell != 9; ++cell) rotation[cell] = flip_rotation[cell];
-    }
-    return best;
-}
-
 /** Whether the canonical order solves the column cloud first, by points, spreads, radius and then
  *  packed bytes, as @c nk_shapes_column_first_f16_serial_ decides. */
 inline bool nk_shapes_column_first_f16_metal_(device uchar const *row_packed, device uchar const *column_packed) {
@@ -1267,13 +1248,11 @@ struct nk_shapes_transport_pair_metal_t {
     bool swapped;
 };
 
-/** The simdgroup's pair of this launch, numbered row-major from @c pair_begin ; false past its
- *  end. */
-inline bool nk_shapes_transport_pair_metal_(device ulong const *a_table, device ulong const *b_table,
-                                            constant nk_shapes_arguments_metal_t &arguments, uint2 group, uint2 groups,
-                                            uint simdgroup, thread nk_shapes_transport_pair_metal_t &opened) {
-    opened.pair = arguments.pair_begin + (ulong(group.y) * groups.x + group.x) * 4 + simdgroup;
-    if (opened.pair >= arguments.pair_end) return false;
+/** Opens pair @p pair of the launch, row-major from @c pair_begin , in canonical order. */
+inline void nk_shapes_transport_pair_metal_(device ulong const *a_table, device ulong const *b_table,
+                                            constant nk_shapes_arguments_metal_t &arguments, ulong pair,
+                                            thread nk_shapes_transport_pair_metal_t &opened) {
+    opened.pair = arguments.pair_begin + pair;
     opened.row = opened.pair / arguments.columns, opened.column = opened.pair % arguments.columns;
     device uchar const *a_packed = nk_shapes_pack_metal_(a_table[opened.row], arguments);
     device uchar const *b_packed = nk_shapes_pack_metal_(b_table[opened.column], arguments);
@@ -1282,7 +1261,35 @@ inline bool nk_shapes_transport_pair_metal_(device ulong const *a_table, device 
     opened.column_packed = opened.swapped ? a_packed : b_packed;
     opened.rows = nk_shapes_packed_header_f16_metal_(opened.row_packed)->points;
     opened.columns = nk_shapes_packed_header_f16_metal_(opened.column_packed)->points;
-    return true;
+}
+
+/** Stores the cost and rotation of the @p index th of a pair's @p count flips or starts at
+ *  @p records , and tells whether it was the last of them to arrive at @p counter , as
+ *  @c nk_shapes_record_f16_simt_ does, so that it reads every record the others left. Runs on one
+ *  lane; @p records are coherent across the device, as other threadgroups read them. */
+inline bool nk_shapes_record_f16_metal_(device uint *counter, device coherent(device) float *records, uint index,
+                                        uint count, float cost, thread float const *rotation) {
+    device coherent(device) float *record = records + index * nk_shapes_record_metal_k;
+    record[0] = cost;
+    for (uint cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];
+    // Metal's atomics are relaxed, so device-scope fences order the records around the count
+    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+    bool const last = atomic_fetch_add_explicit((device atomic_uint *)counter, 1u, memory_order_relaxed) == count - 1;
+    if (last) atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+    return last;
+}
+
+/** Zeroes both arrival counters of every pair of the launch, dispatched before the transport
+ *  kernels it serves on the same serial encoder, whose dispatches run in order. */
+kernel void nk_shapes_arrivals_reset_metal_kernel_(constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]],
+                                                   device uchar *workspace [[buffer(5)]],
+                                                   uint thread_index [[thread_position_in_grid]],
+                                                   uint threads [[threads_per_grid]]) {
+    for (ulong pair = thread_index; pair < arguments.pair_end - arguments.pair_begin; pair += threads) {
+        device atomic_uint *counters = (device atomic_uint *)(workspace + pair * arguments.head_bytes);
+        atomic_store_explicit(counters, 0u, memory_order_relaxed);
+        atomic_store_explicit(counters + 1, 0u, memory_order_relaxed);
+    }
 }
 
 /** Writes a pair's distance and its rotation, back in the caller's order. Runs on one lane. */
@@ -1303,46 +1310,104 @@ inline void nk_shapes_write_transport_metal_(device uchar *results, device float
         pair_output[cell] = pair_rotation[opened.swapped ? cell % 3 * 3 + cell / 3 : cell];
 }
 
-/** The Wasserstein-Procrustes distance between two packs of F16 points on a whole simdgroup, as
- *  @c nk_wassersteinprocrustes_packed_f16_metal scores a pair: every lane calls with the same
- *  packs, its own @p lane , and the simdgroup's @p scratch of
- *  @c nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_ bytes for the larger cloud on an
- *  8-byte boundary, and every lane returns the distance. */
-inline float nk_wassersteinprocrustes_simdgroup_packed_f16_metal_(device uchar const *a_packed,
-                                                                  device uchar const *b_packed, device void *scratch,
-                                                                  uint lane) {
+/** Solves flips @p rank , @p rank + @p simdgroups , … of a pair of F16 packs on one simdgroup, over
+ *  its own @p scratch of @c nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_ bytes for
+ *  the larger cloud. When @p records is set, lane 0 leaves each flip's cost and rotation at records
+ *  + flip × @c nk_shapes_record_metal_k . Every lane returns the least cost over its flips. An
+ *  empty pair solves nothing and still records each of its flips. */
+inline float nk_wassersteinprocrustes_flips_simdgroup_packed_f16_metal_(device uchar const *a_packed,
+                                                                        device uchar const *b_packed,
+                                                                        device void *scratch,
+                                                                        threadgroup float *records, uint rank,
+                                                                        uint simdgroups, uint lane) {
     bool const swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
     device uchar const *row_packed = swapped ? b_packed : a_packed, *column_packed = swapped ? a_packed : b_packed;
     uint const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
     uint const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
-    if (!rows || !columns) return rows == columns ? 0 : INFINITY;
     // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹, as the launcher passes it
     nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_((device uchar *)scratch, max(rows, columns),
                                                                            row_packed, column_packed, 0x1p-50f);
-    float rotation[9], kept_costs[2];
-    return precise::sqrt(
-        nk_wassersteinprocrustes_pair_f16_metal_(network, lane, rotation, nullptr, nullptr, 0, kept_costs));
+    float best = INFINITY, parity_best = INFINITY;
+    for (uint flip = rank; flip < 8; flip += simdgroups) {
+        float cost = rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (rows && columns)
+            cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation, nullptr, 0, parity_best);
+        if (records && lane == 0) {
+            threadgroup float *record = records + flip * nk_shapes_record_metal_k;
+            record[0] = cost;
+            for (uint cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];
+        }
+        best = cost < best ? cost : best;
+    }
+    return best;
 }
 
+/** The Wasserstein-Procrustes distance between two packs of F16 points on @p simdgroups simdgroups,
+ *  1 or every simdgroup of the threadgroup, simdgroup @p rank solving flips @p rank , @p rank +
+ *  @p simdgroups , … over its own @p scratch of
+ *  @c nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_ bytes for the larger cloud on an
+ *  8-byte boundary. Several simdgroups share the threadgroup's @p records of 8 ×
+ *  @c nk_shapes_record_metal_k floats, which may be null for one, and which, when set, then hold
+ *  each flip's cost and rotation. Every lane of every simdgroup returns the distance. */
+inline float nk_wassersteinprocrustes_simdgroup_packed_f16_metal_(device uchar const *a_packed,
+                                                                  device uchar const *b_packed, device void *scratch,
+                                                                  threadgroup float *records, uint rank,
+                                                                  uint simdgroups, uint lane) {
+    float best = nk_wassersteinprocrustes_flips_simdgroup_packed_f16_metal_(a_packed, b_packed, scratch, records, rank,
+                                                                            simdgroups, lane);
+    if (simdgroups == 1) {
+        // Lane 0 wrote the records, which a caller may read on any lane
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        return precise::sqrt(best);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    best = records[0];
+    for (uint flip = 1; flip != 8; ++flip) {
+        float const cost = records[flip * nk_shapes_record_metal_k];
+        best = cost < best ? cost : best;
+    }
+    // No simdgroup records its next pair before every one has read these
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    return precise::sqrt(best);
+}
+
+/*  Each launch's workspace opens with a head per pair, @c head_bytes apart: its flip and start
+ *  arrival counters, 8 flip records, 3 start records, then for Gromov-Wasserstein 8 flip plans. A
+ *  slot per simdgroup follows, and every simdgroup of a threadgroup pulls its own items. */
 kernel void nk_wassersteinprocrustes_packed_f16_metal_kernel_(
     device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
     device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
     constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], device uchar *workspace [[buffer(5)]],
-    uint2 group [[threadgroup_position_in_grid]], uint2 groups [[threadgroups_per_grid]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    nk_shapes_transport_pair_metal_t opened;
-    if (!nk_shapes_transport_pair_metal_(a_table, b_table, arguments, group, groups, simdgroup, opened)) return;
-    float inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    float distance = opened.rows == opened.columns ? 0 : INFINITY;
-    if (opened.rows && opened.columns) {
-        device uchar *slot = workspace + (opened.pair - arguments.pair_begin) * arguments.slot_bytes;
-        nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_(
-            slot, arguments.largest, opened.row_packed, opened.column_packed, arguments.tolerance);
-        float kept_costs[2];
-        distance = precise::sqrt(
-            nk_wassersteinprocrustes_pair_f16_metal_(network, lane, inner, nullptr, nullptr, 0, kept_costs));
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    ulong const pairs = arguments.pair_end - arguments.pair_begin;
+    ulong const first = ulong(group) * simdgroups + simdgroup, stride = ulong(groups) * simdgroups;
+    device uchar *slot = workspace + pairs * arguments.head_bytes + first * arguments.slot_bytes;
+    for (ulong item = first; item < 8 * pairs; item += stride) {
+        nk_shapes_transport_pair_metal_t opened;
+        nk_shapes_transport_pair_metal_(a_table, b_table, arguments, item >> 3, opened);
+        uint const flip = uint(item & 7);
+        device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
+        device coherent(device) float *records = (device coherent(device) float *)(head + 2);
+        float cost = opened.rows == opened.columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (opened.rows && opened.columns) {
+            float parity_best = INFINITY;
+            // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
+            nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_(
+                slot, max(opened.rows, opened.columns), opened.row_packed, opened.column_packed, 0x1p-50f);
+            cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation, nullptr, 0, parity_best);
+        }
+        if (lane != 0 || !nk_shapes_record_f16_metal_(head, records, flip, 8, cost, rotation)) continue;
+        uint best_flip = 0;
+        for (uint other = 1; other != 8; ++other)
+            if (records[other * nk_shapes_record_metal_k] < records[best_flip * nk_shapes_record_metal_k])
+                best_flip = other;
+        float inner[9];
+        for (uint cell = 0; cell != 9; ++cell) inner[cell] = records[best_flip * nk_shapes_record_metal_k + 1 + cell];
+        nk_shapes_write_transport_metal_(results, rotations, arguments, opened,
+                                         precise::sqrt(records[best_flip * nk_shapes_record_metal_k]), inner);
     }
-    if (lane == 0) nk_shapes_write_transport_metal_(results, rotations, arguments, opened, distance, inner);
 }
 
 #pragma endregion Transport
@@ -1601,67 +1666,77 @@ inline void nk_shapes_plan_fit_f16_metal_(thread nk_shapes_network_metal_t const
     nk_rotation_from_svd_f32_metal_(svd_left, svd_right, rotation);
 }
 
-/** Gromov-Wasserstein of one canonically ordered pair: Frank-Wolfe from the best proper and
- *  improper Wasserstein-Procrustes plans and the product plan. Returns the least square loss and
- *  the fit of its plan, in every lane. */
-inline float nk_gromovwasserstein_pair_f16_metal_(thread nk_shapes_network_metal_t const &network,
-                                                  thread nk_shapes_gromov_metal_t const &gromov, uint lane,
-                                                  thread float *rotation) {
+/** The Frank-Wolfe starts simdgroup @p rank owns, by @p start_ranks , of a pair whose flips are
+ *  solved: start 0 from the best proper plan at @p proper_plan , 1 from the best improper one at
+ *  @p improper_plan , with their flips' costs in @p kept_costs , and 2 from the product plan.
+ *  Leaves each owned start's loss and fit in @p starts , @c nk_shapes_record_metal_k floats apart,
+ *  unless that is null and no fit is kept, and returns the least of those losses in every lane. */
+inline float nk_gromovwassersteins_starts_f16_metal_(thread nk_shapes_network_metal_t const &network,
+                                                     thread nk_shapes_gromov_metal_t const &gromov,
+                                                     device uint const *proper_plan, device uint const *improper_plan,
+                                                     thread float const *kept_costs, thread uint const *start_ranks,
+                                                     uint rank, uint lane, thread float *starts) {
 #pragma clang fp contract(off) reassociate(off)
     uint const rows = gromov.rows, columns = gromov.columns, cells = rows * columns;
-    float const distance_scale = gromov.distance_scale;
-    float kept_costs[2];
-    nk_wassersteinprocrustes_pair_f16_metal_(network, lane, rotation, gromov.proper_plan, gromov.improper_plan,
-                                             gromov.plan_stride, kept_costs);
     // Costs that compare with nothing, as points past the f16 range or NaN give, leave no start
-    if (!(kept_costs[0] < INFINITY) && !(kept_costs[1] < INFINITY)) return INFINITY;
-    simdgroup_barrier(mem_flags::mem_device);
-    nk_shapes_distances_f16_metal_(network.row_axes, network.row_stride, rows, distance_scale, gromov.row_distances,
-                                   lane);
-    nk_shapes_distances_f16_metal_(network.column_axes, network.column_stride, columns, distance_scale,
-                                   gromov.column_distances, lane);
-    simdgroup_barrier(mem_flags::mem_device);
+    bool const startable = rows && columns && (kept_costs[0] < INFINITY || kept_costs[1] < INFINITY);
     long spreads = 0;
-    if (lane == 0)
-        spreads = nk_shapes_distance_spread_f16_metal_(gromov.row_distances, rows) +
-                  nk_shapes_distance_spread_f16_metal_(gromov.column_distances, columns);
+    if (startable && (start_ranks[0] == rank || start_ranks[1] == rank || start_ranks[2] == rank)) {
+        simdgroup_barrier(mem_flags::mem_device);
+        nk_shapes_distances_f16_metal_(network.row_axes, network.row_stride, rows, gromov.distance_scale,
+                                       gromov.row_distances, lane);
+        nk_shapes_distances_f16_metal_(network.column_axes, network.column_stride, columns, gromov.distance_scale,
+                                       gromov.column_distances, lane);
+        simdgroup_barrier(mem_flags::mem_device);
+        if (lane == 0)
+            spreads = nk_shapes_distance_spread_f16_metal_(gromov.row_distances, rows) +
+                      nk_shapes_distance_spread_f16_metal_(gromov.column_distances, columns);
+    }
     float best = INFINITY;
     for (uint start = 0; start != 3; ++start) {
+        if (start_ranks[start] != rank) continue;
+        float loss = INFINITY, fit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         // A kind whose flips kept no finite cost wrote no plan to start from
-        if (start != 2 && !(kept_costs[start] < INFINITY)) continue;
-        long plan_score = 0;
-        if (start != 2)
-            plan_score = nk_shapes_start_plan_f16_metal_(gromov, start ? gromov.improper_plan : gromov.proper_plan,
-                                                         lane);
-        else if (lane == 0) plan_score = nk_shapes_product_plan_f16_metal_(gromov);
-        simdgroup_barrier(mem_flags::mem_device);
-        plan_score = nk_shapes_frank_wolfe_f16_metal_(network, gromov, plan_score, lane);
-        float loss = 0;
-        if (lane == 0) {
-            long const mean_score = ((plan_score / long(cells)) << gromov.gradient_shift) / long(cells);
-            loss = float(spreads - 2 * mean_score) / (distance_scale * distance_scale);
+        if (startable && (start == 2 || kept_costs[start] < INFINITY)) {
+            long plan_score = 0;
+            if (start != 2)
+                plan_score = nk_shapes_start_plan_f16_metal_(gromov, start ? improper_plan : proper_plan, lane);
+            else if (lane == 0) plan_score = nk_shapes_product_plan_f16_metal_(gromov);
+            simdgroup_barrier(mem_flags::mem_device);
+            plan_score = nk_shapes_frank_wolfe_f16_metal_(network, gromov, plan_score, lane);
+            if (lane == 0) {
+                long const mean_score = ((plan_score / long(cells)) << gromov.gradient_shift) / long(cells);
+                loss = float(spreads - 2 * mean_score) / (gromov.distance_scale * gromov.distance_scale);
+            }
+            loss = simd_broadcast_first(loss);
+            if (starts) nk_shapes_plan_fit_f16_metal_(network, gromov, lane, fit);
         }
-        loss = simd_broadcast_first(loss);
-        if (!(loss < best)) continue;
-        best = loss;
-        nk_shapes_plan_fit_f16_metal_(network, gromov, lane, rotation);
+        best = loss < best ? loss : best;
+        if (!starts) continue;
+        starts[start * nk_shapes_record_metal_k] = loss;
+        for (uint cell = 0; cell != 9; ++cell) starts[start * nk_shapes_record_metal_k + 1 + cell] = fit[cell];
     }
     return best;
 }
 
-/** The Gromov-Wasserstein distance between two packs of F16 points on a whole simdgroup, as
- *  @c nk_gromovwassersteins_packed_f16_metal scores a pair: every lane calls with the same packs,
- *  its own @p lane , and the simdgroup's @p scratch of
+/** The Gromov-Wasserstein distance between two packs of F16 points on @p simdgroups simdgroups, 1
+ *  or every simdgroup of the threadgroup, simdgroup @p rank solving flips @p rank , @p rank +
+ *  @p simdgroups , … over its own @p scratch of
  *  @c nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_ bytes for the larger cloud on an
- *  8-byte boundary, and every lane returns the distance. */
+ *  8-byte boundary, where it keeps its best proper and improper plans. Frank-Wolfe starts from the
+ *  best proper plan and the best improper one on the simdgroups that solved them, and from the
+ *  product plan on simdgroup 2 % @p simdgroups . Several simdgroups share the threadgroup's
+ *  @p records of 11 × @c nk_shapes_record_metal_k floats, which may be null for one, and which,
+ *  when set, then hold each flip's cost and rotation, then each start's loss and fit. Every lane
+ *  returns the distance. */
 inline float nk_gromovwassersteins_simdgroup_packed_f16_metal_(device uchar const *a_packed,
                                                                device uchar const *b_packed, device void *scratch,
+                                                               threadgroup float *records, uint rank, uint simdgroups,
                                                                uint lane) {
     bool const swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
     device uchar const *row_packed = swapped ? b_packed : a_packed, *column_packed = swapped ? a_packed : b_packed;
     uint const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
     uint const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
-    if (!rows || !columns) return rows == columns ? 0 : INFINITY;
     device uchar *slot = (device uchar *)scratch;
     uint const largest = max(rows, columns);
     // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹, as the launcher passes it
@@ -1669,29 +1744,158 @@ inline float nk_gromovwassersteins_simdgroup_packed_f16_metal_(device uchar cons
                                                                      0x1p-50f);
     nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(slot, largest, network, row_packed,
                                                                         column_packed);
-    float rotation[9];
-    return precise::sqrt(fmax(nk_gromovwasserstein_pair_f16_metal_(network, gromov, lane, rotation), 0.0f)) / 2;
+    float kept_costs[2] = {INFINITY, INFINITY};
+    for (uint flip = rank; flip < 8; flip += simdgroups) {
+        uint const mirrored = popcount(flip) & 1;
+        float cost = rows == columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (rows && columns)
+            cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation,
+                                                            mirrored ? gromov.improper_plan : gromov.proper_plan,
+                                                            gromov.plan_stride, kept_costs[mirrored]);
+        if (records && lane == 0) {
+            threadgroup float *record = records + flip * nk_shapes_record_metal_k;
+            record[0] = cost;
+            for (uint cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];
+        }
+    }
+    uint start_ranks[3] = {0, 0, 0};
+    if (simdgroups > 1) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // Each kind's first least flip, whose solver kept the very plan a single simdgroup keeps
+        uint start_flips[2] = {8, 8};
+        for (uint flip = 0; flip != 8; ++flip) {
+            uint const mirrored = popcount(flip) & 1;
+            if (start_flips[mirrored] == 8 ||
+                records[flip * nk_shapes_record_metal_k] < records[start_flips[mirrored] * nk_shapes_record_metal_k])
+                start_flips[mirrored] = flip;
+        }
+        for (uint start = 0; start != 2; ++start)
+            kept_costs[start] = records[start_flips[start] * nk_shapes_record_metal_k],
+            start_ranks[start] = start_flips[start] % simdgroups;
+        start_ranks[2] = 2 % simdgroups;
+    }
+    float starts[3 * nk_shapes_record_metal_k];
+    float best = nk_gromovwassersteins_starts_f16_metal_(network, gromov, gromov.proper_plan, gromov.improper_plan,
+                                                         kept_costs, start_ranks, rank, lane,
+                                                         records ? starts : nullptr);
+    // Every lane holds the same losses and fits, so lanes split the owned starts' cells
+    for (uint cell = lane; records && cell < 3 * nk_shapes_record_metal_k; cell += 32)
+        if (start_ranks[cell / nk_shapes_record_metal_k] == rank)
+            records[8 * nk_shapes_record_metal_k + cell] = starts[cell];
+    if (simdgroups == 1) {
+        // The lanes wrote the records apart, and a caller may read them on any lane
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    else {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        best = INFINITY;
+        for (uint start = 0; start != 3; ++start) {
+            float const loss = records[(8 + start) * nk_shapes_record_metal_k];
+            best = loss < best ? loss : best;
+        }
+        // No simdgroup records its next pair before every one has read these
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (!rows || !columns) return rows == columns ? 0 : INFINITY;
+    return precise::sqrt(fmax(best, 0.0f)) / 2;
 }
 
+/** The flips of Gromov-Wasserstein, one item per simdgroup, each leaving its record and best plan
+ *  in its pair's head for @c nk_gromovwassersteins_packed_f16_metal_kernel_ , dispatched next. */
+kernel void nk_gromovwassersteins_flips_packed_f16_metal_kernel_(
+    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
+    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], device uchar *workspace [[buffer(5)]],
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    ulong const pairs = arguments.pair_end - arguments.pair_begin;
+    ulong const first = ulong(group) * simdgroups + simdgroup, stride = ulong(groups) * simdgroups;
+    device uchar *slot = workspace + pairs * arguments.head_bytes + first * arguments.slot_bytes;
+    for (ulong item = first; item < 8 * pairs; item += stride) {
+        nk_shapes_transport_pair_metal_t opened;
+        nk_shapes_transport_pair_metal_(a_table, b_table, arguments, item >> 3, opened);
+        uint const flip = uint(item & 7);
+        device uint *head = (device uint *)(workspace + (item >> 3) * arguments.head_bytes);
+        float cost = opened.rows == opened.columns ? 0 : INFINITY, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (opened.rows && opened.columns) {
+            uint const largest = max(opened.rows, opened.columns);
+            float parity_best = INFINITY;
+            // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
+            nk_shapes_network_metal_t const network = nk_shapes_network_f16_metal_(slot, largest, opened.row_packed,
+                                                                                   opened.column_packed, 0x1p-50f);
+            device uint *plans = head + 2 + 11 * nk_shapes_record_metal_k;
+            cost = nk_wassersteinprocrustes_flip_f16_metal_(network, flip, lane, rotation,
+                                                            plans + flip * 3 * 2 * largest, 2 * largest, parity_best);
+        }
+        // The starts dispatch runs after this one, so the records need no arrival
+        if (lane != 0) continue;
+        device float *record = (device float *)(head + 2) + flip * nk_shapes_record_metal_k;
+        record[0] = cost;
+        for (uint cell = 0; cell != 9; ++cell) record[1 + cell] = rotation[cell];
+    }
+}
+
+/** The 3 Frank-Wolfe starts of Gromov-Wasserstein, one item per simdgroup, after
+ *  @c nk_gromovwassersteins_flips_packed_f16_metal_kernel_ left every flip's record and plan in its
+ *  pair's head; the last start of a pair to arrive finishes it. */
 kernel void nk_gromovwassersteins_packed_f16_metal_kernel_(
     device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
     device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
     constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], device uchar *workspace [[buffer(5)]],
-    uint2 group [[threadgroup_position_in_grid]], uint2 groups [[threadgroups_per_grid]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    nk_shapes_transport_pair_metal_t opened;
-    if (!nk_shapes_transport_pair_metal_(a_table, b_table, arguments, group, groups, simdgroup, opened)) return;
-    float inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    float distance = opened.rows == opened.columns ? 0 : INFINITY;
-    if (opened.rows && opened.columns) {
-        device uchar *slot = workspace + (opened.pair - arguments.pair_begin) * arguments.slot_bytes;
-        nk_shapes_network_metal_t network = nk_shapes_network_f16_metal_(slot, arguments.largest, opened.row_packed,
-                                                                         opened.column_packed, arguments.tolerance);
-        nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(slot, arguments.largest, network,
-                                                                            opened.row_packed, opened.column_packed);
-        distance = precise::sqrt(fmax(nk_gromovwasserstein_pair_f16_metal_(network, gromov, lane, inner), 0.0f)) / 2;
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    ulong const pairs = arguments.pair_end - arguments.pair_begin;
+    ulong const first = ulong(group) * simdgroups + simdgroup, stride = ulong(groups) * simdgroups;
+    device uchar *slot = workspace + pairs * arguments.head_bytes + first * arguments.slot_bytes;
+    for (ulong item = first; item < 3 * pairs; item += stride) {
+        nk_shapes_transport_pair_metal_t opened;
+        nk_shapes_transport_pair_metal_(a_table, b_table, arguments, item / 3, opened);
+        uint const start = uint(item % 3), largest = max(opened.rows, opened.columns);
+        device uint *head = (device uint *)(workspace + (item / 3) * arguments.head_bytes);
+        device coherent(device) float *records = (device coherent(device) float *)(head + 2);
+        // The flips dispatch that wrote the plans ran before this one, so they need no coherence
+        device uint const *plans = head + 2 + 11 * nk_shapes_record_metal_k;
+        // One point's share of nk_shapes_transport_tolerance_, 2 × 2⁻⁵¹
+        nk_shapes_network_metal_t network = nk_shapes_network_f16_metal_(slot, largest, opened.row_packed,
+                                                                         opened.column_packed, 0x1p-50f);
+        nk_shapes_gromov_metal_t const gromov = nk_shapes_gromov_f16_metal_(slot, largest, network, opened.row_packed,
+                                                                            opened.column_packed);
+        // Each kind's first least flip, whose plan a single simdgroup keeps
+        uint start_flips[2] = {8, 8};
+        for (uint flip = 0; flip != 8; ++flip) {
+            uint const mirrored = popcount(flip) & 1;
+            if (start_flips[mirrored] == 8 ||
+                records[flip * nk_shapes_record_metal_k] < records[start_flips[mirrored] * nk_shapes_record_metal_k])
+                start_flips[mirrored] = flip;
+        }
+        float const kept_costs[2] = {records[start_flips[0] * nk_shapes_record_metal_k],
+                                     records[start_flips[1] * nk_shapes_record_metal_k]};
+        uint start_ranks[3] = {1, 1, 1};
+        start_ranks[start] = 0;
+        float starts[3 * nk_shapes_record_metal_k];
+        nk_gromovwassersteins_starts_f16_metal_(network, gromov, plans + start_flips[0] * 3 * gromov.plan_stride,
+                                                plans + start_flips[1] * 3 * gromov.plan_stride, kept_costs,
+                                                start_ranks, 0, lane, starts);
+        thread float const *started = starts + start * nk_shapes_record_metal_k;
+        if (lane != 0 || !nk_shapes_record_f16_metal_(head + 1, records + 8 * nk_shapes_record_metal_k, start, 3,
+                                                      started[0], started + 1))
+            continue;
+        // The best flip's rotation stands when no start's loss is finite, as one simdgroup kept it
+        uint best_record = 0;
+        for (uint flip = 1; flip != 8; ++flip)
+            if (records[flip * nk_shapes_record_metal_k] < records[best_record * nk_shapes_record_metal_k])
+                best_record = flip;
+        float least = INFINITY;
+        for (uint other = 8; other != 11; ++other)
+            if (records[other * nk_shapes_record_metal_k] < least)
+                least = records[other * nk_shapes_record_metal_k], best_record = other;
+        float inner[9];
+        for (uint cell = 0; cell != 9; ++cell) inner[cell] = records[best_record * nk_shapes_record_metal_k + 1 + cell];
+        float const distance = !opened.rows || !opened.columns ? (opened.rows == opened.columns ? 0 : INFINITY)
+                                                               : precise::sqrt(fmax(least, 0.0f)) / 2;
+        nk_shapes_write_transport_metal_(results, rotations, arguments, opened, distance, inner);
     }
-    if (lane == 0) nk_shapes_write_transport_metal_(results, rotations, arguments, opened, distance, inner);
 }
 
 #pragma endregion Gromov Wasserstein

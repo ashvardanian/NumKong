@@ -1553,6 +1553,9 @@ typedef signed char nk_i8_t;
 /** Unsigned 8-bit integer. Range: [0, 255]. */
 typedef unsigned char nk_u8_t;
 
+/** A byte of raw memory, the unit pointers into buffers and workspaces step by. */
+typedef unsigned char nk_byte_t;
+
 /** Signed 16-bit integer. Range: [−32 768, +32 767]. */
 typedef signed short nk_i16_t;
 
@@ -2915,6 +2918,18 @@ NUMKONG_CONSTEXPR nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compen
 NUMKONG_CONSTEXPR nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compensation) NUMKONG_STREAMABLE_ {
     nk_f64_t total = sum + compensation;
     return total == total ? total : sum;
+}
+
+/** The transport pricing tolerance relative to (r_a + r_b)², in F64 roundoff, and its count of
+ *  roundings: 16 for compensated F64 potentials, else twice @p points roundings for the path sums
+ *  and one per lift or pivot, as the exit re-walks potentials from the plan. F16 potentials are
+ *  exact 64-bit fixed point, whose grid unit sits under 1/128 of this tolerance, and keep it to
+ *  break ties alike. */
+NUMKONG_CONSTEXPR nk_size_t nk_shapes_transport_roundings_(nk_dtype_t dtype, nk_size_t points) {
+    return dtype == nk_f64_k ? 16 : 2 * points;
+}
+NUMKONG_CONSTEXPR nk_f64_t nk_shapes_transport_tolerance_(nk_dtype_t dtype, nk_size_t points) {
+    return (nk_f64_t)nk_shapes_transport_roundings_(dtype, points) * nk_accumulation_error_bound(nk_f64_k);
 }
 
 /** Extract low (bits 0-3) unsigned nibble from packed u4x2 byte. */

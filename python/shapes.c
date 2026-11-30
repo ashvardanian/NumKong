@@ -51,7 +51,7 @@ static nk_size_t shapes_packed_points(ShapesPackedMatrix const *packed, nk_size_
     return points;
 }
 
-/** The most points in any cloud of @p packed, which sizes the transport workspace. */
+/** The most points in any cloud of @p packed, read from its packs once, when the matrix is made. */
 static nk_size_t shapes_packed_largest(ShapesPackedMatrix const *packed) {
     nk_size_t largest = 0;
     for (nk_size_t index = 0; index != packed->clouds; ++index) {
@@ -97,6 +97,7 @@ static PyObject *shapes_packed_view(ShapesPackedMatrix *source, Py_ssize_t start
     view->packs = step == 1 ? source->packs + start : view->table;
     for (Py_ssize_t index = 0; step != 1 && index != count; ++index)
         view->table[index] = source->packs[start + index * step];
+    view->largest = shapes_packed_largest(view);
     return (PyObject *)view;
 }
 
@@ -387,6 +388,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     if (!copy) return NULL;
     copy->dtype = source->dtype;
     copy->clouds = source->clouds;
+    copy->largest = source->largest;
     copy->capabilities = capabilities;
     copy->unified = NULL;
     copy->unified_bytes = block_bytes;
@@ -568,6 +570,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     if (!packed) goto cleanup;
     packed->dtype = dtype;
     packed->clouds = (nk_size_t)count;
+    packed->largest = 0;
     packed->capabilities = nk_cap_cpus_k;
     packed->unified = NULL;
     packed->unified_bytes = 0;
@@ -579,6 +582,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     for (Py_ssize_t index = 0; index != count; ++index) {
         nk_size_t bytes = 0;
         size_fn(sources[index].count, &bytes);
+        if (sources[index].count > packed->largest) packed->largest = sources[index].count;
         packed->table[index] = sources[index].pack = pack;
         pack += nk_size_round_up_to_multiple_(bytes, nk_default_alignment_k);
     }
@@ -687,7 +691,7 @@ static int shapes_workspace_bytes(nk_kernel_kind_t workspace_kind, ShapesPackedM
                      nk_dtype_to_pybuffer_typestr(a->dtype));
         return 0;
     }
-    return check_status(size_fn(shapes_packed_largest(a), shapes_packed_largest(b), bytes));
+    return check_status(size_fn(a->largest, b->largest, bytes));
 }
 
 /** The bytes a @c workspace= holding @p windows aligned windows of @p workspace_bytes must span,
