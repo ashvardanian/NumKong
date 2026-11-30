@@ -2303,11 +2303,11 @@ NUMKONG_CONSTEXPR nk_size_t nk_dtype_bits(nk_dtype_t dtype) {
 }
 
 /**
- *  @brief Returns the rounding error each term may add to a sum kept in @p dtype, relative to the
- *      terms' magnitudes: |result − exact| ≤ (roundings + 1) · bound · Σ|terms|.
+ *  @brief Returns the unit roundoff u of arithmetic kept in @p dtype, the relative error of a
+ *      single rounding in it.
  *
- *  Floats get their unit roundoff with two bits of slack for matrix units that truncate; integer
- *  sums are exact. Kernel families derive their bounds from it, like @c nk_dot_error_bound.
+ *  Floats get two bits of slack for matrix units that truncate; integer arithmetic is exact. Kernel
+ *  families derive their bounds from it, like @c nk_dot_error_bound.
  */
 NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
     switch (dtype) {
@@ -2317,6 +2317,27 @@ NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
     case nk_f32c_k: return 0x1p-22;
     default: return 0;
     }
+}
+
+/** The error a correct kernel may make, where M is the magnitude its oracle tracks, Σ|terms| for
+ *  sums: |result − exact| ≤ relative × |result| + magnitude × M + absolute. */
+typedef struct nk_error_bound_t {
+
+    /** Per |result|: roundings after the reduction, and a compensated sum's final one. */
+    nk_f64_t relative;
+
+    /** Per tracked magnitude: the reduction's γ(n), or γ(n)² when compensated. */
+    nk_f64_t magnitude;
+
+    /** A floor: function behaviour near zero, solver tolerances. */
+    nk_f64_t absolute;
+} nk_error_bound_t;
+
+/** Higham's γ(n) = n × u / (1 − n × u), which bounds n roundings of unit roundoff @p unit, and
+ *  +Inf once n × u reaches 1. */
+NUMKONG_CONSTEXPR nk_f64_t nk_error_gamma_(nk_f64_t count, nk_f64_t unit) {
+    nk_f64_t const roundings = count * unit;
+    return roundings < 1 ? roundings / (1 - roundings) : NUMKONG_F64_INF;
 }
 
 /** Canonical name of a data type - the spelling bindings parse and interchange formats carry;

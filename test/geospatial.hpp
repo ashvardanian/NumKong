@@ -401,9 +401,9 @@ error_stats_t test_geodesics_packed(pack_size_type_ pack_size, pack_type_ pack, 
                                                 columns * sizeof(scalar_t));
                 for (std::size_t cell = 0; cell != reference.size(); ++cell) {
                     double const expected = to_double(reference[cell]);
-                    double const bound = spherical ? stats.term_error_bound * NUMKONG_EARTH_MEAN_RADIUS *
-                                                         (1 + expected / NUMKONG_EARTH_MEAN_RADIUS)
-                                                   : stats.term_error_bound * NUMKONG_EARTH_ELLIPSOID_EQUATORIAL_RADIUS;
+                    double const radius = spherical ? NUMKONG_EARTH_MEAN_RADIUS
+                                                    : NUMKONG_EARTH_ELLIPSOID_EQUATORIAL_RADIUS;
+                    double const bound = stats.error_bound.relative * expected + stats.error_bound.absolute * radius;
                     stats.accumulate_bounded(scalar_t::from_raw(results.raw_values_data()[cell]), expected, bound);
                 }
                 // Poles are antipodes, half a meridian apart, which no kernel may zero.
@@ -418,8 +418,10 @@ error_stats_t test_geodesics_packed(pack_size_type_ pack_size, pack_type_ pack, 
                              sizeof(raw_t));
                 if (!stats.expect_status(backend.synchronize())) return stats;
                 vincentys_reference<f118_t>(a_lat, a_lon, 1, b_lat, b_lon, 1, reference.data(), sizeof(scalar_t));
-                stats.accumulate_bounded(scalar_t(results[0]), to_double(reference[0]),
-                                         stats.term_error_bound * NUMKONG_EARTH_ELLIPSOID_EQUATORIAL_RADIUS);
+                double const expected = to_double(reference[0]);
+                stats.accumulate_bounded(scalar_t(results[0]), expected,
+                                         stats.error_bound.relative * expected +
+                                             stats.error_bound.absolute * NUMKONG_EARTH_ELLIPSOID_EQUATORIAL_RADIUS);
             }
         }
     return stats;
@@ -444,7 +446,7 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
                                   clearances_type_ clearances_kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    error_stats_t stats(0.0);
+    error_stats_t stats(comparison_family_t::exact_k);
     auto backend = make_backend<backend_type_>();
     split_mix_generator_t generator(case_stream_key());
     std::normal_distribution<raw_t> step(0.0f, 4.0f);

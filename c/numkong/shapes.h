@@ -1576,45 +1576,57 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_shapes_reduction_dtype(nk_dtype_t dtype) {
     return dtype == nk_f16_k ? nk_f32_k : nk_f64_k;
 }
 
-/** Returns the error bound each term adds to a shape sum: none for F64 inputs, whose sums are
- *  compensated, and that of the reduction type for the rest. */
-NUMKONG_INLINE nk_f64_t nk_shapes_sum_error_bound(nk_dtype_t dtype) {
-    return dtype == nk_f64_k ? 0 : nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+/** Returns the error bound each term adds to a shape sum, relative to the terms' magnitudes: none
+ *  for F64 inputs, whose sums are compensated, and that of the reduction type for the rest. */
+NUMKONG_INLINE nk_error_bound_t nk_shapes_sum_error_bound(nk_dtype_t dtype) {
+    nk_f64_t const unit = dtype == nk_f64_k ? 0 : nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+    nk_error_bound_t const bound = {0, unit, 0};
+    return bound;
 }
 
 /** Returns how far packing moves a point, relative to its cloud's radius: one rounding into
  *  @p dtype on each of 3 axes. */
-NUMKONG_INLINE nk_f64_t nk_shapes_pack_error_bound(nk_dtype_t dtype) {
-    return 2 * 1.7320508075688772 * (dtype == nk_f64_k ? 0x1p-53 : dtype == nk_f32_k ? 0x1p-24 : 0x1p-11);
+NUMKONG_INLINE nk_error_bound_t nk_shapes_pack_error_bound(nk_dtype_t dtype) {
+    nk_f64_t const unit = dtype == nk_f64_k ? 0x1p-53 : dtype == nk_f32_k ? 0x1p-24 : 0x1p-11;
+    nk_error_bound_t const bound = {0, 2 * 1.7320508075688772 * unit, 0};
+    return bound;
 }
 
-/** Returns the error bound of Chamfer distances relative to the distance, over @p points roots. */
-NUMKONG_INLINE nk_f64_t nk_chamfers_error_bound(nk_dtype_t dtype, nk_size_t points) {
-    return points * nk_shapes_sum_error_bound(dtype) +
-           16 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+/** Returns the error bound of Chamfer distances relative to the distance, which equals the sum of
+ *  its @p points roots. */
+NUMKONG_INLINE nk_error_bound_t nk_chamfers_error_bound(nk_dtype_t dtype, nk_size_t points) {
+    nk_error_bound_t const bound = {points * nk_shapes_sum_error_bound(dtype).magnitude +
+                                        16 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
+                                    0, 0};
+    return bound;
 }
 
 /** Returns the error bound of Hausdorff distances relative to the distance: 8 roundings of the one
  *  root it keeps. */
-NUMKONG_INLINE nk_f64_t nk_hausdorffs_error_bound(nk_dtype_t dtype) {
-    return 8 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+NUMKONG_INLINE nk_error_bound_t nk_hausdorffs_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const bound = {8 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)), 0, 0};
+    return bound;
 }
 
-/** Returns the error bound of Wasserstein-Procrustes squared distances relative to (r_a + r_b)²: a
- *  plan's cost over up to @p points arcs of 3-product costs, plus its pricing tolerance. */
-NUMKONG_INLINE nk_f64_t nk_wassersteinprocrustes_error_bound(nk_dtype_t dtype, nk_size_t points) {
-    return points * nk_shapes_sum_error_bound(dtype) +
-           40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)) +
-           nk_shapes_transport_tolerance_(dtype, points);
+/** Returns the error bound of Wasserstein-Procrustes squared distances, both parts relative to
+ *  (r_a + r_b)²: a plan's cost over up to @p points arcs of 3-product costs as its magnitude, and
+ *  its pricing tolerance as its absolute floor. */
+NUMKONG_INLINE nk_error_bound_t nk_wassersteinprocrustes_error_bound(nk_dtype_t dtype, nk_size_t points) {
+    nk_error_bound_t const bound = {0,
+                                    points * nk_shapes_sum_error_bound(dtype).magnitude +
+                                        40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
+                                    nk_shapes_transport_tolerance_(dtype, points)};
+    return bound;
 }
 
-/** Returns the error bound of Gromov-Wasserstein losses relative to (r_a + r_b)²: distance products
- *  up to four times the cost scale, plus the pricing tolerance of each linear step and the
- *  Frank-Wolfe gap it stops at. F16 clouds add their fixed point's: distances within a cloud round
- *  to 𝐵 bits of twice the larger radius, the most that keep squared sums over @p points² cells
- *  under 2⁶², and move each product by 16 × 2⁻ᴮ, and the gradient, cut at each of up to 32 steps to
- *  the bits the simplex sums, moves the loss by 1024 units of its last bit. */
-NUMKONG_INLINE nk_f64_t nk_gromovwassersteins_error_bound(nk_dtype_t dtype, nk_size_t points) {
+/** Returns the error bound of Gromov-Wasserstein losses, both parts relative to (r_a + r_b)²:
+ *  distance products up to four times the cost scale as its magnitude, and as its absolute floor
+ *  the pricing tolerance of each linear step and the Frank-Wolfe gap it stops at. F16 clouds add
+ *  their fixed point's: distances within a cloud round to 𝐵 bits of twice the larger radius, the
+ *  most that keep squared sums over @p points² cells under 2⁶², and move each product by 16 × 2⁻ᴮ,
+ *  and the gradient, cut at each of up to 32 steps to the bits the simplex sums, moves the loss by
+ *  1024 units of its last bit. */
+NUMKONG_INLINE nk_error_bound_t nk_gromovwassersteins_error_bound(nk_dtype_t dtype, nk_size_t points) {
     nk_f64_t fixed_point = 0;
     if (dtype == nk_f16_k) {
         int cell_bits = 1;
@@ -1624,22 +1636,29 @@ NUMKONG_INLINE nk_f64_t nk_gromovwassersteins_error_bound(nk_dtype_t dtype, nk_s
         int const solver_bits = 62 - cell_bits < 42 ? 62 - cell_bits : 42;
         fixed_point = 16.0 / (nk_f64_t)(1ull << distance_bits) + 1024.0 / (nk_f64_t)(1ull << solver_bits);
     }
-    return 4 * (points * nk_shapes_sum_error_bound(dtype) +
-                72 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype))) +
-           6 * nk_shapes_transport_tolerance_(dtype, points) + fixed_point;
+    nk_error_bound_t const bound = {0,
+                                    4 * (points * nk_shapes_sum_error_bound(dtype).magnitude +
+                                         72 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype))),
+                                    6 * nk_shapes_transport_tolerance_(dtype, points) + fixed_point};
+    return bound;
 }
 
 /** Returns the error bound of superposed squared deviations relative to @p points × spread², before
  *  the root, which the caller takes as its own root or its ratio to the RMSD. */
-NUMKONG_INLINE nk_f64_t nk_rmsds_error_bound(nk_dtype_t dtype, nk_size_t points) {
-    return (points + 16) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+NUMKONG_INLINE nk_error_bound_t nk_rmsds_error_bound(nk_dtype_t dtype, nk_size_t points) {
+    nk_error_bound_t const bound = {0, (points + 16) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
+                                    0};
+    return bound;
 }
 
-/** Returns the error bound of a rotation entry: its rounding into F32, plus 32 roundings of the
- *  reduction type for the flip kinds or 4096 for the transport kinds' SVD. */
-NUMKONG_INLINE nk_f64_t nk_shapes_rotation_error_bound(nk_dtype_t dtype, nk_kernel_kind_t kind) {
+/** Returns the error bound of a rotation entry, whose magnitude is at most 1: its rounding into
+ *  F32, plus 32 roundings of the reduction type for the flip kinds, or 4096 for the SVD the
+ *  transport kinds solve per pair. */
+NUMKONG_INLINE nk_error_bound_t nk_shapes_rotation_error_bound(nk_dtype_t dtype, nk_kernel_kind_t kind) {
     int const flips = kind == nk_kernel_chamfers_packed_k || kind == nk_kernel_hausdorffs_packed_k;
-    return 0x1p-24 + (flips ? 32 : 4096) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype));
+    nk_error_bound_t const bound = {
+        0, 0x1p-24 + (flips ? 32 : 4096) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)), 0};
+    return bound;
 }
 
 /** Returns the distance dtype of the superposed RMSD kernels. */

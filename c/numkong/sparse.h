@@ -338,10 +338,12 @@ NUMKONG_INLINE nk_dtype_t nk_sparse_dot_output_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of sparse dot products, per @c nk_accumulation_error_bound of their
- *  output. */
-NUMKONG_INLINE nk_f64_t nk_sparse_dot_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_sparse_dot_output_dtype(dtype));
+/** Returns the error bound of sparse dot products over up to @p depth matched weights, per
+ *  @c nk_accumulation_error_bound of their output: plain sums of rounded products. */
+NUMKONG_INLINE nk_error_bound_t nk_sparse_dot_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_sparse_dot_output_dtype(dtype));
+    nk_error_bound_t const bound = {0, nk_error_gamma_(depth + 1.0, unit), 0};
+    return bound;
 }
 
 /**

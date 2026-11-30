@@ -219,7 +219,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
              {layout {1, 99}, layout {3, 16385}, layout {8, 128}, layout {1, 2048}, layout {1, 36864}}) {
             std::size_t const groups = vectors.groups, columns = vectors.columns;
             std::size_t const row_values = groups * columns + 16;
-            nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns);
+            nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
             auto x = make_vector<input_t>(backend, rows * row_values);
             auto y = make_vector<scalar_t>(backend, rows * row_values);
             auto gamma = make_vector<f32_t>(backend, columns);
@@ -256,7 +256,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                                         26.0f,       57344.0f,    61440.0f,       65520.0f, 3.0e5f, -0.0f};
         constexpr bool non_finite = input_t::has_infinity() && scalar_t::has_nan();
         std::size_t const columns = 32, edge_rows = 4;
-        nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns);
+        nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
         auto x = make_vector<input_t>(backend, edge_rows * columns);
         auto y = make_vector<scalar_t>(backend, edge_rows * columns);
         auto gamma = make_vector<f32_t>(backend, columns);
@@ -299,7 +299,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                                                : wide_tier                    ? std::vector {1e-25, 1e-40, 1e30}
                                                                               : std::vector {0x1p70};
         std::size_t const columns = 77, rows = magnitudes.size();
-        nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns);
+        nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
         auto x = make_vector<input_t>(backend, rows * columns);
         auto y = make_vector<scalar_t>(backend, rows * columns);
         std::uniform_real_distribution<double> unit_distribution(0.5, 1.5);
@@ -363,7 +363,7 @@ error_stats_t test_swiglu(swiglu_kernel_type_ swiglu_fn) {
                     if (gated) expected *= to_double(fused[row * fused_values + columns + col]);
                     expected *= output_scale;
                     stats.accumulate_bounded(y[row * output_values + col], expected,
-                                             stats.term_error_bound * std::fabs(expected));
+                                             stats.error_bound.relative * std::fabs(expected));
                 }
         }
     return stats;

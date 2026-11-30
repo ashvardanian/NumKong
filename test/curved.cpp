@@ -68,7 +68,7 @@ error_stats_t test_bilinear(typename scalar_type_::curved_kernel_t kernel) {
     using result_t = typename scalar_t::curved_result_t;
     using reference_t = tracked<reference_for<scalar_t>>;
 
-    error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype()));
+    error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
     split_mix_generator_t generator(case_stream_key());
 
     auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),
@@ -101,7 +101,7 @@ error_stats_t test_mahalanobis(typename scalar_type_::curved_kernel_t kernel) {
     using result_t = typename scalar_t::curved_result_t;
     using reference_t = tracked<reference_for<scalar_t>>;
 
-    error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype()));
+    error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
     split_mix_generator_t generator(case_stream_key());
 
     auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),

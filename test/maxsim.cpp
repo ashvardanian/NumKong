@@ -63,12 +63,11 @@ error_stats_t test_maxsim_packed(pack_size_kernel_type_ packed_size_fn, packed_s
     using result_t = typename scalar_t::maxsim_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_maxsim_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
-
     std::size_t query_count = test_run.settings.matrix_height;
     std::size_t document_count = test_run.settings.matrix_width;
     std::size_t depth = test_run.settings.matrix_depth;
+    error_stats_t stats(nk_maxsim_error_bound(scalar_t::dtype(), query_count, depth));
+    split_mix_generator_t generator(case_stream_key());
     std::size_t stride = depth * sizeof(typename scalar_t::raw_t);
 
     auto queries = make_vector<scalar_t>(query_count * depth);

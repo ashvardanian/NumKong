@@ -828,7 +828,7 @@ nk_f64_t shapes_storage_bound(shapes_reference_cloud_<math_type_> const &cloud) 
     for (std::size_t axis = 0; axis != 3; ++axis)
         largest_input = nk::max_of(largest_input, std::fabs(to_double(cloud.centroid[axis])));
     largest_input += scale * radius;
-    nk_f64_t displacement = nk_shapes_pack_error_bound(scalar_type_::dtype()) * radius +
+    nk_f64_t displacement = nk_shapes_pack_error_bound(scalar_type_::dtype()).magnitude * radius +
                             (terms + 2) * roundoff * largest_input / scale + 64 * roundoff * radius;
     if constexpr (kind_ == nk_kernel_chamfers_packed_k || kind_ == nk_kernel_hausdorffs_packed_k) {
         nk_f64_t const spreads[3] = {to_double(cloud.spreads[0]), to_double(cloud.spreads[1]),
@@ -859,15 +859,17 @@ nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f6
     nk_size_t const points = a_points + b_points;
     nk_f64_t const scale = (a_radius + b_radius) * (a_radius + b_radius);
     if constexpr (kind_ == nk_kernel_chamfers_packed_k)
-        return nk_chamfers_error_bound(dtype, points) * reference + displacement;
+        return nk_chamfers_error_bound(dtype, points).relative * reference + displacement;
     else if constexpr (kind_ == nk_kernel_hausdorffs_packed_k)
-        return nk_hausdorffs_error_bound(dtype) * reference + displacement;
+        return nk_hausdorffs_error_bound(dtype).relative * reference + displacement;
     else if constexpr (kind_ == nk_kernel_wassersteinprocrustes_packed_k) {
-        nk_f64_t const squared = nk_wassersteinprocrustes_error_bound(dtype, points) * scale;
+        nk_error_bound_t const bound = nk_wassersteinprocrustes_error_bound(dtype, points);
+        nk_f64_t const squared = (bound.magnitude + bound.absolute) * scale;
         return nk::min_of(std::sqrt(squared), squared / reference) + displacement;
     }
     else {
-        nk_f64_t const loss = nk_gromovwassersteins_error_bound(dtype, points) * scale;
+        nk_error_bound_t const bound = nk_gromovwassersteins_error_bound(dtype, points);
+        nk_f64_t const loss = (bound.magnitude + bound.absolute) * scale;
         return nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference)) + 2 * displacement;
     }
 }
@@ -878,7 +880,7 @@ nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f6
  *  zero between two kernels on the same packs. */
 template <typename scalar_type_, nk_kernel_kind_t kind_>
 nk_f64_t shapes_rotation_bound(nk_f64_t turn) noexcept {
-    return nk_shapes_rotation_error_bound(scalar_type_::dtype(), kind_) + turn;
+    return nk_shapes_rotation_error_bound(scalar_type_::dtype(), kind_).magnitude + turn;
 }
 
 /**

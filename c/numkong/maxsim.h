@@ -497,9 +497,17 @@ NUMKONG_INLINE nk_dtype_t nk_maxsim_output_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of MaxSim scores, per @c nk_accumulation_error_bound of their output. */
-NUMKONG_INLINE nk_f64_t nk_maxsim_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_maxsim_output_dtype(dtype));
+/** Returns the error bound of MaxSim scores over @p query_count queries of @p depth dimensions, per
+ *  @c nk_accumulation_error_bound of their output. Each angular distance errs by its dot and half
+ *  of each squared norm, plain sums of rounded products, 6 roundings through both inverse norms and
+ *  their products, and once more after 1 − cosine. The distances sum compensated into F64 outputs,
+ *  rounding once more at the end, and plainly into the rest. */
+NUMKONG_INLINE nk_error_bound_t nk_maxsim_error_bound(nk_dtype_t dtype, nk_size_t query_count, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_maxsim_output_dtype(dtype));
+    nk_f64_t const queries = nk_error_gamma_(query_count, unit);
+    nk_f64_t const sum = nk_maxsim_output_dtype(dtype) == nk_f64_k ? unit + queries * queries : queries;
+    nk_error_bound_t const bound = {unit + sum, 2 * nk_error_gamma_(depth + 1.0, unit) + 6 * unit, 0};
+    return bound;
 }
 
 /**

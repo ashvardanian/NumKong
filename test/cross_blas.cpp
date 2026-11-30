@@ -27,21 +27,19 @@ using dots_unpacked_kernel = void (*)(scalar_type_ const *, scalar_type_ const *
  *  @tparam scalar_type_ Input element type (e.g., f32_t, bf16_t)
  *  @tparam accumulator_type_ Output type from BLAS kernel (e.g., f32_t for bf16 GEMM)
  *
- *  @param[in] term_error_bound What each term may add in the precision the routine sums in
+ *  @param[in] unit The unit roundoff of the precision the routine sums in plainly
  */
 template <typename scalar_type_, typename accumulator_type_>
-error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn,
-                                 nk_f64_t term_error_bound) {
+error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = accumulator_type_;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
-    split_mix_generator_t generator(case_stream_key());
-
     std::size_t m = test_run.settings.matrix_height, n = test_run.settings.matrix_width,
                 k = test_run.settings.matrix_depth;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(k + 1, unit), 0});
+    split_mix_generator_t generator(case_stream_key());
     std::size_t a_stride = k * sizeof(raw_t);
     std::size_t b_stride = k * sizeof(raw_t);
     std::size_t c_stride = n * sizeof(typename result_t::raw_t);
@@ -70,17 +68,16 @@ error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_
  */
 template <typename scalar_type_, typename accumulator_type_>
 error_stats_t test_dots_unpacked_conjugated(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn,
-                                            nk_f64_t term_error_bound) {
+                                            nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = accumulator_type_;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
-    split_mix_generator_t generator(case_stream_key());
-
     std::size_t m = test_run.settings.matrix_height, n = test_run.settings.matrix_width,
                 k = test_run.settings.matrix_depth;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(2 * k + 1, unit), 0});
+    split_mix_generator_t generator(case_stream_key());
     std::size_t a_stride = k * sizeof(raw_t);
     std::size_t b_stride = k * sizeof(raw_t);
     std::size_t c_stride = n * sizeof(typename result_t::raw_t);
@@ -273,15 +270,15 @@ void dots_i16_with_mkl(i16_t const *a, i16_t const *b, i32_t *c, nk_size_t m, nk
 
 #endif // NUMKONG_COMPARE_TO_MKL
 
-/** Single dot product test for BLAS, each term adding up to @p term_error_bound in the precision
- *  the routine sums in. */
+/** Single dot product test for BLAS, summing plainly in a precision of unit roundoff @p unit. */
 template <typename scalar_type_>
-error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t term_error_bound) {
+error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::dot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
+    std::size_t const terms = (nk::is_complex_dtype<scalar_t>() ? 2 : 1) * test_run.settings.dense_dimensions;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(terms + 1, unit), 0});
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);
@@ -308,12 +305,12 @@ error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t
 
 /** Conjugate dot product test for BLAS (vdot = conj(a) * b). */
 template <typename scalar_type_>
-error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64_t term_error_bound) {
+error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::vdot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(2 * test_run.settings.dense_dimensions + 1, unit), 0});
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);

@@ -1095,7 +1095,7 @@ template <typename scalar_type_>
 nk_f64_t rmsd_error_bound(std::size_t n, nk_f64_t rmsd, nk_f64_t spread, nk_f64_t largest) noexcept {
     nk_f64_t const input_roundoff = std::ldexp(1.0, -static_cast<int>(scalar_type_::mantissa_bits()) - 1);
     if constexpr (std::is_same_v<scalar_type_, f16_t>) {
-        nk_f64_t const ssd_error = nk_rmsds_error_bound(nk_f16_k, n) * spread * spread;
+        nk_f64_t const ssd_error = nk_rmsds_error_bound(nk_f16_k, n).magnitude * spread * spread;
         nk_f64_t const root_error = rmsd > 0 ? nk::min_of(std::sqrt(ssd_error), ssd_error / rmsd)
                                              : std::sqrt(ssd_error);
         return input_roundoff * spread + root_error;
@@ -1103,7 +1103,7 @@ nk_f64_t rmsd_error_bound(std::size_t n, nk_f64_t rmsd, nk_f64_t spread, nk_f64_
     else {
         nk_f64_t const wide_roundoff = std::ldexp(1.0, -53);
         return input_roundoff * spread + (n + 2) * wide_roundoff * largest +
-               2 * nk_rmsds_error_bound(scalar_type_::dtype(), n) * spread;
+               2 * nk_rmsds_error_bound(scalar_type_::dtype(), n).magnitude * spread;
     }
 }
 

@@ -1357,10 +1357,13 @@ NUMKONG_INLINE nk_dtype_t nk_reduce_moments_sumsq_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of both reduce_moments outputs, per @c nk_accumulation_error_bound of
- *  their accumulators. */
-NUMKONG_INLINE nk_f64_t nk_reduce_moments_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_reduce_moments_sum_dtype(dtype));
+/** Returns the error bound of both reduce_moments outputs over @p count values, per
+ *  @c nk_accumulation_error_bound of their accumulators: plain sums of the values, and of their
+ *  squares, which round once more. */
+NUMKONG_INLINE nk_error_bound_t nk_reduce_moments_error_bound(nk_dtype_t dtype, nk_size_t count) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_reduce_moments_sum_dtype(dtype));
+    nk_error_bound_t const bound = {0, nk_error_gamma_(count + 1.0, unit), 0};
+    return bound;
 }
 
 /**

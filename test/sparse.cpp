@@ -91,9 +91,9 @@ error_stats_t test_sparse_dot(typename weight_type_::sparse_dot_kernel_t kernel)
     using index_t = typename weight_t::sparse_dot_index_t;
     using reference_t = tracked<reference_for<weight_t>>;
 
-    error_stats_t stats(nk_sparse_dot_error_bound(weight_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t dim = test_run.settings.sparse_dimensions;
+    error_stats_t stats(nk_sparse_dot_error_bound(weight_t::dtype(), dim));
+    split_mix_generator_t generator(case_stream_key());
     auto a_idx = make_vector<index_t>(dim), b_idx = make_vector<index_t>(dim);
     auto a_weights = make_vector<weight_t>(dim), b_weights = make_vector<weight_t>(dim);
 

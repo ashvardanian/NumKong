@@ -1492,10 +1492,9 @@ value_type_ reciprocal_square_root_reference(value_type_ value) noexcept {
 /**
  *  @brief A reference value that also carries the scale of any correct kernel's rounding error.
  *
- *  The arithmetic computing @c value also sums the magnitudes of the terms it combines, and counts
- *  the most roundings on any path from an input. No summation order rounds more often than the
- *  serial reference, so the bound holds for every kernel. Complex values take their modulus, which
- *  bounds both parts of their sums and products.
+ *  The arithmetic computing @c value also sums the magnitudes of the terms it combines, which the
+ *  @c magnitude of an @c nk_error_bound_t scales. Complex values take their modulus, which bounds
+ *  both parts of their sums and products.
  */
 template <typename value_type_>
 struct tracked {
@@ -1504,19 +1503,12 @@ struct tracked {
     value_type_ value {};
     double magnitude = 0;
 
-    /** Roundings on the longest path through products, quotients and functions: a term's own. */
-    std::size_t term_roundings = 0;
-
-    /** Roundings on the longest path through sums and differences: the reduction's. */
-    std::size_t sum_roundings = 0;
-
     static constexpr nk_dtype_t dtype() noexcept { return value_type_::dtype(); }
     static constexpr bool is_integer() noexcept { return false; }
     static tracked finite_max() noexcept { return tracked(value_type_::finite_max()); }
 
     tracked() = default;
-    tracked(value_type_ value, double magnitude, std::size_t term_roundings, std::size_t sum_roundings) noexcept
-        : value(value), magnitude(magnitude), term_roundings(term_roundings), sum_roundings(sum_roundings) {}
+    tracked(value_type_ value, double magnitude) noexcept : value(value), magnitude(magnitude) {}
 
     /** An input, exact in the reference type and not rounded yet. */
     template <typename input_type_>
@@ -1524,25 +1516,19 @@ struct tracked {
         : value(widen<value_type_>(input)), magnitude(to_double(value.abs())) {}
 
     friend tracked operator+(tracked const &a, tracked const &b) noexcept {
-        return {a.value + b.value, a.magnitude + b.magnitude, nk::max_of(a.term_roundings, b.term_roundings),
-                nk::max_of(a.sum_roundings, b.sum_roundings) + 1};
+        return {a.value + b.value, a.magnitude + b.magnitude};
     }
     friend tracked operator-(tracked const &a, tracked const &b) noexcept {
-        return {a.value - b.value, a.magnitude + b.magnitude, nk::max_of(a.term_roundings, b.term_roundings),
-                nk::max_of(a.sum_roundings, b.sum_roundings) + 1};
+        return {a.value - b.value, a.magnitude + b.magnitude};
     }
     friend tracked operator*(tracked const &a, tracked const &b) noexcept {
-        // Each part of a complex product also adds two real products
-        std::size_t const own_roundings = value_type_::is_complex() ? 2 : 1;
-        return {a.value * b.value, a.magnitude * b.magnitude, a.term_roundings + b.term_roundings + own_roundings,
-                a.sum_roundings + b.sum_roundings};
+        return {a.value * b.value, a.magnitude * b.magnitude};
     }
 
-    /** Relative errors add in a quotient as in a product, and the division rounds once more. */
+    /** Relative errors add in a quotient as in a product. */
     friend tracked operator/(tracked const &a, tracked const &b) noexcept {
         double const divisor = to_double(b.value.abs());
-        return {a.value / b.value, a.magnitude * b.magnitude / (divisor * divisor),
-                a.term_roundings + b.term_roundings + 1, a.sum_roundings + b.sum_roundings};
+        return {a.value / b.value, a.magnitude * b.magnitude / (divisor * divisor)};
     }
     friend bool operator>(tracked const &a, tracked const &b) noexcept { return a.value > b.value; }
     friend bool operator<(tracked const &a, tracked const &b) noexcept { return a.value < b.value; }
@@ -1550,19 +1536,18 @@ struct tracked {
     tracked saturating_add(tracked const &other) const noexcept { return *this + other; }
     tracked saturating_mul(tracked const &other) const noexcept { return *this * other; }
 
-    /** The radicand's error shrinks by the derivative 1 / (2√v), and the root rounds once more. */
+    /** The radicand's error shrinks by the derivative 1 / (2√v). */
     tracked sqrt() const noexcept {
         value_type_ const root = square_root_reference(value);
         double const root_magnitude = to_double(root);
-        return {root, nk::max_of(magnitude / (2 * root_magnitude), root_magnitude), term_roundings + 1, sum_roundings};
+        return {root, nk::max_of(magnitude / (2 * root_magnitude), root_magnitude)};
     }
 
-    /** The argument's error shrinks by the derivative 1 / v, and the logarithm rounds once more. */
+    /** The argument's error shrinks by the derivative 1 / v. */
     tracked log() const noexcept {
         value_type_ const logarithm = value.log();
         double const argument = to_double(value.abs());
-        return {logarithm, nk::max_of(magnitude / argument, to_double(logarithm.abs())), term_roundings + 1,
-                sum_roundings};
+        return {logarithm, nk::max_of(magnitude / argument, to_double(logarithm.abs()))};
     }
 };
 
@@ -1590,8 +1575,7 @@ double half_ulp(double value) noexcept {
 /** Accumulator for error statistics across multiple test trials. */
 struct error_stats_t {
     comparison_family_t family = comparison_family_t::approximate_k;
-    nk_f64_t term_error_bound = 0;
-    nk_f64_t sum_error_bound = 0;
+    nk_error_bound_t error_bound {};
 
     /** The type of the results recorded, which picks their ULP threshold. */
     nk_dtype_t result_dtype = nk_dtype_unknown_k;
@@ -1612,15 +1596,13 @@ struct error_stats_t {
 
     explicit error_stats_t(comparison_family_t family = comparison_family_t::approximate_k) noexcept : family(family) {}
 
-    /** Judges results against tracked references, each term adding up to @p term_error_bound of
-     *  Σ|terms|, like the `nk_*_error_bound` helpers return; zero demands exact results. */
-    explicit error_stats_t(nk_f64_t term_error_bound) noexcept : error_stats_t(term_error_bound, term_error_bound) {}
-
-    /** Judges results whose terms round within @p term_error_bound and whose sums, kept in a wider
-     *  type, round within @p sum_error_bound. */
-    error_stats_t(nk_f64_t term_error_bound, nk_f64_t sum_error_bound) noexcept
-        : family(term_error_bound == 0 ? comparison_family_t::exact_k : comparison_family_t::bounded_k),
-          term_error_bound(term_error_bound), sum_error_bound(sum_error_bound) {}
+    /** Judges results against tracked references within @p error_bound, as the error bound helpers
+     *  of each family return it; all zeros demand exact results. */
+    explicit error_stats_t(nk_error_bound_t error_bound) noexcept
+        : family(error_bound.relative == 0 && error_bound.magnitude == 0 && error_bound.absolute == 0
+                     ? comparison_family_t::exact_k
+                     : comparison_family_t::bounded_k),
+          error_bound(error_bound) {}
 
     /** Records a boolean property, which @p property names when it does not hold. Only the first
      *  property to fail records a failed check at @p where , as a property can fail on every trial,
@@ -1679,14 +1661,17 @@ struct error_stats_t {
     }
 
     /** Records a result against a tracked reference: integers exactly once it rounds into them,
-     *  floats within @c term_error_bound of its magnitude per rounding of a term, and
-     *  @c sum_error_bound per rounding of a sum. An infinite result passes only against a reference
-     *  that is not finite itself, as a finite true result never yields one. */
+     *  floats within @c error_bound of the reference and its magnitude. An infinite result passes
+     *  only against a reference that is not finite, as no finite true result yields one. */
     template <typename actual_type_, typename value_type_>
     void accumulate(actual_type_ actual, tracked<value_type_> const &expected) noexcept {
-        nk_f64_t const bound = ((expected.term_roundings + 1) * term_error_bound +
-                                expected.sum_roundings * sum_error_bound) *
-                               expected.magnitude;
+        // A complex modulus scales its parts first, so a finite one near the range doesn't overflow
+        nk_f64_t relative = 0;
+        if constexpr (nk::is_complex_dtype<actual_type_>())
+            relative = std::hypot(error_bound.relative * to_double(expected.value.real()),
+                                  error_bound.relative * to_double(expected.value.imag()));
+        else relative = error_bound.relative * std::fabs(to_double(expected.value));
+        nk_f64_t const bound = relative + error_bound.magnitude * expected.magnitude + error_bound.absolute;
         if constexpr (nk::is_integral_dtype<actual_type_>())
             accumulate_scalar(actual, narrow<actual_type_>(expected.value));
         else if constexpr (nk::is_complex_dtype<actual_type_>())
@@ -1750,13 +1735,13 @@ struct error_stats_t {
 
     void reset() noexcept {
         error_stats_t fresh {family};
-        fresh.term_error_bound = term_error_bound;
+        fresh.error_bound = error_bound;
         *this = fresh;
     }
 
     void merge(error_stats_t const &other) noexcept {
         if (other.count == 0) return;
-        if (count == 0) family = other.family, term_error_bound = other.term_error_bound;
+        if (count == 0) family = other.family, error_bound = other.error_bound;
         else expect_true(family == other.family, "merged stats of another comparison family");
         max_absolute_error = nk::max_of(max_absolute_error, other.max_absolute_error);
         max_relative_error = nk::max_of(max_relative_error, other.max_relative_error);
