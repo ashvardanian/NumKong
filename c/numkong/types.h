@@ -184,8 +184,13 @@
 #else
 
 /** GCC checks @c always_inline at the call as written, so a generic caller outside a target region
- *  needs plain inline. */
+ *  needs plain inline. On Arm, @c noclone keeps IPA-CP from cloning a helper around an SME caller's
+ *  vector length, outside the SVE target that constant needs. */
+#if defined(__aarch64__) && !defined(__CUDACC__)
+#define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ __attribute__((noclone)) NUMKONG_C_INLINE_
+#else
 #define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_
+#endif
 #define NUMKONG_OUTLINED NUMKONG_MAYBE_UNUSED_ __attribute__((noinline)) static
 #endif
 
