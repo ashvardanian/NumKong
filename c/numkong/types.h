@@ -1364,6 +1364,16 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #if !defined(__clang__)
 #pragma GCC pop_options
 #endif
+/*  GCC's `altivec.h` defines @c bool, @c vector and @c pixel in every C mode; kernels spell
+ *  @c __vector and @c __bool. Before C23 the undef also drops `stdbool.h`'s @c bool, so it comes
+ *  back when that header came first. */
+#undef bool
+#undef vector
+#undef pixel
+#if !defined(__cplusplus) && defined(__bool_true_false_are_defined) && \
+    (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+#define bool _Bool
+#endif
 #endif
 #if NUMKONG_ARCH_WASM_V128_
 #include <wasm_simd128.h>
@@ -1444,14 +1454,7 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #endif
 #endif
 
-/*  AltiVec defines @c bool, @c vector, and @c pixel as macros, which conflict with C++. We use
- *  @c __vector directly in our code, so undef the problematic macros. */
 #if NUMKONG_ARCH_PPC64_POWERVSX_
-#ifdef __cplusplus
-#undef bool
-#undef vector
-#undef pixel
-#endif
 typedef __vector unsigned char nk_vu8x16_t;
 typedef __vector unsigned short nk_vu16x8_t;
 typedef __vector unsigned int nk_vu32x4_t;

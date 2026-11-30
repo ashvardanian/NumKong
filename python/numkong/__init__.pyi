@@ -1717,6 +1717,7 @@ def fma(
     alpha: float = 1,
     beta: float = 1,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a × b + beta × c element-wise over three tensors of one shape.
@@ -1731,6 +1732,7 @@ def fma(
       alpha: Scale of the product of `a` and `b`.
       beta: Scale of `c`.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1743,6 +1745,7 @@ def blend(
     alpha: float = 1,
     beta: float = 1,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta × b element-wise over two tensors of one shape.
@@ -1756,6 +1759,7 @@ def blend(
       alpha: Scale of `a`.
       beta: Scale of `b`.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1832,6 +1836,7 @@ def scale(
     alpha: float = 1,
     beta: float = 0,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta element-wise over a tensor of any rank.
@@ -1844,6 +1849,7 @@ def scale(
       alpha: Multiplicative scale.
       beta: Additive offset.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1856,6 +1862,7 @@ def add(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Add two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -1869,6 +1876,7 @@ def add(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1881,6 +1889,7 @@ def multiply(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Multiply two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -1894,6 +1903,7 @@ def multiply(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1909,6 +1919,7 @@ def rmsnorm(
     out: _BufferType | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm, `y = x * rsqrt(mean(x^2) + epsilon) * gamma`, in place unless `out` is given.
@@ -1922,6 +1933,7 @@ def rmsnorm(
       out: Output buffer, same shape and dtype as `x`, may alias `x`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon. For e4m3, pass it in code units and fold the output scale into `gamma`.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1934,6 +1946,7 @@ def rmscast(
     out: _BufferType | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm of dot products back into the `dtype` they multiplied, rounding like the cast.
@@ -1949,6 +1962,7 @@ def rmscast(
       out: Output buffer of the shape of `x` and of `dtype`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon, added to the mean square of the raw input.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     Integer outputs round to nearest even and saturate, with `gamma` carrying the quantization
     scale; uint8 suits only non-negative activations.
@@ -1963,6 +1977,7 @@ def swiglu(
     out: _BufferType | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Fused SwiGLU, `y = silu(gate) * up`, in place unless `out` is given.
@@ -1976,6 +1991,118 @@ def swiglu(
       out: Output buffer, same shape and dtype as `gate`, may alias `gate`.
       gate_scale: Tensor scale of `gate`.
       output_scale: Multiplier on the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+    """
+    ...
+
+def swiglu_gradients(
+    gate: _BufferType,
+    up: _BufferType | None,
+    y_gradient: _BufferType,
+    /,
+    *,
+    gate_gradient: _BufferType | None = None,
+    up_gradient: _BufferType | None = None,
+    gate_scale: float = 1.0,
+    output_scale: float = 1.0,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor | None]:
+    """Gradients of swiglu() for `gate` and `up`, in float32, recomputed from the forward's inputs.
+
+    Args:
+      gate: The forward's gate of dtype float32, float16, or bfloat16, with a contiguous last axis.
+      up: The forward's up, same shape and dtype as `gate`, or None for plain SiLU.
+      y_gradient: float32 gradient of the forward's output, shaped like `gate`.
+      gate_gradient: float32 output shaped like `gate`, such as a slice of a fused buffer.
+      up_gradient: float32 output shaped like `up`.
+      gate_scale: The forward's gate scale.
+      output_scale: The forward's output scale.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    Returns:
+      The gate and up gradients, the given ones or new ones, with None for `up` under plain SiLU.
+    """
+    ...
+
+def rmsnorm_gradients(
+    x: _BufferType,
+    gamma: _BufferType | None,
+    y_gradient: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    gamma_gradient: _BufferType | None = None,
+    groups: int = 1,
+    epsilon: float = 1e-6,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor | None]:
+    """Gradients of rmsnorm() for `x` and `gamma`, in float32, recomputed from the forward's input.
+
+    The gamma gradient sums partials of 256 rows in a fixed order, so its bits do not depend on `threads`.
+
+    Args:
+      x: The forward's input of dtype float32, float16, or bfloat16, with a contiguous last axis.
+      gamma: The forward's float32 gain of length `columns`, or None for unit scale.
+      y_gradient: float32 gradient of the forward's output, shaped like `x`.
+      out: float32 gradient of `x`, shaped like `x`, such as a slice of a fused buffer.
+      gamma_gradient: float32 vector of `columns` values, overwritten with the sum over all rows.
+      groups: Independent sub-vectors per row.
+      epsilon: The forward's variance epsilon.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    Returns:
+      The gradients of `x` and `gamma`, the given ones or new ones, with None for `gamma` when it is None.
+    """
+    ...
+
+def cross_entropy(
+    logits: _BufferType,
+    targets: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    log_sum_exp: _BufferType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor | None:
+    """Softmax cross-entropy of each row of `logits` against its target class, in float32.
+
+    Args:
+      logits: Rows of class logits of dtype float32 or bfloat16, with a contiguous last axis.
+      targets: Contiguous uint32 or int32 target class per row; targets outside the classes are
+        ignored with a zero loss.
+      out: Contiguous float32 vector of the losses, one per row.
+      log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+    """
+    ...
+
+def cross_entropy_gradients(
+    logits: _BufferType,
+    targets: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    losses: _BufferType | None = None,
+    log_sum_exp: _BufferType | None = None,
+    scale: float = 1.0,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor | None:
+    """Gradient of cross_entropy() for `logits`, `scale * (softmax(logits) - one_hot(targets))`, in float32.
+
+    The same single pass per row also writes the losses and the log-sum-exp when asked.
+
+    Args:
+      logits: Rows of class logits of dtype float32 or bfloat16, with a contiguous last axis.
+      targets: Contiguous uint32 or int32 target class per row; rows of ignored targets get zeros.
+      out: float32 gradient shaped like `logits`, which may be float32 `logits` themselves.
+      losses: Contiguous float32 vector receiving each row's loss.
+      log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
+      scale: Multiplies every gradient, like `1 / rows` for the mean loss.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 

@@ -39,6 +39,18 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
 /** Fused SwiGLU: y = silu(gate) * up, up=None gives plain SiLU. */
 PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
+/** Gradients of the fused SwiGLU for its gate and up, in F32. */
+PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** Gradients of the grouped RMSNorm for its input and gain, in F32. */
+PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** Softmax cross-entropy losses of rows of logits against their targets. */
+PyObject *api_cross_entropy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** Gradient of the softmax cross-entropy for its logits, with the losses in the same pass. */
+PyObject *api_cross_entropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
 extern char const doc_fma[];
 extern char const doc_blend[];
 extern char const doc_scale[];
@@ -47,6 +59,10 @@ extern char const doc_multiply[];
 extern char const doc_rmsnorm[];
 extern char const doc_rmscast[];
 extern char const doc_swiglu[];
+extern char const doc_swiglu_gradients[];
+extern char const doc_rmsnorm_gradients[];
+extern char const doc_cross_entropy[];
+extern char const doc_cross_entropy_gradients[];
 
 #ifdef __cplusplus
 }

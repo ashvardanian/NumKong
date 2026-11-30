@@ -50,6 +50,136 @@ nk_status_t blend_f64_with_blas(nk_f64_t const *a, nk_f64_t const *b, nk_size_t 
 
 #endif // NUMKONG_COMPARE_TO_BLAS || NUMKONG_COMPARE_TO_MKL || NUMKONG_COMPARE_TO_ACCELERATE
 
+/** Rows of one training batch the gradient benchmarks time at once, the token count PyTorch's
+ *  matching backward is measured at. */
+inline constexpr std::size_t training_rows_k = 4096;
+
+/** Times the SwiGLU gradients over @p rows rows of @p columns gate and up values; @c bytes counts
+ *  both inputs, the output gradient and both gradients once. */
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void measure_swiglu_gradients(loop_t &loop, bench_settings_t const &env, host_backend_t backend, kernel_type_ kernel,
+                              std::size_t rows, std::size_t columns) {
+    using input_t = typename nk::type_for<input_dtype_>::type;
+    using inputs_t = nk::vector<input_t, host_backend_t::allocator<input_t>>;
+    using gradients_t = nk::vector<nk::f32_t, host_backend_t::allocator<nk::f32_t>>;
+    std::size_t const count = rows * columns, input_stride = columns * sizeof(typename input_t::raw_t);
+    std::size_t const gradient_stride = columns * sizeof(nk_f32_t);
+    std::size_t const set_bytes = count * (2 * sizeof(typename input_t::raw_t) + 3 * sizeof(nk_f32_t));
+    std::vector<std::array<inputs_t, 2>> inputs(backend.input_sets(bytes_t {set_bytes}));
+    std::vector<std::array<gradients_t, 3>> gradients(inputs.size());
+    for (std::size_t set = 0; set != inputs.size(); ++set) {
+        auto [gate, gate_status] = random_upload<input_dtype_>(backend, count, env.seed);
+        auto [up, up_status] = random_upload<input_dtype_>(backend, count, env.seed + 1);
+        auto [y_gradient, y_gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 2);
+        auto [gate_gradient, gate_gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 3);
+        auto [up_gradient, up_gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 4);
+        if (!nk::succeeded(gate_status) || !nk::succeeded(up_status) || !nk::succeeded(y_gradient_status) ||
+            !nk::succeeded(gate_gradient_status) || !nk::succeeded(up_gradient_status))
+            return loop.skip("set allocation failed");
+        inputs[set] = {std::move(gate), std::move(up)};
+        gradients[set] = {std::move(y_gradient), std::move(gate_gradient), std::move(up_gradient)};
+    }
+    bool const timed = time_rotating(loop, backend, inputs.size(), [&](std::size_t index) {
+        return backend.call(kernel, inputs[index][0].raw_values_data(), inputs[index][1].raw_values_data(),
+                            gradients[index][0].raw_values_data(), gradients[index][1].raw_values_data(),
+                            gradients[index][2].raw_values_data(), rows, columns, input_stride, input_stride,
+                            gradient_stride, gradient_stride, gradient_stride, 1.0f, 1.0f);
+    });
+    if (timed) loop.byte_rate(double(set_bytes));
+}
+
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void run_swiglu_gradients(bench_settings_t const &env, std::string const &name, kernel_type_ *kernel) {
+    run_benchmark(env, token_rows_name(name, training_rows_k, env.batch_per_core),
+                  measure_swiglu_gradients<input_dtype_, kernel_type_ *>, host_backend_t {}, kernel, training_rows_k,
+                  env.batch_per_core);
+}
+
+/** Times the RMSNorm gradients over @p rows rows of @p columns values, one group with a unit γ
+ *  each, into one partial of the gain's gradient; @c bytes counts the input, the output gradient
+ *  and the input gradient once. */
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void measure_rmsnorm_gradients(loop_t &loop, bench_settings_t const &env, host_backend_t backend, kernel_type_ kernel,
+                               std::size_t rows, std::size_t columns) {
+    using input_t = typename nk::type_for<input_dtype_>::type;
+    using inputs_t = nk::vector<input_t, host_backend_t::allocator<input_t>>;
+    using gradients_t = nk::vector<nk::f32_t, host_backend_t::allocator<nk::f32_t>>;
+    std::size_t const count = rows * columns, input_stride = columns * sizeof(typename input_t::raw_t);
+    std::size_t const gradient_stride = columns * sizeof(nk_f32_t);
+    std::vector<nk::f32_t> const ones(columns, nk::f32_t(1.0f));
+    auto [gamma, gamma_status] = upload(backend, ones.data(), columns);
+    auto [gamma_gradient, gamma_gradient_status] = upload(backend, ones.data(), columns);
+    if (!nk::succeeded(gamma_status) || !nk::succeeded(gamma_gradient_status))
+        return loop.skip("gamma allocation failed");
+    std::size_t const set_bytes = count * (sizeof(typename input_t::raw_t) + 2 * sizeof(nk_f32_t));
+    std::vector<inputs_t> inputs(backend.input_sets(bytes_t {set_bytes}));
+    std::vector<std::array<gradients_t, 2>> gradients(inputs.size());
+    for (std::size_t set = 0; set != inputs.size(); ++set) {
+        auto [x, x_status] = random_upload<input_dtype_>(backend, count, env.seed);
+        auto [y_gradient, y_gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 1);
+        auto [x_gradient, x_gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 2);
+        if (!nk::succeeded(x_status) || !nk::succeeded(y_gradient_status) || !nk::succeeded(x_gradient_status))
+            return loop.skip("set allocation failed");
+        inputs[set] = std::move(x);
+        gradients[set] = {std::move(y_gradient), std::move(x_gradient)};
+    }
+    bool const timed = time_rotating(loop, backend, inputs.size(), [&](std::size_t index) {
+        return backend.call(kernel, inputs[index].raw_values_data(), gamma.raw_values_data(),
+                            gradients[index][0].raw_values_data(), gradients[index][1].raw_values_data(),
+                            gamma_gradient.raw_values_data(), rows, std::size_t(1), columns, input_stride,
+                            gradient_stride, gradient_stride, 1e-6f);
+    });
+    if (timed) loop.byte_rate(double(set_bytes));
+}
+
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void run_rmsnorm_gradients(bench_settings_t const &env, std::string const &name, kernel_type_ *kernel) {
+    run_benchmark(env, token_rows_name(name, training_rows_k, env.batch_per_core),
+                  measure_rmsnorm_gradients<input_dtype_, kernel_type_ *>, host_backend_t {}, kernel, training_rows_k,
+                  env.batch_per_core);
+}
+
+/** Times the cross-entropy losses and logits gradient over @p rows rows of @p classes logits;
+ *  @c bytes counts the logits and their gradient once. */
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void measure_crossentropy(loop_t &loop, bench_settings_t const &env, host_backend_t backend, kernel_type_ kernel,
+                          std::size_t rows, std::size_t classes) {
+    using input_t = typename nk::type_for<input_dtype_>::type;
+    using inputs_t = nk::vector<input_t, host_backend_t::allocator<input_t>>;
+    using gradients_t = nk::vector<nk::f32_t, host_backend_t::allocator<nk::f32_t>>;
+    std::size_t const count = rows * classes, logits_stride = classes * sizeof(typename input_t::raw_t);
+    std::vector<nk::u32_t> host_targets(rows);
+    for (std::size_t row = 0; row != rows; ++row) host_targets[row] = nk::u32_t(nk_u32_t(row * 7919 % classes));
+    auto [targets, targets_status] = upload(backend, host_targets.data(), rows);
+    auto [losses, losses_status] = random_upload<nk_f32_k>(backend, rows, env.seed);
+    auto [log_sum_exp, log_sum_exp_status] = random_upload<nk_f32_k>(backend, rows, env.seed);
+    if (!nk::succeeded(targets_status) || !nk::succeeded(losses_status) || !nk::succeeded(log_sum_exp_status))
+        return loop.skip("row allocation failed");
+    std::size_t const set_bytes = count * (sizeof(typename input_t::raw_t) + sizeof(nk_f32_t));
+    std::vector<inputs_t> logits(backend.input_sets(bytes_t {set_bytes}));
+    std::vector<gradients_t> gradients(logits.size());
+    for (std::size_t set = 0; set != logits.size(); ++set) {
+        auto [uploaded, upload_status] = random_upload<input_dtype_>(backend, count, env.seed);
+        auto [gradient, gradient_status] = random_upload<nk_f32_k>(backend, count, env.seed + 1);
+        if (!nk::succeeded(upload_status) || !nk::succeeded(gradient_status)) return loop.skip("set allocation failed");
+        logits[set] = std::move(uploaded);
+        gradients[set] = std::move(gradient);
+    }
+    bool const timed = time_rotating(loop, backend, logits.size(), [&](std::size_t index) {
+        return backend.call(kernel, logits[index].raw_values_data(), targets.raw_values_data(),
+                            losses.raw_values_data(), log_sum_exp.raw_values_data(), gradients[index].raw_values_data(),
+                            rows, classes, logits_stride, classes * sizeof(nk_f32_t), 1.0f / rows);
+    });
+    if (timed) loop.byte_rate(double(set_bytes));
+}
+
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void run_crossentropy(bench_settings_t const &env, std::string const &name, kernel_type_ *kernel) {
+    run_benchmark(env, token_rows_name(name, training_rows_k, env.batch_per_core),
+                  measure_crossentropy<input_dtype_, kernel_type_ *>, host_backend_t {}, kernel, training_rows_k,
+                  env.batch_per_core);
+}
+
 void bench_each(bench_settings_t const &env) {
     constexpr nk_dtype_t i8_k = nk_i8_k;
     constexpr nk_dtype_t u8_k = nk_u8_k;
@@ -113,6 +243,14 @@ void bench_each(bench_settings_t const &env) {
         run_swiglu<e4m3_k>(env, "each_swiglu_e4m3_neon", nk_each_swiglu_e4m3_neon);
         run_rmsnorm<e4m3_k>(env, "each_rmsnorm_e4m3_neon", nk_each_rmsnorm_e4m3_neon);
         run_rmsnorm<f32_k, bf16_k>(env, "each_rmscast_bf16_neon", nk_each_rmscast_bf16_neon);
+        run_swiglu_gradients<f32_k>(env, "each_swiglu_gradients_f32_neon", nk_each_swiglu_gradients_f32_neon);
+        run_swiglu_gradients<f16_k>(env, "each_swiglu_gradients_f16_neon", nk_each_swiglu_gradients_f16_neon);
+        run_swiglu_gradients<bf16_k>(env, "each_swiglu_gradients_bf16_neon", nk_each_swiglu_gradients_bf16_neon);
+        run_rmsnorm_gradients<f32_k>(env, "each_rmsnorm_gradients_f32_neon", nk_each_rmsnorm_gradients_f32_neon);
+        run_rmsnorm_gradients<f16_k>(env, "each_rmsnorm_gradients_f16_neon", nk_each_rmsnorm_gradients_f16_neon);
+        run_rmsnorm_gradients<bf16_k>(env, "each_rmsnorm_gradients_bf16_neon", nk_each_rmsnorm_gradients_bf16_neon);
+        run_crossentropy<f32_k>(env, "each_crossentropy_f32_neon", nk_each_crossentropy_f32_neon);
+        run_crossentropy<bf16_k>(env, "each_crossentropy_bf16_neon", nk_each_crossentropy_bf16_neon);
         // e5m2
         run_each<e5m2_k, sum_k>(env, "each_sum_e5m2_neon", nk_each_sum_e5m2_neon);
         run_each<e5m2_k, scale_k>(env, "each_scale_e5m2_neon", nk_each_scale_e5m2_neon);
@@ -223,6 +361,15 @@ void bench_each(bench_settings_t const &env) {
         run_rmsnorm<bf16_k>(env, "each_rmsnorm_bf16_haswell", nk_each_rmsnorm_bf16_haswell);
         run_rmsnorm<e4m3_k>(env, "each_rmsnorm_e4m3_haswell", nk_each_rmsnorm_e4m3_haswell);
         run_rmsnorm<f32_k, bf16_k>(env, "each_rmscast_bf16_haswell", nk_each_rmscast_bf16_haswell);
+        run_swiglu_gradients<f32_k>(env, "each_swiglu_gradients_f32_haswell", nk_each_swiglu_gradients_f32_haswell);
+        run_swiglu_gradients<f16_k>(env, "each_swiglu_gradients_f16_haswell", nk_each_swiglu_gradients_f16_haswell);
+        run_swiglu_gradients<bf16_k>(env, "each_swiglu_gradients_bf16_haswell", nk_each_swiglu_gradients_bf16_haswell);
+        run_rmsnorm_gradients<f32_k>(env, "each_rmsnorm_gradients_f32_haswell", nk_each_rmsnorm_gradients_f32_haswell);
+        run_rmsnorm_gradients<f16_k>(env, "each_rmsnorm_gradients_f16_haswell", nk_each_rmsnorm_gradients_f16_haswell);
+        run_rmsnorm_gradients<bf16_k>(env, "each_rmsnorm_gradients_bf16_haswell",
+                                      nk_each_rmsnorm_gradients_bf16_haswell);
+        run_crossentropy<f32_k>(env, "each_crossentropy_f32_haswell", nk_each_crossentropy_f32_haswell);
+        run_crossentropy<bf16_k>(env, "each_crossentropy_bf16_haswell", nk_each_crossentropy_bf16_haswell);
         // e4m3
         run_each<e4m3_k, sum_k>(env, "each_sum_e4m3_haswell", nk_each_sum_e4m3_haswell);
         run_each<e4m3_k, scale_k>(env, "each_scale_e4m3_haswell", nk_each_scale_e4m3_haswell);
@@ -296,6 +443,15 @@ void bench_each(bench_settings_t const &env) {
         run_rmsnorm<bf16_k>(env, "each_rmsnorm_bf16_skylake", nk_each_rmsnorm_bf16_skylake);
         run_rmsnorm<e4m3_k>(env, "each_rmsnorm_e4m3_skylake", nk_each_rmsnorm_e4m3_skylake);
         run_rmsnorm<f32_k, bf16_k>(env, "each_rmscast_bf16_skylake", nk_each_rmscast_bf16_skylake);
+        run_swiglu_gradients<f32_k>(env, "each_swiglu_gradients_f32_skylake", nk_each_swiglu_gradients_f32_skylake);
+        run_swiglu_gradients<f16_k>(env, "each_swiglu_gradients_f16_skylake", nk_each_swiglu_gradients_f16_skylake);
+        run_swiglu_gradients<bf16_k>(env, "each_swiglu_gradients_bf16_skylake", nk_each_swiglu_gradients_bf16_skylake);
+        run_rmsnorm_gradients<f32_k>(env, "each_rmsnorm_gradients_f32_skylake", nk_each_rmsnorm_gradients_f32_skylake);
+        run_rmsnorm_gradients<f16_k>(env, "each_rmsnorm_gradients_f16_skylake", nk_each_rmsnorm_gradients_f16_skylake);
+        run_rmsnorm_gradients<bf16_k>(env, "each_rmsnorm_gradients_bf16_skylake",
+                                      nk_each_rmsnorm_gradients_bf16_skylake);
+        run_crossentropy<f32_k>(env, "each_crossentropy_f32_skylake", nk_each_crossentropy_f32_skylake);
+        run_crossentropy<bf16_k>(env, "each_crossentropy_bf16_skylake", nk_each_crossentropy_bf16_skylake);
         // e4m3
         run_each<e4m3_k, sum_k>(env, "each_sum_e4m3_skylake", nk_each_sum_e4m3_skylake);
         run_each<e4m3_k, scale_k>(env, "each_scale_e4m3_skylake", nk_each_scale_e4m3_skylake);
@@ -355,6 +511,7 @@ void bench_each(bench_settings_t const &env) {
     if (section(env, "Elementwise Operations Genoa", nk_cap_genoa_k)) {
         run_rmsnorm<bf16_k>(env, "each_rmsnorm_bf16_genoa", nk_each_rmsnorm_bf16_genoa);
         run_rmsnorm<e4m3_k>(env, "each_rmsnorm_e4m3_genoa", nk_each_rmsnorm_e4m3_genoa);
+        run_rmsnorm_gradients<bf16_k>(env, "each_rmsnorm_gradients_bf16_genoa", nk_each_rmsnorm_gradients_bf16_genoa);
     }
 #endif // NUMKONG_TARGET_GENOA
 
@@ -448,6 +605,14 @@ void bench_each(bench_settings_t const &env) {
     run_rmsnorm<bf16_k>(env, "each_rmsnorm_bf16_serial", nk_each_rmsnorm_bf16_serial);
     run_rmsnorm<e4m3_k>(env, "each_rmsnorm_e4m3_serial", nk_each_rmsnorm_e4m3_serial);
     run_rmsnorm<i32_k, i8_k>(env, "each_rmscast_i8_serial", nk_each_rmscast_i8_serial);
+    run_swiglu_gradients<f32_k>(env, "each_swiglu_gradients_f32_serial", nk_each_swiglu_gradients_f32_serial);
+    run_swiglu_gradients<f16_k>(env, "each_swiglu_gradients_f16_serial", nk_each_swiglu_gradients_f16_serial);
+    run_swiglu_gradients<bf16_k>(env, "each_swiglu_gradients_bf16_serial", nk_each_swiglu_gradients_bf16_serial);
+    run_rmsnorm_gradients<f32_k>(env, "each_rmsnorm_gradients_f32_serial", nk_each_rmsnorm_gradients_f32_serial);
+    run_rmsnorm_gradients<f16_k>(env, "each_rmsnorm_gradients_f16_serial", nk_each_rmsnorm_gradients_f16_serial);
+    run_rmsnorm_gradients<bf16_k>(env, "each_rmsnorm_gradients_bf16_serial", nk_each_rmsnorm_gradients_bf16_serial);
+    run_crossentropy<f32_k>(env, "each_crossentropy_f32_serial", nk_each_crossentropy_f32_serial);
+    run_crossentropy<bf16_k>(env, "each_crossentropy_bf16_serial", nk_each_crossentropy_bf16_serial);
     // Serial fallbacks — e4m3, e5m2, e2m3, e3m2
     run_each<e4m3_k, sum_k>(env, "each_sum_e4m3_serial", nk_each_sum_e4m3_serial);
     run_each<e4m3_k, scale_k>(env, "each_scale_e4m3_serial", nk_each_scale_e4m3_serial);

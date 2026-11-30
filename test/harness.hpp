@@ -240,8 +240,7 @@ constexpr bool is_tracked<tracked<value_type_>> = true;
 template <typename target_type_, typename scalar_type_>
 target_type_ widen(scalar_type_ value) noexcept {
     if constexpr (std::is_same_v<target_type_, scalar_type_>) return value;
-    else if constexpr (is_tracked<target_type_>)
-        return target_type_(widen<typename target_type_::reference_t>(value));
+    else if constexpr (is_tracked<target_type_>) return target_type_(widen<typename target_type_::reference_t>(value));
     else if constexpr (is_narrow_float<scalar_type_>()) return target_type_(narrow_to_f32(value));
     else if constexpr (std::is_same_v<scalar_type_, f16c_t> || std::is_same_v<scalar_type_, bf16c_t>) {
         using component_t = typename target_type_::component_t;
@@ -1975,6 +1974,193 @@ void fill_random_bits(generator_type_ &generator, nk::vector<scalar_type_, alloc
     for (std::size_t index = 0; index < vector.size_bytes(); index++)
         bytes[index] = static_cast<std::uint8_t>(byte(generator));
 }
+
+#pragma region Special Values
+
+/** The magnitudes of the special-values lattice: zero, the smallest subnormal and normal, one, 2⁶⁰,
+ *  2¹⁰⁰, the largest finite value of the operand's type, infinity, and NaN. */
+enum class special_magnitude_t : std::uint8_t {
+    zero_k,
+    subnormal_k,
+    normal_k,
+    one_k,
+    large_k,
+    huge_k,
+    largest_k,
+    infinity_k,
+    nan_k,
+};
+
+/** One lattice value: a magnitude and its sign. */
+struct special_value_t {
+    special_magnitude_t magnitude;
+    bool negative;
+};
+
+/** Where a sweep places its values: where every output sees them, where a mask or an ignored row
+ *  hides them, in padding past what a call reads, or last in a tail of the case's width. */
+enum class special_position_t : std::uint8_t {
+    visible_k,
+    masked_k,
+    padded_k,
+    tail_k,
+};
+
+/** How a sweep places its value: alone, twice in one reduction, or beside its own negation. */
+enum class special_placement_t : std::uint8_t {
+    single_k,
+    pair_k,
+    opposing_k,
+};
+
+/** One case of a special-values sweep; @c index tells cases apart, so families rotate the
+ *  operand and the width by it instead of crossing every one. */
+struct special_case_t {
+    special_value_t value;
+    special_placement_t placement;
+    special_position_t position;
+    std::size_t index;
+};
+
+/** The spelling a failed sweep case prints a lattice value in. */
+inline std::string format_as(special_value_t value) {
+    constexpr char const *names[] = {"0", "subnormal", "normal", "1", "2^60", "2^100", "max", "inf", "NaN"};
+    return fmt::format("{}{}", value.negative ? "-" : "+", names[static_cast<std::size_t>(value.magnitude)]);
+}
+
+/** The spelling a failed sweep case prints a position in. */
+inline std::string_view format_as(special_position_t position) {
+    constexpr std::string_view names[] = {"visible", "masked", "padded", "tail"};
+    return names[static_cast<std::size_t>(position)];
+}
+
+/** The spelling a failed sweep case prints a placement in. */
+inline std::string_view format_as(special_placement_t placement) {
+    constexpr std::string_view names[] = {"single", "pair", "opposing"};
+    return names[static_cast<std::size_t>(placement)];
+}
+
+/** Every lattice value alone at every position, then each in a pair and, for non-negative ones,
+ *  beside its negation, at positions that rotate with the case. */
+inline std::vector<special_case_t> special_cases() {
+    constexpr special_position_t positions[] = {special_position_t::visible_k, special_position_t::masked_k,
+                                                special_position_t::padded_k, special_position_t::tail_k};
+    std::vector<special_case_t> cases;
+    for (std::size_t magnitude = 0; magnitude <= static_cast<std::size_t>(special_magnitude_t::nan_k); magnitude++)
+        for (bool const negative : {false, true}) {
+            special_value_t const value {static_cast<special_magnitude_t>(magnitude), negative};
+            if (negative && value.magnitude == special_magnitude_t::nan_k) continue;
+            for (special_position_t const position : positions)
+                cases.push_back({value, special_placement_t::single_k, position, cases.size()});
+            cases.push_back({value, special_placement_t::pair_k, positions[cases.size() % 4], cases.size()});
+            if (!negative)
+                cases.push_back({value, special_placement_t::opposing_k, positions[cases.size() % 4], cases.size()});
+        }
+    return cases;
+}
+
+/** Whether @p scalar_type_ holds lattice values one per element: real floats, not packed codes. */
+template <typename scalar_type_>
+constexpr bool holds_special_values() noexcept {
+    if constexpr (nk::is_integral_dtype<scalar_type_>() || nk::is_complex_dtype<scalar_type_>()) return false;
+    else if constexpr (nk::dimensions_per_value<scalar_type_>() != 1) return false;
+    else return requires { scalar_type_::positive_min(); };
+}
+
+/** @p value in @p scalar_type_, or nothing when the type holds it only rounded, saturated, or not
+ *  at all, as F16 holds no 2¹⁰⁰ and E4M3 no infinity. */
+template <typename scalar_type_>
+std::optional<double> special_value_in(special_value_t value) noexcept {
+    if constexpr (!holds_special_values<scalar_type_>()) return std::nullopt;
+    else {
+        double magnitude = 0;
+        switch (value.magnitude) {
+        case special_magnitude_t::zero_k: magnitude = 0; break;
+        case special_magnitude_t::subnormal_k:
+            if constexpr (requires { scalar_type_::subnormal_min(); })
+                magnitude = to_double(scalar_type_::subnormal_min());
+            else return std::nullopt;
+            break;
+        case special_magnitude_t::normal_k: magnitude = to_double(scalar_type_::positive_min()); break;
+        case special_magnitude_t::one_k: magnitude = 1; break;
+        case special_magnitude_t::large_k: magnitude = 0x1p60; break;
+        case special_magnitude_t::huge_k: magnitude = 0x1p100; break;
+        case special_magnitude_t::largest_k: magnitude = to_double(nk::finite_max<scalar_type_>()); break;
+        case special_magnitude_t::infinity_k: magnitude = std::numeric_limits<double>::infinity(); break;
+        case special_magnitude_t::nan_k: magnitude = std::numeric_limits<double>::quiet_NaN(); break;
+        }
+        double const signed_value = value.negative ? -magnitude : magnitude;
+        double const held = to_double(narrow<scalar_type_>(signed_value));
+        bool const same = std::isnan(signed_value)
+                              ? std::isnan(held)
+                              : held == signed_value && std::signbit(held) == std::signbit(signed_value);
+        if (!same) return std::nullopt;
+        return signed_value;
+    }
+}
+
+/** Places sweep case @p sweep in @p vector, rows of @p width values @p stride_values apart, of
+ *  which a call reads the first @p rows and the next stays past it: in the row and element its
+ *  index picks when visible, in that row past the call when masked, in the stride padding when
+ *  padded, and in the last element when in a tail. A pair repeats the value on the next element,
+ *  opposing it negated. Returns whether the type holds the value. */
+template <typename vector_type_>
+bool place_special(special_case_t const &sweep, vector_type_ &vector, std::size_t rows, std::size_t width,
+                   std::size_t stride_values) {
+    using value_t = typename vector_type_::value_type;
+    if constexpr (!holds_special_values<value_t>()) return false;
+    else {
+        std::optional<double> const value = special_value_in<value_t>(sweep.value);
+        if (!value) return false;
+        std::size_t row = sweep.index % rows, element = sweep.index % width, next = (sweep.index + 1) % width;
+        switch (sweep.position) {
+        case special_position_t::visible_k: break;
+        case special_position_t::masked_k: row = rows; break;
+        case special_position_t::padded_k: element = width, next = stride_values - 1; break;
+        case special_position_t::tail_k: element = width - 1, next = width - 2; break;
+        }
+        vector[row * stride_values + element] = narrow<value_t>(*value);
+        if (sweep.placement != special_placement_t::single_k)
+            vector[row * stride_values + next] = narrow<value_t>(
+                sweep.placement == special_placement_t::opposing_k ? -*value : *value);
+        return true;
+    }
+}
+
+/** The width of a sweep case's rows: 64, of full vectors, or a tail of 1 to 31 past it. */
+inline std::size_t special_width(special_case_t const &sweep) noexcept {
+    return sweep.position == special_position_t::tail_k ? 65 + sweep.index % 31 : 64;
+}
+
+/** Whether @p result keeps the special-values contract of its F64 @p reference: NaN exactly where
+ *  the reference is NaN, or what the cast gives in a type without one; past @p result_type_'s
+ *  finite range, the cast's infinity or saturation, or the finite extreme of the reference's sign,
+ *  as @c error_stats_t::accumulate_bounded takes it; and otherwise a finite value within @p bound
+ *  plus the rounding into @p result_type_ and one step of its subnormals. */
+template <typename result_type_>
+bool special_value_holds(result_type_ result, double reference, double bound) noexcept {
+    double const observed = to_double(result), rounded = to_double(narrow<result_type_>(reference));
+    if (std::isnan(reference)) return std::isnan(observed) || (!result_type_::has_nan() && observed == rounded);
+    double const largest = to_double(nk::finite_max<result_type_>()),
+                 smallest = to_double(nk::finite_min<result_type_>());
+    if (reference > largest || reference < smallest)
+        return observed == rounded || observed == (reference > 0 ? largest : smallest);
+    // A result below the normals rounds there once more for each intermediate that does
+    double const subnormal_step = 2 * half_ulp<result_type_>(0);
+    return std::isfinite(observed) &&
+           std::fabs(observed - reference) <= bound + half_ulp<result_type_>(reference) + subnormal_step;
+}
+
+/** Fails the case in progress for sweep case @p sweep of @p operation, printing its value,
+ *  placement and position, and its first element @p index that broke the contract, @p observed
+ *  against @p expected. */
+inline void report_special_failure(char const *operation, special_case_t const &sweep, std::size_t index,
+                                   double observed, double expected) noexcept {
+    expect_true(false, "sweep {}: {} {} at a {} position, element {}: observed {} expected {}", operation, sweep.value,
+                sweep.placement, sweep.position, index, observed, expected);
+}
+
+#pragma endregion Special Values
 
 #pragma region Backends
 

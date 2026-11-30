@@ -1360,6 +1360,11 @@ static PyMethodDef nk_methods[] = {
     {"blend", (PyCFunction)api_blend, METH_FASTCALL | METH_KEYWORDS, doc_blend},
     {"scale", (PyCFunction)api_scale, METH_FASTCALL | METH_KEYWORDS, doc_scale},
     {"swiglu", (PyCFunction)api_swiglu, METH_FASTCALL | METH_KEYWORDS, doc_swiglu},
+    {"swiglu_gradients", (PyCFunction)api_swiglu_gradients, METH_FASTCALL | METH_KEYWORDS, doc_swiglu_gradients},
+    {"rmsnorm_gradients", (PyCFunction)api_rmsnorm_gradients, METH_FASTCALL | METH_KEYWORDS, doc_rmsnorm_gradients},
+    {"cross_entropy", (PyCFunction)api_cross_entropy, METH_FASTCALL | METH_KEYWORDS, doc_cross_entropy},
+    {"cross_entropy_gradients", (PyCFunction)api_cross_entropy_gradients, METH_FASTCALL | METH_KEYWORDS,
+     doc_cross_entropy_gradients},
     {"add", (PyCFunction)api_add, METH_FASTCALL | METH_KEYWORDS, doc_add},
     {"multiply", (PyCFunction)api_multiply, METH_FASTCALL | METH_KEYWORDS, doc_multiply},
 

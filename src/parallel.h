@@ -23,21 +23,25 @@ extern "C" {
 /**
  *  @brief Work for one tile. Must be reentrant and confine writes to its own tile.
  *  @param[in] tile_index Zero-based index below the @c tile_count passed to the scheduler.
+ *  @param[in] worker_index Zero-based index of the worker running the tile, held by no other
+ *      worker of the same call, so it can pick per-worker scratch. It is below @c tile_count and
+ *      the @c threads passed to the scheduler, or @c nk_parallel_concurrency when that is 0.
  *  @param[in] context Caller-owned state, shared unsynchronized across all tiles.
  *  @return @c nk_success_k, or a failure that stops every worker from claiming more tiles.
  */
-typedef nk_status_t (*nk_tile_body_t)(nk_size_t tile_index, void *context);
+typedef nk_status_t (*nk_tile_body_t)(nk_size_t tile_index, nk_size_t worker_index, void *context);
 
-/** Logical processors available to this process, or 1 when undetectable. */
+/** Logical processors this process's affinity mask allows, or 1 when undetectable. */
 nk_size_t nk_parallel_concurrency(void);
 
 /**
  *  @brief Run @p tile_count independent tiles, at most @p threads of them at a time.
  *
  *  Tiles are claimed from a shared counter, giving the dynamic scheduling uneven workloads need.
- *  @p threads of 0 means every logical processor, and 1 runs the tiles inline on the calling
- *  thread with no pool involved. Returns once every worker stopped, after the first failure or
- *  when no tile is left. The caller must release the GIL if the bodies do not need it.
+ *  @p threads of 0 means every processor in this process's affinity mask, and 1 runs the tiles
+ *  inline on the calling thread with no pool involved. Returns once every worker stopped, after
+ *  the first failure or when no tile is left. Bodies that never touch Python objects let the
+ *  caller release the GIL around the call.
  *
  *  @return @c nk_success_k, or the first failure any tile returned.
  */

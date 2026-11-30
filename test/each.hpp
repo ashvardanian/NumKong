@@ -46,6 +46,69 @@ typename scalar_type_::scale_t random_coef(generator_type_ &gen) {
     }
 }
 
+/** Whether the sweep holds forward RMSNorm and RMScast to its oracle: off until their sums of
+ *  squares stop overflowing the F32 reduction, which a follow-up commit brings with the cases. */
+constexpr bool each_sweep_holds_forward_norms_k = false;
+
+/** SiLU, z · σ(z), in F64 at its IEEE limits: +∞ itself, −∞ a negative zero, NaN NaN. */
+inline double silu_reference(double z) noexcept {
+    if (std::isinf(z)) return z > 0 ? z : -0.0;
+    return z / (1 + std::exp(-z));
+}
+
+/** SiLU's slope, σ(z) · (1 + z · σ(−z)), in F64 at its limits: 1 at +∞, a negative zero at −∞. */
+inline double silu_slope_reference(double z) noexcept {
+    if (std::isinf(z)) return z > 0 ? 1.0 : -0.0;
+    return (1 / (1 + std::exp(-z))) * (1 + z * (1 / (1 + std::exp(z))));
+}
+
+/** The magnitude SiLU's slope rounds by, σ(z) · (1 + |z| · σ(−z)), zero past either infinity. */
+inline double silu_slope_magnitude(double z) noexcept {
+    if (std::isinf(z)) return z > 0 ? 1.0 : 0.0;
+    return (1 / (1 + std::exp(-z))) * (1 + std::fabs(z) * (1 / (1 + std::exp(z))));
+}
+
+/** One cross-entropy row's F64 loss and natural log-sum-exp. */
+struct crossentropy_reference_t {
+    double loss, log_sum_exp;
+};
+
+/** The F64 cross-entropy of the row of @p classes logits at @p first, its gradient under @p scale
+ *  written into @p gradient. A NaN logit makes all three NaN; a +∞ one gives a +∞ log-sum-exp and
+ *  loss, NaN when the target is +∞ too, and NaN gradients; a row of −∞ gives a −∞ log-sum-exp, a
+ *  +∞ loss and the negated @p scale at the target alone. A @p target past the classes is ignored:
+ *  its row keeps its log-sum-exp but has no loss and no gradient. */
+template <typename logits_vector_type_>
+crossentropy_reference_t crossentropy_reference(logits_vector_type_ const &logits, std::size_t first,
+                                                std::size_t classes, std::size_t target, double scale,
+                                                std::vector<double> &gradient) {
+    bool const ignored = target >= classes;
+    double const nan = std::numeric_limits<double>::quiet_NaN(), infinity = std::numeric_limits<double>::infinity();
+    double maximum = -infinity;
+    bool poisoned = false;
+    for (std::size_t col = 0; col < classes; col++) {
+        double const logit = to_double(logits[first + col]);
+        poisoned = poisoned || std::isnan(logit);
+        maximum = nk::max_of(maximum, logit);
+    }
+    gradient.assign(classes, 0.0);
+    if (poisoned || maximum == infinity) {
+        if (!ignored) gradient.assign(classes, nan);
+        double const target_logit = ignored ? 0 : to_double(logits[first + target]);
+        return {ignored ? 0 : poisoned || target_logit == infinity ? nan : infinity, poisoned ? nan : infinity};
+    }
+    if (maximum == -infinity) {
+        if (!ignored) gradient[target] = -scale;
+        return {ignored ? 0 : infinity, -infinity};
+    }
+    double sum = 0;
+    for (std::size_t col = 0; col < classes; col++) sum += std::exp(to_double(logits[first + col]) - maximum);
+    for (std::size_t col = 0; col < classes && !ignored; col++)
+        gradient[col] = (std::exp(to_double(logits[first + col]) - maximum) / sum - (col == target)) * scale;
+    double const loss = ignored ? 0 : (maximum - to_double(logits[first + target])) + std::log(sum);
+    return {loss, maximum + std::log(sum)};
+}
+
 /** Unified test for scale: result[i] = alpha * x[i] + beta, with α and β where the kernel reads. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t>
 error_stats_t test_scale(typename scalar_type_::scale_kernel_t kernel) {
@@ -327,6 +390,44 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
             }
         }
     }
+
+    // The special-values sweep in the inputs or the gains
+    if constexpr (each_sweep_holds_forward_norms_k)
+        for (special_case_t const &sweep : special_cases()) {
+            std::size_t const sweep_rows = 2, columns = special_width(sweep), stride = columns + 3;
+            nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns);
+            auto x = make_vector<input_t>(backend, (sweep_rows + 1) * stride);
+            auto y = make_vector<scalar_t>(backend, sweep_rows * columns);
+            auto gamma = make_vector<f32_t>(backend, 2 * stride);
+            fill_random(generator, x);
+            for (std::size_t col = 0; col < 2 * stride; col++) gamma[col] = gain_distribution(generator);
+            if (!(sweep.index % 2 ? place_special(sweep, gamma, 1, columns, stride)
+                                  : place_special(sweep, x, sweep_rows, columns, stride)))
+                continue;
+            backend.call(rmsnorm_fn, x.raw_values_data(), gamma.raw_values_data(), y.raw_values_data(), sweep_rows,
+                         std::size_t(1), columns, stride * sizeof(input_t), columns * sizeof(scalar_t), epsilon);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            // Squares sum under the row's largest finite power of two, which F64 inputs need
+            double inverse_rms[2] = {0, 0};
+            for (std::size_t row = 0; row < sweep_rows; row++) {
+                double largest = 0, sum_squares = 0;
+                for (std::size_t col = 0; col < columns; col++)
+                    if (std::isfinite(to_double(x[row * stride + col])))
+                        largest = nk::max_of(largest, std::fabs(to_double(x[row * stride + col])));
+                int const exponent = largest > 0 ? std::ilogb(largest) : 0;
+                for (std::size_t col = 0; col < columns; col++)
+                    sum_squares += std::pow(std::ldexp(to_double(x[row * stride + col]), -exponent), 2);
+                inverse_rms[row] = std::ldexp(1 / std::sqrt(sum_squares / columns + std::ldexp(epsilon, -2 * exponent)),
+                                              -exponent);
+            }
+            for (std::size_t index = 0; index < sweep_rows * columns; index++) {
+                std::size_t const row = index / columns, col = index % columns;
+                double const expected = to_double(x[row * stride + col]) * inverse_rms[row] * to_double(gamma[col]);
+                if (special_value_holds(y[index], expected, bound * std::fabs(expected))) continue;
+                report_special_failure("RMSNorm", sweep, index, to_double(y[index]), expected);
+                break;
+            }
+        }
     return stats;
 }
 
@@ -389,6 +490,676 @@ error_stats_t test_swiglu(swiglu_kernel_type_ swiglu_fn) {
                                                  : result == infinity);
             }
             stats.expect_true(held, "SiLU misses an IEEE edge");
+        }
+    }
+
+    // The special-values sweep in SiLU's gate, and in SwiGLU's gate or up rows
+    for (special_case_t const &sweep : special_cases()) {
+        std::size_t const sweep_rows = 2, columns = special_width(sweep), stride = columns + 3;
+        bool const gated = sweep.index % 3 != 0, in_up = sweep.index % 3 == 2;
+        auto gate = make_vector<scalar_t>(backend, (sweep_rows + 1) * stride),
+             up = make_vector<scalar_t>(backend, (sweep_rows + 1) * stride);
+        auto y = make_vector<scalar_t>(backend, sweep_rows * columns);
+        fill_random(generator, gate), fill_random(generator, up);
+        if (!place_special(sweep, in_up ? up : gate, sweep_rows, columns, stride)) continue;
+        backend.call(swiglu_fn, gate.raw_values_data(), gated ? up.raw_values_data() : nullptr, y.raw_values_data(),
+                     sweep_rows, columns, stride * sizeof(scalar_t), stride * sizeof(scalar_t),
+                     columns * sizeof(scalar_t), gate_scale, output_scale);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        for (std::size_t index = 0; index < sweep_rows * columns; index++) {
+            std::size_t const row = index / columns, col = index % columns;
+            double const up_value = gated ? to_double(up[row * stride + col]) : 1;
+            double const expected = silu_reference(to_double(gate[row * stride + col]) * gate_scale) * up_value *
+                                    output_scale;
+            if (special_value_holds(y[index], expected, stats.error_bound.relative * std::fabs(expected))) continue;
+            report_special_failure(gated ? "SwiGLU" : "SiLU", sweep, index, to_double(y[index]), expected);
+            break;
+        }
+    }
+    return stats;
+}
+
+/** SwiGLU gradients over a fused @b [rows,2×columns] buffer of gate and up rows against an F64
+ *  reference, then plain SiLU's with a NULL @c up, at widths with and without a vector tail. Gates
+ *  span z from −10 to 10, through the root of 1 + z × (1 − σ) near z ≈ −1.28, where the bound
+ *  scales with the magnitudes of the gate gradient's terms rather than with the gradient. Extreme
+ *  inputs with finite gradients must give them, and a NaN must reach every gradient it feeds. */
+template <typename scalar_type_, typename backend_type_ = host_backend_t, typename kernel_type_>
+error_stats_t test_swiglu_gradients(kernel_type_ kernel) {
+    using scalar_t = scalar_type_;
+
+    backend_type_ backend = make_backend<backend_type_>();
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    std::uniform_real_distribution<double> gate_distribution(-40, 40), up_distribution(-2, 2);
+    std::uniform_real_distribution<float> gradient_distribution(-1, 1);
+    nk_f64_t const bound = nk_each_swiglu_gradients_error_bound(scalar_t::dtype());
+    nk_f32_t const gate_scale = 0.25f, output_scale = 2.0f;
+    std::size_t const rows = 37;
+
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+        for (std::size_t const columns : {1, 7, 129, 1030})
+            for (bool const gated : {true, false}) {
+                std::size_t const fused_values = 2 * columns + 3, gradient_values = columns + 5;
+                auto fused = make_vector<scalar_t>(backend, rows * fused_values);
+                auto y_gradient = make_vector<f32_t>(backend, rows * gradient_values);
+                auto gate_gradient = make_vector<f32_t>(backend, rows * gradient_values);
+                auto up_gradient = make_vector<f32_t>(backend, rows * gradient_values);
+                for (std::size_t row = 0; row < rows; row++)
+                    for (std::size_t col = 0; col < columns; col++) {
+                        fused[row * fused_values + col] = narrow<scalar_t>(gate_distribution(generator));
+                        fused[row * fused_values + columns + col] = narrow<scalar_t>(up_distribution(generator));
+                        y_gradient[row * gradient_values + col] = gradient_distribution(generator);
+                    }
+                auto const *gate = fused.raw_values_data();
+                auto const *up = gated ? gate + columns : nullptr;
+                std::size_t const fused_stride = fused_values * sizeof(scalar_t);
+                std::size_t const gradient_stride = gradient_values * sizeof(nk_f32_t);
+
+                backend.call(kernel, gate, up, y_gradient.raw_values_data(), gate_gradient.raw_values_data(),
+                             gated ? up_gradient.raw_values_data() : nullptr, rows, columns, fused_stride, fused_stride,
+                             gradient_stride, gradient_stride, gradient_stride, gate_scale, output_scale);
+                if (!stats.expect_status(backend.synchronize())) return stats;
+
+                for (std::size_t row = 0; row < rows; row++)
+                    for (std::size_t col = 0; col < columns; col++) {
+                        double const z = to_double(fused[row * fused_values + col]) * gate_scale;
+                        double const up_value = gated ? to_double(fused[row * fused_values + columns + col]) : 1;
+                        double const exponential = std::exp(-z), sigmoid = 1 / (1 + exponential);
+                        double const sigmoid_gradient = to_double(y_gradient[row * gradient_values + col]) *
+                                                        output_scale * sigmoid;
+                        double const slope_term = z * exponential * sigmoid;
+                        double const gate_term = sigmoid_gradient * up_value * gate_scale;
+                        stats.accumulate_bounded(gate_gradient[row * gradient_values + col],
+                                                 gate_term * (1 + slope_term),
+                                                 bound * std::fabs(gate_term) * (1 + std::fabs(slope_term)));
+                        if (gated)
+                            stats.accumulate_bounded(up_gradient[row * gradient_values + col], sigmoid_gradient * z,
+                                                     bound * std::fabs(sigmoid_gradient * z));
+                    }
+            }
+
+    // Finite gradients of extreme inputs: z past where σ leaves F32, beside y and up whose products
+    // overflow F32 when σ multiplies last, then a NaN in each input of the last three elements
+    std::size_t const columns = 37, poisoned = columns - 3;
+    double const up_magnitude = nk::min_of(0x1p120, to_double(nk::finite_max<scalar_t>()) / 2);
+    auto gate = make_vector<scalar_t>(backend, columns), up = make_vector<scalar_t>(backend, columns);
+    auto y_gradient = make_vector<f32_t>(backend, columns), gate_gradient = make_vector<f32_t>(backend, columns);
+    auto up_gradient = make_vector<f32_t>(backend, columns);
+    for (std::size_t col = 0; col < columns; col++) {
+        bool const falling = col % 2 == 0;
+        double const z = (falling ? -1 : 1) * (100 + 100.0 * col / columns);
+        gate[col] = narrow<scalar_t>(z / gate_scale);
+        up[col] = narrow<scalar_t>(falling ? up_magnitude : 1);
+        y_gradient[col] = 0x1p100f;
+    }
+    gate[poisoned] = scalar_t::quiet_nan(), up[poisoned + 1] = scalar_t::quiet_nan();
+    y_gradient[poisoned + 2] = std::numeric_limits<float>::quiet_NaN();
+    backend.call(kernel, gate.raw_values_data(), up.raw_values_data(), y_gradient.raw_values_data(),
+                 gate_gradient.raw_values_data(), up_gradient.raw_values_data(), std::size_t(1), columns,
+                 columns * sizeof(scalar_t), columns * sizeof(scalar_t), columns * sizeof(nk_f32_t),
+                 columns * sizeof(nk_f32_t), columns * sizeof(nk_f32_t), gate_scale, output_scale);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    for (std::size_t col = 0; col < poisoned; col++) {
+        double const z = to_double(gate[col]) * gate_scale;
+        double const sigmoid = 1 / (1 + std::exp(-z)), slope_term = z * std::exp(-z) * sigmoid;
+        double const sigmoid_gradient = to_double(y_gradient[col]) * output_scale * sigmoid;
+        double const gate_term = sigmoid_gradient * to_double(up[col]) * gate_scale;
+        // Results below F32's normal range only have to round there
+        stats.accumulate_bounded(gate_gradient[col], gate_term * (1 + slope_term),
+                                 bound * std::fabs(gate_term) * (1 + std::fabs(slope_term)) + 0x1p-126);
+        stats.accumulate_bounded(up_gradient[col], sigmoid_gradient * z,
+                                 bound * std::fabs(sigmoid_gradient * z) + 0x1p-126);
+    }
+    stats.expect_true(std::isnan(to_double(gate_gradient[poisoned])) && std::isnan(to_double(up_gradient[poisoned])) &&
+                          std::isnan(to_double(gate_gradient[poisoned + 1])) &&
+                          std::isnan(to_double(gate_gradient[poisoned + 2])) &&
+                          std::isnan(to_double(up_gradient[poisoned + 2])),
+                      "a NaN input leaves a number in a gradient it reaches");
+
+    // A zero gate whose gradient only underflows if t is formed first, then the two infinite gates,
+    // whose silu′ tends to 1 and to −0, and a finite gate beside them
+    nk_f32_t const tiny_output_scale = 0x1p-80f;
+    gate[0] = narrow<scalar_t>(0.0), gate[1] = scalar_t::positive_infinity(), gate[2] = scalar_t::negative_infinity();
+    gate[3] = narrow<scalar_t>(1.5), up[0] = narrow<scalar_t>(up_magnitude),
+    up[1] = up[2] = up[3] = narrow<scalar_t>(1);
+    y_gradient[0] = 0x1p-50f, y_gradient[1] = y_gradient[2] = y_gradient[3] = 1;
+    backend.call(kernel, gate.raw_values_data(), up.raw_values_data(), y_gradient.raw_values_data(),
+                 gate_gradient.raw_values_data(), up_gradient.raw_values_data(), std::size_t(1), std::size_t(4),
+                 columns * sizeof(scalar_t), columns * sizeof(scalar_t), columns * sizeof(nk_f32_t),
+                 columns * sizeof(nk_f32_t), columns * sizeof(nk_f32_t), 1.0f, tiny_output_scale);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    double const zero_gate_gradient = 0x1p-50 * 0x1p-80 * up_magnitude * 0.5;
+    stats.accumulate_bounded(gate_gradient[0], zero_gate_gradient, bound * zero_gate_gradient);
+    stats.expect_true(to_double(up_gradient[0]) == 0 && to_double(gate_gradient[1]) == 0x1p-80 &&
+                          to_double(up_gradient[1]) == std::numeric_limits<double>::infinity() &&
+                          to_double(gate_gradient[2]) == 0 && to_double(up_gradient[2]) == 0 &&
+                          std::signbit(to_double(gate_gradient[2])) && std::signbit(to_double(up_gradient[2])),
+                      "an infinite gate misses silu's limits");
+    double const finite_z = to_double(gate[3]), finite_sigmoid = 1 / (1 + std::exp(-finite_z));
+    double const finite_slope = finite_sigmoid * (1 + finite_z * (1 - finite_sigmoid));
+    stats.accumulate_bounded(gate_gradient[3], 0x1p-80 * finite_slope, bound * 0x1p-80 * (1 + std::fabs(finite_z)));
+
+    // The special-values sweep in SiLU's gate, and in SwiGLU's gate, up or output gradient rows
+    for (special_case_t const &sweep : special_cases()) {
+        std::size_t const sweep_rows = 2, sweep_columns = special_width(sweep), stride = sweep_columns + 3;
+        bool const gated = sweep.index % 4 != 0;
+        auto sweep_gate = make_vector<scalar_t>(backend, (sweep_rows + 1) * stride),
+             sweep_up = make_vector<scalar_t>(backend, (sweep_rows + 1) * stride);
+        auto sweep_y_gradient = make_vector<f32_t>(backend, (sweep_rows + 1) * stride);
+        auto sweep_gate_gradient = make_vector<f32_t>(backend, sweep_rows * sweep_columns),
+             sweep_up_gradient = make_vector<f32_t>(backend, sweep_rows * sweep_columns);
+        for (std::size_t index = 0; index < (sweep_rows + 1) * stride; index++) {
+            sweep_gate[index] = narrow<scalar_t>(gate_distribution(generator));
+            sweep_up[index] = narrow<scalar_t>(up_distribution(generator));
+            sweep_y_gradient[index] = gradient_distribution(generator);
+        }
+        bool const placed = sweep.index % 4 == 2 ? place_special(sweep, sweep_up, sweep_rows, sweep_columns, stride)
+                            : sweep.index % 4 == 3
+                                ? place_special(sweep, sweep_y_gradient, sweep_rows, sweep_columns, stride)
+                                : place_special(sweep, sweep_gate, sweep_rows, sweep_columns, stride);
+        if (!placed) continue;
+        backend.call(kernel, sweep_gate.raw_values_data(), gated ? sweep_up.raw_values_data() : nullptr,
+                     sweep_y_gradient.raw_values_data(), sweep_gate_gradient.raw_values_data(),
+                     gated ? sweep_up_gradient.raw_values_data() : nullptr, sweep_rows, sweep_columns,
+                     stride * sizeof(scalar_t), stride * sizeof(scalar_t), stride * sizeof(nk_f32_t),
+                     sweep_columns * sizeof(nk_f32_t), sweep_columns * sizeof(nk_f32_t), gate_scale, output_scale);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        for (std::size_t index = 0; index < sweep_rows * sweep_columns; index++) {
+            std::size_t const offset = index / sweep_columns * stride + index % sweep_columns;
+            double const z = to_double(sweep_gate[offset]) * gate_scale;
+            double const up_value = gated ? to_double(sweep_up[offset]) : 1;
+            double const scaled_gradient = to_double(sweep_y_gradient[offset]) * output_scale;
+            double const gate_factor = scaled_gradient * up_value * gate_scale;
+            double const expected_gate = gate_factor * silu_slope_reference(z),
+                         expected_up = scaled_gradient * silu_reference(z);
+            bool const gate_held = special_value_holds(
+                sweep_gate_gradient[index], expected_gate,
+                bound * std::fabs(gate_factor) * silu_slope_magnitude(z) + 0x1p-126);
+            bool const up_held = !gated || special_value_holds(sweep_up_gradient[index], expected_up,
+                                                               bound * std::fabs(expected_up) + 0x1p-126);
+            if (gate_held && up_held) continue;
+            report_special_failure(gate_held ? "SwiGLU up gradient"
+                                   : gated   ? "SwiGLU gate gradient"
+                                             : "SiLU gradient",
+                                   sweep, index,
+                                   to_double(gate_held ? sweep_up_gradient[index] : sweep_gate_gradient[index]),
+                                   gate_held ? expected_up : expected_gate);
+            break;
+        }
+    }
+    return stats;
+}
+
+/** RMSNorm gradients of @p scalar_type_ rows against an F64 reference: 33 rows, so blocks of
+ *  vectors end on a partial one, as a pre-norm with a learned γ and as a QK-norm over heads with a
+ *  unit one, at widths with and without a vector tail. The input gradient is bounded by the
+ *  magnitudes of its two terms, and the gain's gradient, which must overwrite what its buffer held,
+ *  by those of its summands, one F32 rounding per vector of the call more. A vector whose sums
+ *  overflow F32 must still get its finite gradient, and a NaN must reach all it feeds. */
+template <typename scalar_type_, typename backend_type_ = host_backend_t, typename kernel_type_>
+error_stats_t test_rmsnorm_gradients(kernel_type_ kernel) {
+    using scalar_t = scalar_type_;
+    struct layout {
+        std::size_t groups, columns;
+    };
+
+    backend_type_ backend = make_backend<backend_type_>();
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    std::uniform_real_distribution<double> input_distribution(-3, 3);
+    std::uniform_real_distribution<float> gradient_distribution(-1, 1), gain_distribution(0.5f, 1.5f);
+    nk_f32_t const epsilon = 1e-6f;
+    std::size_t const rows = 33;
+
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+        for (layout const vectors :
+             {layout {1, 99}, layout {3, 257}, layout {8, 128}, layout {1, 2048}, layout {2, 5}}) {
+            std::size_t const groups = vectors.groups, columns = vectors.columns;
+            std::size_t const row_values = groups * columns + 16, gradient_values = groups * columns + 8;
+            nk_f64_t const bound = nk_each_rmsnorm_gradients_error_bound(scalar_t::dtype(), columns);
+            nk_f64_t const gain_bound = bound + rows * groups * nk_accumulation_error_bound(nk_f32_k);
+            bool const learned = groups == 1, summed = columns != 128;
+            auto x = make_vector<scalar_t>(backend, rows * row_values);
+            auto y_gradient = make_vector<f32_t>(backend, rows * gradient_values);
+            auto x_gradient = make_vector<f32_t>(backend, rows * gradient_values);
+            auto gamma = make_vector<f32_t>(backend, columns), gamma_gradient = make_vector<f32_t>(backend, columns);
+            for (std::size_t index = 0; index < rows * row_values; index++)
+                x[index] = narrow<scalar_t>(input_distribution(generator));
+            for (std::size_t index = 0; index < rows * gradient_values; index++)
+                y_gradient[index] = gradient_distribution(generator);
+            for (std::size_t col = 0; col < columns; col++)
+                gamma[col] = gain_distribution(generator), gamma_gradient[col] = 1e30f;
+
+            backend.call(kernel, x.raw_values_data(), learned ? gamma.raw_values_data() : nullptr,
+                         y_gradient.raw_values_data(), x_gradient.raw_values_data(),
+                         summed ? gamma_gradient.raw_values_data() : nullptr, rows, groups, columns,
+                         row_values * sizeof(scalar_t), gradient_values * sizeof(nk_f32_t),
+                         gradient_values * sizeof(nk_f32_t), epsilon);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+
+            std::vector<double> expected_gains(columns, 0.0), gain_magnitudes(columns, 0.0);
+            for (std::size_t row = 0; row < rows; row++)
+                for (std::size_t group = 0; group < groups; group++) {
+                    std::size_t const first = row * row_values + group * columns;
+                    std::size_t const first_gradient = row * gradient_values + group * columns;
+                    double sum_squares = 0, sum_products = 0, product_magnitudes = 0;
+                    for (std::size_t col = 0; col < columns; col++) {
+                        double const value = to_double(x[first + col]);
+                        double const gained = to_double(y_gradient[first_gradient + col]) *
+                                              (learned ? to_double(gamma[col]) : 1.0);
+                        sum_squares += value * value, sum_products += gained * value;
+                        product_magnitudes += std::fabs(gained * value);
+                    }
+                    double const inverse_rms = 1 / std::sqrt(sum_squares / columns + epsilon);
+                    double const correction = inverse_rms * inverse_rms * inverse_rms / columns;
+                    for (std::size_t col = 0; col < columns; col++) {
+                        double const value = to_double(x[first + col]);
+                        double const output_gradient = to_double(y_gradient[first_gradient + col]);
+                        double const gained = output_gradient * (learned ? to_double(gamma[col]) : 1.0);
+                        stats.accumulate_bounded(
+                            x_gradient[first_gradient + col], inverse_rms * gained - value * correction * sum_products,
+                            bound *
+                                (inverse_rms * std::fabs(gained) + std::fabs(value) * correction * product_magnitudes));
+                        expected_gains[col] += output_gradient * value * inverse_rms;
+                        gain_magnitudes[col] += std::fabs(output_gradient * value * inverse_rms);
+                    }
+                }
+            for (std::size_t col = 0; col < columns && summed; col++)
+                stats.accumulate_bounded(gamma_gradient[col], expected_gains[col], gain_bound * gain_magnitudes[col]);
+        }
+
+    // Finite gradients of a vector whose sums and products overflow F32, and a vector with a NaN,
+    // which turns its own gradient and every gain's gradient into NaN
+    std::size_t const columns = 99;
+    double const x_magnitude = nk::min_of(0x1p100, to_double(nk::finite_max<scalar_t>()) / 4);
+    nk_f64_t const bound = nk_each_rmsnorm_gradients_error_bound(scalar_t::dtype(), columns);
+    auto x = make_vector<scalar_t>(backend, 2 * columns);
+    auto y_gradient = make_vector<f32_t>(backend, 2 * columns), x_gradient = make_vector<f32_t>(backend, 2 * columns);
+    auto gamma = make_vector<f32_t>(backend, columns), gamma_gradient = make_vector<f32_t>(backend, columns);
+    for (std::size_t index = 0; index < 2 * columns; index++)
+        x[index] = narrow<scalar_t>(x_magnitude * input_distribution(generator)),
+        y_gradient[index] = 0x1p120f * gradient_distribution(generator);
+    for (std::size_t col = 0; col < columns; col++) gamma[col] = gain_distribution(generator);
+    x[columns + 7] = scalar_t::quiet_nan();
+    backend.call(kernel, x.raw_values_data(), gamma.raw_values_data(), y_gradient.raw_values_data(),
+                 x_gradient.raw_values_data(), gamma_gradient.raw_values_data(), std::size_t(2), std::size_t(1),
+                 columns, columns * sizeof(scalar_t), columns * sizeof(nk_f32_t), columns * sizeof(nk_f32_t), epsilon);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    double sum_squares = 0, sum_products = 0, product_magnitudes = 0;
+    for (std::size_t col = 0; col < columns; col++) {
+        double const value = to_double(x[col]), gained = to_double(y_gradient[col]) * to_double(gamma[col]);
+        sum_squares += value * value, sum_products += gained * value, product_magnitudes += std::fabs(gained * value);
+    }
+    double const inverse_rms = 1 / std::sqrt(sum_squares / columns + epsilon);
+    double const correction = inverse_rms * inverse_rms * inverse_rms / columns;
+    bool poisoned = true;
+    for (std::size_t col = 0; col < columns; col++) {
+        double const value = to_double(x[col]), gained = to_double(y_gradient[col]) * to_double(gamma[col]);
+        stats.accumulate_bounded(
+            x_gradient[col], inverse_rms * gained - value * correction * sum_products,
+            bound * (inverse_rms * std::fabs(gained) + std::fabs(value) * correction * product_magnitudes));
+        poisoned = poisoned && std::isnan(to_double(x_gradient[columns + col])) &&
+                   std::isnan(to_double(gamma_gradient[col]));
+    }
+    stats.expect_true(poisoned, "a NaN input leaves a number in a gradient it reaches");
+
+    // Single vectors at ε = 0 against the F64 reference: γ × dy past F32 under a finite result, and
+    // squares that F32 rounds away, then four rows whose gain gradients cancel past F32's range
+    auto expect_vector = [&](std::vector<double> const &values, std::vector<float> const &gains,
+                             std::vector<float> const &gradients) {
+        std::size_t const width = values.size();
+        auto vector_x = make_vector<scalar_t>(backend, width);
+        auto vector_gamma = make_vector<f32_t>(backend, width), vector_y_gradient = make_vector<f32_t>(backend, width);
+        auto vector_x_gradient = make_vector<f32_t>(backend, width);
+        auto vector_gamma_gradient = make_vector<f32_t>(backend, width);
+        for (std::size_t col = 0; col < width; col++)
+            vector_x[col] = narrow<scalar_t>(values[col]), vector_gamma[col] = gains[col],
+            vector_y_gradient[col] = gradients[col];
+        backend.call(kernel, vector_x.raw_values_data(), vector_gamma.raw_values_data(),
+                     vector_y_gradient.raw_values_data(), vector_x_gradient.raw_values_data(),
+                     vector_gamma_gradient.raw_values_data(), std::size_t(1), std::size_t(1), width,
+                     width * sizeof(scalar_t), width * sizeof(nk_f32_t), width * sizeof(nk_f32_t), 0.0f);
+        if (!stats.expect_status(backend.synchronize())) return;
+        double squares = 0, products = 0, magnitudes = 0;
+        for (std::size_t col = 0; col < width; col++) {
+            double const value = to_double(vector_x[col]), gained = double(gradients[col]) * gains[col];
+            squares += value * value, products += gained * value, magnitudes += std::fabs(gained * value);
+        }
+        double const scale = 1 / std::sqrt(squares / width), cubed = scale * scale * scale / width;
+        for (std::size_t col = 0; col < width; col++) {
+            double const value = to_double(vector_x[col]), gained = double(gradients[col]) * gains[col];
+            stats.accumulate_bounded(vector_x_gradient[col], scale * gained - value * cubed * products,
+                                     bound * (scale * std::fabs(gained) + std::fabs(value) * cubed * magnitudes));
+        }
+    };
+    double const large_input = nk::min_of(0x1p50, to_double(nk::finite_max<scalar_t>()) / 4);
+    double const tiny_input = to_double(narrow<scalar_t>(0x1p-75)) ? 0x1p-74 : 0x1p-14;
+    expect_vector({0.0, large_input}, {0x1p80f, 1.0f}, {0x1p60f, 0.0f});
+    expect_vector({tiny_input, tiny_input / 2}, {1.0f, 1.0f}, {1.0f, 1.0f});
+    // A product that only F64 keeps finite through its own cancellation, and a γ × dy that F32
+    // flushes before a large s scales it back up; F16 can't hold either input
+    if (to_double(narrow<scalar_t>(41 * 0x1p-85))) {
+        expect_vector({41 * 0x1p-85}, {1.0f}, {1.125f * 0x1p89f});
+        expect_vector({0x1p-70, 0.0}, {1.0f, 0x1p-80f}, {0.0f, 0x1p-70f});
+    }
+
+    std::size_t const cancelling_rows = 4;
+    auto ones = make_vector<scalar_t>(backend, cancelling_rows);
+    auto unit_gamma = make_vector<f32_t>(backend, 1);
+    auto cancelling_gradient = make_vector<f32_t>(backend, cancelling_rows);
+    auto cancelling_x_gradient = make_vector<f32_t>(backend, cancelling_rows);
+    auto cancelling_gamma_gradient = make_vector<f32_t>(backend, 1);
+    for (std::size_t row = 0; row < cancelling_rows; row++)
+        ones[row] = narrow<scalar_t>(1.0), cancelling_gradient[row] = row < 2 ? 0x1p127f : -0x1p127f;
+    unit_gamma[0] = 1.0f;
+    backend.call(kernel, ones.raw_values_data(), unit_gamma.raw_values_data(), cancelling_gradient.raw_values_data(),
+                 cancelling_x_gradient.raw_values_data(), cancelling_gamma_gradient.raw_values_data(), cancelling_rows,
+                 std::size_t(1), std::size_t(1), sizeof(scalar_t), sizeof(nk_f32_t), sizeof(nk_f32_t), 0.0f);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    stats.expect_true(std::isfinite(to_double(cancelling_gamma_gradient[0])),
+                      "gain gradients that cancel overflow instead");
+
+    // A NaN in one column must not hide the rebase another column's cancelling gradients need
+    auto pair_x = make_vector<scalar_t>(backend, 2 * cancelling_rows);
+    auto pair_gamma = make_vector<f32_t>(backend, 2);
+    auto pair_gradient = make_vector<f32_t>(backend, 2 * cancelling_rows);
+    auto pair_x_gradient = make_vector<f32_t>(backend, 2 * cancelling_rows);
+    auto pair_gamma_gradient = make_vector<f32_t>(backend, 2);
+    for (std::size_t row = 0; row < cancelling_rows; row++) {
+        pair_x[2 * row] = pair_x[2 * row + 1] = narrow<scalar_t>(1.0);
+        pair_gradient[2 * row] = std::numeric_limits<float>::quiet_NaN();
+        pair_gradient[2 * row + 1] = row < 2 ? 0x1p127f : -0x1p127f;
+    }
+    pair_gamma[0] = pair_gamma[1] = 1.0f;
+    backend.call(kernel, pair_x.raw_values_data(), pair_gamma.raw_values_data(), pair_gradient.raw_values_data(),
+                 pair_x_gradient.raw_values_data(), pair_gamma_gradient.raw_values_data(), cancelling_rows,
+                 std::size_t(1), std::size_t(2), 2 * sizeof(scalar_t), 2 * sizeof(nk_f32_t), 2 * sizeof(nk_f32_t),
+                 0.0f);
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    stats.expect_true(std::isnan(to_double(pair_gamma_gradient[0])) && std::isfinite(to_double(pair_gamma_gradient[1])),
+                      "a NaN column hides the rebase of a cancelling one");
+    stats.accumulate_bounded(
+        cancelling_gamma_gradient[0], 0.0,
+        (bound + cancelling_rows * nk_accumulation_error_bound(nk_f32_k)) * cancelling_rows * 0x1p127);
+
+    // The special-values sweep in the inputs, the gains or the output gradients
+    for (special_case_t const &sweep : special_cases()) {
+        std::size_t const sweep_rows = 2, sweep_columns = special_width(sweep), stride = sweep_columns + 3;
+        nk_f64_t const sweep_bound = nk_each_rmsnorm_gradients_error_bound(scalar_t::dtype(), sweep_columns);
+        nk_f64_t const gain_bound = sweep_bound + sweep_rows * nk_accumulation_error_bound(nk_f32_k);
+        auto sweep_x = make_vector<scalar_t>(backend, (sweep_rows + 1) * stride);
+        auto sweep_y_gradient = make_vector<f32_t>(backend, (sweep_rows + 1) * stride);
+        auto sweep_x_gradient = make_vector<f32_t>(backend, sweep_rows * sweep_columns);
+        auto sweep_gamma = make_vector<f32_t>(backend, 2 * stride);
+        auto sweep_gamma_gradient = make_vector<f32_t>(backend, sweep_columns);
+        for (std::size_t index = 0; index < (sweep_rows + 1) * stride; index++)
+            sweep_x[index] = narrow<scalar_t>(input_distribution(generator)),
+            sweep_y_gradient[index] = gradient_distribution(generator);
+        for (std::size_t col = 0; col < 2 * stride; col++) sweep_gamma[col] = gain_distribution(generator);
+        bool const placed = sweep.index % 3 == 1 ? place_special(sweep, sweep_gamma, 1, sweep_columns, stride)
+                            : sweep.index % 3 == 2
+                                ? place_special(sweep, sweep_y_gradient, sweep_rows, sweep_columns, stride)
+                                : place_special(sweep, sweep_x, sweep_rows, sweep_columns, stride);
+        if (!placed) continue;
+        backend.call(kernel, sweep_x.raw_values_data(), sweep_gamma.raw_values_data(),
+                     sweep_y_gradient.raw_values_data(), sweep_x_gradient.raw_values_data(),
+                     sweep_gamma_gradient.raw_values_data(), sweep_rows, std::size_t(1), sweep_columns,
+                     stride * sizeof(scalar_t), stride * sizeof(nk_f32_t), sweep_columns * sizeof(nk_f32_t), epsilon);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        std::vector<double> expected_gains(sweep_columns, 0.0), gain_magnitudes(sweep_columns, 0.0);
+        bool reported = false;
+        for (std::size_t row = 0; row < sweep_rows; row++) {
+            double sum_squares = 0, sum_products = 0, product_magnitudes = 0;
+            for (std::size_t col = 0; col < sweep_columns; col++) {
+                double const value = to_double(sweep_x[row * stride + col]);
+                double const gained = to_double(sweep_y_gradient[row * stride + col]) * to_double(sweep_gamma[col]);
+                sum_squares += value * value, sum_products += gained * value;
+                product_magnitudes += std::fabs(gained * value);
+            }
+            double const inverse_rms = 1 / std::sqrt(sum_squares / sweep_columns + epsilon);
+            double const correction = inverse_rms * inverse_rms * inverse_rms / sweep_columns;
+            for (std::size_t col = 0; col < sweep_columns; col++) {
+                double const value = to_double(sweep_x[row * stride + col]);
+                double const output_gradient = to_double(sweep_y_gradient[row * stride + col]);
+                double const gained = output_gradient * to_double(sweep_gamma[col]);
+                double const expected = inverse_rms * gained - value * correction * sum_products;
+                expected_gains[col] += output_gradient * value * inverse_rms;
+                gain_magnitudes[col] += std::fabs(output_gradient * value * inverse_rms);
+                f32_t const result = sweep_x_gradient[row * sweep_columns + col];
+                if (reported || special_value_holds(result, expected,
+                                                    sweep_bound * (inverse_rms * std::fabs(gained) +
+                                                                   std::fabs(value) * correction * product_magnitudes)))
+                    continue;
+                report_special_failure("RMSNorm input gradient", sweep, row * sweep_columns + col, to_double(result),
+                                       expected);
+                reported = true;
+            }
+        }
+        for (std::size_t col = 0; col < sweep_columns && !reported; col++) {
+            if (special_value_holds(sweep_gamma_gradient[col], expected_gains[col], gain_bound * gain_magnitudes[col]))
+                continue;
+            report_special_failure("RMSNorm gain gradient", sweep, col, to_double(sweep_gamma_gradient[col]),
+                                   expected_gains[col]);
+            reported = true;
+        }
+    }
+    return stats;
+}
+
+/** Cross-entropy of @p scalar_type_ logits against an F64 reference, over class counts with and
+ *  without a vector tail, a chunk tail, and several chunks. Beside ordinary rows, one row's target
+ *  is ignored, one row is all −∞, one row holds a NaN, one row masks half its logits to −∞, one row
+ *  spans logits up to 2¹⁰³ apart, whose loss is still finite, one row ties every logit at 2¹⁰⁰, one
+ *  ignored row holds a NaN, and one row holds a +∞ beside a finite target. The loss is formed as
+ *  (maximum − target) + log Σ, as it must be for the tied row. A second call without the gradient
+ *  and the log-sum-exp must give the same losses. */
+template <typename scalar_type_, typename backend_type_ = host_backend_t, typename kernel_type_>
+error_stats_t test_crossentropy(kernel_type_ kernel) {
+    using scalar_t = scalar_type_;
+
+    backend_type_ backend = make_backend<backend_type_>();
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    std::uniform_real_distribution<double> logit_distribution(-8, 8);
+    std::size_t const rows = 12, ignored_row = 1, empty_row = 2, poisoned_row = 3, masked_row = 4, extreme_row = 5;
+    std::size_t const tied_row = 9, ignored_poisoned_row = 10, infinite_row = 11;
+    double const extreme_scale = nk::min_of(0x1p100, to_double(nk::finite_max<scalar_t>()) / 16);
+    nk_f32_t const gradient_scale = 1.0f / rows;
+    double const negligible = 0x1p-100 * gradient_scale;
+
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
+        for (std::size_t const classes : {1, 10, 257, 4099}) {
+            std::size_t const logits_values = classes + 3, gradient_values = classes + 5;
+            nk_f64_t const bound = nk_each_crossentropy_error_bound(classes);
+            auto logits = make_vector<scalar_t>(backend, rows * logits_values);
+            auto gradient = make_vector<f32_t>(backend, rows * gradient_values);
+            auto targets = make_vector<u32_t>(backend, rows);
+            auto losses = make_vector<f32_t>(backend, rows), losses_alone = make_vector<f32_t>(backend, rows);
+            auto log_sum_exp = make_vector<f32_t>(backend, rows);
+            nk_u32_t *target_values = targets.raw_values_data();
+            for (std::size_t row = 0; row < rows; row++) {
+                bool const ignored = row == ignored_row || row == ignored_poisoned_row;
+                target_values[row] = static_cast<nk_u32_t>(ignored ? classes : generator() % classes);
+                for (std::size_t col = 0; col < classes; col++) {
+                    bool const masked = row == empty_row || (row == masked_row && col % 2 && col != target_values[row]);
+                    double const scale = row == extreme_row ? extreme_scale : 1;
+                    logits[row * logits_values + col] = masked ? scalar_t::negative_infinity()
+                                                        : row == tied_row
+                                                            ? narrow<scalar_t>(0x1p100)
+                                                            : narrow<scalar_t>(scale * logit_distribution(generator));
+                }
+            }
+            logits[poisoned_row * logits_values + classes / 2] = scalar_t::quiet_nan();
+            logits[ignored_poisoned_row * logits_values + classes / 2] = scalar_t::quiet_nan();
+            // A single class has no logit beside the target, so that row stays ordinary
+            if (classes > 1)
+                logits[infinite_row * logits_values + (target_values[infinite_row] + 1) % classes] =
+                    scalar_t::positive_infinity();
+
+            backend.call(kernel, logits.raw_values_data(), targets.raw_values_data(), losses.raw_values_data(),
+                         log_sum_exp.raw_values_data(), gradient.raw_values_data(), rows, classes,
+                         logits_values * sizeof(scalar_t), gradient_values * sizeof(nk_f32_t), gradient_scale);
+            backend.call(kernel, logits.raw_values_data(), targets.raw_values_data(), losses_alone.raw_values_data(),
+                         nullptr, nullptr, rows, classes, logits_values * sizeof(scalar_t), std::size_t(0),
+                         gradient_scale);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+
+            for (std::size_t row = 0; row < rows; row++) {
+                std::size_t const first = row * logits_values, first_gradient = row * gradient_values;
+                std::size_t const target = target_values[row];
+                stats.expect_true(std::memcmp(losses.raw_values_data() + row, losses_alone.raw_values_data() + row,
+                                              sizeof(nk_f32_t)) == 0,
+                                  "a loss depends on whether the gradient is written");
+                if (row == ignored_row || row == ignored_poisoned_row) {
+                    bool all_zero = to_double(losses[row]) == 0;
+                    for (std::size_t col = 0; col < classes; col++)
+                        all_zero = all_zero && to_double(gradient[first_gradient + col]) == 0;
+                    stats.expect_true(all_zero, "an ignored target leaves a loss or a gradient");
+                    if (row == ignored_poisoned_row)
+                        stats.expect_true(std::isnan(to_double(log_sum_exp[row])),
+                                          "an ignored row's NaN leaves its log-sum-exp a number");
+                    if (row == ignored_poisoned_row) continue;
+                }
+                if (row == infinite_row && classes > 1) {
+                    bool all_nan = true;
+                    for (std::size_t col = 0; col < classes; col++)
+                        all_nan = all_nan && std::isnan(to_double(gradient[first_gradient + col]));
+                    stats.expect_true(to_double(losses[row]) == std::numeric_limits<double>::infinity() &&
+                                          to_double(log_sum_exp[row]) == std::numeric_limits<double>::infinity() &&
+                                          all_nan,
+                                      "a +∞ logit leaves a finite loss, log-sum-exp or gradient");
+                    continue;
+                }
+                if (row == poisoned_row) {
+                    bool all_nan = std::isnan(to_double(losses[row])) && std::isnan(to_double(log_sum_exp[row]));
+                    for (std::size_t col = 0; col < classes; col++)
+                        all_nan = all_nan && std::isnan(to_double(gradient[first_gradient + col]));
+                    stats.expect_true(all_nan, "a NaN logit leaves a number in its row");
+                    continue;
+                }
+                if (row == empty_row) {
+                    stats.expect_true(to_double(losses[row]) == std::numeric_limits<double>::infinity() &&
+                                          to_double(log_sum_exp[row]) == -std::numeric_limits<double>::infinity(),
+                                      "a row of −∞ logits has a finite loss or log-sum-exp");
+                    for (std::size_t col = 0; col < classes; col++) {
+                        double const value = to_double(gradient[first_gradient + col]);
+                        // exp2(−∞) is exactly 0 on every tier
+                        stats.expect_true(
+                            col == target ? std::fabs(value + gradient_scale) <= bound * gradient_scale : value == 0,
+                            "a row of −∞ logits moves more than its target");
+                    }
+                    continue;
+                }
+                double maximum = -std::numeric_limits<double>::infinity(), sum = 0;
+                for (std::size_t col = 0; col < classes; col++)
+                    maximum = nk::max_of(maximum, to_double(logits[first + col]));
+                for (std::size_t col = 0; col < classes; col++)
+                    sum += std::exp(to_double(logits[first + col]) - maximum);
+                double const expected_log_sum_exp = maximum + std::log(sum);
+                stats.accumulate_bounded(log_sum_exp[row], expected_log_sum_exp,
+                                         bound * (1 + std::fabs(expected_log_sum_exp)));
+                if (row == ignored_row) continue;
+                double const target_logit = to_double(logits[first + target]);
+                // Rounding the log-sum-exp first would lose log Σ beside a large maximum
+                double const expected_loss = (maximum - target_logit) + std::log(sum);
+                stats.accumulate_bounded(losses[row], expected_loss,
+                                         bound * (1 + std::fabs(maximum - target_logit) + std::log(sum)));
+                for (std::size_t col = 0; col < classes; col++) {
+                    double const logit = to_double(logits[first + col]),
+                                 actual = to_double(gradient[first_gradient + col]);
+                    if (std::isinf(logit)) {
+                        stats.expect_true(actual == 0, "a −∞ logit has a gradient");
+                        continue;
+                    }
+                    double const probability = std::exp(logit - maximum) / sum, hit = col == target;
+                    // The target's gradient is −(1 − p), bounded by that complement, not by 1,
+                    // beside the vanishing weights exp2 floors at 2⁻¹²⁵
+                    double const magnitude = hit ? (sum - std::exp(logit - maximum)) / sum : probability;
+                    if (probability < 0x1p-100 && !hit) {
+                        stats.expect_true(std::fabs(actual) <= negligible, "a vanishing probability has a gradient");
+                        continue;
+                    }
+                    stats.accumulate_bounded(
+                        gradient[first_gradient + col], (probability - hit) * gradient_scale,
+                        bound * (1 + std::fabs(logit - maximum) + std::log(sum)) * magnitude * gradient_scale +
+                            hit * negligible);
+                }
+            }
+        }
+
+    // A target with a 2⁻²⁹ complement, tied logits at an infinite scale, and +∞ at the target
+    auto edge_logits = make_vector<scalar_t>(backend, 6);
+    auto edge_gradient = make_vector<f32_t>(backend, 6);
+    auto edge_targets = make_vector<u32_t>(backend, 3);
+    auto edge_losses = make_vector<f32_t>(backend, 3), edge_log_sum_exp = make_vector<f32_t>(backend, 3);
+    edge_logits[0] = narrow<scalar_t>(0.0), edge_logits[1] = narrow<scalar_t>(-20.0);
+    edge_logits[2] = edge_logits[3] = narrow<scalar_t>(1.0);
+    edge_logits[4] = scalar_t::positive_infinity(), edge_logits[5] = narrow<scalar_t>(0.0);
+    nk_u32_t *edge_target_values = edge_targets.raw_values_data();
+    for (std::size_t row = 0; row < 3; row++) edge_target_values[row] = 0;
+    for (float const scale : {1.0f, std::numeric_limits<float>::infinity()}) {
+        backend.call(kernel, edge_logits.raw_values_data(), edge_targets.raw_values_data(),
+                     edge_losses.raw_values_data(), edge_log_sum_exp.raw_values_data(), edge_gradient.raw_values_data(),
+                     std::size_t(3), std::size_t(2), 2 * sizeof(scalar_t), 2 * sizeof(nk_f32_t), scale);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        if (scale == 1.0f) {
+            double const complement = std::exp(-20.0) / (1 + std::exp(-20.0));
+            stats.accumulate_bounded(edge_gradient[0], -complement,
+                                     nk_each_crossentropy_error_bound(2) * 2 * complement);
+            stats.expect_true(to_double(edge_log_sum_exp[2]) == std::numeric_limits<double>::infinity() &&
+                                  std::isnan(to_double(edge_losses[2])),
+                              "a +∞ target logit leaves a finite log-sum-exp or a number for its loss");
+        }
+        else
+            stats.expect_true(to_double(edge_gradient[2]) == -std::numeric_limits<double>::infinity() &&
+                                  to_double(edge_gradient[3]) == std::numeric_limits<double>::infinity(),
+                              "tied logits at an infinite scale miss their infinite gradients");
+    }
+
+    // The special-values sweep in the logits of a row and of an ignored one, which is masked
+    std::vector<double> expected_gradient;
+    for (special_case_t const &sweep : special_cases()) {
+        std::size_t const sweep_rows = 2, classes = special_width(sweep), stride = classes + 3;
+        nk_f64_t const bound = nk_each_crossentropy_error_bound(classes);
+        auto logits = make_vector<scalar_t>(backend, sweep_rows * stride);
+        auto gradient = make_vector<f32_t>(backend, sweep_rows * classes);
+        auto targets = make_vector<u32_t>(backend, sweep_rows);
+        auto losses = make_vector<f32_t>(backend, sweep_rows), log_sum_exp = make_vector<f32_t>(backend, sweep_rows);
+        for (std::size_t index = 0; index < sweep_rows * stride; index++)
+            logits[index] = narrow<scalar_t>(logit_distribution(generator));
+        nk_u32_t *target_values = targets.raw_values_data();
+        target_values[0] = static_cast<nk_u32_t>(sweep.index / 2 % classes);
+        target_values[1] = static_cast<nk_u32_t>(classes);
+        if (!place_special(sweep, logits, 1, classes, stride)) continue;
+        backend.call(kernel, logits.raw_values_data(), targets.raw_values_data(), losses.raw_values_data(),
+                     log_sum_exp.raw_values_data(), gradient.raw_values_data(), sweep_rows, classes,
+                     stride * sizeof(scalar_t), classes * sizeof(nk_f32_t), gradient_scale);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        for (std::size_t row = 0; row < sweep_rows; row++) {
+            crossentropy_reference_t const expected = crossentropy_reference(
+                logits, row * stride, classes, target_values[row], gradient_scale, expected_gradient);
+            if (!special_value_holds(log_sum_exp[row], expected.log_sum_exp,
+                                     bound * (1 + std::fabs(expected.log_sum_exp)))) {
+                report_special_failure("cross-entropy log-sum-exp", sweep, row, to_double(log_sum_exp[row]),
+                                       expected.log_sum_exp);
+                break;
+            }
+            if (!special_value_holds(losses[row], expected.loss, bound * (1 + std::fabs(expected.loss)))) {
+                report_special_failure("cross-entropy loss", sweep, row, to_double(losses[row]), expected.loss);
+                break;
+            }
+            std::size_t col = 0;
+            for (; col < classes; col++) {
+                double const logit_gap = std::fabs(to_double(logits[row * stride + col]) - expected.log_sum_exp);
+                double const tolerance = bound * (1 + (std::isfinite(logit_gap) ? logit_gap : 0)) * gradient_scale +
+                                         negligible;
+                if (!special_value_holds(gradient[row * classes + col], expected_gradient[col], tolerance)) break;
+            }
+            if (col == classes) continue;
+            report_special_failure("cross-entropy gradient", sweep, row * classes + col,
+                                   to_double(gradient[row * classes + col]), expected_gradient[col]);
+            break;
         }
     }
     return stats;
