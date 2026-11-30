@@ -366,6 +366,31 @@ error_stats_t test_swiglu(swiglu_kernel_type_ swiglu_fn) {
                                              stats.error_bound.relative * std::fabs(expected));
                 }
         }
+
+    // SiLU's IEEE edges, through every tier's exp2, on full vectors and tails of every width: NaN
+    // stays NaN, E4M3's included, −∞ gives −0 and +∞ itself, where the type holds them
+    if constexpr (scalar_t::has_nan()) {
+        constexpr std::size_t widest = 67;
+        double const infinity = std::numeric_limits<double>::infinity();
+        std::vector<double> edges {std::numeric_limits<double>::quiet_NaN()};
+        if constexpr (scalar_t::has_infinity()) edges.push_back(-infinity), edges.push_back(infinity);
+        auto inputs = make_vector<scalar_t>(backend, widest), silu = make_vector<scalar_t>(backend, widest);
+        for (std::size_t width = 1; width <= widest; width++) {
+            for (std::size_t index = 0; index < width; index++)
+                inputs[index] = narrow<scalar_t>(edges[(index + width) % edges.size()]);
+            backend.call(swiglu_fn, inputs.raw_values_data(), nullptr, silu.raw_values_data(), std::size_t(1), width,
+                         width * sizeof(scalar_t), width * sizeof(scalar_t), width * sizeof(scalar_t), 1.0f, 1.0f);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            bool held = true;
+            for (std::size_t index = 0; index < width; index++) {
+                double const edge = edges[(index + width) % edges.size()], result = to_double(silu[index]);
+                held = held && (std::isnan(edge) ? std::isnan(result)
+                                : edge < 0       ? result == 0 && std::signbit(result)
+                                                 : result == infinity);
+            }
+            stats.expect_true(held, "SiLU misses an IEEE edge");
+        }
+    }
     return stats;
 }
 

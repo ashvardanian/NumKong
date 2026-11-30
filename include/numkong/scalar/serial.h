@@ -975,11 +975,16 @@ NUMKONG_API nk_f64_t nk_f64_atan2_serial(nk_f64_t const y_input, nk_f64_t const 
 }
 #endif // NUMKONG_TARGET_SERIAL
 
-/** Scalar <tt>2^x</tt> via a degree-7 polynomial, shared by sigmoid, SiLU, and softmax.
- *  Clamps to [-125, 127] to avoid denormal penalties in later multiplies. */
-NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) {
-    x = x > 127.0f ? 127.0f : x;
-    x = x < -125.0f ? -125.0f : x;
+/** Scalar <tt>2^x</tt> via a degree-7 polynomial, shared by sigmoid, SiLU and softmax. NaN stays
+ *  NaN, 128 and up give +∞, −150 and down give 0, results below F32's normal range come out
+ *  subnormal through one more scaling, and [−125, 127] take the polynomial alone. */
+NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) NUMKONG_STREAMABLE_ {
+    if (x != x) return x;
+    if (x >= 128.0f) return NUMKONG_F32_INF;
+    if (x <= -150.0f) return 0;
+    nk_f32_t rescale = 1.0f;
+    if (x < -125.0f) x += 64.0f, rescale = 0x1p-64f;
+    else if (x > 127.0f) x -= 1.0f, rescale = 2.0f;
     nk_i32_t whole = (nk_i32_t)(x >= 0 ? x + 0.5f : x - 0.5f);
     nk_f32_t reduced = x - (nk_f32_t)whole; // in [-0.5, 0.5]
     nk_f32_t poly = 1.52527338e-5f;
@@ -992,7 +997,7 @@ NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) {
     poly = poly * reduced + 1.0f;
     nk_fui32_t power;
     power.u = (nk_u32_t)(whole + 127) << 23;
-    return poly * power.f;
+    return poly * power.f * rescale;
 }
 
 /** Scalar logistic sigmoid <tt>1 / (1 + e^-x)</tt>, built on the shared fast exponent. */
@@ -1000,8 +1005,15 @@ NUMKONG_INLINE nk_f32_t nk_f32_sigmoid_serial_(nk_f32_t x) {
     return 1.0f / (1.0f + nk_f32_exp2_serial_(-x * NUMKONG_F32_LOG2E_));
 }
 
-/** Scalar SiLU, or swish, x × sigmoid(x), built on the shared fast exponent. */
-NUMKONG_INLINE nk_f32_t nk_f32_silu_serial_(nk_f32_t x) { return x * nk_f32_sigmoid_serial_(x); }
+/** Scalar SiLU, or swish, x × sigmoid(x), built on the shared fast exponent. Below x × log₂e of
+ *  −125 it is x × eˣ, with eˣ scaled by 2⁶⁴ so the product stays normal while it can, and from −160
+ *  down, −∞ included, it is −0. */
+NUMKONG_INLINE nk_f32_t nk_f32_silu_serial_(nk_f32_t x) {
+    nk_f32_t const exponent = x * NUMKONG_F32_LOG2E_;
+    if (exponent < -160.0f) return -0.0f;
+    if (exponent < -125.0f) return x * nk_f32_exp2_serial_(exponent + 64.0f) * 0x1p-64f;
+    return x * nk_f32_sigmoid_serial_(x);
+}
 
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
 #pragma GCC pop_options

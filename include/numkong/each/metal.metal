@@ -53,9 +53,14 @@ static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 48, "mirrors the C re
 static_assert(sizeof(nk_each_sum_arguments_metal_t) == 32, "mirrors the C record in each/metal.h");
 
 /** SiLU of @p value, x / (1 + e^-x), through @c precise::exp, within a few ULP as CUDA's @c expf
- *  is, keeping the subnormal precision of tiny reciprocals. */
+ *  is, keeping the subnormal precision of tiny reciprocals: −∞ gives −0, and below −87, where
+ *  e^-x leaves F32, the reciprocal is e^x, so x · e^x forms 2¹²⁶ higher and rounds once, at the
+ *  subnormal grid where it lands there. */
 inline float nk_each_silu_metal_(float value) {
 #pragma clang fp contract(off) reassociate(off)
+    if (isinf(value)) return value > 0 ? value : -0.0f;
+    if (value < -87.0f)
+        return ldexp(rint(value * (precise::exp(value + 40.0f) * 0x1.397924p+68f) * 0x1p23f) * 0x1p-23f, -126);
     float const denominator = 1.0f + precise::exp(-value);
     // Scale subnormal reciprocals into integers before Metal flushes them
     return denominator > 0x1p126f

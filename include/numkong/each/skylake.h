@@ -222,9 +222,14 @@ nk_each_scale_f16_skylake_cycle:
     if (n) goto nk_each_scale_f16_skylake_cycle;
 }
 
-/** Vectorized <tt>2^x</tt> (Skylake AVX-512); matches @c nk_f32_exp2_serial_ to polynomial precision. */
-NUMKONG_INLINE __m512 nk_exp2_f32x16_skylake_(__m512 x_f32x16) {
-    x_f32x16 = _mm512_max_ps(_mm512_min_ps(x_f32x16, _mm512_set1_ps(127.0f)), _mm512_set1_ps(-125.0f));
+/**
+ *  @brief Vectorized <tt>2^x</tt> (Skylake AVX-512), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
+ *
+ *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
+ *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
+ */
+NUMKONG_INLINE __m512 nk_exp2_f32x16_skylake_(__m512 input_f32x16) {
+    __m512 const x_f32x16 = _mm512_max_ps(_mm512_min_ps(input_f32x16, _mm512_set1_ps(127.0f)), _mm512_set1_ps(-125.0f));
     __m512 n_f32x16 = _mm512_roundscale_ps(x_f32x16, _MM_FROUND_TO_NEAREST_INT);
     __m512 r_f32x16 = _mm512_sub_ps(x_f32x16, n_f32x16);
     __m512 p_f32x16 = _mm512_set1_ps(1.52527338e-5f);
@@ -237,7 +242,11 @@ NUMKONG_INLINE __m512 nk_exp2_f32x16_skylake_(__m512 x_f32x16) {
     p_f32x16 = _mm512_fmadd_ps(p_f32x16, r_f32x16, _mm512_set1_ps(1.0f));
     __m512i n_i32x16 = _mm512_cvtps_epi32(n_f32x16);
     n_i32x16 = _mm512_slli_epi32(_mm512_add_epi32(n_i32x16, _mm512_set1_epi32(127)), 23);
-    return _mm512_mul_ps(p_f32x16, _mm512_castsi512_ps(n_i32x16));
+    __mmask16 const finite_m16 = _mm512_cmp_ps_mask(_mm512_abs_ps(input_f32x16), _mm512_set1_ps(NUMKONG_F32_INF),
+                                                    _CMP_LT_OQ);
+    __m512 const edge_f32x16 = _mm512_maskz_mov_ps(
+        _mm512_cmp_ps_mask(input_f32x16, _mm512_set1_ps(-NUMKONG_F32_INF), _CMP_NEQ_UQ), input_f32x16);
+    return _mm512_mask_mov_ps(edge_f32x16, finite_m16, _mm512_mul_ps(p_f32x16, _mm512_castsi512_ps(n_i32x16)));
 }
 
 /** I-BERT-style integer 2ᵗ without floats: takes a Q15 exponent in [−10 × 2¹⁵, 0] and returns
@@ -260,10 +269,20 @@ NUMKONG_INLINE __m512i nk_exp2_u8_i32x16_skylake_(__m512i t_q15_i32x16) {
     return _mm512_srav_epi32(_mm512_add_epi32(scaled_i32x16, bias_i32x16), shift_i32x16);
 }
 
-/** Vectorized SiLU, x × sigmoid(x) = x / (1 + 2^(−x × log₂e)), on Skylake AVX-512. */
+/** Vectorized SiLU on Skylake AVX-512, x / (1 + 2⁻ᵗ) for t = x × log₂e, as @c nk_f32_silu_serial_:
+ *  x × 2ᵗ⁺⁶⁴ × 2⁻⁶⁴ below t = −125, where 2⁻ᵗ leaves the exponential's range, and −0 below −160. */
 NUMKONG_INLINE __m512 nk_silu_f32x16_skylake_(__m512 x_f32x16) {
-    __m512 e_f32x16 = nk_exp2_f32x16_skylake_(_mm512_mul_ps(x_f32x16, _mm512_set1_ps(-NUMKONG_F32_LOG2E_)));
-    return _mm512_div_ps(x_f32x16, _mm512_add_ps(_mm512_set1_ps(1.0f), e_f32x16));
+    __m512 const exponent_f32x16 = _mm512_mul_ps(x_f32x16, _mm512_set1_ps(NUMKONG_F32_LOG2E_));
+    __m512 const power_f32x16 = nk_exp2_f32x16_skylake_(_mm512_castsi512_ps(
+        _mm512_xor_si512(_mm512_castps_si512(exponent_f32x16), _mm512_set1_epi32((int)0x80000000u))));
+    __m512 const silu_f32x16 = _mm512_div_ps(x_f32x16, _mm512_add_ps(_mm512_set1_ps(1.0f), power_f32x16));
+    __mmask16 const small_m16 = _mm512_cmp_ps_mask(exponent_f32x16, _mm512_set1_ps(-125.0f), _CMP_LT_OQ);
+    if (!small_m16) return silu_f32x16;
+    __m512 const tiny_f32x16 = _mm512_mul_ps(
+        _mm512_mul_ps(x_f32x16, nk_exp2_f32x16_skylake_(_mm512_add_ps(exponent_f32x16, _mm512_set1_ps(64.0f)))),
+        _mm512_set1_ps(0x1p-64f));
+    __mmask16 const dead_m16 = _mm512_cmp_ps_mask(exponent_f32x16, _mm512_set1_ps(-160.0f), _CMP_LT_OQ);
+    return _mm512_mask_mov_ps(silu_f32x16, small_m16, _mm512_mask_mov_ps(tiny_f32x16, dead_m16, _mm512_set1_ps(-0.0f)));
 }
 
 /** Writes the gained values of one BF16 group, the second RMSNorm pass shared with Genoa. */

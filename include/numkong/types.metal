@@ -32,13 +32,15 @@ constexpr number_type_ round_up_to_multiple(number_type_ number, divisor_type_ d
 
 } // namespace nk
 
-/** 2 raised to @p x, clamped into [-125, 127], through a polynomial of its rounded-off fraction. */
+/** 2 raised to @p x through a polynomial of its rounded-off fraction, with IEEE's edges: NaN stays
+ *  NaN, 128 and up give +∞ and −150 and down 0, and results under 2⁻¹²⁵ form 2⁶⁴ higher and scale
+ *  down once, so they keep their subnormal precision. Inputs from −125 to 127 are unchanged. */
 inline float nk_exp2_metal_(float x) {
 #pragma clang fp contract(off) reassociate(off)
-    x = x > 127.0f ? 127.0f : x;
-    x = x < -125.0f ? -125.0f : x;
-    int const whole = int(x >= 0 ? x + 0.5f : x - 0.5f);
-    float const reduced = x - float(whole);
+    float const shifted = isnan(x) ? 0.0f : x < -125.0f ? x + 64.0f : x;
+    float const clamped = shifted > 127.0f ? 127.0f : shifted < -125.0f ? -125.0f : shifted;
+    int const whole = int(clamped >= 0 ? clamped + 0.5f : clamped - 0.5f);
+    float const reduced = clamped - float(whole);
     float poly = 1.52527338e-5f;
     poly = poly * reduced + 1.54035304e-4f;
     poly = poly * reduced + 1.33335581e-3f;
@@ -47,7 +49,8 @@ inline float nk_exp2_metal_(float x) {
     poly = poly * reduced + 2.40226507e-1f;
     poly = poly * reduced + 6.93147181e-1f;
     poly = poly * reduced + 1.0f;
-    return poly * as_type<float>(uint(whole + 127) << 23);
+    float const value = poly * as_type<float>(uint(whole + 127) << 23);
+    return isnan(x) ? x : x >= 128.0f ? INFINITY : x <= -150.0f ? 0.0f : x < -125.0f ? ldexp(value, -64) : value;
 }
 
 /** Rounds @p value to an integer from @p low to @p high, ties to even and NaN to zero. */
