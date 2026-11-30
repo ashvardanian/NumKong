@@ -96,6 +96,13 @@ elseif (NUMKONG_METAL_ARCH STREQUAL "all")
 elseif (NUMKONG_METAL_ARCH)
     set(numkong_metal_resolved_architectures_ ${NUMKONG_METAL_ARCH})
 endif ()
+list(LENGTH numkong_metal_resolved_architectures_ numkong_metal_count_)
+if (NOT NUMKONG_MULTIVERSIONED AND numkong_metal_count_ GREATER 1)
+    message(
+        FATAL_ERROR "A monoversioned build takes one Metal family, not "
+                    "`${numkong_metal_resolved_architectures_}`; name one like apple10 or set NUMKONG_MULTIVERSIONED=ON"
+    )
+endif ()
 
 # One `numkong_add_gpu_capability` row per GPU capability. Past Ampere, the tensor-core capabilities need family- or
 # architecture-specific code, like "120f" rather than "120".
