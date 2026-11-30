@@ -4353,7 +4353,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_neon(               //
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
     nk_bf16_t const *data_ptr, nk_size_t count,              //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
     nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
     float32x4_t const zeros_f32x4 = vdupq_n_f32(0), high_threshold_f32x4 = vdupq_n_f32(high_threshold);
     float32x4_t sum_low_f32x4 = zeros_f32x4, sum_high_f32x4 = zeros_f32x4, sumsq_f32x4 = zeros_f32x4;

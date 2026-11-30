@@ -43,9 +43,9 @@ extern "C" {
 
 /** Adds 32 BF16 lanes to the moments, summing lanes of 2^64 and up scaled by 2^-64. */
 NUMKONG_INLINE void nk_reduce_moments_split_bf16x32_genoa_( //
-    __m512i data_i16x32, __m512 *sum_low_f32x16_ptr,        //
-    __m512 *sum_high_f32x16_ptr, __m512 *sumsq_f32x16_ptr) {
-    // The split keeps mixed-sign partial sums within F32; scaling by the multiplier keeps Inf and NaN intact.
+    __m512i data_i16x32, __m512 *sum_low_f32x16,            //
+    __m512 *sum_high_f32x16, __m512 *sumsq_f32x16) {
+    // The split keeps mixed-sign partial sums in F32 range; scaling keeps Inf and NaN.
     __m512bh const ones_bf16x32 = nk_m512bh_from_m512i_(_mm512_set1_epi16(0x3F80));
     __m512bh const high_scale_bf16x32 = nk_m512bh_from_m512i_(_mm512_set1_epi16(0x1F80));
     __m512i const magnitude_i16x32 = _mm512_and_si512(data_i16x32, _mm512_set1_epi16(0x7FFF));
@@ -53,9 +53,9 @@ NUMKONG_INLINE void nk_reduce_moments_split_bf16x32_genoa_( //
     __m512bh const low_bf16x32 = nk_m512bh_from_m512i_(_mm512_maskz_mov_epi16((__mmask32)~high_m32, data_i16x32));
     __m512bh const high_bf16x32 = nk_m512bh_from_m512i_(_mm512_maskz_mov_epi16(high_m32, data_i16x32));
     __m512bh const data_bf16x32 = nk_m512bh_from_m512i_(data_i16x32);
-    *sum_low_f32x16_ptr = _mm512_dpbf16_ps(*sum_low_f32x16_ptr, low_bf16x32, ones_bf16x32);
-    *sum_high_f32x16_ptr = _mm512_dpbf16_ps(*sum_high_f32x16_ptr, high_bf16x32, high_scale_bf16x32);
-    *sumsq_f32x16_ptr = _mm512_dpbf16_ps(*sumsq_f32x16_ptr, data_bf16x32, data_bf16x32);
+    *sum_low_f32x16 = _mm512_dpbf16_ps(*sum_low_f32x16, low_bf16x32, ones_bf16x32);
+    *sum_high_f32x16 = _mm512_dpbf16_ps(*sum_high_f32x16, high_bf16x32, high_scale_bf16x32);
+    *sumsq_f32x16 = _mm512_dpbf16_ps(*sumsq_f32x16, data_bf16x32, data_bf16x32);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_genoa_( //

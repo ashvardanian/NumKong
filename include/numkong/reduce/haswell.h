@@ -2561,16 +2561,15 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_haswell_( //
 
 /** Adds eight F32 values to the moments, summing values of 2^64 and up scaled by 2^-64. */
 NUMKONG_INLINE void nk_reduce_moments_split_f32x8_haswell_( //
-    __m256 values_f32x8, __m256 *sum_low_f32x8_ptr,         //
-    __m256 *sum_high_f32x8_ptr, __m256 *sumsq_f32x8_ptr) {
-    // The split keeps mixed-sign partial sums within F32; scaling by multiplication keeps Inf and NaN intact.
+    __m256 values_f32x8, __m256 *sum_low_f32x8,             //
+    __m256 *sum_high_f32x8, __m256 *sumsq_f32x8) {
+    // The split keeps mixed-sign partial sums in F32 range; scaling keeps Inf and NaN.
     __m256 const magnitude_f32x8 = _mm256_andnot_ps(_mm256_set1_ps(-0.0f), values_f32x8);
     __m256 const high_f32x8 = _mm256_cmp_ps(magnitude_f32x8, _mm256_set1_ps(18446744073709551616.0f), _CMP_GE_OQ);
     __m256 const high_scale_f32x8 = _mm256_set1_ps(5.42101086242752217e-20f);
-    *sum_low_f32x8_ptr = _mm256_add_ps(*sum_low_f32x8_ptr, _mm256_andnot_ps(high_f32x8, values_f32x8));
-    *sum_high_f32x8_ptr = _mm256_fmadd_ps(_mm256_and_ps(high_f32x8, values_f32x8), high_scale_f32x8,
-                                          *sum_high_f32x8_ptr);
-    *sumsq_f32x8_ptr = _mm256_fmadd_ps(values_f32x8, values_f32x8, *sumsq_f32x8_ptr);
+    *sum_low_f32x8 = _mm256_add_ps(*sum_low_f32x8, _mm256_andnot_ps(high_f32x8, values_f32x8));
+    *sum_high_f32x8 = _mm256_fmadd_ps(_mm256_and_ps(high_f32x8, values_f32x8), high_scale_f32x8, *sum_high_f32x8);
+    *sumsq_f32x8 = _mm256_fmadd_ps(values_f32x8, values_f32x8, *sumsq_f32x8);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_haswell_( //

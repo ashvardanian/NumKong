@@ -1943,7 +1943,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_rvv_( //
     nk_bf16_t const *data_ptr, nk_size_t count,             //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
     nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
     vfloat32m2_t const zeros_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     vfloat32m2_t sum_low_f32m2 = zeros_f32m2, sum_high_f32m2 = zeros_f32m2;
@@ -1979,7 +1979,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_bf16_rvv_(          //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
     nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
     vfloat32m2_t const zeros_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     vfloat32m2_t sum_low_f32m2 = zeros_f32m2, sum_high_f32m2 = zeros_f32m2;
