@@ -80,7 +80,7 @@ expected<std::size_t> attention_pack_size(std::size_t key_value_head_count, std:
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_attention_pack_size_mxfp8e5m2_best(key_value_head_count, depth, token_count, segment_count,
                                                        capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_pack_size has no kernel for this dtype");
+    else static_assert(false, "nk_attention_pack_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -155,7 +155,7 @@ status_t attention_pack(std::size_t key_value_head_count, std::size_t depth, std
         return static_cast<status_t>(nk_attention_pack_mxfp8e5m2_best(
             key_value_head_count, depth, key_offsets, key_lengths, segment_count, keys, key_stride, values,
             value_stride, key_value_packed, tasks_begin, tasks_end, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_pack has no kernel for this dtype");
+    else static_assert(false, "nk_attention_pack has no kernel for this dtype");
 }
 
 /**
@@ -307,7 +307,7 @@ status_t attention_packed(std::size_t head_count, std::size_t key_value_head_cou
             head_count, key_value_head_count, depth, query_offsets, query_token_count, scale.raw_, keys_before,
             keys_after, queries, queries_stride, key_value_packed, output_raw, output_stride, log_sum_exp_raw,
             tasks_begin, tasks_end, workspace.data(), workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed has no kernel for this dtype");
+    else static_assert(false, "nk_attention_packed has no kernel for this dtype");
 }
 
 /**
@@ -363,7 +363,7 @@ expected<nk_workspace_t> attention_packed_workspace(std::size_t head_count, std:
         status = nk_attention_packed_workspace_mxfp8e5m2_best(head_count, key_value_head_count, depth,
                                                               query_token_count, keys_before, keys_after, &workspace,
                                                               capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_attention_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -472,7 +472,7 @@ status_t attention_packed_gradients(
             log_sum_exp_raw, query_gradient_raw, query_gradient_stride, key_gradient_raw, value_gradient_raw,
             key_value_gradient_stride, tasks_begin, tasks_end, workspace.data(), workspace.size(), capabilities,
             stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_gradients has no kernel for this dtype");
+    else static_assert(false, "nk_attention_packed_gradients has no kernel for this dtype");
 }
 
 /**
@@ -523,7 +523,7 @@ expected<nk_workspace_t> attention_packed_gradients_workspace(std::size_t head_c
         status = nk_attention_packed_gradients_workspace_mxfp8e5m2_best(head_count, key_value_head_count, depth,
                                                                         query_token_count, keys_before, keys_after,
                                                                         &workspace, capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_packed_gradients_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_attention_packed_gradients_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -563,7 +563,7 @@ status_t attention_rope(in_type_ const *x, f32_t const *cos, f32_t const *sin, i
         return static_cast<status_t>(nk_attention_rope_e4m3_best(&x->raw_, &cos->raw_, &sin->raw_, &y->raw_, rows,
                                                                  head_count, depth, x_stride, y_stride, capabilities,
                                                                  stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_attention_rope has no kernel for this dtype");
+    else static_assert(false, "nk_attention_rope has no kernel for this dtype");
 }
 
 #pragma region Attention Views

@@ -44,7 +44,7 @@ status_t kld(in_type_ const *p, in_type_ const *q, std::size_t d, typename in_ty
         return static_cast<status_t>(nk_kld_f16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, bf16_t>)
         return static_cast<status_t>(nk_kld_bf16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_kld has no kernel for this dtype");
+    else static_assert(false, "nk_kld has no kernel for this dtype");
 }
 
 /**
@@ -69,7 +69,7 @@ status_t jsd(in_type_ const *p, in_type_ const *q, std::size_t d, typename in_ty
         return static_cast<status_t>(nk_jsd_f16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, bf16_t>)
         return static_cast<status_t>(nk_jsd_bf16_best(&p->raw_, &q->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_jsd has no kernel for this dtype");
+    else static_assert(false, "nk_jsd has no kernel for this dtype");
 }
 
 /** Kullback-Leibler divergence of two distributions with equal dimensions;

@@ -79,7 +79,7 @@ expected<std::size_t> dots_pack_size(std::size_t columns, std::size_t depth,
         status = nk_dots_pack_size_mxfp8e4m3_best(columns, depth, capabilities, &bytes);
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_dots_pack_size_mxfp8e5m2_best(columns, depth, capabilities, &bytes);
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_pack_size has no kernel for this dtype");
+    else static_assert(false, "nk_dots_pack_size has no kernel for this dtype");
     return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
 }
 
@@ -160,7 +160,7 @@ status_t dots_pack(operand_pointer<in_type_> b, std::size_t columns, std::size_t
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         return static_cast<status_t>(
             nk_dots_pack_mxfp8e5m2_best(b, columns, depth, b_stride, b_packed, 0, columns, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_pack has no kernel for this dtype");
+    else static_assert(false, "nk_dots_pack has no kernel for this dtype");
 }
 
 /**
@@ -242,7 +242,7 @@ expected<nk_workspace_t> dots_packed_workspace(std::size_t rows, std::size_t col
         status = nk_dots_packed_workspace_mxfp8e4m3_best(rows, column_count, depth, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_dots_packed_workspace_mxfp8e5m2_best(rows, column_count, depth, &workspace, capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_dots_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -324,7 +324,7 @@ expected<nk_workspace_t> dots_symmetric_workspace(std::size_t vector_count, std:
     else if constexpr (std::is_same_v<in_type_, mxfp8e5m2_t>)
         status = nk_dots_symmetric_workspace_mxfp8e5m2_best(vector_count, depth, rows_begin, rows_end, &workspace,
                                                             capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_symmetric_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_dots_symmetric_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -431,7 +431,7 @@ status_t dots_packed(operand_pointer<in_type_> a, void const *b_packed, typename
         return static_cast<status_t>(nk_dots_packed_mxfp8e5m2_best(a, b_packed, &c->raw_, rows, column_count, depth,
                                                                    a_stride, c_stride, workspace.data(),
                                                                    workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_packed has no kernel for this dtype");
+    else static_assert(false, "nk_dots_packed has no kernel for this dtype");
 }
 
 /**
@@ -538,7 +538,7 @@ status_t dots_symmetric(operand_pointer<in_type_> a, std::size_t vector_count, s
         return static_cast<status_t>(nk_dots_symmetric_mxfp8e5m2_best(a, vector_count, depth, a_stride, &c->raw_,
                                                                       c_stride, rows_begin, rows_end, workspace.data(),
                                                                       workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_dots_symmetric has no kernel for this dtype");
+    else static_assert(false, "nk_dots_symmetric has no kernel for this dtype");
 }
 
 /** Reports the scratch @c hammings_packed accepts, all zero when it never takes any. */
@@ -550,7 +550,7 @@ expected<nk_workspace_t> hammings_packed_workspace(std::size_t rows, std::size_t
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, u1x8_t>)
         status = nk_hammings_packed_workspace_u1_best(rows, column_count, depth, &workspace, capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_hammings_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_hammings_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -567,7 +567,7 @@ expected<nk_workspace_t> hammings_symmetric_workspace(std::size_t vector_count, 
     if constexpr (std::is_same_v<in_type_, u1x8_t>)
         status = nk_hammings_symmetric_workspace_u1_best(vector_count, depth, rows_begin, rows_end, &workspace,
                                                          capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_hammings_symmetric_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_hammings_symmetric_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -580,7 +580,7 @@ expected<nk_workspace_t> jaccards_packed_workspace(std::size_t rows, std::size_t
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, u1x8_t>)
         status = nk_jaccards_packed_workspace_u1_best(rows, column_count, depth, &workspace, capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_jaccards_packed_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_jaccards_packed_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -597,7 +597,7 @@ expected<nk_workspace_t> jaccards_symmetric_workspace(std::size_t vector_count, 
     if constexpr (std::is_same_v<in_type_, u1x8_t>)
         status = nk_jaccards_symmetric_workspace_u1_best(vector_count, depth, rows_begin, rows_end, &workspace,
                                                          capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_jaccards_symmetric_workspace has no kernel for this dtype");
+    else static_assert(false, "nk_jaccards_symmetric_workspace has no kernel for this dtype");
     return {workspace, static_cast<status_t>(status)};
 }
 
@@ -632,7 +632,7 @@ status_t hammings_symmetric(in_type_ const *a, std::size_t vector_count, std::si
         return static_cast<status_t>(nk_hammings_symmetric_u1_best(&a->raw_, vector_count, depth, a_stride, &c->raw_,
                                                                    c_stride, rows_begin, rows_end, workspace.data(),
                                                                    workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_hammings_symmetric has no kernel for this dtype");
+    else static_assert(false, "nk_hammings_symmetric has no kernel for this dtype");
 }
 
 /**
@@ -667,7 +667,7 @@ status_t hammings_packed(in_type_ const *a, void const *b_packed, typename in_ty
         return static_cast<status_t>(nk_hammings_packed_u1_best(&a->raw_, b_packed, &c->raw_, rows, column_count, depth,
                                                                 a_stride, c_stride, workspace.data(), workspace.size(),
                                                                 capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_hammings_packed has no kernel for this dtype");
+    else static_assert(false, "nk_hammings_packed has no kernel for this dtype");
 }
 
 /** Symmetric Jaccard distance matrix: C[i,j] = jaccard(A[i], A[j]). */
@@ -682,7 +682,7 @@ status_t jaccards_symmetric(in_type_ const *a, std::size_t vector_count, std::si
         return static_cast<status_t>(nk_jaccards_symmetric_u1_best(&a->raw_, vector_count, depth, a_stride, &c->raw_,
                                                                    c_stride, rows_begin, rows_end, workspace.data(),
                                                                    workspace.size(), capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_jaccards_symmetric has no kernel for this dtype");
+    else static_assert(false, "nk_jaccards_symmetric has no kernel for this dtype");
 }
 
 /** Computes Jaccard distances between rows of A and columns of packed B. */
@@ -697,7 +697,7 @@ status_t jaccards_packed(in_type_ const *a, void const *b_packed, typename in_ty
         return static_cast<status_t>(nk_jaccards_packed_u1_best(&a->raw_, b_packed, &c->raw_, rows, column_count, depth,
                                                                 a_stride, c_stride, workspace.data(), workspace.size(),
                                                                 capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_jaccards_packed has no kernel for this dtype");
+    else static_assert(false, "nk_jaccards_packed has no kernel for this dtype");
 }
 
 #pragma region Concept Constrained Symmetric Dot Products

@@ -2,7 +2,7 @@
  *  @file include/numkong/types.hpp
  *  @author Ash Vardanian
  *  @date January 7, 2026
- *  @brief NumKong strong types for C++20 and newer.
+ *  @brief NumKong strong types for C++23 and newer.
  *
  *  C doesn't have a strong type system or composable infrastructure for complex kernels and
  *  datastructures like the C++ templates and Rust traits. Moreover, C++ is the dominant language in
@@ -106,6 +106,7 @@
 #include <compare>     // `std::strong_ordering`
 #include <concepts>    // `std::integral`
 #include <complex>     // `std::complex`
+#include <format>      // `std::formatter`, `std::format_parse_context`
 #include <iterator>    // `std::data`, `std::size`
 #include <limits>      // `std::numeric_limits`
 #include <span>        // `std::span`
@@ -114,8 +115,8 @@
 
 #include "numkong/types.h"
 
-#if __has_include(<format>)
-#include <format> // `std::formatter`, `std::format_parse_context`
+#if NUMKONG_CXX_STANDARD_ < 202302L
+#error "NumKong's C++ interface requires C++23; the C interface in `numkong.h` has no such floor."
 #endif
 
 #if defined(__cpp_lib_constexpr_cmath) && __cpp_lib_constexpr_cmath >= 202202L
@@ -6318,8 +6319,6 @@ template <>
 struct std::numeric_limits<ashvardanian::numkong::u8_t>
     : ashvardanian::numkong::numeric_limits_of<ashvardanian::numkong::u8_t> {};
 
-#if defined(__cpp_lib_format) && __cpp_lib_format >= 202110L
-
 namespace ashvardanian::numkong {
 
 /**
@@ -6555,7 +6554,5 @@ struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong:
         return std::format_to(ctx.out(), "{}", v.get() ? 1u : 0u);
     }
 };
-
-#endif // __cpp_lib_format
 
 #endif // NUMKONG_TYPES_HPP

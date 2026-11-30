@@ -75,14 +75,14 @@
 #           -D NUMKONG_BUILD_TEST=ON
 #     cmake --build build_icx --config Release
 #
-# If your system CMake is older than 3.28, install a recent release from PyPI or the Kitware APT repo.
+# If your system CMake is older than 4.3, or 4.4 with CUDA, install a recent release from PyPI or the Kitware APT repo.
 #
-#     python -m pip install "cmake>=3.28"
+#     python -m pip install "cmake>=4.4"
 #
 # NumKong does not support NVHPC (nvc and nvc++): those compilers cannot apply per-function
 # __attribute__((target(...))), which is how SIMD kernels are dispatched in this library.
 #
-cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 4.3)
 
 # Enable the in-repo Git hooks. Git will not auto-run hooks shipped inside a clone (that would let any
 # cloned repo execute code), so point `core.hooksPath` at `.githooks` here — configuring the build arms
@@ -487,7 +487,7 @@ if (NUMKONG_BUILD_BENCH)
         bench/cross_ppc64.cpp bench/cross_wasm.cpp bench/cross_loongarch64.cpp bench/cross_metal.cpp bench/maxsim.cpp
     )
     target_link_libraries(numkong_bench numkong_cpp numkong_warnings fmt::fmt)
-    target_compile_features(numkong_bench PRIVATE cxx_std_20)
+    target_compile_features(numkong_bench PRIVATE cxx_std_23)
 
     # Mirror the shipped Release codegen.
     if (numkong_ipo_supported_ AND NOT NUMKONG_MULTIVERSIONED)
@@ -582,7 +582,7 @@ if (NUMKONG_BUILD_TEST)
     # C++ precision test (ULP-based error analysis)
     add_executable(numkong_cpu_test ${numkong_test_sources_})
     target_link_libraries(numkong_cpu_test numkong_cpp numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_test PRIVATE cxx_std_20)
+    target_compile_features(numkong_cpu_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.
@@ -609,7 +609,7 @@ if (NUMKONG_BUILD_TEST)
         add_executable(numkong_parallel_test test/parallel.cpp src/parallel.c)
         target_include_directories(numkong_parallel_test PRIVATE src)
         target_link_libraries(numkong_parallel_test numkong_cpp numkong_warnings fmt::fmt Threads::Threads)
-        target_compile_features(numkong_parallel_test PRIVATE cxx_std_20)
+        target_compile_features(numkong_parallel_test PRIVATE cxx_std_23)
         add_test(NAME numkong_parallel_test COMMAND numkong_parallel_test)
     endif ()
 
@@ -633,7 +633,7 @@ if (NUMKONG_BUILD_TEST)
         numkong_cpu_header_test numkong_header numkong_cpu_capabilities_compiled numkong_warnings fmt::fmt
         ${numkong_cxx_math_library_}
     )
-    target_compile_features(numkong_cpu_header_test PRIVATE cxx_std_20)
+    target_compile_features(numkong_cpu_header_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_header_test PRIVATE ${numkong_test_precompiled_})
     add_test(NAME numkong_cpu_header_test COMMAND numkong_cpu_header_test)
 endif ()
@@ -833,7 +833,7 @@ if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_LIBRARIES AND TARGET numkong_shared)
                                         "${PROJECT_SOURCE_DIR}/cpp"
     )
     target_link_libraries(numkong_cpu_shared_test numkong_shared numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_shared_test PRIVATE cxx_std_20)
+    target_compile_features(numkong_cpu_shared_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_shared_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.
@@ -976,14 +976,14 @@ if (NUMKONG_METAL_ARCH)
     endforeach ()
 endif ()
 
-# Configures CUDA suites for `architectures_`: C++20, `constexpr` host helpers
+# Configures CUDA suites for `architectures_`: C++23, `constexpr` host helpers
 # callable from device code so the tensor views stay GPU-friendly, and the host baseline forwarded to NVCC.
 function (numkong_configure_cuda_suite target_ architectures_)
     target_include_directories(
         ${target_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     set_target_properties(
-        ${target_} PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES CUDA_EXTENSIONS NO CUDA_ARCHITECTURES
+        ${target_} PROPERTIES CUDA_STANDARD 23 CUDA_STANDARD_REQUIRED YES CUDA_EXTENSIONS NO CUDA_ARCHITECTURES
                                                                                              "${architectures_}"
     )
     target_compile_options(${target_} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
@@ -1011,13 +1011,13 @@ function (numkong_configure_cuda_suite target_ architectures_)
     target_link_libraries(${target_} PRIVATE fmt::fmt)
 endfunction ()
 
-# Compiles a ROCm test target for `architectures_` the way every ROCm test expects: C++20 over the public headers.
+# Compiles a ROCm test target for `architectures_` the way every ROCm test expects: C++23 over the public headers.
 function (numkong_configure_rocm_test target_ architectures_)
     target_include_directories(
         ${target_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     set_target_properties(
-        ${target_} PROPERTIES HIP_ARCHITECTURES "${architectures_}" HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES
+        ${target_} PROPERTIES HIP_ARCHITECTURES "${architectures_}" HIP_STANDARD 23 HIP_STANDARD_REQUIRED YES
                               HIP_EXTENSIONS NO
     )
     target_link_libraries(${target_} PRIVATE fmt::fmt)
@@ -1031,7 +1031,7 @@ function (numkong_add_gpu_leaf leaf_ enabled_ capabilities_)
         ${leaf_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     target_link_libraries(${leaf_} PRIVATE fmt::fmt numkong_cpu_capabilities_disabled_ numkong_warnings)
-    target_compile_features(${leaf_} PRIVATE cxx_std_20)
+    target_compile_features(${leaf_} PRIVATE cxx_std_23)
     if (enabled_)
         target_link_libraries(${leaf_} PRIVATE ${capabilities_})
     else ()

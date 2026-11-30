@@ -218,7 +218,7 @@ void decode_scaled_rows(codes_vector_type_ const &codes, scales_type_ const &sca
         if constexpr (format.tensor_scale_dtype == nk_f32_k) tensor_scale = to_double(scales.tensor_scale[0]);
         for (std::size_t row = 0; row != decoded.extent(0); ++row)
             for (std::size_t column = 0; column != width; ++column)
-                decoded(row, column) *= tensor_scale * to_double(scales.blocks(row, column / format.block_size));
+                decoded[row, column] *= tensor_scale * to_double(scales.blocks[row, column / format.block_size]);
     }
 }
 
@@ -554,14 +554,14 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                                   key_column = head / group * depth;
                 nk::range_t const query_channels(head * depth, head * depth + depth),
                     key_channels(key_column, key_column + depth);
-                nk::vector_view<nk_f64_t> const query = queries(token, query_channels, nk::slice).as_vector();
+                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
                 nk::vector_span<nk_f64_t> const output =
                     gradients.output[nk::range(query_offset, query_offset + depth)];
 
                 weights.resize(key_end - key_begin);
                 for (std::size_t key = 0; key < weights.size(); key++)
                     weights[key] = layout.scale *
-                                   dot(query, keys(first_key + key, key_channels, nk::slice).as_vector()).sum;
+                                   dot(query, keys[first_key + key, key_channels, nk::slice].as_vector()).sum;
                 nk_f64_t const maximum = *std::max_element(weights.begin(), weights.end());
                 nk_f64_t sum = 0;
                 for (nk_f64_t &weight : weights) weight = std::exp(weight - maximum), sum += weight;
@@ -569,7 +569,7 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                 for (std::size_t key = 0; key < weights.size(); key++) {
                     weights[key] /= sum;
                     nk::vector_view<nk_f64_t> const value =
-                        values(first_key + key, key_channels, nk::slice).as_vector();
+                        values[first_key + key, key_channels, nk::slice].as_vector();
                     for (std::size_t channel = 0; channel < depth; channel++)
                         output[channel] += weights[key] * value[channel];
                 }
@@ -577,14 +577,14 @@ void reference_attention_gradients(nk::matrix_view<nk_f64_t> queries, nk::matrix
                 // A forward-only call passes no output gradient
                 if (output_gradient.empty()) continue;
                 nk::vector_view<nk_f64_t> const gradient =
-                    output_gradient(token, query_channels, nk::slice).as_vector();
+                    output_gradient[token, query_channels, nk::slice].as_vector();
                 dot_t const output_products = dot(gradient, output);
                 for (std::size_t key = 0; key < weights.size(); key++) {
                     std::size_t const key_offset = (first_key + key) * layout.key_value_width() + key_column;
                     nk::vector_view<nk_f64_t> const key_row =
-                        keys(first_key + key, key_channels, nk::slice).as_vector();
+                        keys[first_key + key, key_channels, nk::slice].as_vector();
                     dot_t const value_products = dot(gradient,
-                                                     values(first_key + key, key_channels, nk::slice).as_vector());
+                                                     values[first_key + key, key_channels, nk::slice].as_vector());
                     nk_f64_t const score_gradient = weights[key] * (value_products.sum - output_products.sum) *
                                                     layout.scale;
                     nk_f64_t const score_magnitude = weights[key] *
@@ -683,8 +683,8 @@ auto random_scales(backend_type_ &backend, split_mix_generator_t &generator, std
         for (std::size_t row = 0; row != rows; ++row)
             for (std::size_t block = 0; block != blocks; ++block) {
                 if constexpr (operand_t::format.scale_dtype == nk_ue4m3_k)
-                    operand.blocks(row, block) = scale_t::from_raw(finite_scales(generator));
-                else operand.blocks(row, block) = narrow<scale_t>(std::ldexp(1.0f, exponents(generator)));
+                    operand.blocks[row, block] = scale_t::from_raw(finite_scales(generator));
+                else operand.blocks[row, block] = narrow<scale_t>(std::ldexp(1.0f, exponents(generator)));
             }
         if constexpr (operand_t::format.tensor_scale_dtype == nk_f32_k) {
             operand.tensor_scale = make_vector<f32_t>(backend, 1);
@@ -712,7 +712,7 @@ void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std
         for (std::size_t index = 0; index != half; ++index)
             block[half + index] = cancelling ? -block[index] : block[index];
         encode_values(block.data(), 2 * half, first);
-        if (cancelling) scales.blocks(row, 0) = ue8m0_t::from_raw(127 + 29);
+        if (cancelling) scales.blocks[row, 0] = ue8m0_t::from_raw(127 + 29);
     }
 }
 
@@ -1164,7 +1164,7 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                                                         wide ? 0x1.bp-70f : 0.75f, exponent_limit, -exponent_center);
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (wide && depth >= 2 * format.block_size)
-                    a_scales.blocks(0, 0) = ue8m0_t::from_raw(1), a_scales.blocks(0, 1) = ue8m0_t::from_raw(254);
+                    a_scales.blocks[0, 0] = ue8m0_t::from_raw(1), a_scales.blocks[0, 1] = ue8m0_t::from_raw(254);
 
             backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, b_stride,
                          b_packed.raw_values_data(), 0, columns);
@@ -1729,7 +1729,7 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
     }
     auto scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f);
     if constexpr (format.block_size != 0)
-        scales.blocks(3, 0) = operand_scales<scalar_type_, backend_type_>::scale_t::from_raw(
+        scales.blocks[3, 0] = operand_scales<scalar_type_, backend_type_>::scale_t::from_raw(
             format.scale_dtype == nk_ue4m3_k ? 0x7F : 0xFF);
     auto results = make_vector<result_t>(backend, rows * rows);
     if (!stats.expect_status(launch(scales.operand(codes.raw_values_data()), rows, depth, stride,
@@ -1987,17 +1987,17 @@ void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<n
             for (std::size_t head = 0; head < layout.head_count; head++) {
                 nk::range_t const query_channels(head * depth, head * depth + depth),
                     key_channels(head / group * depth, head / group * depth + depth);
-                nk::vector_view<nk_f64_t> const query = queries(token, query_channels, nk::slice).as_vector();
+                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
                 nk_f64_t largest = 0;
                 for (std::size_t key = key_begin; key < key_end; key++) {
-                    nk::vector_view<nk_f64_t> const key_row =
-                        keys(segments.key_offsets[segment] + key, key_channels, nk::slice).as_vector();
+                    std::size_t const key_token = segments.key_offsets[segment] + key;
+                    nk::vector_view<nk_f64_t> const key_row = keys[key_token, key_channels, nk::slice].as_vector();
                     nk_f64_t magnitude = 0;
                     for (std::size_t channel = 0; channel < depth; channel++)
                         magnitude += std::fabs(query[channel] * key_row[channel]);
                     largest = nk::max_of(largest, magnitude);
                 }
-                errors(token, head) = bound * largest;
+                errors[token, head] = bound * largest;
             }
         }
 }
@@ -2232,8 +2232,8 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size)
                     for (auto *scales : {&key_scales, &value_scales}) {
-                        scales->blocks(0, 0) = ue8m0_t::from_raw(127 - 90);
-                        scales->blocks(0, 1) = ue8m0_t::from_raw(127 + 3);
+                        scales->blocks[0, 0] = ue8m0_t::from_raw(127 - 90);
+                        scales->blocks[0, 1] = ue8m0_t::from_raw(127 + 3);
                     }
             nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
                                                                          layout.query_width());

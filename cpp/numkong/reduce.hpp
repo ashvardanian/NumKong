@@ -104,7 +104,7 @@ status_t reduce_moments(in_type_ const *data, std::size_t count, std::size_t str
     else if constexpr (std::is_same_v<in_type_, u64_t>)
         return static_cast<status_t>(
             nk_reduce_moments_u64_best(&data->raw_, count, stride, &sum->raw_, &sumsq->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_reduce_moments has no kernel for this dtype");
+    else static_assert(false, "nk_reduce_moments has no kernel for this dtype");
 }
 
 /**
@@ -186,7 +186,7 @@ status_t reduce_minmax(in_type_ const *data, std::size_t count, std::size_t stri
     else if constexpr (std::is_same_v<in_type_, u1x8_t>)
         status = nk_reduce_minmax_u1_best(&data->raw_, count, stride, &min_value->raw_, &min_offset, &max_value->raw_,
                                           &max_offset, capabilities, stream);
-    else static_assert(sizeof(in_type_) == 0, "nk_reduce_minmax has no kernel for this dtype");
+    else static_assert(false, "nk_reduce_minmax has no kernel for this dtype");
     if (status != nk_success_k) return static_cast<status_t>(status);
     if (min_index) *min_index = static_cast<std::size_t>(min_offset);
     if (max_index) *max_index = static_cast<std::size_t>(max_offset);

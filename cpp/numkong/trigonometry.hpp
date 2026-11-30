@@ -41,7 +41,7 @@ status_t sin(in_type_ const *in, std::size_t n, in_type_ *out, nk_capability_t c
         return static_cast<status_t>(nk_trig_sin_f32_best(&in->raw_, n, &out->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_trig_sin_f16_best(&in->raw_, n, &out->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_trig_sin has no kernel for this dtype");
+    else static_assert(false, "nk_trig_sin has no kernel for this dtype");
 }
 
 /**
@@ -63,7 +63,7 @@ status_t cos(in_type_ const *in, std::size_t n, in_type_ *out, nk_capability_t c
         return static_cast<status_t>(nk_trig_cos_f32_best(&in->raw_, n, &out->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_trig_cos_f16_best(&in->raw_, n, &out->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_trig_cos has no kernel for this dtype");
+    else static_assert(false, "nk_trig_cos has no kernel for this dtype");
 }
 
 /**
@@ -85,7 +85,7 @@ status_t atan(in_type_ const *in, std::size_t n, in_type_ *out, nk_capability_t 
         return static_cast<status_t>(nk_trig_atan_f32_best(&in->raw_, n, &out->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_trig_atan_f16_best(&in->raw_, n, &out->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_trig_atan has no kernel for this dtype");
+    else static_assert(false, "nk_trig_atan has no kernel for this dtype");
 }
 
 #pragma region Vector Trigonometric

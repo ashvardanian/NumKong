@@ -72,7 +72,7 @@ status_t add(in_type_ const *a, in_type_ const *b, std::size_t d, in_type_ *c,
         return static_cast<status_t>(nk_each_sum_e2m3_best(&a->raw_, &b->raw_, d, &c->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, e3m2_t>)
         return static_cast<status_t>(nk_each_sum_e3m2_best(&a->raw_, &b->raw_, d, &c->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_sum has no kernel for this dtype");
+    else static_assert(false, "nk_each_sum has no kernel for this dtype");
 }
 
 /**
@@ -127,7 +127,7 @@ status_t scale(in_type_ const *a, std::size_t d, typename in_type_::scale_t cons
         return static_cast<status_t>(nk_each_scale_e2m3_best(&a->raw_, d, alpha, beta, &c->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, e3m2_t>)
         return static_cast<status_t>(nk_each_scale_e3m2_best(&a->raw_, d, alpha, beta, &c->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_scale has no kernel for this dtype");
+    else static_assert(false, "nk_each_scale has no kernel for this dtype");
 }
 
 /**
@@ -201,7 +201,7 @@ status_t blend(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_
     else if constexpr (std::is_same_v<in_type_, e3m2_t>)
         return static_cast<status_t>(
             nk_each_blend_e3m2_best(&a->raw_, &b->raw_, d, alpha, beta, &c->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_blend has no kernel for this dtype");
+    else static_assert(false, "nk_each_blend has no kernel for this dtype");
 }
 
 /**
@@ -276,7 +276,7 @@ status_t fma(in_type_ const *a, in_type_ const *b, in_type_ const *c, std::size_
     else if constexpr (std::is_same_v<in_type_, e3m2_t>)
         return static_cast<status_t>(
             nk_each_fma_e3m2_best(&a->raw_, &b->raw_, &c->raw_, d, alpha, beta, &out->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_fma has no kernel for this dtype");
+    else static_assert(false, "nk_each_fma has no kernel for this dtype");
 }
 
 /**
@@ -320,7 +320,7 @@ status_t swiglu(in_type_ const *gate, in_type_ const *up, in_type_ *y, std::size
         return static_cast<status_t>(
             nk_each_swiglu_e4m3_best(&gate->raw_, up ? &up->raw_ : nullptr, &y->raw_, rows, columns, gate_stride,
                                      up_stride, y_stride, gate_scale.raw_, output_scale.raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_swiglu has no kernel for this dtype");
+    else static_assert(false, "nk_each_swiglu has no kernel for this dtype");
 }
 
 /**
@@ -359,7 +359,7 @@ status_t rmsnorm(in_type_ const *x, f32_t const *gamma, in_type_ *y, std::size_t
     else if constexpr (std::is_same_v<in_type_, e4m3_t>)
         return static_cast<status_t>(nk_each_rmsnorm_e4m3_best(&x->raw_, gamma_raw, &y->raw_, rows, groups, columns,
                                                                x_stride, y_stride, epsilon.raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_each_rmsnorm has no kernel for this dtype");
+    else static_assert(false, "nk_each_rmsnorm has no kernel for this dtype");
 }
 
 #pragma region Vector Elementwise

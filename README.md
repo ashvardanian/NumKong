@@ -81,7 +81,7 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 
 ### Language Bindings
 
-| Operation                   | [C 99][c] & [C++ 20][cpp] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] |
+| Operation                   | [C 99][c] & [C++ 23][cpp] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] |
 | :-------------------------- | :-----------------------: | :----------: | :--------: | :--------------: | :------------: | :----------: |
 | __Vector Ops__              |                           |              |            |                  |                |              |
 | [Dot] Product               |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |

@@ -61,7 +61,7 @@ status_t dot(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_ty
         return static_cast<status_t>(nk_dot_u4_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, u1x8_t>)
         return static_cast<status_t>(nk_dot_u1_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_dot has no kernel for this dtype");
+    else static_assert(false, "nk_dot has no kernel for this dtype");
 }
 
 template <a_numeric_dtype in_type_>
@@ -75,7 +75,7 @@ status_t vdot(in_type_ const *a, in_type_ const *b, std::size_t d, typename in_t
         return static_cast<status_t>(nk_vdot_f16c_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, bf16c_t>)
         return static_cast<status_t>(nk_vdot_bf16c_best(&a->raw_, &b->raw_, d, &r->raw_, capabilities, stream));
-    else static_assert(sizeof(in_type_) == 0, "nk_vdot has no kernel for this dtype");
+    else static_assert(false, "nk_vdot has no kernel for this dtype");
 }
 
 /** ⟨a,b⟩ over two runs of @p in_type_ with equal dimensions; @c unexpected_dimensions_k when they

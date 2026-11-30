@@ -30,13 +30,15 @@ jobs:
         include:
           - platform: linux-x64
             os: ubuntu-26.04
-            cc: gcc-14
-            cxx: g++-14
+            container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+            cc: clang-23
+            cxx: clang++-23
             script: prebuild
           - platform: linux-arm64
             os: ubuntu-26.04
-            cc: aarch64-linux-gnu-gcc-14
-            cxx: aarch64-linux-gnu-g++-14
+            container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+            cc: clang-23
+            cxx: clang++-23
             script: prebuild-arm64
           - platform: darwin-arm64
             os: macos-26
@@ -49,16 +51,18 @@ jobs:
             cxx: clang++
             script: prebuild-x64
           - platform: win32-x64
-            os: windows-2025
+            os: windows-2025-vs2026
             cc: cl.exe
             cxx: cl.exe
             script: prebuild
           - platform: win32-arm64
-            os: windows-2025
+            os: windows-2025-vs2026
             cc: cl.exe
             cxx: cl.exe
             script: prebuild-arm64
     runs-on: ${{ matrix.os }}
+    # Only the Linux rows name an image; the others run on their runners.
+    container: ${{ matrix.container }}
     timeout-minutes: 15
     env:
       CC: ${{ matrix.cc }}
@@ -72,13 +76,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - name: Install System Dependencies on Ubuntu
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt update
-          sudo apt install -y cmake build-essential
-          sudo apt install -y gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
       - name: Set Up MSVC ARM64 Cross-Compiler
         if: matrix.platform == 'win32-arm64'
@@ -108,8 +105,8 @@ jobs:
       - name: Point CMake at the AArch64 Cross Toolchain
         if: matrix.platform == 'linux-arm64'
         run: |
-          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/cmake/toolchain-aarch64-gnu.cmake" >> "$GITHUB_ENV"
-          echo "AARCH64_COMPILER_SUFFIX=-14" >> "$GITHUB_ENV"
+          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/cmake/toolchain-aarch64-llvm.cmake" >> "$GITHUB_ENV"
+          echo "LLVM_ROOT=/usr/lib/llvm-23" >> "$GITHUB_ENV"
 
       # Stages the addon into its `javascript/@numkong-<platform>` package.
       - name: Build Native Module
@@ -242,6 +239,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     environment:
       name: npm
       url: https://www.npmjs.com/package/numkong
@@ -279,11 +277,6 @@ jobs:
           retry_wait_seconds: 10
           timeout_minutes: 180
           command: npm install --ignore-scripts --omit=optional
-
-      - name: Install CMake
-        run: |
-          sudo apt update
-          sudo apt install -y cmake build-essential
 
       - name: Build Native Addon
         run: npm run prebuild

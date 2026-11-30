@@ -150,22 +150,25 @@ The resulting artifact bakes host-specific instructions into scaffolding code an
 | RISC-V Vector — RVV 1.0                 | 16+ |   17+ | …              |           … |
 | RVV + Zvfh/Zvfbfwma/Zvbb                | 16+ |   18+ | …              |           … |
 
-NumKong builds with GCC 13, Clang 18, Apple Clang 16, MSVC 19.40 or newer.
-On Ubuntu 24.04 the default packages are enough:
+NumKong builds with GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
+On Ubuntu 26.04, whose CMake is 4.2, take the compilers from the default packages and CMake from pip:
 
 ```sh
-sudo apt install gcc g++
+sudo apt install gcc g++ ninja-build
+pip install cmake
 ```
 
 ### Cross-Compilation
 
-NumKong ships 12 toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
+NumKong ships 13 toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
 Tests and benchmarks run transparently under QEMU via `CMAKE_CROSSCOMPILING_EMULATOR`.
 Targets with a `qemu-*` emulator additionally require `qemu-user`.
 
 | Target                  | Toolchain             | Emulator                      | Prerequisites                                |
 | :---------------------- | :-------------------- | :---------------------------- | :------------------------------------------- |
-| ARM64 Linux             | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
+| ARM64 Linux LLVM        | `aarch64-llvm`        | `qemu-aarch64 -cpu max`       | Clang 22+, `gcc-aarch64-linux-gnu`           |
+| ARM64 Linux GCC         | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
 | RISC-V 64 LLVM          | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 21+, `gcc-riscv64-linux-gnu`           |
 | RISC-V 64 GCC           | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
 | ppc64le Linux           | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |
@@ -191,7 +194,7 @@ Set `NUMKONG_IN_QEMU=1` to shrink test shapes under emulation, and in Python the
 __ARM64 Linux__
 
 ```sh
-cmake -B build_arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-gnu.cmake -DNUMKONG_BUILD_TEST=1
+cmake -B build_arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-llvm.cmake -DNUMKONG_BUILD_TEST=1
 cmake --build build_arm64 --parallel
 NUMKONG_IN_QEMU=1 ctest --test-dir build_arm64 # runs under qemu-aarch64 -cpu max
 ```
@@ -718,6 +721,12 @@ It builds the Swift binaries for that version, stamps every version site and the
 Then it publishes the GitHub release with the binaries attached, marking `X.Y.Z-rc.N` candidates as prereleases.
 Publishing starts every `release-<binding>.yml` at once, and each runs `check-release.sh` before it builds anything, so each registry trusts only its own binding's file.
 
+## Continuous Integration
+
+CI rows run inside the FatWheels images, pinned by digest, which carry every toolchain: see FatWheels' Scope for the vocabulary.
+A row chooses its compiler once, through the image default or `CC` and `CXX`, and never installs a compiler, edits `PATH` or `LD_LIBRARY_PATH` for one, or repeats it as `-D CMAKE_*_COMPILER`.
+This project's own dependencies, such as the bindings' packages, install in its CI or vendor in its build, never in an image.
+
 ## Adding a New Kernel Family
 
 To add a new operation family, for example `foo`:
@@ -930,7 +939,7 @@ A name without it is a public contract, either a switch you may set or a value y
 | Permission for a liberty                    | `NUMKONG_ALLOW_<LIBERTY>`        | `NUMKONG_ALLOW_ISA_REDIRECT`              |
 | Architecture or GPU runtime                 | `NUMKONG_ARCH_<ARCH>_`           | `NUMKONG_ARCH_X8664_`                     |
 | Operating-system fact                       | `NUMKONG_OS_<OS>_`               | `NUMKONG_OS_LINUX_`                       |
-| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         | `NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_` |
+| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         |                                           |
 
 Architectures are spelled as one token each, `X8664`, `X8632`, `ARM64`, `RISCV64`, `PPC64`, `LOONGARCH64`, `S390X` and `WASM`, and GPU architectures `CUDA` and `ROCM`.
 A GPU architecture holds beside the host's architecture in both compiler passes, so it never follows a CPU architecture in an `#elif` chain.

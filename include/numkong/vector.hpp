@@ -2,7 +2,7 @@
  *  @file include/numkong/vector.hpp
  *  @author Ash Vardanian
  *  @date January 7, 2026
- *  @brief NumKong vector types for C++20 and newer.
+ *  @brief NumKong vector types for C++23 and newer.
  *
  *  Provides owning and non-owning vector types with signed indexing, strided views, and sub-byte
  *  element support built in.

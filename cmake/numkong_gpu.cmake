@@ -1,12 +1,15 @@
 # GPU languages and architectures, the GPU capability rows, and the helpers adding one GPU unit.
 
 # CUDA and HIP come on before any target: `numkong_static` carries their units, so every target linking it, the
-# bindings, tests and benchmarks included, needs the architecture list. CUDA 13 or newer and a driver from 580 on.
+# bindings, tests and benchmarks included, needs the architecture list. CUDA 13.5 or newer and a driver from 580 on.
 # Every code lands in one fat binary, and each kernel checks its own architecture in device code.
 if (NUMKONG_CUDA_ARCH)
+    if (CMAKE_VERSION VERSION_LESS 4.4)
+        message(FATAL_ERROR "CUDA builds need CMake 4.4, the first to pass CUDA_STANDARD 23 to nvcc")
+    endif ()
     enable_language(CUDA)
-    if (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13)
-        message(FATAL_ERROR "NumKong needs CUDA 13 or newer, found ${CMAKE_CUDA_COMPILER_VERSION}")
+    if (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.5)
+        message(FATAL_ERROR "NumKong needs CUDA 13.5 or newer, found ${CMAKE_CUDA_COMPILER_VERSION}")
     endif ()
     # `all` is the release set, of which each unit compiles only the lowest code its capability row lists: PTX where a
     # plain code suffices, so it runs on every later GPU, and family SASS where the row needs an "a" or "f" code.
@@ -36,9 +39,6 @@ if (NUMKONG_CUDA_ARCH)
         set(numkong_cuda_resolved_architectures_ ${NUMKONG_CUDA_ARCH}-real)
     else ()
         message(FATAL_ERROR "NUMKONG_CUDA_ARCH takes all, native or one code like 100f, not `${NUMKONG_CUDA_ARCH}`")
-    endif ()
-    if (CMAKE_VERSION VERSION_LESS 3.31 AND numkong_cuda_resolved_architectures_ MATCHES "1[0-9][0-9][af]")
-        message(FATAL_ERROR "Three-digit \"a\" and \"f\" CUDA codes need CMake 3.31, found ${CMAKE_VERSION}")
     endif ()
     # A monoversioned build folds every GPU dispatch row to one capability, which only one architecture per vendor
     # names: sibling capabilities, like `blackwellrtx` beside `blackwell`, are no chain.
@@ -161,10 +161,10 @@ function (numkong_add_gpu_unit source_ codes_ capabilities_)
     set_target_properties(
         numkong_${unit_}_
         PROPERTIES POSITION_INDEPENDENT_CODE ON
-                   CUDA_STANDARD 20
+                   CUDA_STANDARD 23
                    CUDA_STANDARD_REQUIRED YES
                    CUDA_ARCHITECTURES "${codes_}"
-                   HIP_STANDARD 20
+                   HIP_STANDARD 23
                    HIP_STANDARD_REQUIRED YES
                    HIP_ARCHITECTURES "${codes_}"
     )
