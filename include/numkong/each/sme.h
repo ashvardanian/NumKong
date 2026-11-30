@@ -30,11 +30,16 @@ extern "C" {
 #pragma GCC target("+sme")
 #endif
 
-/** Vectorized <tt>2^x</tt> (SME streaming SVE); matches @c nk_f32_exp2_serial_ to polynomial precision. */
-NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t x_f32x) NUMKONG_STREAMING_ {
+/**
+ *  @brief Vectorized <tt>2^x</tt> (SME), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
+ *
+ *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
+ *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
+ */
+NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t input_f32x) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
-    x_f32x = svmax_f32_x(predicate_all_b32x, svmin_f32_x(predicate_all_b32x, x_f32x, svdup_f32(127.0f)),
-                         svdup_f32(-125.0f));
+    svfloat32_t const x_f32x = svmax_f32_x(
+        predicate_all_b32x, svmin_f32_x(predicate_all_b32x, input_f32x, svdup_f32(127.0f)), svdup_f32(-125.0f));
     svfloat32_t const n_f32x = svrintn_f32_x(predicate_all_b32x, x_f32x);
     svfloat32_t const r_f32x = svsub_f32_x(predicate_all_b32x, x_f32x, n_f32x);
     svfloat32_t p_f32x = svdup_f32(1.52527338e-5f);
@@ -47,7 +52,10 @@ NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t x_f32x) NUMKONG_STREAMI
     p_f32x = svmad_f32_x(predicate_all_b32x, p_f32x, r_f32x, svdup_f32(1.0f));
     svint32_t n_i32x = svcvt_s32_f32_x(predicate_all_b32x, n_f32x);
     n_i32x = svlsl_n_s32_x(predicate_all_b32x, svadd_n_s32_x(predicate_all_b32x, n_i32x, 127), 23);
-    return svmul_f32_x(predicate_all_b32x, p_f32x, svreinterpret_f32_s32(n_i32x));
+    svbool_t const finite_b32x = svaclt_f32(predicate_all_b32x, input_f32x, svdup_f32(NUMKONG_F32_INF));
+    svfloat32_t const edge_f32x = svsel_f32(svcmpeq_f32(predicate_all_b32x, input_f32x, svdup_f32(-NUMKONG_F32_INF)),
+                                            svdup_f32(0.0f), input_f32x);
+    return svsel_f32(finite_b32x, svmul_f32_x(predicate_all_b32x, p_f32x, svreinterpret_f32_s32(n_i32x)), edge_f32x);
 }
 
 /** Degree-3 evaluation of <tt>2^r</tt> over the reduced fraction <tt>r ∈ [-0.5, 0.5]</tt>, 32 lanes at a time:

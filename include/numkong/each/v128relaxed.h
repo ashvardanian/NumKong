@@ -36,9 +36,14 @@ extern "C" {
 
 #pragma region F32 Floats
 
-/** Vectorized <tt>2^x</tt> (Relaxed SIMD); matches @c nk_f32_exp2_serial_ to polynomial precision. */
-NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t x_f32x4) {
-    x_f32x4 = wasm_f32x4_max(wasm_f32x4_min(x_f32x4, wasm_f32x4_splat(127.0f)), wasm_f32x4_splat(-125.0f));
+/**
+ *  @brief Vectorized <tt>2^x</tt> (Relaxed SIMD), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
+ *
+ *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
+ *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
+ */
+NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t input_f32x4) {
+    v128_t x_f32x4 = wasm_f32x4_max(wasm_f32x4_min(input_f32x4, wasm_f32x4_splat(127.0f)), wasm_f32x4_splat(-125.0f));
     v128_t whole_f32x4 = wasm_f32x4_nearest(x_f32x4);
     v128_t reduced_f32x4 = wasm_f32x4_sub(x_f32x4, whole_f32x4);
     v128_t poly_f32x4 = wasm_f32x4_splat(1.52527338e-5f);
@@ -51,7 +56,10 @@ NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t x_f32x4) {
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(1.0f));
     v128_t whole_i32x4 = wasm_i32x4_trunc_sat_f32x4(whole_f32x4); // integral and clamped, so exact
     v128_t power_f32x4 = wasm_i32x4_shl(wasm_i32x4_add(whole_i32x4, wasm_i32x4_splat(127)), 23);
-    return wasm_f32x4_mul(poly_f32x4, power_f32x4);
+    v128_t const finite_f32x4 = wasm_f32x4_lt(wasm_f32x4_abs(input_f32x4), wasm_f32x4_splat(NUMKONG_F32_INF));
+    v128_t const edge_f32x4 = wasm_v128_andnot(input_f32x4,
+                                               wasm_f32x4_eq(input_f32x4, wasm_f32x4_splat(-NUMKONG_F32_INF)));
+    return wasm_v128_bitselect(wasm_f32x4_mul(poly_f32x4, power_f32x4), edge_f32x4, finite_f32x4);
 }
 
 /** Maps @p n F32 values of @p a to @p alpha_val × a + @p beta_val in @p result. */

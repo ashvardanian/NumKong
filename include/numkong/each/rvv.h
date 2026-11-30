@@ -202,11 +202,16 @@ NUMKONG_INLINE void nk_each_affine_u8_rvv_(nk_u8_t const *a, nk_size_t n, nk_f32
     }
 }
 
-/** Vectorized <tt>2^x</tt> at e32m4 (RVV); matches @c nk_f32_exp2_serial_ to polynomial precision. */
-NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t x_f32m4, nk_size_t vector_length) {
-    // Clamp to [-125, 127] like `nk_f32_exp2_serial_`: the lower bound keeps the smallest
-    // result a normal float, so downstream multiplies never hit denormal assists.
-    x_f32m4 = __riscv_vfmin_vf_f32m4(x_f32m4, 127.0f, vector_length);
+/**
+ *  @brief Vectorized <tt>2^x</tt> at e32m4 (RVV), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
+ *
+ *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
+ *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
+ */
+NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t input_f32m4, nk_size_t vector_length) {
+    // Clamp finite lanes to [-125, 127]: the lower bound keeps the smallest result normal,
+    // so downstream multiplies never hit denormal assists.
+    vfloat32m4_t x_f32m4 = __riscv_vfmin_vf_f32m4(input_f32m4, 127.0f, vector_length);
     x_f32m4 = __riscv_vfmax_vf_f32m4(x_f32m4, -125.0f, vector_length);
     vint32m4_t whole_i32m4 = __riscv_vfcvt_x_f_v_i32m4(x_f32m4, vector_length);
     vfloat32m4_t reduced_f32m4 = __riscv_vfsub_vv_f32m4(x_f32m4, __riscv_vfcvt_f_x_v_f32m4(whole_i32m4, vector_length),
@@ -228,7 +233,13 @@ NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t x_f32m4, nk_size_t v
                                          vector_length);
     vint32m4_t power_i32m4 = __riscv_vsll_vx_i32m4(__riscv_vadd_vx_i32m4(whole_i32m4, 127, vector_length), 23,
                                                    vector_length);
-    return __riscv_vfmul_vv_f32m4(poly_f32m4, __riscv_vreinterpret_v_i32m4_f32m4(power_i32m4), vector_length);
+    vbool8_t const finite_b8 = __riscv_vmflt_vf_f32m4_b8(__riscv_vfabs_v_f32m4(input_f32m4, vector_length),
+                                                         NUMKONG_F32_INF, vector_length);
+    vfloat32m4_t const edge_f32m4 = __riscv_vfmerge_vfm_f32m4(
+        input_f32m4, 0.0f, __riscv_vmfeq_vf_f32m4_b8(input_f32m4, -NUMKONG_F32_INF, vector_length), vector_length);
+    return __riscv_vmerge_vvm_f32m4(
+        edge_f32m4, __riscv_vfmul_vv_f32m4(poly_f32m4, __riscv_vreinterpret_v_i32m4_f32m4(power_i32m4), vector_length),
+        finite_b8, vector_length);
 }
 
 #if NUMKONG_TARGET_RVV

@@ -57,6 +57,14 @@ enum {
     nk_each_kept_pieces_simt_k = 8,
 };
 
+/** SiLU of @p x, x × σ(x), with σ built from e^−|x| so the exponential never overflows: finite
+ *  gates keep their tiny negative tails, +∞ gives +∞, NaN gives NaN, and −∞ its limit −0. */
+NUMKONG_DEVICE nk_f32_t nk_each_silu_simt_(nk_f32_t x) {
+    nk_f32_t const decay = expf(-fabsf(x));
+    nk_f32_t const sigmoid = x >= 0 ? 1.0f / (1.0f + decay) : decay / (1.0f + decay);
+    return x == __int_as_float(0xFF800000) ? -0.0f : x * sigmoid;
+}
+
 /** Everything one SwiGLU launch shares, passed by value as the kernels' only argument. */
 typedef struct {
     unsigned char const *gate;

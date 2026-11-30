@@ -385,9 +385,14 @@ NUMKONG_INLINE __m128i _mm256_cvtpd_epu32_haswell(__m256d a) {
     return _mm256_castsi256_si128(low_halves_i32x8);
 }
 
-/** Vectorized <tt>2^x</tt> (Haswell AVX2); matches @c nk_f32_exp2_serial_ to polynomial precision. */
-NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 x_f32x8) {
-    x_f32x8 = _mm256_max_ps(_mm256_min_ps(x_f32x8, _mm256_set1_ps(127.0f)), _mm256_set1_ps(-125.0f));
+/**
+ *  @brief Vectorized <tt>2^x</tt> (Haswell AVX2), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
+ *
+ *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
+ *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
+ */
+NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 input_f32x8) {
+    __m256 const x_f32x8 = _mm256_max_ps(_mm256_min_ps(input_f32x8, _mm256_set1_ps(127.0f)), _mm256_set1_ps(-125.0f));
     __m256 n_f32x8 = _mm256_round_ps(x_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
     __m256 r_f32x8 = _mm256_sub_ps(x_f32x8, n_f32x8);
     __m256 p_f32x8 = _mm256_set1_ps(1.52527338e-5f);
@@ -400,7 +405,11 @@ NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 x_f32x8) {
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(1.0f));
     __m256i n_i32x8 = _mm256_cvtps_epi32(n_f32x8);
     n_i32x8 = _mm256_slli_epi32(_mm256_add_epi32(n_i32x8, _mm256_set1_epi32(127)), 23);
-    return _mm256_mul_ps(p_f32x8, _mm256_castsi256_ps(n_i32x8));
+    __m256 const finite_f32x8 = _mm256_cmp_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), input_f32x8),
+                                              _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ);
+    __m256 const edge_f32x8 = _mm256_andnot_ps(_mm256_cmp_ps(input_f32x8, _mm256_set1_ps(-NUMKONG_F32_INF), _CMP_EQ_OQ),
+                                               input_f32x8);
+    return _mm256_blendv_ps(edge_f32x8, _mm256_mul_ps(p_f32x8, _mm256_castsi256_ps(n_i32x8)), finite_f32x8);
 }
 
 /** I-BERT-style integer 2ᵗ without floats: takes a Q15 exponent in [−10 × 2¹⁵, 0] and returns
@@ -423,10 +432,19 @@ NUMKONG_INLINE __m256i nk_exp2_u8_i32x8_haswell_(__m256i t_q15_i32x8) {
     return _mm256_srav_epi32(_mm256_add_epi32(scaled_i32x8, bias_i32x8), shift_i32x8);
 }
 
-/** Vectorized SiLU, x / (1 + 2^(−x × log₂e)), on Haswell AVX2. */
+/** Vectorized SiLU on Haswell AVX2, x / (1 + 2⁻ᵗ) for t = x × log₂e, as @c nk_f32_silu_serial_:
+ *  x × 2ᵗ⁺⁶⁴ × 2⁻⁶⁴ below t = −125, where 2⁻ᵗ leaves the exponential's range, and −0 below −160. */
 NUMKONG_INLINE __m256 nk_silu_f32x8_haswell_(__m256 x_f32x8) {
-    __m256 e_f32x8 = nk_exp2_f32x8_haswell_(_mm256_mul_ps(x_f32x8, _mm256_set1_ps(-NUMKONG_F32_LOG2E_)));
-    return _mm256_div_ps(x_f32x8, _mm256_add_ps(_mm256_set1_ps(1.0f), e_f32x8));
+    __m256 const exponent_f32x8 = _mm256_mul_ps(x_f32x8, _mm256_set1_ps(NUMKONG_F32_LOG2E_));
+    __m256 const power_f32x8 = nk_exp2_f32x8_haswell_(_mm256_xor_ps(exponent_f32x8, _mm256_set1_ps(-0.0f)));
+    __m256 const silu_f32x8 = _mm256_div_ps(x_f32x8, _mm256_add_ps(_mm256_set1_ps(1.0f), power_f32x8));
+    __m256 const small_f32x8 = _mm256_cmp_ps(exponent_f32x8, _mm256_set1_ps(-125.0f), _CMP_LT_OQ);
+    if (!_mm256_movemask_ps(small_f32x8)) return silu_f32x8;
+    __m256 const tiny_f32x8 = _mm256_mul_ps(
+        _mm256_mul_ps(x_f32x8, nk_exp2_f32x8_haswell_(_mm256_add_ps(exponent_f32x8, _mm256_set1_ps(64.0f)))),
+        _mm256_set1_ps(0x1p-64f));
+    __m256 const dead_f32x8 = _mm256_cmp_ps(exponent_f32x8, _mm256_set1_ps(-160.0f), _CMP_LT_OQ);
+    return _mm256_blendv_ps(silu_f32x8, _mm256_blendv_ps(tiny_f32x8, _mm256_set1_ps(-0.0f), dead_f32x8), small_f32x8);
 }
 
 #if NUMKONG_TARGET_HASWELL

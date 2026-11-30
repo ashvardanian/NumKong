@@ -121,9 +121,14 @@ NUMKONG_INLINE void nk_scale_f64_neon_(nk_f64_t const *a, nk_size_t n, nk_f64_t 
     for (; i < n; ++i) result[i] = alpha_val * a[i] + beta_val;
 }
 
-/** Vectorized <tt>2^x</tt> (NEON), with a seventh-degree polynomial on [-0.5, 0.5]. */
-NUMKONG_INLINE float32x4_t nk_exp2_f32x4_neon_(float32x4_t x_f32x4) {
-    x_f32x4 = vmaxq_f32(vminq_f32(x_f32x4, vdupq_n_f32(127.0f)), vdupq_n_f32(-125.0f));
+/**
+ *  @brief Vectorized <tt>2^x</tt> (NEON), with a seventh-degree polynomial on [-0.5, 0.5].
+ *
+ *  Infinite and NaN inputs keep IEEE results through one select at the end: −∞ gives 0, while +∞
+ *  and NaN pass through unchanged.
+ */
+NUMKONG_INLINE float32x4_t nk_exp2_f32x4_neon_(float32x4_t input_f32x4) {
+    float32x4_t const x_f32x4 = vmaxq_f32(vminq_f32(input_f32x4, vdupq_n_f32(127.0f)), vdupq_n_f32(-125.0f));
     float32x4_t const whole_f32x4 = vrndnq_f32(x_f32x4);
     float32x4_t const reduced_f32x4 = vsubq_f32(x_f32x4, whole_f32x4);
     float32x4_t poly_f32x4 = vdupq_n_f32(1.52527338e-5f);
@@ -136,7 +141,10 @@ NUMKONG_INLINE float32x4_t nk_exp2_f32x4_neon_(float32x4_t x_f32x4) {
     poly_f32x4 = vfmaq_f32(vdupq_n_f32(1.0f), poly_f32x4, reduced_f32x4);
     int32x4_t const whole_i32x4 = vcvtq_s32_f32(whole_f32x4); // integral and clamped, so exact
     float32x4_t const power_f32x4 = vreinterpretq_f32_s32(vshlq_n_s32(vaddq_s32(whole_i32x4, vdupq_n_s32(127)), 23));
-    return vmulq_f32(poly_f32x4, power_f32x4);
+    uint32x4_t const finite_u32x4 = vcaltq_f32(input_f32x4, vdupq_n_f32(NUMKONG_F32_INF));
+    float32x4_t const edge_f32x4 = vreinterpretq_f32_u32(
+        vbicq_u32(vreinterpretq_u32_f32(input_f32x4), vceqq_f32(input_f32x4, vdupq_n_f32(-NUMKONG_F32_INF))));
+    return vbslq_f32(finite_u32x4, vmulq_f32(poly_f32x4, power_f32x4), edge_f32x4);
 }
 
 /** I-BERT-style integer 2ᵗ without floats: takes a Q15 exponent in [−10 × 2¹⁵, 0] and returns
@@ -155,9 +163,19 @@ NUMKONG_INLINE int32x4_t nk_exp2_u8_i32x4_neon_(int32x4_t t_q15_i32x4) {
     return vshlq_s32(vaddq_s32(scaled_i32x4, bias_i32x4), vnegq_s32(shift_i32x4)); // round-half-up, then ≫ shift
 }
 
+/** Vectorized SiLU on NEON, x / (1 + 2⁻ᵗ) for t = x × log₂e, as @c nk_f32_silu_serial_:
+ *  x × 2ᵗ⁺⁶⁴ × 2⁻⁶⁴ below t = −125, where 2⁻ᵗ leaves the exponential's range, and −0 below −160. */
 NUMKONG_INLINE float32x4_t nk_silu_f32x4_neon_(float32x4_t x_f32x4) {
-    float32x4_t e_f32x4 = nk_exp2_f32x4_neon_(vmulq_n_f32(x_f32x4, -NUMKONG_F32_LOG2E_));
-    return vdivq_f32(x_f32x4, vaddq_f32(vdupq_n_f32(1), e_f32x4));
+    float32x4_t const exponent_f32x4 = vmulq_n_f32(x_f32x4, NUMKONG_F32_LOG2E_);
+    float32x4_t const silu_f32x4 = vdivq_f32(x_f32x4,
+                                             vaddq_f32(vdupq_n_f32(1), nk_exp2_f32x4_neon_(vnegq_f32(exponent_f32x4))));
+    uint32x4_t const small_u32x4 = vcltq_f32(exponent_f32x4, vdupq_n_f32(-125.0f));
+    if (!vmaxvq_u32(small_u32x4)) return silu_f32x4;
+    float32x4_t const tiny_f32x4 = vmulq_n_f32(
+        vmulq_f32(x_f32x4, nk_exp2_f32x4_neon_(vaddq_f32(exponent_f32x4, vdupq_n_f32(64.0f)))), 0x1p-64f);
+    return vbslq_f32(small_u32x4,
+                     vbslq_f32(vcltq_f32(exponent_f32x4, vdupq_n_f32(-160.0f)), vdupq_n_f32(-0.0f), tiny_f32x4),
+                     silu_f32x4);
 }
 
 /** Rounds two F32 quadruples to nearest even and saturates them into 8 U8 values. */
