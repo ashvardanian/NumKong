@@ -25,19 +25,25 @@ void run_cross_wasm_cases() {
                     nk_dots_pack_f64_v128relaxed);
     run_kernel_case("nk_dots_packed_f32_v128relaxed", test_dots_packed<f32_t>, v128relaxed,
                     nk_dots_pack_size_f32_v128relaxed, nk_dots_pack_f32_v128relaxed,
-                    with_workspace(nk_dots_packed_f32_v128relaxed, nk_dots_packed_workspace_f32_v128relaxed));
+                    with_workspace(nk_dots_packed_f32_v128relaxed, nk_dots_packed_workspace_f32_v128relaxed),
+                    nk_dots_pack_transposed_f32_v128relaxed, nk_dots_packed_shape_f32_v128relaxed,
+                    nk_angulars_packed_f32_v128relaxed);
     run_kernel_case("nk_dots_pack_f32_v128relaxed", test_dots_pack_layout<f32_t, host_backend_t>, v128relaxed,
                     nk_dots_pack_size_f32_v128relaxed, nk_dots_packed_shape_f32_v128relaxed,
                     nk_dots_pack_f32_v128relaxed);
     run_kernel_case("nk_dots_packed_bf16_v128relaxed", test_dots_packed<bf16_t>, v128relaxed,
                     nk_dots_pack_size_bf16_v128relaxed, nk_dots_pack_bf16_v128relaxed,
-                    with_workspace(nk_dots_packed_bf16_v128relaxed, nk_dots_packed_workspace_bf16_v128relaxed));
+                    with_workspace(nk_dots_packed_bf16_v128relaxed, nk_dots_packed_workspace_bf16_v128relaxed),
+                    nk_dots_pack_transposed_bf16_v128relaxed, nk_dots_packed_shape_bf16_v128relaxed,
+                    nk_angulars_packed_bf16_v128relaxed);
     run_kernel_case("nk_dots_pack_bf16_v128relaxed", test_dots_pack_layout<bf16_t, host_backend_t>, v128relaxed,
                     nk_dots_pack_size_bf16_v128relaxed, nk_dots_packed_shape_bf16_v128relaxed,
                     nk_dots_pack_bf16_v128relaxed);
     run_kernel_case("nk_dots_packed_f16_v128relaxed", test_dots_packed<f16_t>, v128relaxed,
                     nk_dots_pack_size_f16_v128relaxed, nk_dots_pack_f16_v128relaxed,
-                    with_workspace(nk_dots_packed_f16_v128relaxed, nk_dots_packed_workspace_f16_v128relaxed));
+                    with_workspace(nk_dots_packed_f16_v128relaxed, nk_dots_packed_workspace_f16_v128relaxed),
+                    nk_dots_pack_transposed_f16_v128relaxed, nk_dots_packed_shape_f16_v128relaxed,
+                    nk_angulars_packed_f16_v128relaxed);
     run_kernel_case("nk_dots_pack_f16_v128relaxed", test_dots_pack_layout<f16_t, host_backend_t>, v128relaxed,
                     nk_dots_pack_size_f16_v128relaxed, nk_dots_packed_shape_f16_v128relaxed,
                     nk_dots_pack_f16_v128relaxed);
@@ -305,7 +311,8 @@ void run_cross_wasm_cases() {
     auto const v128 = nk_cap_v128_k;
     run_kernel_case("nk_dots_packed_bf16_v128", test_dots_packed<bf16_t>, v128, nk_dots_pack_size_bf16_v128,
                     nk_dots_pack_bf16_v128,
-                    with_workspace(nk_dots_packed_bf16_v128, nk_dots_packed_workspace_bf16_v128));
+                    with_workspace(nk_dots_packed_bf16_v128, nk_dots_packed_workspace_bf16_v128),
+                    nk_dots_pack_transposed_bf16_v128, nk_dots_packed_shape_bf16_v128, nk_angulars_packed_bf16_v128);
     run_kernel_case("nk_dots_pack_bf16_v128", test_dots_pack_layout<bf16_t, host_backend_t>, v128,
                     nk_dots_pack_size_bf16_v128, nk_dots_packed_shape_bf16_v128, nk_dots_pack_bf16_v128);
     run_kernel_case("nk_dots_packed_i8_v128", test_dots_packed<i8_t>, v128, nk_dots_pack_size_i8_v128,

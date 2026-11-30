@@ -31,6 +31,7 @@ from base import (
     timed_call,
     tolerances_for_dtype,
 )
+from each import BINDING_SWEEP_DTYPES, assert_refused_or_matching, random_pool, random_view
 
 import numkong as nk
 
@@ -329,6 +330,113 @@ def test_dots_packed_matches_the_precise_matmul(
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
+@pytest.mark.parametrize(
+    ("rows", "columns", "depth"),
+    [(5, 7, 33), (70, 100, 300), (70, 4100, 40), (5, 131080, 8), (4, 0, 9), (0, 5, 7), (4, 5, 0)],
+)
+def test_dots_packed_gradients_match_the_float64_reference(
+    capabilities, dtype, rows, columns, depth, np_rng: np.random.Generator
+):
+    """For c = a @ b.T: dA through a transposed pack of b and dB side by side in column slices of one
+    buffer, dB within the float32 accumulation bound on any thread count, and slices that share a
+    column refused."""
+    a_raw, a_base = make_random((rows, depth), dtype, np_rng)
+    b_raw, b_base = make_random((columns, depth), dtype, np_rng)
+    c_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
+    b_transposed = nk.dots_pack(make_nk(b_raw, dtype), transposed=True, capabilities=capabilities)
+    assert (b_transposed.columns, b_transposed.depth) == (depth, columns)
+
+    fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
+    a_gradient, b_gradient = nk.dots_packed_gradients(
+        make_nk(a_raw, dtype),
+        b_transposed,
+        c_gradient,
+        a_gradient=fused[:rows, :depth],
+        b_gradient=fused[:columns, depth : 2 * depth],
+        threads=3,
+    )
+    if rows and columns and depth:
+        with pytest.raises(ValueError):
+            nk.dots_packed_gradients(
+                make_nk(a_raw, dtype),
+                b_transposed,
+                c_gradient,
+                a_gradient=fused[:rows, :depth],
+                b_gradient=fused[:columns, depth - 1 : 2 * depth - 1],
+            )
+    # dA multiplies c_gradient narrowed into the dtype of a, so the reference narrows it too
+    c_narrowed = np.asarray(nk.Tensor(c_gradient).astype(dtype).astype("float32"), dtype=np.float64)
+    assert_allclose(fused[:rows, :depth], c_narrowed @ np.asarray(b_base, dtype=np.float64), atol=1e-3, rtol=1e-4)
+
+    # Every dB value sums its rows in order in float32, so any thread count stays in the same bound
+    a_wide, c_wide = np.asarray(a_base, dtype=np.float64), c_gradient.astype(np.float64)
+    magnitude = np.abs(c_wide).T @ np.abs(a_wide)
+    expected_b, bound = c_wide.T @ a_wide, (rows + 2) * 2.0**-22 * magnitude + (rows + 1) * 2.0**-150
+    _, b_gradient_one_thread = nk.dots_packed_gradients(make_nk(a_raw, dtype), b_transposed, c_gradient, threads=1)
+    assert np.all(np.abs(np.asarray(b_gradient) - expected_b) <= bound)
+    assert np.all(np.abs(np.asarray(b_gradient_one_thread) - expected_b) <= bound)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
+def test_dots_packed_gradients_keep_gradients_past_the_dtype_finite(capabilities, dtype):
+    """A finite c_gradient row past the range of a's dtype, or whose products overflow before they
+    cancel, gives the dA the float32 gradient does, up to the dtype's rounding, without flushing its
+    ordinary values, while infinities follow IEEE."""
+    extreme = 3.4028235e38 if dtype == "bfloat16" else 65536.0
+    cases = [
+        ([[extreme, 1.0]], [[1.0, 0.0], [0.0, 1.0]]),
+        ([[extreme, 0.5]], [[0.5, 0.0], [0.0, 0.0]]),
+        ([[np.inf, 1.0]], [[1.0, 0.0], [0.0, 1.0]]),
+        ([[np.inf, -extreme]], [[1.0, 0.0], [1.0, 0.0]]),
+        ([[extreme, 1.0]], [[0.0, 1.0], [np.inf, -np.inf]]),
+        ([[1.0, 65536.0]], [[np.inf, 0.0], [0.0, 1.0]]),
+        ([[np.inf, 65536.0]], [[1.0, 0.0], [0.0, 1.0]]),
+    ]
+    if dtype == "bfloat16":
+        cases.append(([[2.0**100, 2.0**100]], [[2.0**30, 1.0], [-(2.0**30), 1.0]]))
+        # Narrowing the middle gradient would lose the 2**104 its cancellation down to FLT_MAX needs
+        cases.append(([[2.0**127, -(2.0**127 + 2.0**104), 2.0**127]], [[1.0, 0.0], [1.0, 0.0], [2.0, 0.0]]))
+    for gradients, weights_values in cases:
+        c_gradient = np.array(gradients, dtype=np.float32)
+        weights = nk.Tensor(np.array(weights_values, dtype=np.float32)).astype(dtype)
+        packed = nk.dots_pack(weights, transposed=True, capabilities=capabilities)
+        # The pack's tier serves dA under the default capabilities too
+        a_gradient, _ = nk.dots_packed_gradients(nk.zeros((1, 2), dtype=dtype), packed, c_gradient)
+        with np.errstate(invalid="ignore", over="ignore"):
+            expected = c_gradient.astype(np.float64) @ np.array(weights_values, dtype=np.float64)
+        assert_allclose(np.asarray(a_gradient), expected, atol=0, rtol=2.0**-8)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_dots_packed_gradients_refuse_misaligned_and_read_only_outputs(capabilities):
+    """Outputs one byte off their float32 alignment, or read-only, are refused before any kernel runs."""
+    a = nk.zeros((4, 8), dtype="float16")
+    packed = nk.dots_pack(nk.zeros((8, 5), dtype="float16"), transposed=True, capabilities=capabilities)
+    c_gradient = np.zeros((4, 5), dtype=np.float32)
+    storage = np.zeros(4 * 8 * 4 + 1, dtype=np.uint8)
+    shifted = np.ndarray((4, 8), dtype=np.float32, buffer=storage, offset=1)
+    read_only = np.zeros((4, 8), dtype=np.float32)
+    read_only.flags.writeable = False
+    for a_gradient in (shifted, read_only):
+        with pytest.raises((ValueError, BufferError)):
+            nk.dots_packed_gradients(a, packed, c_gradient, a_gradient=a_gradient, capabilities=capabilities)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16", "float32"])
+def test_transposed_pack_multiplies_like_a_pack_of_the_copy(capabilities, dtype, np_rng: np.random.Generator):
+    """dots_pack(w, transposed=True) packs the same values as dots_pack of the contiguous w.T copy."""
+    a_raw, _ = make_random((6, 40), dtype, np_rng)
+    w_raw, _ = make_random((40, 24), dtype, np_rng)
+    a = make_nk(a_raw, dtype)
+    direct = nk.dots_pack(make_nk(w_raw, dtype), transposed=True, capabilities=capabilities)
+    copied = nk.dots_pack(make_nk(np.ascontiguousarray(w_raw.T), dtype), capabilities=capabilities)
+    np.testing.assert_array_equal(np.asarray(nk.dots_packed(a, direct)), np.asarray(nk.dots_packed(a, copied)))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
 def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
     """dots_pack() without explicit dtype should infer from the input array."""
@@ -467,3 +575,42 @@ def test_packed_kernels_refuse_another_familys_pack(np_rng: np.random.Generator)
         nk.jaccards_packed(np.packbits(np_rng.integers(2, size=(4, 64)).astype(np.uint8), axis=1), dots_packed)
     with pytest.raises(TypeError):
         nk.angulars_packed(a_float, hamming_packed)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("seed", range(200))
+@pytest.mark.parametrize("verb", ["dots_packed", "dots_pack_transposed", "dots_packed_gradients"])
+def test_dots_verbs_refuse_or_match_over_random_views(capabilities, verb: str, seed: int):
+    """Random views over shared allocations, as in the training verbs' sweep, for A, B, the gradient of C and
+    every output: each dots verb refuses them with a documented exception type or matches the float64 product
+    of the inputs as they were before the call."""
+    rng = np.random.default_rng(seed)
+    gradients = verb == "dots_packed_gradients"
+    dtype = str(rng.choice(("float16",) * 5 + ("float32", "float64") if gradients else BINDING_SWEEP_DTYPES))
+    pool = random_pool(rng, dtype)
+    floats = pool if dtype == "float32" else random_pool(rng, "float32")
+    rows, columns, depth = (int(rng.choice(extents)) for extents in ([0, 1, 3, 7], [0, 1, 5, 16], [0, 1, 8, 33]))
+    a = random_view(rng, pool, rows, depth)
+    transposed = verb != "dots_packed"
+    b = random_view(rng, pool, depth, columns) if transposed else random_view(rng, pool, columns, depth)
+    pack = lambda: nk.dots_pack(b, transposed=transposed, capabilities=capabilities)
+    if gradients:
+        c_gradient = random_view(rng, floats, rows, columns)
+        a_gradient, b_gradient = random_view(rng, floats, rows, depth), random_view(rng, floats, columns, depth)
+        assert_refused_or_matching(
+            lambda: nk.dots_packed_gradients(
+                a, pack(), c_gradient, a_gradient=a_gradient, b_gradient=b_gradient, capabilities=capabilities
+            ),
+            [a, b, c_gradient],
+            lambda a, b, c_gradient: [c_gradient @ b.T, c_gradient.T @ a],
+            lambda _: [a_gradient, b_gradient],
+            tolerance=2.0**-7,
+        )
+        return
+    out = random_view(rng, floats, rows, columns) if rng.random() < 0.5 else None
+    assert_refused_or_matching(
+        lambda: nk.dots_packed(a, pack(), out=out, capabilities=capabilities),
+        [a, b],
+        lambda a, b: [a @ (b if transposed else b.T)],
+        lambda returned: [returned if out is None else out],
+    )

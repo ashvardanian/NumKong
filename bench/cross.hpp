@@ -479,6 +479,44 @@ void run_dots_packed(bench_settings_t const &env, std::string const &name, pack_
         env, name, dot_compensated_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
+/** Times the gradient of a packed B, the transposed product of C's gradient and A, over the
+ *  configured shape: @c NUMWARS_DIMS_HEIGHT rows summed over, @c NUMWARS_DIMS_WIDTH columns of C,
+ *  and @c NUMWARS_DIMS_DEPTH of A; <tt>scalar-ops</tt> counts rows · columns · depth products. */
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void measure_dots_packed_gradients(loop_t &loop, bench_settings_t const &env, host_backend_t backend,
+                                   kernel_type_ kernel, std::size_t rows, std::size_t columns, std::size_t depth) {
+    using input_t = typename nk::type_for<input_dtype_>::type;
+    using inputs_t = nk::vector<input_t, host_backend_t::allocator<input_t>>;
+    using gradients_t = nk::vector<nk::f32_t, host_backend_t::allocator<nk::f32_t>>;
+    std::size_t const set_bytes = rows * depth * sizeof(typename input_t::raw_t) +
+                                  (rows + depth) * columns * sizeof(nk_f32_t);
+    std::vector<inputs_t> inputs(backend.input_sets(bytes_t {set_bytes}));
+    std::vector<std::array<gradients_t, 2>> gradients(inputs.size());
+    for (std::size_t set = 0; set != inputs.size(); ++set) {
+        auto [a, a_status] = random_upload<input_dtype_>(backend, rows * depth, env.seed);
+        auto [c_gradient, c_gradient_status] = random_upload<nk_f32_k>(backend, rows * columns, env.seed + 1);
+        auto [b_gradient, b_gradient_status] = random_upload<nk_f32_k>(backend, columns * depth, env.seed + 2);
+        if (!nk::succeeded(a_status) || !nk::succeeded(c_gradient_status) || !nk::succeeded(b_gradient_status))
+            return loop.skip("set allocation failed");
+        inputs[set] = std::move(a);
+        gradients[set] = {std::move(c_gradient), std::move(b_gradient)};
+    }
+    bool const timed = time_rotating(loop, backend, inputs.size(), [&](std::size_t index) {
+        return backend.call(kernel, gradients[index][0].raw_values_data(), inputs[index].raw_values_data(),
+                            gradients[index][1].raw_values_data(), rows, columns, depth, columns * sizeof(nk_f32_t),
+                            depth * sizeof(typename input_t::raw_t), depth * sizeof(nk_f32_t));
+    });
+    if (timed) loop.rate("scalar-ops", 1.0 * rows * columns * depth);
+}
+
+template <nk_dtype_t input_dtype_, typename kernel_type_>
+void run_dots_packed_gradients(bench_settings_t const &env, std::string const &name, kernel_type_ *kernel) {
+    std::size_t const rows = env.matrix_height, columns = env.matrix_width, depth = env.matrix_depth;
+    run_benchmark(env, matrix_row_name(name, rows, columns, depth),
+                  measure_dots_packed_gradients<input_dtype_, kernel_type_ *>, host_backend_t {}, kernel, rows, columns,
+                  depth);
+}
+
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename kernel_type_>
 void run_angulars_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,

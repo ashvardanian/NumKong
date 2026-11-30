@@ -905,6 +905,17 @@ NUMKONG_INLINE nk_size_t nk_dots_packed_bytes_bf16_sapphireamx_(nk_size_t column
     return size;
 }
 
+/** Zeros the @p columns_count results of each of @p rows rows, as an empty depth sums to. */
+NUMKONG_INLINE void nk_dots_bf16_zero_results_sapphireamx_(nk_f32_t *c, nk_size_t rows, nk_size_t columns_count,
+                                                           nk_size_t c_stride_elements) {
+    for (nk_size_t row = 0; row < rows; row++)
+        for (nk_size_t column = 0; column < columns_count; column += 16)
+            _mm512_mask_storeu_ps(
+                c + row * c_stride_elements + column,
+                columns_count - column < 16 ? (__mmask16)((1u << (columns_count - column)) - 1) : (__mmask16)0xFFFF,
+                _mm512_setzero_ps());
+}
+
 /** BF16 GEMM of @p a rows against pre-packed B columns into F32 @p c,on AMX tiles. */
 NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
     nk_bf16_t const *a, void const *b_packed, nk_f32_t *c,   //
@@ -935,7 +946,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     // Tile buffers for A (only used for edge tiles)
     nk_dots_bf16_a16x32_sapphireamx_t a_tile_top, a_tile_bottom;
@@ -1353,7 +1367,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     // Tile buffers for A (only used for edge tiles)
     nk_dots_i8_a16x64_sapphireamx_t a_tile_top, a_tile_bottom;
@@ -1742,7 +1759,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     // Tile buffers for A (only used for edge tiles)
     nk_dots_u8_a16x64_sapphireamx_t a_tile_top, a_tile_bottom;
@@ -2248,17 +2268,6 @@ NUMKONG_INLINE void nk_dots_bf16_store_column_sapphireamx_(nk_f32_t *c_column, n
     if (rows_in_low_tile > 0)
         nk_dots_bf16_store_sapphireamx_(&c_low_state, c_column + 16 * c_stride_elements, c_stride_elements,
                                         rows_in_low_tile, columns);
-}
-
-/** Zeros the @p columns_count results of each of @p rows rows, as an empty depth sums to. */
-NUMKONG_INLINE void nk_dots_bf16_zero_results_sapphireamx_(nk_f32_t *c, nk_size_t rows, nk_size_t columns_count,
-                                                           nk_size_t c_stride_elements) {
-    for (nk_size_t row = 0; row < rows; row++)
-        for (nk_size_t column = 0; column < columns_count; column += 16)
-            _mm512_mask_storeu_ps(
-                c + row * c_stride_elements + column,
-                columns_count - column < 16 ? (__mmask16)((1u << (columns_count - column)) - 1) : (__mmask16)0xFFFF,
-                _mm512_setzero_ps());
 }
 
 /** Bytes from the packed buffer's start to its column-edge rows, past the full BF16 tiles. */
@@ -4572,7 +4581,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     nk_dots_i8_a16x64_sapphireamx_t a_tile_top, a_tile_bottom;
     nk_dots_i8_state2x2_sapphireamx_t c_accum_buffer;
@@ -4927,7 +4939,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     nk_dots_i8_a16x64_sapphireamx_t a_tile_top, a_tile_bottom;
     nk_dots_i8_state2x2_sapphireamx_t c_accum_buffer;
@@ -5222,7 +5237,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     nk_dots_bf16_a16x32_sapphireamx_t a_tile_top, a_tile_bottom;
     nk_dots_bf16_state2x2_sapphireamx_t c_accum_buffer;
@@ -5470,6 +5488,120 @@ NUMKONG_INLINE nk_status_t nk_gram_e3m2_sapphireamx_(                  //
 
 #pragma endregion E3M2 Floats
 
+#pragma region Transposed Packs
+
+/** Packs columns @p columns_begin to @p columns_end of a 16-bit B read as @p depth rows of
+ *  @p b_stride bytes into the AMX layout @c nk_dots_pack_bf16_sapphireamx_ writes for B, stamped
+ *  with @p capability: each pair of B's transposed rows interleaves straight into one row of a VNNI
+ *  B-tile, and the remainder columns transpose into plain rows. Returns the per-column norms. */
+NUMKONG_INLINE nk_f32_t *nk_dots_pack_transposed_b16_sapphireamx_(nk_u16_t const *b, nk_size_t column_count,
+                                                                  nk_size_t depth, nk_size_t b_stride, void *b_packed,
+                                                                  nk_size_t columns_begin, nk_size_t columns_end,
+                                                                  nk_capability_t capability) {
+    nk_size_t const column_tiles_count = column_count / 16, depth_tiles_count = nk_size_divide_round_up_(depth, 32);
+    nk_size_t const column_remainder_count = column_count - column_tiles_count * 16;
+    nk_size_t const column_edge_offset = sizeof(nk_dots_amx_packed_header_t) +
+                                         column_tiles_count * depth_tiles_count * 512 * sizeof(nk_u16_t);
+    nk_size_t const norms_offset = column_edge_offset + column_remainder_count * depth * sizeof(nk_u16_t);
+    nk_dots_amx_packed_header_t *header = (nk_dots_amx_packed_header_t *)b_packed;
+    if (columns_begin == 0) {
+        nk_u32_t *header_words = (nk_u32_t *)header;
+        for (nk_size_t word_index = 0; word_index < sizeof(*header) / sizeof(nk_u32_t); word_index++)
+            header_words[word_index] = 0;
+        header->tensor_scale = 1;
+        header->columns = (nk_u32_t)column_count;
+        header->depth = (nk_u32_t)depth;
+        header->full_column_tiles = (nk_u32_t)column_tiles_count;
+        header->full_depth_tiles = (nk_u32_t)depth_tiles_count;
+        header->column_remainder_count = (nk_u32_t)column_remainder_count;
+        header->capability = capability;
+        header->column_edge_offset = (nk_u32_t)column_edge_offset;
+        header->norms_byte_offset = (nk_u32_t)norms_offset;
+    }
+    nk_u16_t *tiles = (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_amx_packed_header_t));
+    __m512i const interleave_u16x32 = _mm512_set_epi16(47, 15, 46, 14, 45, 13, 44, 12, 43, 11, 42, 10, 41, 9, 40, 8, 39,
+                                                       7, 38, 6, 37, 5, 36, 4, 35, 3, 34, 2, 33, 1, 32, 0);
+    nk_size_t tile_column_end = nk_size_divide_round_up_(columns_end, 16);
+    if (tile_column_end > column_tiles_count) tile_column_end = column_tiles_count;
+    for (nk_size_t column_tile = nk_size_divide_round_up_(columns_begin, 16); column_tile < tile_column_end;
+         column_tile++)
+        for (nk_size_t pair = 0; pair < depth_tiles_count * 16; pair++) {
+            // Pair p of depth tile k interleaves B's transposed rows 32k + 2p and 32k + 2p + 1.
+            nk_size_t const row = pair * 2;
+            nk_byte_t const *source = (nk_byte_t const *)(b + column_tile * 16);
+            __m256i const first_u16x16 = row < depth ? _mm256_loadu_si256((__m256i const *)(source + row * b_stride))
+                                                     : _mm256_setzero_si256();
+            __m256i const second_u16x16 = row + 1 < depth
+                                              ? _mm256_loadu_si256((__m256i const *)(source + (row + 1) * b_stride))
+                                              : _mm256_setzero_si256();
+            _mm512_storeu_si512(tiles + (column_tile * depth_tiles_count + pair / 16) * 512 + pair % 16 * 32,
+                                _mm512_permutex2var_epi16(_mm512_castsi256_si512(first_u16x16), interleave_u16x32,
+                                                          _mm512_castsi256_si512(second_u16x16)));
+        }
+    nk_size_t const remainder_start = column_tiles_count * 16;
+    nk_u16_t *column_edge = (nk_u16_t *)((nk_byte_t *)b_packed + column_edge_offset);
+    if (column_remainder_count > 0 && remainder_start >= columns_begin && remainder_start < columns_end)
+        for (nk_size_t column = 0; column < column_remainder_count; column += 8)
+            nk_dots_transpose_columns_b16_haswell_(
+                b + remainder_start + column, b_stride, depth,
+                column_remainder_count - column < 8 ? column_remainder_count - column : 8, column_edge + column * depth,
+                depth);
+    return (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset);
+}
+
+/** Adds to the @p column_count @p norms the lanes of @p accumulators_f32x16, lane i of column c in
+ *  @p accumulators_f32x16[i][c], reduced in the tree of the contiguous Skylake norms. */
+NUMKONG_INLINE void nk_dots_column_sumsq_finish_sapphireamx_(__m512 const accumulators_f32x16[16],
+                                                             nk_size_t column_count, nk_f32_t *norms) {
+    __m512i const lane_offsets_i32x16 = _mm512_setr_epi32(0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208,
+                                                          224, 240);
+    nk_align_(64) nk_f32_t lanes[16][16];
+    for (nk_size_t lane = 0; lane < 16; lane++) _mm512_store_ps(lanes[lane], accumulators_f32x16[lane]);
+    for (nk_size_t column = 0; column < column_count; column++)
+        norms[column] += nk_reduce_add_f32x16_skylake_(
+            _mm512_i32gather_ps(lane_offsets_i32x16, &lanes[0][column], sizeof(nk_f32_t)));
+}
+
+/** Sums of squares of @p column_count columns, at most 16, of a BF16 B read as @p depth rows of
+ *  @p b_stride bytes, in the lane order of @c nk_dots_reduce_sumsq_bf16_skylake_. */
+NUMKONG_INLINE void nk_dots_column_sumsq_bf16_sapphireamx_(nk_bf16_t const *b, nk_size_t b_stride, nk_size_t depth,
+                                                           nk_size_t column_count, nk_f32_t *norms) {
+    nk_size_t const chunk = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
+    __mmask16 const columns_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)column_count);
+    for (nk_size_t column = 0; column < column_count; column++) norms[column] = 0;
+    for (nk_size_t chunk_first = 0; chunk_first < depth; chunk_first += chunk) {
+        nk_size_t const chunk_end = depth - chunk_first < chunk ? depth : chunk_first + chunk;
+        __m512 accumulators_f32x16[16];
+        for (nk_size_t lane = 0; lane < 16; lane++) accumulators_f32x16[lane] = _mm512_setzero_ps();
+        for (nk_size_t row = chunk_first; row < chunk_end; row++) {
+            __m512 const values_f32x16 = _mm512_castsi512_ps(_mm512_slli_epi32(
+                _mm512_cvtepu16_epi32(_mm256_maskz_loadu_epi16(columns_m16, (nk_byte_t const *)b + row * b_stride)),
+                16));
+            nk_size_t const lane = (row - chunk_first) % 16;
+            accumulators_f32x16[lane] = _mm512_fmadd_ps(values_f32x16, values_f32x16, accumulators_f32x16[lane]);
+        }
+        nk_dots_column_sumsq_finish_sapphireamx_(accumulators_f32x16, column_count, norms);
+    }
+}
+
+/** The F16 twin of @c nk_dots_column_sumsq_bf16_sapphireamx_, in the lane order of
+ *  @c nk_dots_reduce_sumsq_f16_skylake_. */
+NUMKONG_INLINE void nk_dots_column_sumsq_f16_sapphireamx_(nk_f16_t const *b, nk_size_t b_stride, nk_size_t depth,
+                                                          nk_size_t column_count, nk_f32_t *norms) {
+    __mmask16 const columns_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)column_count);
+    __m512 accumulators_f32x16[16];
+    for (nk_size_t column = 0; column < column_count; column++) norms[column] = 0;
+    for (nk_size_t lane = 0; lane < 16; lane++) accumulators_f32x16[lane] = _mm512_setzero_ps();
+    for (nk_size_t row = 0; row < depth; row++) {
+        __m512 const values_f32x16 = _mm512_cvtph_ps(
+            _mm256_maskz_loadu_epi16(columns_m16, (nk_byte_t const *)b + row * b_stride));
+        accumulators_f32x16[row % 16] = _mm512_fmadd_ps(values_f32x16, values_f32x16, accumulators_f32x16[row % 16]);
+    }
+    nk_dots_column_sumsq_finish_sapphireamx_(accumulators_f32x16, column_count, norms);
+}
+
+#pragma endregion Transposed Packs
+
 #if NUMKONG_TARGET_SAPPHIREAMX
 
 NUMKONG_API nk_status_t nk_dots_pack_size_bf16_sapphireamx(nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {
@@ -5584,6 +5716,19 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_sapphireamx(           //
     nk_f32_t *norms = (nk_f32_t *)((char *)b_packed + norms_offset);
     for (nk_size_t col = columns_begin; col < columns_end; col++)
         norms[col] = nk_dots_reduce_sumsq_bf16_skylake_(b + col * b_stride_elements, depth, sizeof(nk_bf16_t));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_sapphireamx(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                                 nk_size_t b_stride, void *b_packed,
+                                                                 nk_size_t columns_begin, nk_size_t columns_end,
+                                                                 nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f32_t *norms = nk_dots_pack_transposed_b16_sapphireamx_((nk_u16_t const *)b, columns, depth, b_stride, b_packed,
+                                                               columns_begin, columns_end, nk_cap_sapphireamx_k);
+    for (nk_size_t column = columns_begin; column < columns_end; column += 16)
+        nk_dots_column_sumsq_bf16_sapphireamx_(b + column, b_stride, depth,
+                                               columns_end - column < 16 ? columns_end - column : 16, norms + column);
     return nk_success_k;
 }
 

@@ -2337,13 +2337,14 @@ def dots_pack(
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
     out: _BufferType | None = None,
+    transposed: bool = False,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> PackedMatrix:
     """Pack a matrix with contiguous rows for repeated dot-product cross operations.
 
-    Packing fuses no transposition, so transpose `w.T` into a contiguous copy first. The pack serves
-    dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of Tensor.
+    The pack serves dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of
+    Tensor. With `transposed`, `b` is read as [depth,columns] and `b.T` is packed without a copy.
 
     Args:
       b: Source matrix of shape [columns,depth], or a CUDA or ROCm Tensor from from_dlpack() to pack
@@ -2351,6 +2352,8 @@ def dots_pack(
       dtype: Packing dtype, inferred from `b` when None.
       out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
         least PackedMatrix.pack_size() bytes.
+      transposed: Read `b` as [depth,columns], packing its transpose, as dots_packed_gradients() needs
+        for a weight `w` of `y = x @ w.T`; CPU only.
       threads: Worker threads, ignored on a GPU.
     """
     ...
@@ -2382,6 +2385,45 @@ def dots_packed(
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
+    """
+    ...
+
+def dots_packed_gradients(
+    a: _BufferType,
+    b_transposed: PackedMatrix,
+    c_gradient: _BufferType,
+    /,
+    *,
+    a_gradient: _BufferType | None = None,
+    b_gradient: _BufferType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor]:
+    """Gradients of `c = a @ b.T` for `a` and for `b`, in float32.
+
+    The gradient of `a` narrows `c_gradient` into the dtype of `a`, as mixed-precision training does,
+    a few rows at a time on each worker's stack, or one row per worker in one allocation when
+    `c_gradient` rows outgrow it. An infinite or NaN output takes the infinity or NaN of its true
+    gradient, or, when that is finite, sums a finite row again in float64 over bands of its
+    gradients, each narrowed under its own power of two. The gradient of `b` sums the float32
+    `c_gradient` in row order in float32, within `(rows + 2) * 2**-22` of the sum of magnitudes of
+    its terms, plus `(rows + 1) * 2**-150` for products that round to subnormals, on any thread
+    count, and an output that leaves float32 sums again in float64. A finite true gradient past
+    float32's range saturates at its largest value. Inputs and outputs are aligned to their dtype,
+    and outputs are writable, with rows apart from the inputs and from each other.
+
+    Args:
+      a: The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.
+      b_transposed: `b` packed by `dots_pack(b, transposed=True)` in the dtype of `a`.
+      c_gradient: float32 [rows,columns] gradient of `c` with contiguous rows.
+      a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
+      b_gradient: float32 [columns,depth] output, overwritten.
+      threads: Worker threads, 0 for every core the affinity mask allows.
+      capabilities: CPU tiers for the gradient of `b` and the cast, every enabled one by default.
+        The gradient of `a` runs on the tier that packed `b_transposed`.
+
+    Returns:
+      The gradients of `a` and `b`, the given ones or new ones.
     """
     ...
 

@@ -22,19 +22,26 @@ void run_cross_x8664_cases() {
                     with_workspace(nk_dots_packed_f64_haswell, nk_dots_packed_workspace_f64_haswell));
     run_kernel_case("nk_dots_pack_f64_haswell", test_dots_pack_layout<f64_t, host_backend_t>, haswell,
                     nk_dots_pack_size_f64_haswell, nk_dots_packed_shape_f64_haswell, nk_dots_pack_f64_haswell);
-    run_kernel_case("nk_dots_packed_f32_haswell", test_dots_packed<f32_t>, haswell, nk_dots_pack_size_f32_haswell,
-                    nk_dots_pack_f32_haswell,
-                    with_workspace(nk_dots_packed_f32_haswell, nk_dots_packed_workspace_f32_haswell));
+    run_kernel_case(
+        "nk_dots_packed_f32_haswell", test_dots_packed<f32_t>, haswell, nk_dots_pack_size_f32_haswell,
+        nk_dots_pack_f32_haswell, with_workspace(nk_dots_packed_f32_haswell, nk_dots_packed_workspace_f32_haswell),
+        nk_dots_pack_transposed_f32_haswell, nk_dots_packed_shape_f32_haswell, nk_angulars_packed_f32_haswell);
+    run_kernel_case("nk_dots_packed_gradients_bf16_haswell", test_dots_packed_gradients<bf16_t>, haswell,
+                    nk_dots_packed_gradients_bf16_haswell);
+    run_kernel_case("nk_dots_packed_gradients_f16_haswell", test_dots_packed_gradients<f16_t>, haswell,
+                    nk_dots_packed_gradients_f16_haswell);
     run_kernel_case("nk_dots_pack_f32_haswell", test_dots_pack_layout<f32_t, host_backend_t>, haswell,
                     nk_dots_pack_size_f32_haswell, nk_dots_packed_shape_f32_haswell, nk_dots_pack_f32_haswell);
-    run_kernel_case("nk_dots_packed_bf16_haswell", test_dots_packed<bf16_t>, haswell, nk_dots_pack_size_bf16_haswell,
-                    nk_dots_pack_bf16_haswell,
-                    with_workspace(nk_dots_packed_bf16_haswell, nk_dots_packed_workspace_bf16_haswell));
+    run_kernel_case(
+        "nk_dots_packed_bf16_haswell", test_dots_packed<bf16_t>, haswell, nk_dots_pack_size_bf16_haswell,
+        nk_dots_pack_bf16_haswell, with_workspace(nk_dots_packed_bf16_haswell, nk_dots_packed_workspace_bf16_haswell),
+        nk_dots_pack_transposed_bf16_haswell, nk_dots_packed_shape_bf16_haswell, nk_angulars_packed_bf16_haswell);
     run_kernel_case("nk_dots_pack_bf16_haswell", test_dots_pack_layout<bf16_t, host_backend_t>, haswell,
                     nk_dots_pack_size_bf16_haswell, nk_dots_packed_shape_bf16_haswell, nk_dots_pack_bf16_haswell);
-    run_kernel_case("nk_dots_packed_f16_haswell", test_dots_packed<f16_t>, haswell, nk_dots_pack_size_f16_haswell,
-                    nk_dots_pack_f16_haswell,
-                    with_workspace(nk_dots_packed_f16_haswell, nk_dots_packed_workspace_f16_haswell));
+    run_kernel_case(
+        "nk_dots_packed_f16_haswell", test_dots_packed<f16_t>, haswell, nk_dots_pack_size_f16_haswell,
+        nk_dots_pack_f16_haswell, with_workspace(nk_dots_packed_f16_haswell, nk_dots_packed_workspace_f16_haswell),
+        nk_dots_pack_transposed_f16_haswell, nk_dots_packed_shape_f16_haswell, nk_angulars_packed_f16_haswell);
     run_kernel_case("nk_dots_pack_f16_haswell", test_dots_pack_layout<f16_t, host_backend_t>, haswell,
                     nk_dots_pack_size_f16_haswell, nk_dots_packed_shape_f16_haswell, nk_dots_pack_f16_haswell);
     run_kernel_case("nk_dots_packed_e5m2_haswell", test_dots_packed<e5m2_t>, haswell, nk_dots_pack_size_e5m2_haswell,
@@ -291,19 +298,26 @@ void run_cross_x8664_cases() {
                     with_workspace(nk_dots_packed_f64_skylake, nk_dots_packed_workspace_f64_skylake));
     run_kernel_case("nk_dots_pack_f64_skylake", test_dots_pack_layout<f64_t, host_backend_t>, skylake,
                     nk_dots_pack_size_f64_skylake, nk_dots_packed_shape_f64_skylake, nk_dots_pack_f64_skylake);
-    run_kernel_case("nk_dots_packed_f32_skylake", test_dots_packed<f32_t>, skylake, nk_dots_pack_size_f32_skylake,
-                    nk_dots_pack_f32_skylake,
-                    with_workspace(nk_dots_packed_f32_skylake, nk_dots_packed_workspace_f32_skylake));
+    run_kernel_case(
+        "nk_dots_packed_f32_skylake", test_dots_packed<f32_t>, skylake, nk_dots_pack_size_f32_skylake,
+        nk_dots_pack_f32_skylake, with_workspace(nk_dots_packed_f32_skylake, nk_dots_packed_workspace_f32_skylake),
+        nk_dots_pack_transposed_f32_skylake, nk_dots_packed_shape_f32_skylake, nk_angulars_packed_f32_skylake);
+    run_kernel_case("nk_dots_packed_gradients_bf16_skylake", test_dots_packed_gradients<bf16_t>, skylake,
+                    nk_dots_packed_gradients_bf16_skylake);
+    run_kernel_case("nk_dots_packed_gradients_f16_skylake", test_dots_packed_gradients<f16_t>, skylake,
+                    nk_dots_packed_gradients_f16_skylake);
     run_kernel_case("nk_dots_pack_f32_skylake", test_dots_pack_layout<f32_t, host_backend_t>, skylake,
                     nk_dots_pack_size_f32_skylake, nk_dots_packed_shape_f32_skylake, nk_dots_pack_f32_skylake);
-    run_kernel_case("nk_dots_packed_bf16_skylake", test_dots_packed<bf16_t>, skylake, nk_dots_pack_size_bf16_skylake,
-                    nk_dots_pack_bf16_skylake,
-                    with_workspace(nk_dots_packed_bf16_skylake, nk_dots_packed_workspace_bf16_skylake));
+    run_kernel_case(
+        "nk_dots_packed_bf16_skylake", test_dots_packed<bf16_t>, skylake, nk_dots_pack_size_bf16_skylake,
+        nk_dots_pack_bf16_skylake, with_workspace(nk_dots_packed_bf16_skylake, nk_dots_packed_workspace_bf16_skylake),
+        nk_dots_pack_transposed_bf16_skylake, nk_dots_packed_shape_bf16_skylake, nk_angulars_packed_bf16_skylake);
     run_kernel_case("nk_dots_pack_bf16_skylake", test_dots_pack_layout<bf16_t, host_backend_t>, skylake,
                     nk_dots_pack_size_bf16_skylake, nk_dots_packed_shape_bf16_skylake, nk_dots_pack_bf16_skylake);
-    run_kernel_case("nk_dots_packed_f16_skylake", test_dots_packed<f16_t>, skylake, nk_dots_pack_size_f16_skylake,
-                    nk_dots_pack_f16_skylake,
-                    with_workspace(nk_dots_packed_f16_skylake, nk_dots_packed_workspace_f16_skylake));
+    run_kernel_case(
+        "nk_dots_packed_f16_skylake", test_dots_packed<f16_t>, skylake, nk_dots_pack_size_f16_skylake,
+        nk_dots_pack_f16_skylake, with_workspace(nk_dots_packed_f16_skylake, nk_dots_packed_workspace_f16_skylake),
+        nk_dots_pack_transposed_f16_skylake, nk_dots_packed_shape_f16_skylake, nk_angulars_packed_f16_skylake);
     run_kernel_case("nk_dots_pack_f16_skylake", test_dots_pack_layout<f16_t, host_backend_t>, skylake,
                     nk_dots_pack_size_f16_skylake, nk_dots_packed_shape_f16_skylake, nk_dots_pack_f16_skylake);
     run_kernel_case("nk_dots_packed_e5m2_skylake", test_dots_packed<e5m2_t>, skylake, nk_dots_pack_size_e5m2_skylake,
@@ -727,7 +741,8 @@ void run_cross_x8664_cases() {
     auto const genoa = nk_cap_genoa_k;
     run_kernel_case("nk_dots_packed_bf16_genoa", test_dots_packed<bf16_t>, genoa, nk_dots_pack_size_bf16_genoa,
                     nk_dots_pack_bf16_genoa,
-                    with_workspace(nk_dots_packed_bf16_genoa, nk_dots_packed_workspace_bf16_genoa));
+                    with_workspace(nk_dots_packed_bf16_genoa, nk_dots_packed_workspace_bf16_genoa),
+                    nk_dots_pack_transposed_bf16_genoa, nk_dots_packed_shape_bf16_genoa, nk_angulars_packed_bf16_genoa);
     run_kernel_case("nk_dots_pack_bf16_genoa", test_dots_pack_layout<bf16_t, host_backend_t>, genoa,
                     nk_dots_pack_size_bf16_genoa, nk_dots_packed_shape_bf16_genoa, nk_dots_pack_bf16_genoa);
     run_kernel_case("nk_dots_packed_e5m2_genoa", test_dots_packed<e5m2_t>, genoa, nk_dots_pack_size_e5m2_genoa,

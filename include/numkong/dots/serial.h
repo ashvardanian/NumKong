@@ -3445,6 +3445,66 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         return nk_success_k;                                                                                           \
     }
 
+/** Lays out a plain cross pack of @p columns rows of @p depth values, @p packed_value_bytes each,
+ *  padded as @c nk_define_cross_pack_ pads them for @p depth_simd_dimensions; writes its header for
+ *  @p capability when the window starts at column 0 and returns the padded row length in values. */
+NUMKONG_INLINE nk_size_t nk_cross_pack_layout_serial_(void *b_packed, nk_capability_t capability, nk_size_t columns,
+                                                      nk_size_t depth, nk_size_t depth_simd_dimensions,
+                                                      nk_size_t packed_value_bytes, nk_size_t columns_begin) {
+    nk_size_t depth_values_padded = nk_size_round_up_to_multiple_(depth, depth_simd_dimensions);
+    nk_size_t const stride = depth_values_padded * packed_value_bytes;
+    if ((stride & (stride - 1)) == 0 && stride > 0) depth_values_padded += depth_simd_dimensions;
+    if (columns_begin != 0) return depth_values_padded;
+    nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;
+    header->column_count = (nk_u32_t)columns;
+    header->depth_dimensions = (nk_u32_t)depth;
+    header->depth_padded_values = (nk_u32_t)depth_values_padded;
+    header->scales_stride = 0;
+    header->tensor_scale = 1;
+    header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) +
+                                      columns * depth_values_padded * packed_value_bytes);
+    header->capability = capability;
+    for (nk_size_t reserved_index = 0; reserved_index < 8; reserved_index++) header->reserved[reserved_index] = 0;
+    return depth_values_padded;
+}
+
+/** An F32 at @p source, which may sit at any byte address. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_load_f32_serial_(void const *source) {
+    nk_f32_t value;
+    nk_copy_bytes_(&value, source, sizeof(value));
+    return value;
+}
+
+/** A BF16 at @p source, which may sit at any byte address, widened to F32. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_load_bf16_serial_(void const *source) {
+    nk_bf16_t code;
+    nk_f32_t value;
+    nk_copy_bytes_(&code, source, sizeof(code));
+    nk_bf16_to_f32_serial_(&code, &value);
+    return value;
+}
+
+/** An F16 at @p source, which may sit at any byte address, widened to F32. */
+NUMKONG_INLINE nk_f32_t nk_dots_gradients_load_f16_serial_(void const *source) {
+    nk_f16_t code;
+    nk_f32_t value;
+    nk_copy_bytes_(&code, source, sizeof(code));
+    nk_f16_to_f32_serial_(&code, &value);
+    return value;
+}
+
+/** Whether all @p count F32 values at @p values, at any byte address, are finite, OR-reducing
+ *  so the loop vectorizes. */
+NUMKONG_INLINE int nk_dots_gradients_finite_serial_(void const *values, nk_size_t count) {
+    nk_u32_t specials = 0;
+    for (nk_size_t index = 0; index < count; ++index) {
+        nk_u32_t bits;
+        nk_copy_bytes_(&bits, (nk_byte_t const *)values + index * sizeof(bits), sizeof(bits));
+        specials |= (bits & 0x7F800000u) == 0x7F800000u;
+    }
+    return !specials;
+}
+
 #if NUMKONG_TARGET_SERIAL
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type. They are the
@@ -3813,6 +3873,160 @@ nk_define_cross_packed_(dots, u1, serial, u1x8, u1x8, u32, nk_b128_vec_t, nk_dot
                         nk_load_b128_serial_, nk_partial_load_b1x128_serial_, nk_dot_u1x128_update_serial,
                         nk_dot_u1x128_finalize_serial, nk_store_b128_serial_, nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/8)
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_serial(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
+                                                                 columns_begin);
+    nk_bf16_t *packed = (nk_bf16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column) {
+        nk_byte_t const *source = (nk_byte_t const *)(b + column);
+        nk_bf16_t *row = packed + column * values_stride;
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
+            row[depth_index] = *(nk_bf16_t const *)(source + depth_index * b_stride);
+        for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
+        norms[column] = nk_dots_reduce_sumsq_bf16_serial_(row, depth, sizeof(nk_bf16_t));
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_serial(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                           nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/4, sizeof(nk_f32_t),
+                                                                 columns_begin);
+    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column) {
+        nk_byte_t const *source = (nk_byte_t const *)(b + column);
+        nk_f32_t *row = packed + column * values_stride;
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
+            nk_f16_to_f32_serial_((nk_f16_t const *)(source + depth_index * b_stride), row + depth_index);
+        for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
+        norms[column] = nk_dots_reduce_sumsq_f16_serial_((nk_f16_t const *)source, depth, b_stride);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_serial(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
+                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                           nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_serial_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/4, sizeof(nk_f32_t),
+                                                                 columns_begin);
+    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f64_t *norms = (nk_f64_t *)(packed + columns * values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column) {
+        nk_byte_t const *source = (nk_byte_t const *)(b + column);
+        nk_f32_t *row = packed + column * values_stride;
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
+            row[depth_index] = *(nk_f32_t const *)(source + depth_index * b_stride);
+        for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
+        norms[column] = nk_dots_reduce_sumsq_f32_serial_(row, depth, sizeof(nk_f32_t));
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_serial(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                             nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                             nk_size_t depth, nk_size_t c_gradient_stride,
+                                                             nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f32_t const zero = 0;
+    for (nk_size_t column = 0; column < columns; ++column)
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
+            nk_copy_bytes_((nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t), &zero,
+                           sizeof(zero));
+    for (nk_size_t row = 0; row < rows; ++row) {
+        nk_byte_t const *c_gradient_row = (nk_byte_t const *)c_gradient + row * c_gradient_stride;
+        nk_byte_t const *a_row = (nk_byte_t const *)a + row * a_stride;
+        for (nk_size_t column = 0; column < columns; ++column) {
+            nk_f32_t const output_gradient = nk_dots_gradients_load_f32_serial_(c_gradient_row +
+                                                                                column * sizeof(nk_f32_t));
+            nk_byte_t *b_gradient_row = (nk_byte_t *)b_gradient + column * b_gradient_stride;
+            for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+                nk_byte_t *target = b_gradient_row + depth_index * sizeof(nk_f32_t);
+                nk_f32_t const sum = nk_dots_gradients_load_f32_serial_(target) +
+                                     output_gradient *
+                                         nk_dots_gradients_load_bf16_serial_(a_row + depth_index * sizeof(nk_bf16_t));
+                nk_copy_bytes_(target, &sum, sizeof(sum));
+            }
+        }
+    }
+    // An output whose F32 sum left the range on the way sums again in F64, where products are exact
+    for (nk_size_t column = 0; column < columns; ++column)
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+            nk_byte_t *target = (nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t);
+            if (nk_dots_gradients_finite_serial_(target, 1)) continue;
+            nk_f64_t sum = 0;
+            for (nk_size_t row = 0; row < rows; ++row)
+                sum += (nk_f64_t)nk_dots_gradients_load_f32_serial_(
+                           (nk_byte_t const *)c_gradient + row * c_gradient_stride + column * sizeof(nk_f32_t)) *
+                       nk_dots_gradients_load_bf16_serial_((nk_byte_t const *)a + row * a_stride +
+                                                           depth_index * sizeof(nk_bf16_t));
+            // Only infinite or NaN inputs make the F64 sum non-finite, so a finite one saturates
+            nk_f64_t const largest = 3.4028234663852886e+38;
+            if (sum - sum == 0) sum = sum > largest ? largest : sum < -largest ? -largest : sum;
+            nk_f32_t const rounded = (nk_f32_t)sum;
+            nk_copy_bytes_(target, &rounded, sizeof(rounded));
+        }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                            nk_size_t depth, nk_size_t c_gradient_stride,
+                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                            nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f32_t const zero = 0;
+    for (nk_size_t column = 0; column < columns; ++column)
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
+            nk_copy_bytes_((nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t), &zero,
+                           sizeof(zero));
+    for (nk_size_t row = 0; row < rows; ++row) {
+        nk_byte_t const *c_gradient_row = (nk_byte_t const *)c_gradient + row * c_gradient_stride;
+        nk_byte_t const *a_row = (nk_byte_t const *)a + row * a_stride;
+        for (nk_size_t column = 0; column < columns; ++column) {
+            nk_f32_t const output_gradient = nk_dots_gradients_load_f32_serial_(c_gradient_row +
+                                                                                column * sizeof(nk_f32_t));
+            nk_byte_t *b_gradient_row = (nk_byte_t *)b_gradient + column * b_gradient_stride;
+            for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+                nk_byte_t *target = b_gradient_row + depth_index * sizeof(nk_f32_t);
+                nk_f32_t const sum = nk_dots_gradients_load_f32_serial_(target) +
+                                     output_gradient *
+                                         nk_dots_gradients_load_f16_serial_(a_row + depth_index * sizeof(nk_f16_t));
+                nk_copy_bytes_(target, &sum, sizeof(sum));
+            }
+        }
+    }
+    // An output whose F32 sum left the range on the way sums again in F64, where products are exact
+    for (nk_size_t column = 0; column < columns; ++column)
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+            nk_byte_t *target = (nk_byte_t *)b_gradient + column * b_gradient_stride + depth_index * sizeof(nk_f32_t);
+            if (nk_dots_gradients_finite_serial_(target, 1)) continue;
+            nk_f64_t sum = 0;
+            for (nk_size_t row = 0; row < rows; ++row)
+                sum += (nk_f64_t)nk_dots_gradients_load_f32_serial_(
+                           (nk_byte_t const *)c_gradient + row * c_gradient_stride + column * sizeof(nk_f32_t)) *
+                       nk_dots_gradients_load_f16_serial_((nk_byte_t const *)a + row * a_stride +
+                                                          depth_index * sizeof(nk_f16_t));
+            // Only infinite or NaN inputs make the F64 sum non-finite, so a finite one saturates
+            nk_f64_t const largest = 3.4028234663852886e+38;
+            if (sum - sum == 0) sum = sum > largest ? largest : sum < -largest ? -largest : sum;
+            nk_f32_t const rounded = (nk_f32_t)sum;
+            nk_copy_bytes_(target, &rounded, sizeof(rounded));
+        }
+    return nk_success_k;
+}
 
 #if defined(NDEBUG)
 #if defined(_MSC_VER)

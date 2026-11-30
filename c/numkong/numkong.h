@@ -43,6 +43,8 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dt
     case nk_kernel_vdot_k:
     case nk_kernel_dots_packed_k:
     case nk_kernel_dots_symmetric_k: return nk_dot_output_dtype(input);
+    case nk_kernel_dots_packed_gradients_k:
+        return input == nk_bf16_k || input == nk_f16_k ? nk_f32_k : nk_dtype_unknown_k;
     case nk_kernel_angular_k:
     case nk_kernel_angulars_packed_k:
     case nk_kernel_angulars_symmetric_k: return nk_angular_output_dtype(input);

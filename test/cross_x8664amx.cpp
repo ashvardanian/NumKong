@@ -18,7 +18,9 @@ void run_cross_x8664amx_cases() {
     auto const sapphireamx = nk_cap_sapphireamx_k;
     run_kernel_case("nk_dots_packed_bf16_sapphireamx", test_dots_packed<bf16_t>, sapphireamx,
                     nk_dots_pack_size_bf16_sapphireamx, nk_dots_pack_bf16_sapphireamx,
-                    with_workspace(nk_dots_packed_bf16_sapphireamx, nk_dots_packed_workspace_bf16_sapphireamx));
+                    with_workspace(nk_dots_packed_bf16_sapphireamx, nk_dots_packed_workspace_bf16_sapphireamx),
+                    nk_dots_pack_transposed_bf16_sapphireamx, nk_dots_packed_shape_bf16_sapphireamx,
+                    nk_angulars_packed_bf16_sapphireamx);
     run_kernel_case("nk_dots_pack_bf16_sapphireamx", test_dots_pack_layout<bf16_t, host_backend_t>, sapphireamx,
                     nk_dots_pack_size_bf16_sapphireamx, nk_dots_packed_shape_bf16_sapphireamx,
                     nk_dots_pack_bf16_sapphireamx);
@@ -297,7 +299,9 @@ void run_cross_x8664amx_cases() {
     auto const graniteamx = nk_cap_graniteamx_k;
     run_kernel_case("nk_dots_packed_f16_graniteamx", test_dots_packed<f16_t>, graniteamx,
                     nk_dots_pack_size_f16_graniteamx, nk_dots_pack_f16_graniteamx,
-                    with_workspace(nk_dots_packed_f16_graniteamx, nk_dots_packed_workspace_f16_graniteamx));
+                    with_workspace(nk_dots_packed_f16_graniteamx, nk_dots_packed_workspace_f16_graniteamx),
+                    nk_dots_pack_transposed_f16_graniteamx, nk_dots_packed_shape_f16_graniteamx,
+                    nk_angulars_packed_f16_graniteamx);
     run_kernel_case("nk_dots_pack_f16_graniteamx", test_dots_pack_layout<f16_t, host_backend_t>, graniteamx,
                     nk_dots_pack_size_f16_graniteamx, nk_dots_packed_shape_f16_graniteamx, nk_dots_pack_f16_graniteamx);
     run_kernel_case("nk_dots_symmetric_f16_graniteamx", test_dots_symmetric<f16_t>, graniteamx,

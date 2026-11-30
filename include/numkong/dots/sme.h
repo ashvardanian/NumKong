@@ -798,6 +798,29 @@ NUMKONG_OUTLINED void nk_stage_panel_b16_sme_(nk_u16_t const *rows_data, nk_size
     }
 }
 
+/** Stages @p tiles column tiles, one or two, from column @p column_first of the 16-bit B whose
+ *  transpose @p b holds, @p depth rows of @p columns values @p b_stride bytes apart, into
+ *  @p panels in the order @c nk_stage_panel_b16_sme_ writes: step s zips depth rows 2s and 2s + 1,
+ *  the low halves into the first tile and the high halves into the second. */
+NUMKONG_INLINE void nk_stage_transposed_tiles_b16_sme_(nk_u16_t const *b, nk_size_t b_stride, nk_size_t columns,
+                                                       nk_size_t depth, nk_size_t column_first, nk_size_t tiles,
+                                                       nk_u16_t *panels) NUMKONG_STREAMING_ {
+    nk_size_t const vector_elements = svcnth(), steps = nk_size_divide_round_up_(depth, 2);
+    nk_size_t const tiles_columns = nk_min_of_two(columns - column_first, tiles * svcntw());
+    svbool_t const predicate_all_b16x = svptrue_b16(), predicate_b16x = svwhilelt_b16_u64(0, tiles_columns);
+    nk_byte_t const *source = (nk_byte_t const *)(b + column_first);
+    nk_u16_t *second_panel = panels + steps * vector_elements;
+    for (nk_size_t step = 0; step < steps; ++step) {
+        nk_size_t const odd_row = nk_min_of_two(2 * step + 1, depth - 1);
+        svuint16_t const even_u16x = svld1_u16(predicate_b16x, (nk_u16_t const *)(source + 2 * step * b_stride));
+        svuint16_t const odd_u16x = svld1_u16(2 * step + 1 < depth ? predicate_b16x : svpfalse_b(),
+                                              (nk_u16_t const *)(source + odd_row * b_stride));
+        svst1_u16(predicate_all_b16x, panels + step * vector_elements, svzip1_u16(even_u16x, odd_u16x));
+        if (tiles == 2)
+            svst1_u16(predicate_all_b16x, second_panel + step * vector_elements, svzip2_u16(even_u16x, odd_u16x));
+    }
+}
+
 /** Stages E4M3 rows as f16. */
 NUMKONG_OUTLINED void nk_stage_panel_e4m3_sme_(nk_e4m3_t const *rows_data, nk_size_t row_stride, nk_size_t row_first,
                                                nk_size_t rows, nk_size_t depth_first, nk_size_t depth,
@@ -1926,6 +1949,43 @@ __arm_new("za")
         nk_u16_t *tile_values = tiles + tile * steps * svcnth();
         nk_stage_panel_b16_sme_((nk_u16_t const *)b, b_stride, column_first, tile_columns, 0, depth, tile_values);
         nk_pack_norms_bf16_sme_(tile_values, steps, tile_columns, norms + column_first);
+    }
+}
+
+/*  Transposed packs stage two column tiles of B at a time from its transpose, then take the
+ *  squared norms of each staged tile, as the dense packs do. */
+
+/** Packs f16 columns from their transpose. */
+__arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_transposed_f16_sme_streaming_(
+    nk_f16_t const *b, nk_size_t b_stride, nk_size_t columns, nk_size_t depth, nk_u16_t *tiles, nk_f32_t *norms,
+    nk_size_t tile_begin, nk_size_t tile_end) NUMKONG_STREAMING_ {
+    nk_size_t const tile_dimension = svcntw(), steps = nk_size_divide_round_up_(depth, 2);
+    nk_size_t const tile_elements = steps * svcnth();
+    for (nk_size_t tile = tile_begin; tile < tile_end; tile += 2) {
+        nk_size_t const tile_count = nk_min_of_two(tile_end - tile, (nk_size_t)2);
+        nk_stage_transposed_tiles_b16_sme_((nk_u16_t const *)b, b_stride, columns, depth, tile * tile_dimension,
+                                           tile_count, tiles + tile * tile_elements);
+        for (nk_size_t staged = tile; staged < tile + tile_count; ++staged)
+            nk_pack_norms_f16_sme_(tiles + staged * tile_elements, steps,
+                                   nk_min_of_two(columns - staged * tile_dimension, tile_dimension),
+                                   norms + staged * tile_dimension);
+    }
+}
+
+/** Packs bf16 columns from their transpose. */
+__arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_transposed_bf16_sme_streaming_(
+    nk_bf16_t const *b, nk_size_t b_stride, nk_size_t columns, nk_size_t depth, nk_u16_t *tiles, nk_f32_t *norms,
+    nk_size_t tile_begin, nk_size_t tile_end) NUMKONG_STREAMING_ {
+    nk_size_t const tile_dimension = svcntw(), steps = nk_size_divide_round_up_(depth, 2);
+    nk_size_t const tile_elements = steps * svcnth();
+    for (nk_size_t tile = tile_begin; tile < tile_end; tile += 2) {
+        nk_size_t const tile_count = nk_min_of_two(tile_end - tile, (nk_size_t)2);
+        nk_stage_transposed_tiles_b16_sme_((nk_u16_t const *)b, b_stride, columns, depth, tile * tile_dimension,
+                                           tile_count, tiles + tile * tile_elements);
+        for (nk_size_t staged = tile; staged < tile + tile_count; ++staged)
+            nk_pack_norms_bf16_sme_(tiles + staged * tile_elements, steps,
+                                    nk_min_of_two(columns - staged * tile_dimension, tile_dimension),
+                                    norms + staged * tile_dimension);
     }
 }
 
@@ -4363,6 +4423,21 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_sme(nk_f16_t const *b, nk_size_t column
     nk_dots_pack_f16_tiles_sme_(b, columns, depth, b_stride, b_packed, columns_begin, columns_end);
     return nk_success_k;
 }
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_sme(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                        nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                        nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t tile_begin, tile_end;
+    nk_size_t const norms_offset = nk_dots_pack_window_sme_(b_packed, columns, depth,
+                                                            nk_size_divide_round_up_(depth, 2), nk_cntb_sme_(),
+                                                            columns_begin, columns_end, &tile_begin, &tile_end);
+    nk_start_sme_streaming_();
+    nk_dots_pack_transposed_f16_sme_streaming_(
+        b, b_stride, columns, depth, (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_sme_packed_header_t)),
+        (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset), tile_begin, tile_end);
+    nk_stop_sme_streaming_();
+    return nk_success_k;
+}
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                          nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
@@ -4416,6 +4491,21 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_sme(nk_bf16_t const *b, nk_size_t colu
                                               nk_size_t columns_end, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
     nk_dots_pack_bf16_tiles_sme_(b, columns, depth, b_stride, b_packed, columns_begin, columns_end);
+    return nk_success_k;
+}
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_sme(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                         nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                         nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t tile_begin, tile_end;
+    nk_size_t const norms_offset = nk_dots_pack_window_sme_(b_packed, columns, depth,
+                                                            nk_size_divide_round_up_(depth, 2), nk_cntb_sme_(),
+                                                            columns_begin, columns_end, &tile_begin, &tile_end);
+    nk_start_sme_streaming_();
+    nk_dots_pack_transposed_bf16_sme_streaming_(
+        b, b_stride, columns, depth, (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_sme_packed_header_t)),
+        (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset), tile_begin, tile_end);
+    nk_stop_sme_streaming_();
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,
