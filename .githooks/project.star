@@ -1,0 +1,2288 @@
+# NumKong's own checks, behind the settings the shared checks read.
+#
+# The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
+
+settings(
+    shared_sha256 = "4d7fcdbba5fbddfc69287c01490afadc7fc97cd37a1288f48162d4dfab45284b",
+    project_name = "NumKong",
+    project_namespace = "ashvardanian::numkong",
+    project_include_prefix = "numkong",
+    sibling_projects = ["stringzilla", "usearch", "forkunion", "smashtable", "ucall", "ustore", "uform"],
+    abbreviations_refused = ["hi", "lo", "bot", "acc", "accum", "tmp", "temp", "res", "bcast", "ext", "idx", "cnt", "buf", "len", "str", "val", "obj", "elem", "iter"],
+    # Words a member access may repeat beyond the shared idioms, such as a symmetric link `rival->rival`.
+    self_repeat_words_kept = [],
+    # Words no library C or C++ name carries as a whole snake_case word; the Vocabulary table in CONTRIBUTING.md
+    # names the word that replaces each.
+    identifier_words_refused = [],
+    # Hand-over words no name carries in any language, split at camelCase too: say who owns a thing and until when.
+    ownership_words_refused = [],
+    # Names no library record member carries, trailing underscore stripped: say what it holds and when.
+    member_names_refused = [],
+    # Names the word lists above let pass: spellings of the languages and libraries called, qualified as `fu::pool_t`
+    # or ending in `*` for a prefix.
+    identifier_words_exempt = [],
+    # Name prefixes of third-party APIs the code calls, whose abbreviations are not this project's to spell out.
+    third_party_identifier_prefixes = ["__builtin_"],
+    rustfmt_command = "cargo +stable fmt",
+    std_collections_baseline_paths = [],
+    # Uppercase non-cache CMake names this project publishes, and the third-party and toolchain inputs it sets.
+    cmake_published_variables = [],
+    cmake_third_party_variables = ["EMSCRIPTEN_SYSTEM_PROCESSOR", "WASI_SDK_PATH", "LLVM_ROOT", "AARCH64_TOOLCHAIN_PATH", "AARCH64_TRIPLE", "AARCH64_COMPILER_SUFFIX", "AARCH64_SYSROOT", "AARCH64_QEMU_LD_PREFIX", "AARCH64_QEMU_CPU", "LOONGARCH_TOOLCHAIN_PATH", "LOONGARCH_TRIPLE", "LOONGARCH_SYSROOT", "LOONGARCH_QEMU_LD_PREFIX", "LOONGARCH_QEMU_CPU", "PPC_TOOLCHAIN_PATH", "PPC_TRIPLE", "PPC_SYSROOT", "PPC_QEMU_LD_PREFIX", "PPC_QEMU_CPU", "RISCV_TOOLCHAIN_PATH", "RISCV_TRIPLE", "RISCV_COMPILER_SUFFIX", "RISCV_SYSROOT", "RISCV_QEMU_LD_PREFIX", "RISCV_QEMU_CPU", "RISCV_TARGET", "RISCV_MABI"],
+    codegen_macro_prefix = "nk_define_",
+    # Its macro prefix, the headers that alone read the operating-system predefines, and the predefines beyond
+    # the operating systems that its identity also answers.
+    macro_prefix = "NUMKONG",
+    include_root = "include/numkong",
+    identity_headers = ["c/numkong/types.h"],
+    platform_predefines_refused = [],
+    # The helpers that replace `std::min` and `std::max`, which spell no name `<windows.h>` takes as a macro.
+    minmax_helpers = "min_of or max_of from types.hpp",
+    # The one header whose helpers may call the device bit intrinsics, empty where the project has no device code.
+    device_bit_helpers_path = "include/numkong/simt.cuh",
+    # The libraries this one builds on, as an alternation of their macro prefixes, whose `_ARCH_` flags and GPU
+    # generation targets belong to their own builds.
+    library_macro_prefixes = [],
+    # What a rejected owning container or string gives way to here.
+    owning_replacements = "the caller's buffer or allocator",
+    # The short namespace alias a harness may declare, beside the full namespace and the include prefix.
+    project_namespace_alias = "nk",
+    # The test files that are harness and own stdout, as shell patterns.
+    stdout_harness_paths = ["test/harness.*", "test/main.*", "test/main_*.*"],
+    # The directories whose C and C++ sources the three gates and the nesting limit judge.
+    gated_source_directories = ["include", "src", "cpp"],
+    # The `::types` container headers, as shell patterns, which link nothing but the C ABI; empty without containers.
+    types_header_paths = ["include/numkong/*.hpp"],
+    # Test and bench units waived to include a private header or source, each explained under CONTRIBUTING's
+    # "Private Surface Waivers"; adding one is a decision for review, so it lands with the include it waives.
+    private_surface_tests = ["test/parallel.cpp"],
+    # The Python test files that are scaffolding, the only ones that may skip from inside a function.
+    python_test_scaffolding_paths = ["test/conftest.py", "test/base.py"],
+    # The GPU vendors whose `<PREFIX>_ARCH_<VENDOR>_` switches one unit may carry together, empty without GPU code.
+    gpu_vendor_switches = ["CUDA", "ROCM", "METAL"],
+    # The files whose plain `char` pointers hold text, `*` staying within a directory: dtype, status, capability and
+    # kernel names, assertion messages, and the Metal and ROCm runtimes' selectors, shader sources and device names.
+    text_char_paths = ["c/numkong/types.h", "c/numkong/capabilities.h", "include/numkong/types.hpp", "include/numkong/metal.h",
+                       "include/numkong/*/metal.h", "include/numkong/*/apple*.h", "include/numkong/rocm.cuh"],
+
+    # Generations a kernel name ends in, `serial` among them, that no registration mixes with a `_best` export.
+    generation_suffixes = ["serial", "haswell", "skylake", "icelake", "genoa", "sapphire", "sapphireamx", "graniteamx", "diamond", "diamondamx", "turin", "alder", "sierra", "neon", "neonhalf", "neonsdot", "neonbfdot", "neonfhm", "neonfp8", "sve", "svehalf", "svesdot", "svebfdot", "sve2", "sme", "smef64", "smebi32", "rvv", "rvvhalf", "rvvbf16", "rvvbb", "v128", "v128relaxed", "powervsx", "powermma", "loongsonasx", "cuda", "ampere", "ada", "hopper", "blackwell", "blackwellrtx", "blackwellultra", "rocm", "cdna3", "cdna4", "cdna5", "metal", "apple9", "apple10"],
+    # The files a `Release: vX.Y.Z` commit must carry the version in, checked site by site by commit-msg.
+    release_sites = [
+        {"kind": "equals", "path": "VERSION", "text": "{version}"},
+        {"kind": "line", "path": "Cargo.toml", "text": "version = \"{version}\""},
+        {"kind": "line", "path": "package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/darwin-arm64\": \"{version}\"", "label": "package.json:@numkong/darwin-arm64"},
+        {"kind": "line", "path": "javascript/@numkong-darwin-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/darwin-x64\": \"{version}\"", "label": "package.json:@numkong/darwin-x64"},
+        {"kind": "line", "path": "javascript/@numkong-darwin-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/linux-arm64\": \"{version}\"", "label": "package.json:@numkong/linux-arm64"},
+        {"kind": "line", "path": "javascript/@numkong-linux-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/linux-x64\": \"{version}\"", "label": "package.json:@numkong/linux-x64"},
+        {"kind": "line", "path": "javascript/@numkong-linux-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/win32-arm64\": \"{version}\"", "label": "package.json:@numkong/win32-arm64"},
+        {"kind": "line", "path": "javascript/@numkong-win32-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@numkong/win32-x64\": \"{version}\"", "label": "package.json:@numkong/win32-x64"},
+        {"kind": "line", "path": "javascript/@numkong-win32-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "line", "path": "c/numkong/types.h", "text": "#define NUMKONG_VERSION_MAJOR {major}", "label": "c/numkong/types.h:MAJOR"},
+        {"kind": "line", "path": "c/numkong/types.h", "text": "#define NUMKONG_VERSION_MINOR {minor}", "label": "c/numkong/types.h:MINOR"},
+        {"kind": "line", "path": "c/numkong/types.h", "text": "#define NUMKONG_VERSION_PATCH {patch}", "label": "c/numkong/types.h:PATCH"},
+        {"kind": "contains", "path": "Package.swift", "text": "/releases/download/v{version}\""},
+        {"kind": "count", "path": "Package.swift", "pattern": "^let (apple|portable)Checksum = \"[0-9a-f]{64}\"$", "exclude": "\"0{64}\"", "count": 2, "label": "Package.swift:checksums"},
+    ],
+    # Paths no check judges: the selftest carries one violation per check by design.
+    judging_exempt = [".githooks/selftest", ".githooks/*.star"],
+)
+
+# region NumKong Rules
+
+KERNEL_HEADERS = ["include/numkong/*/*.h", "include/numkong/*/*.cuh"]
+SIGNATURE_OPENER = r"^\s*(NUMKONG_INLINE|NUMKONG_OUTLINED|NUMKONG_API|NUMKONG_DEVICE|__global__|static\s)"
+PUBLIC_KERNEL_GENERATIONS = "serial|haswell|alder|sierra|skylake|icelake|genoa|turin|sapphire|diamond|sapphireamx|graniteamx|diamondamx|neon|neonhalf|neonbfdot|neonfhm|neonsdot|neonfp8|sve|svehalf|svesdot|svebfdot|sve2|sme|smef64|smebi32|rvv|rvvhalf|rvvbf16|rvvbb|v128|v128relaxed|powervsx|loongsonasx|powermma|cuda|ampere|ada|hopper|blackwell|blackwellrtx|blackwellultra|rocm|cdna3|cdna4|cdna5|metal|apple9|apple10"
+NAMED_FUNCTION_POINTER = r"\(\*\s*[A-Za-z_][A-Za-z0-9_]*\s*\)\s*\("
+
+def _kernel_header(path, body):
+    """An `example()` kernel header: `body` inside the guards its capability's shape opens, unless it opens its own."""
+    capability = path.split("/")[-1].rsplit(".", 1)[0]
+    families = {"haswell": "X8664", "skylake": "X8664", "diamondamx": "X8664", "neon": "ARM64", "sme": "ARM64", "smef64": "ARM64",
+                "sve2": "ARM64", "rvvhalf": "RISCV64"}
+    guards = []
+    if capability == "serial":
+        guards = ["NUMKONG_TARGET_SERIAL"]
+    elif capability == "simt":
+        guards = ["NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_"]
+    elif capability in families:
+        guards = ["NUMKONG_ARCH_%s_" % families[capability], "NUMKONG_ARCH_%s_%s_" % (families[capability], capability.upper()),
+                  "NUMKONG_TARGET_" + capability.upper()]
+    if guards and not re.search("(^|\n)#if NUMKONG_(ARCH|TARGET)_", body):
+        body = ("".join(["#if %s\n" % guard for guard in guards]) + "\n" + body.rstrip("\n") + "\n\n" +
+                "".join(["#endif // %s\n" % guard for guard in reversed(guards)]))
+    return source_file(path, body)
+
+def _split_lines(text):
+    """Splits a blob into lines as awk reads it, a final newline closing the last line."""
+    if text == None or text == "":
+        return []
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+def _file_name(c):
+    return c.path().split("/")[-1]
+
+def _capability(c):
+    """The capability a header is named after: its file name without the extension."""
+    name = _file_name(c)
+    dot = name.rfind(".")
+    return name[:dot] if dot >= 0 else name
+
+def _glob_affix(name, prefix, suffix):
+    return len(name) >= len(prefix) + len(suffix) and name.startswith(prefix) and name.endswith(suffix)
+
+def _rename_proof_stem(name, capability):
+    """A function's name as the sorted set of its words without `nk`, `serial`, `streaming` or the capability."""
+    words = sorted([part for part in name.split("_") if not part in ["", "nk", "serial", "streaming"] and part != capability])
+    return "".join(["_" + word for word in words])
+
+def _signatures_new_since_head(c, listing):
+    """Keeps the reports `listing(lines, c)` makes of functions HEAD's copy did not report, keyed by their stems.
+
+    `listing` returns `[name, report]` pairs, and reports every signature when `c` is None, as HEAD's listing does.
+    """
+    reports = listing(c.lines(view = "code"), c)
+    if not reports:
+        return []
+    capability = _capability(c)
+    names = "\n".join([pair[0] for pair in listing(c.lines(rev = "head", view = "code"), None)]).rstrip("\n")
+    seen = {}
+    if names != "":
+        for name in names.split("\n"):
+            seen[_rename_proof_stem(name, capability)] = True
+    return [pair[1].split("\t")[0] for pair in reports if not _rename_proof_stem(pair[0], capability) in seen]
+
+def _signature_name(line):
+    """The first called name on a signature line past `__launch_bounds__`, and the rest of the line after its `(`."""
+    line = re.sub(r"__launch_bounds__\s*\([^)]*\)", "", line)
+    match = re.search(r"[A-Za-z_][A-Za-z0-9_]*\s*\(", line)
+    if match == None:
+        return None
+    return [re.sub(r"\s*\($", "", match.group(0), 1), line[match.end():]]
+
+def _capability_architectures(t):
+    """Every capability c/numkong/types.h detects, mapped to the architecture the clause forcing its target off names."""
+    text = t.read("index", "c/numkong/types.h")
+    if text == None:
+        text = t.read("hooks", "c/numkong/types.h")
+    architectures = {}
+    for line in _split_lines(text):
+        match = re.search(r"NUMKONG_TARGET_[A-Z0-9]+ && !\(?NUMKONG_ARCH_[A-Z0-9]+_", line)
+        if match == None:
+            continue
+        names = re.split(r" && !\(?NUMKONG_ARCH_", match.group(0)[15:-1])
+        architectures[names[0].lower()] = names[1] if len(names) > 1 else ""
+    return architectures
+
+fact("capability_architectures", _capability_architectures)
+
+def _kernel_codegen_macros(t):
+    """The `nk_define_*` macros whose stamps define public kernels: a body emitting `NUMKONG_API` or `NUMKONG_PUBLIC`,
+    or stamping a macro that does, read from the staged tree."""
+    emits = {}
+    stamps = {}
+    macro = ""
+    macro_path = ""
+    continued = False
+    last_number = 0
+    for path in t.files("index", ["c/numkong/*", "include/numkong/*"]):
+        text = t.read("index", path)
+        if text == None or "\0" in text:
+            continue
+        lines = _split_lines(text)
+        matched = [re.search(r"^#\s*define\s+nk_define_[A-Za-z0-9_]*\(", line) != None or re.search(r"\\\s*$", line) != None
+                   for line in lines]
+        for index in range(len(lines)):
+            if not (matched[index] or (index > 0 and matched[index - 1])):
+                continue
+            number = index + 1
+            text = lines[index]
+            define = re.match(r"#\s*define\s+nk_define_[A-Za-z0-9_]*\(", text)
+            if define:
+                macro = re.sub(r"^#\s*define\s+", "", define.group(0)[:-1], 1)
+                macro_path = path
+                text = text[define.end():]
+            elif not (continued and path == macro_path and number == last_number + 1):
+                macro = ""
+                continued = False
+                continue
+            last_number = number
+            continued = re.search(r"\\\s*$", text) != None
+            if re.search(r"(^|[^A-Za-z0-9_])NUMKONG_(API|PUBLIC)([^A-Za-z0-9_]|$)", text):
+                emits[macro] = True
+            for stamp in re.finditer(r"nk_define_[A-Za-z0-9_]*\(", text):
+                stamps[macro] = stamps.get(macro, "") + " " + stamp.group(0)[:-1]
+    for _ in range(len(stamps) + 1):
+        changed = False
+        for name, callees in stamps.items():
+            if not name in emits and any([callee in emits for callee in callees.split()]):
+                emits[name] = True
+                changed = True
+        if not changed:
+            break
+    return emits
+
+fact("kernel_codegen_macros", _kernel_codegen_macros)
+
+check("full_prefix", exclude = ["CHANGELOG*"], view = "raw", patterns = {"short": r"(^|[^A-Za-z0-9_]|-D)NK_[A-Z0-9]"},
+      message = "{path} spells an all-caps name with NK_; write NUMKONG_ in full:")
+example(rejects = "full_prefix", path = "include/numkong/probe.h", text = source_file("include/numkong/probe.h", r"""static int probe(void) { return NK_DEBUG + NUMKONG_HEADER_ONLY; }
+"""))
+example(accepts = "full_prefix", path = "include/numkong/probe.h", text = source_file("include/numkong/probe.h", r"""static int probe(void) { return NUMKONG_HEADER_ONLY + nk_probe_(); }
+"""))
+
+def _hit_texts(c, keys, scope = "file"):
+    """Each line the keys hit, once, mapped to its text in the check's view."""
+    return {hit.line: hit.text for hit in c.hits(keys, scope = scope)}
+
+def _target_closures_absent(c):
+    closures = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "closure").items()]
+    if not c.added() or not closures:
+        return []
+    return [c.deny(closures, "%s spells a NUMKONG_TARGET_<NAME>_ name; test NUMKONG_ARCH_<ARCH>_<NAME>_ for a capability's\n" % c.path() +
+                             "            building blocks, NUMKONG_ARCH_<VENDOR>_ for a GPU vendor's, and NUMKONG_TARGET_<NAME> for kernels:")]
+
+check("target_closures_absent", _target_closures_absent, exclude = ["CHANGELOG*"], view = "raw", when = "always",
+      patterns = {"closure": r"NUMKONG_TARGET_[A-Z0-9]+_([^A-Za-z0-9_]|$)"})
+example(rejects = "target_closures_absent", path = "include/numkong/probe.h", text = source_file("include/numkong/probe.h", r"""#if NUMKONG_TARGET_HASWELL_
+static int probe(void) { return 1; }
+#endif
+"""))
+
+def _architecture_flags_read_no_target(c):
+    prefix = c.setting("macro_prefix")
+    code = c.lines(view = "code")
+    raw = c.lines()
+    guard = {}
+    depth = 0
+    readers = []
+    index = 0
+    for _ in range(len(code)):
+        if index >= len(code):
+            break
+        line = index + 1
+        text = code[index]
+        raw_line = raw[index]
+        index += 1
+        for _ in range(len(code)):
+            if not (re.search(r"\\\s*$", raw_line) and index < len(code)):
+                break
+            raw_line = raw[index]
+            text = re.sub(r"\\\s*$", " ", text, 1) + " " + code[index]
+            index += 1
+        if re.match(r"\s*#\s*if", text):
+            depth += 1
+            guard[depth] = text
+            continue
+        if re.match(r"\s*#\s*el(if|se)", text):
+            guard[depth] = guard.get(depth, "") + " " + text
+            continue
+        if re.match(r"\s*#\s*endif", text):
+            depth -= 1
+            continue
+        if re.match(r"\s*#\s*define\s+" + prefix + "_ARCH_", text):
+            read = re.search(prefix + "_TARGET_", text) != None
+            for level in range(1, depth + 1):
+                if re.search(prefix + "_TARGET_", guard.get(level, "")):
+                    read = True
+            if read:
+                readers.append("line %d: %s" % (line, text))
+    if not readers:
+        return []
+    return [c.deny(readers, "%s defines a %s_ARCH_ flag from a %s_TARGET_; detect it from the unit's\n" % (c.path(), prefix, prefix) +
+                            "            flags or its vendor, and raise a base's flag from the flags built on it:")]
+
+check("architecture_flags_read_no_target", _architecture_flags_read_no_target, paths = ["c/numkong/types.h"])
+example(rejects = "architecture_flags_read_no_target", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""#define NUMKONG_ARCH_CUDA_AMPERE_ (NUMKONG_TARGET_AMPERE || NUMKONG_TARGET_HOPPER)
+"""))
+example(rejects = "architecture_flags_read_no_target", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""#if NUMKONG_TARGET_SKYLAKE
+#undef NUMKONG_ARCH_X8664_HASWELL_
+#define NUMKONG_ARCH_X8664_HASWELL_ 1
+#endif
+"""))
+example(accepts = "architecture_flags_read_no_target", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""#if NUMKONG_ARCH_X8664_SKYLAKE_
+#undef NUMKONG_ARCH_X8664_HASWELL_
+#define NUMKONG_ARCH_X8664_HASWELL_ 1
+#endif
+"""))
+
+def _ceiling_divisions_use_helpers(c):
+    ceilings = []
+    helper = False
+    for number, text in _hit_texts(c, ["helper", "closer", "ceiling", "rounded"]).items():
+        if c.has("helper", number):
+            helper = not "}" in text
+            continue
+        if helper:
+            if c.has("closer", number):
+                helper = False
+            continue
+        if not c.is_added(number):
+            continue
+        if c.has("ceiling", number):
+            ceilings.append("line %d: %s" % (number, text))
+            continue
+        rest = text
+        for _ in range(len(text)):
+            match = re.search(r"\+\s*[0-9]+[uUlL]*\s*\)\s*(/|&\s*~)\s*[0-9]+[uUlL]*", rest)
+            if match == None:
+                break
+            expression = match.group(0)
+            rest = rest[match.end():]
+            if re.match(r"[A-Za-z0-9_.]", rest):
+                continue
+            operands = [int(operand) for operand in re.sub(r"[^0-9]+", " ", expression).split()]
+            power = operands[0] + 1
+            for _ in range(64):
+                if not (power > 1 and power % 2 == 0):
+                    break
+                power = power // 2
+            if (("/" in expression and operands[0] + 1 == operands[1] and operands[1] > 1) or
+                ("&" in expression and operands[0] == operands[1] and power == 1)):
+                ceilings.append("line %d: %s" % (number, text))
+                break
+    if not ceilings:
+        return []
+    return [c.deny(ceilings, "%s hand-rolls a ceiling division or alignment rounding; use the divide_round_up or\n" % c.path() +
+                             "            round_up_to_multiple helpers (nk_size_*_ in C, nk::* in C++ and Metal):")]
+
+check("ceiling_divisions_use_helpers", _ceiling_divisions_use_helpers, paths = C_SOURCES, unless = ["helper", "closer"],
+      patterns = {"helper": r"^(NUMKONG_CONSTEXPR|constexpr)[^(]*\s(nk_[a-z0-9]+_)?divide_round_up_?\(", "closer": "^}",
+                  "ceiling": r"\(([^()]|\([^()]*\))+\+([^()]|\([^()]*\))+-\s*1[uUlL]*\s*\)\s*/",
+                  "rounded": r"\+\s*[0-9]+[uUlL]*\s*\)\s*(/|&\s*~)\s*[0-9]+[uUlL]*"})
+example(rejects = "ceiling_divisions_use_helpers", path = "include/numkong/probe.h", text = source_file("include/numkong/probe.h", r"""static nk_size_t probe(nk_size_t count) { return (count + 16 - 1) / 16; }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""static nk_u32_t probe(nk_u32_t count, nk_u32_t first) { return (count + (count - first) - 1u) / (count - first); }
+"""))
+example(accepts = "ceiling_divisions_use_helpers", path = "include/numkong/probe.h", text = source_file("include/numkong/probe.h", r"""/* Spelled `(number + divisor - 1) / divisor` only inside the helper. */
+NUMKONG_CONSTEXPR nk_size_t nk_size_divide_round_up_(nk_size_t number, nk_size_t divisor) {
+    return (number + divisor - 1) / divisor;
+}
+static nk_size_t probe(nk_size_t count) { return nk_size_divide_round_up_(count, 16); }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""uint probe(uint count, uint divisor) { return (count + divisor - 1) / divisor; }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""uint probe(uint blocks) { return blocks ? (blocks + 15u) / 16u * 16u : 0; }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""ulong probe(ulong bytes) { return (bytes + 63) & ~63ul; }
+"""))
+example(accepts = "ceiling_divisions_use_helpers", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""uint rounded(uint count) { return nk::round_up_to_multiple(count, 16u); }
+uint divided(uint count) { return nk::divide_round_up(count, 16u); }
+uint offset(uint count) { return (count + 3) / 16; }
+float normalized(float count) { return (count + 15) / 16.0f; }
+"""))
+
+CPP_SOURCES = ["*.cpp", "*.hpp", "*.cc", "*.cu", "*.cuh", "*.hip", "*.metal"]
+
+check("call_chained_subscript", paths = CPP_SOURCES, unless = ["dereferenced"],
+      patterns = {"chained": r"[A-Za-z0-9_>]\([^()]*\)\[", "dereferenced": r"\([*&][A-Za-z0-9_]*\)\["},
+      message = "{path} subscripts a call result; write matrix[row, column] or results[index],\n" +
+                "            never results.data()[index]:")
+example(rejects = "call_chained_subscript", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(matrix_t matrix) { return matrix.row(0)[1]; }
+"""))
+example(accepts = "call_chained_subscript", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(matrix_t matrix, int *owner, int const(*rows)[4]) { return matrix(0, 1) + (*owner)[1] + rows[0][1]; }
+"""))
+
+check("call_value_unwrap", paths = CPP_SOURCES, patterns = {"unwrap": r"\)\.value\b([^(]|$)"},
+      message = "{path} unwraps a call result with .value; bind it as auto [value, status] = call(...),\n" +
+                "            and check the status:")
+example(rejects = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { return parse(text).value; }
+"""))
+example(accepts = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { auto [value, status] = parse(text); static_assert(std::is_same_v<int, int> && std::is_integral<int>::value); return value; }
+"""))
+
+check("expected_local_binding", paths = CPP_SOURCES, unless = ["statement"],
+      patterns = {"binding": r"^\s*([A-Za-z_]+::)?expected<[^()]*>(\s+const)?\s+[A-Za-z_][A-Za-z0-9_]*\s*(=|\{)\s*[A-Za-z_]",
+                  "statement": r"^\s*(return|using|typedef|template)\b"},
+      message = "{path} declares an expected<…> local; bind it as auto [value, status] = call(...):")
+example(rejects = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    util::expected<matrix_t> made = matrix_t::make(2, 3);
+"""))
+example(rejects = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    expected<refine_report_t> const healed = heal_(shard_plans_);
+"""))
+example(rejects = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    sz::expected<text_t> joined {text_t::make("a")};
+"""))
+example(accepts = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    auto [matrix, status] = matrix_t::make(2, 3);
+"""))
+example(accepts = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""expected<index_t> make(config_t const &config) noexcept;
+"""))
+example(accepts = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    expected<cursor_t> cursor_init(std::span<key_t const> starts = {}) const noexcept;
+"""))
+example(accepts = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    expected<index_t> built {};
+    expected<index_t> assigned = {};
+"""))
+example(accepts = "expected_local_binding", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""    expected<response_t> response {{}, status_t {status_code_t::would_block_k}};
+"""))
+
+KERNEL_CALL = r"\bnk_[a-z0-9_]+_(" + PUBLIC_KERNEL_GENERATIONS + r")\s*\("
+
+def _kernels_call_no_public_kernels(c):
+    calls = []
+    for number, text in _hit_texts(c, "kernel", "added").items():
+        if c.has("comment", number) or c.has("define", number):
+            continue
+        text = re.sub(r"^\s*NUMKONG_API[^(]*\(", "", text, 1)
+        text = re.sub(r"(^|[^a-z0-9_])nk_[a-z0-9_]+_(init|update|finalize)_[a-z0-9]+\s*\(", r"\1", text)
+        if re.search(KERNEL_CALL, text):
+            calls.append("+" + text)
+    if not calls:
+        return []
+    return [c.deny(calls, "%s calls a public kernel from a kernel header;\n" % c.path() +
+                          "            call the helper it is built on, or add one named for what it computes:")]
+
+check("kernels_call_no_public_kernels", _kernels_call_no_public_kernels, paths = KERNEL_HEADERS, view = "raw", unless = ["comment", "define"],
+      patterns = {"kernel": KERNEL_CALL, "comment": r"^\s*(\*|/\*|//)", "define": r"^\s*#define\s"})
+example(rejects = "kernels_call_no_public_kernels", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_API int nk_probe_haswell(int value) { return nk_probe_serial(value); }
+"""))
+example(accepts = "kernels_call_no_public_kernels", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_API int nk_probe_haswell(int value) {
+    return nk_probe_serial_(value);
+}
+"""))
+example(accepts = "kernels_call_no_public_kernels", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_API int nk_probe_haswell(int value) {
+    return nk_dot_f32x4_update_serial(value);
+}
+"""))
+
+RUNTIME_DTYPE = r"(^|[^A-Za-z0-9_])nk_dtype_t\s+(const\s+)?[A-Za-z_][A-Za-z0-9_]*\s*[,)]"
+
+def _runtime_dtype_signatures(lines, c):
+    """Lists `[name, report]` per signature carrying a runtime `nk_dtype_t` parameter."""
+    reports = []
+    in_signature = False
+    touched = False
+    constexpr = False
+    typed_line = 0
+    typed_text = ""
+    name = ""
+    for number, text in enumerate(lines, 1):
+        if not in_signature and re.search(SIGNATURE_OPENER, text):
+            in_signature = True
+            touched = False
+            constexpr = False
+            typed_line = 0
+            name = ""
+        if not in_signature:
+            continue
+        if c != None and c.is_added(number):
+            touched = True
+        if "NUMKONG_CONSTEXPR" in text:
+            constexpr = True
+        if name == "":
+            found = _signature_name(text)
+            if found != None:
+                name = found[0]
+        if not typed_line and re.search(RUNTIME_DTYPE, text):
+            typed_line = number
+            typed_text = text
+        if re.search("[{;]", text):
+            if (touched or c == None) and typed_line and not constexpr and not re.search(r"^nk_cast_[a-z0-9]+$", name):
+                reports.append([name, "line %d: %s" % (typed_line, typed_text)])
+            in_signature = False
+    return reports
+
+def _kernels_take_no_runtime_dtype(c):
+    if not c.added() or not c.hit_lines("dtype"):
+        return []
+    runtime_dtypes = _signatures_new_since_head(c, _runtime_dtype_signatures)
+    if not runtime_dtypes:
+        return []
+    return [c.deny(runtime_dtypes, "%s gives a kernel a runtime nk_dtype_t parameter;\n" % c.path() +
+                                   "            kernels take typed function arguments, generated per dtype by a macro:")]
+
+check("kernels_take_no_runtime_dtype", _kernels_take_no_runtime_dtype, paths = KERNEL_HEADERS, when = "always",
+      patterns = {"dtype": RUNTIME_DTYPE})
+example(rejects = "kernels_take_no_runtime_dtype", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE void nk_probe_haswell_(nk_size_t count,
+                                      nk_dtype_t dtype, nk_size_t stride) {
+    nk_probe_serial_(count, dtype, stride);
+}
+"""))
+example(accepts = "kernels_take_no_runtime_dtype", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_CONSTEXPR nk_size_t nk_probe_size_haswell_(nk_dtype_t dtype) { return dtype == nk_f32_k ? 4 : 2; }
+
+NUMKONG_INLINE void nk_probe_haswell_(nk_size_t count) {
+    nk_dtype_t dtype = nk_f32_k;
+    nk_probe_serial_(count, nk_probe_size_haswell_(dtype));
+}
+"""))
+LEGACY_HASWELL = r"""NUMKONG_INLINE void nk_probe_haswell_(nk_dtype_t dtype, nk_size_t count) { nk_probe_serial_(dtype, count); }
+
+typedef void (*nk_probe_load_haswell_t_)(void const *source);
+
+NUMKONG_INLINE nk_f32_t nk_probe_scaled_haswell_(nk_f32_t value) {
+    nk_f64_t wide = value;
+    return (nk_f32_t)wide;
+}
+"""
+example(accepts = "kernels_take_no_runtime_dtype", path = "include/numkong/probe/haswell.h",
+        head = _kernel_header("include/numkong/probe/haswell.h", LEGACY_HASWELL),
+        text = _kernel_header("include/numkong/probe/haswell.h", LEGACY_HASWELL).replace("#endif // NUMKONG_TARGET_HASWELL\n",
+            "NUMKONG_INLINE nk_f32_t nk_probe_scaled_next_haswell_(nk_f32_t value) {\n    return value;\n}\n\n#endif // NUMKONG_TARGET_HASWELL\n"))
+
+def _kernel_pointer_types(t):
+    """The `nk_*_t` function pointer types the staged kernel headers declare."""
+    pointer_types = {}
+    pattern = r"typedef[^;]*\(\*\s*nk_[a-z0-9_]+_t_?\s*\)"
+    for found in t.grep("index", pattern, KERNEL_HEADERS):
+        for match in re.finditer(pattern, found[2]):
+            pointer_types[re.sub(r"\s*\)$", "", re.sub(r".*\(\*\s*", "", match.group(0), 1), 1)] = True
+    return pointer_types
+
+fact("kernel_pointer_types", _kernel_pointer_types)
+
+def _kernels_store_no_function_pointers(c):
+    stored = []
+    struct_depth = 0
+    for number, text in enumerate(c.lines(view = "code"), 1):
+        if struct_depth == 0 and c.is_added(number) and re.search(r"^\s*typedef[^;]*\(\*", text) and re.search(NAMED_FUNCTION_POINTER, text):
+            stored.append("line %d: %s" % (number, text))
+            continue
+        if struct_depth == 0 and re.search(r"^\s*(typedef\s+)?(struct|union)(\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\{\s*$", text):
+            struct_depth = 1
+            continue
+        if struct_depth > 0:
+            struct_depth += text.count("{") - text.count("}")
+            if struct_depth <= 0:
+                struct_depth = 0
+                continue
+            if c.is_added(number) and re.search(NAMED_FUNCTION_POINTER, text):
+                stored.append("line %d: %s" % (number, text))
+    pointer_types = c.fact("kernel_pointer_types")
+
+    def listing(lines, context):
+        reports = []
+        in_signature = False
+        touched = False
+        pointer_line = 0
+        pointer_text = ""
+        name = ""
+        opened = False
+        for number, text in enumerate(lines, 1):
+            if not in_signature and re.search(SIGNATURE_OPENER, text):
+                in_signature = True
+                touched = False
+                pointer_line = 0
+                name = ""
+                opened = False
+            if not in_signature:
+                continue
+            if context != None and context.is_added(number):
+                touched = True
+            line = re.sub(r"__launch_bounds__\s*\([^)]*\)", "", text)
+            if name == "":
+                found = _signature_name(text)
+                if found != None:
+                    name = found[0]
+                    line = found[1]
+                    opened = True
+            if opened and not pointer_line:
+                if re.search(NAMED_FUNCTION_POINTER, line):
+                    pointer_line = number
+                for _ in range(len(line)):
+                    if pointer_line:
+                        break
+                    match = re.search("nk_[a-z0-9_]+_t_?", line)
+                    if match == None:
+                        break
+                    if match.group(0) in pointer_types:
+                        pointer_line = number
+                    line = line[match.end():]
+                if pointer_line:
+                    pointer_text = text
+            if re.search("[{;]", text):
+                if (touched or context == None) and pointer_line:
+                    reports.append([name, "line %d: %s" % (pointer_line, pointer_text)])
+                in_signature = False
+        return reports
+
+    taken = _signatures_new_since_head(c, listing)
+    verdicts = []
+    if stored:
+        verdicts.append(c.deny(stored, "%s stores a function pointer in a kernel header;\n" % c.path() +
+                                       "            write the body per dtype and call its helpers directly:"))
+    if taken:
+        verdicts.append(c.deny(taken, "%s takes a function pointer in a kernel header;\n" % c.path() +
+                                      "            write the body per dtype and call its helpers directly:"))
+    return verdicts
+
+check("kernels_store_no_function_pointers", _kernels_store_no_function_pointers, paths = KERNEL_HEADERS)
+example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""typedef void (*nk_probe_load_haswell_t_)(void const *source, nk_size_t count);
+"""))
+example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""typedef struct {
+    void (*load)(void const *source, nk_size_t count);
+} nk_probe_haswell_t_;
+"""))
+example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE void nk_probe_haswell_(void (*load)(void const *source), void const *source) { load(source); }
+"""))
+
+def _helpers_end_in_capability(c):
+    capability = _capability(c)
+    ending = "_" + capability + "_((kernel|streaming)_)?$"
+    named = []
+    for hit in c.hits("definition"):
+        match = re.search(r"nk_[a-z0-9_]+_\s*\(", hit.text)
+        name = re.sub(r"\s*\($", "", match.group(0), 1) if match != None else ""
+        if name != "" and not re.search(ending, name):
+            named.append([hit.line, name])
+    if not named:
+        return []
+    seen = {}
+    for line in c.lines(rev = "head"):
+        for match in re.finditer(r"\bnk_[a-z0-9_]+_\(", line):
+            seen[match.group(0)[:-1]] = True
+    misnamed = ["line %d: %s" % (number, name) for number, name in named if not name in seen]
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
+                             "            name it nk_<operation>_<dtype>_%s_, a role like kernel_ or streaming_ after it at most:" % capability)]
+
+check("helpers_end_in_capability", _helpers_end_in_capability, paths = KERNEL_HEADERS,
+      patterns = {"definition": r"^\s*(static\s+)?(NUMKONG_INLINE|NUMKONG_OUTLINED|NUMKONG_DEVICE|NUMKONG_CONSTEXPR|__global__)"})
+
+NARROW_DTYPE_WORD = "(bf16|f16|e5m2|e4m3|e3m2|e2m3|e2m1|i8|i4|u8|u4|u1)(c|x[0-9]+|m[1248])?"
+KERNEL_DTYPE_WORD = "(f64|f32|f16|bf16|e5m2|e4m3|e3m2|e2m3|e2m1|i64|i32|i16|i8|i4|u64|u32|u16|u8|u4|u1)(c|x[0-9]+|m[1248])?"
+BLOCK_SCALED_WORD = "(scaled|nvfp4|mxfp[0-9]*|mxint8|ue8m0|ue4m3)"
+F64_HINT = r"f64|double|_pd|m(128|256|512)d|float64|__d|vf[a-z0-9]*_d|vec_double"
+F64_SPELLINGS = "|".join([
+    r"(^|[^A-Za-z0-9_])(double|nk_f64c?_t|nk_vf64x[0-9]+_t|__m(128|256|512)d|float64x[1-4](x[2-4])?_t|svfloat64(x[2-4])?_t|vfloat64m[1248f]*_t|f64x2)([^A-Za-z0-9_]|$)",
+    r"(^|[^A-Za-z0-9_])_mm[0-9]*_[a-z0-9_]+_pd([^A-Za-z0-9_]|$)|cvt(ps|ph|epi32)_pd",
+    r"(^|[^A-Za-z0-9_])(v[a-z0-9]+(_[a-z0-9]+)*_f64|sv[a-z0-9]+(_[a-z0-9]+)*_f64(_[mxz])?)([^A-Za-z0-9]|$)",
+    r"__riscv_[a-z0-9_]*f64m?[0-9]*|wasm_f64x2_[a-z0-9_]+",
+    r"__d(add|sub|mul|div|fma)_r[nzud]|__(double2|ll2double)[a-z_]*",
+    r"__l(a)?sx_x?vf[a-z0-9]*(_[a-z0-9]+)*_d(_[a-z0-9]+)*([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])vec_double[a-z]*",
+])
+F64_HELPER = r"(^|[^A-Za-z0-9_])nk_([a-z0-9_]*_)?f64(c|x[0-9]+|m[1248])?_[a-z0-9_]*"
+
+def _names_f64(name):
+    return re.search("(^|_)f64(c|x[0-9]+|m[1248])?(_|$)", name) != None
+
+def _first_dtype_narrow(name):
+    """Whether the first dtype word of a name is narrower than F32, None when it has none."""
+    for word in name.split("_"):
+        if re.fullmatch(KERNEL_DTYPE_WORD, word):
+            return re.fullmatch(NARROW_DTYPE_WORD, word) != None
+    return None
+
+def _is_narrow_name(name):
+    if any([re.fullmatch(BLOCK_SCALED_WORD, word) != None for word in name.split("_")]):
+        return True
+    return not _names_f64(name) and _first_dtype_narrow(name) == True
+
+def _is_unreached_name(name):
+    """Names a narrow kernel may reach without judging them: F64 ones, `nk_cast_*`, and casts naming no narrow dtype.
+
+    A cast names its source, the first dtype word, and its destination, the first dtype word after a later `to`.
+    """
+    if _names_f64(name) or name.startswith("nk_cast_"):
+        return True
+    if not "_to_" in name:
+        return False
+    ends = []
+    past_to = False
+    for word in name.split("_"):
+        if word == "to" and ends:
+            past_to = True
+        elif re.fullmatch(KERNEL_DTYPE_WORD, word) and (not ends or (past_to and len(ends) == 1)):
+            ends.append(word)
+    return ends != [] and not any([re.fullmatch(NARROW_DTYPE_WORD, end) for end in ends])
+
+def _is_f64(text):
+    if re.search(F64_HINT, text) == None:
+        return False
+    text = re.sub(r"sizeof\s*\(\s*nk_f64_t\s*\)", "sizeof()", text)
+    if re.search(F64_SPELLINGS, text):
+        return True
+    return any([not match.group(0).endswith("_k") for match in re.finditer(F64_HELPER, text)])
+
+def _call_name(header):
+    header = re.sub(r"__attribute__\s*\(\([^)]*\)\)|__launch_bounds__\s*\([^)]*\)|__declspec\s*\([^)]*\)", " ", header)
+    match = re.search(r"[A-Za-z_][A-Za-z0-9_]*\s*\(", header)
+    return re.sub(r"\s*\($", "", match.group(0), 1) if match else ""
+
+def _balance(text):
+    return text.count("(") - text.count(")")
+
+def _stamp_arguments(text):
+    """The trimmed top-level arguments of the first call in `text`."""
+    text = re.sub(r"^[^(]*\(", "", text, 1)
+    arguments = []
+    start = 0
+    end = len(text)
+    depth = 0
+    for mark in re.finditer(r"[(),]", text):
+        if mark.group(0) == "(":
+            depth += 1
+        elif mark.group(0) == ")":
+            if depth == 0:
+                end = mark.start()
+                break
+            depth -= 1
+        elif depth == 0:
+            arguments.append(text[start:mark.start()].strip())
+            start = mark.end()
+    arguments.append(text[start:end].strip())
+    return arguments
+
+def _pasted(lines, values):
+    """Macro lines with each parameter, a whole identifier, replaced by its argument and their `##` pastes joined."""
+    text = "\n".join(lines)
+    if values:
+        pieces = []
+        start = 0
+        for word in re.finditer(r"\b(" + "|".join(values) + r")\b", text):
+            pieces.append(text[start:word.start()] + values[word.group(0)])
+            start = word.end()
+        text = "".join(pieces) + text[start:]
+    if "##" in text:
+        text = re.sub(r"[ \t\r\f\v]*##[ \t\r\f\v]*", "", text)
+    return text.split("\n") if lines else []
+
+def _narrow_units_open(units, kind, path, line):
+    units["kind"].append(kind)
+    units["path"].append(path)
+    units["line"].append(line)
+    units["wide"].append([])
+    units["references"].append({})
+    units["defined"].append({})
+    units["narrow"].append(False)
+    units["narrowing"].append(False)
+    return len(units["kind"]) - 1
+
+def _narrow_units_note(units, unit, notes, path):
+    """Records the names a unit's `[text, line]` notes reference, and the lines among them that use F64."""
+    joined = "\n".join([note[0] for note in notes])
+    for name in re.findall("nk_[a-z0-9_]+", joined):
+        units["references"][unit][name] = True
+    if re.search(F64_HINT, joined):
+        units["wide"][unit].extend([[path, note[1]] for note in notes if _is_f64(note[0])])
+
+def _narrow_units_define(units, unit, name):
+    if name == "" or name in units["defined"][unit]:
+        return
+    units["defined"][unit][name] = True
+    units["definers"].setdefault(name, []).append(unit)
+    if _is_narrow_name(name):
+        units["narrow"][unit] = True
+
+def _narrow_units_close_record(units, unit, text):
+    """Defines the name a record's closing line declares after its last brace."""
+    name = re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*", text[text.rfind("}") + 1:])
+    if name:
+        _narrow_units_define(units, unit, name.group(0).strip())
+
+def _narrow_kernel_f64_lines(t):
+    """Maps each kernel header to its F64 lines in narrow kernels, as `{path: {line: True}}`.
+
+    A unit is a brace-bounded body or one expansion of an `nk_define_*` stamp; a unit is narrow when it defines a
+    narrow name or a stamp passes it a narrow type, and so is every unit defining a name a narrow one references.
+    """
+    units = {"kind": [], "path": [], "line": [], "wide": [], "references": [], "defined": [], "narrow": [], "narrowing": [],
+             "definers": {}}
+    macro_path = {}
+    macro_parameters = {}
+    macro_body = {}
+    stamps = []
+    for path in t.files("proposed", KERNEL_HEADERS):
+        text = t.read("proposed", path)
+        if text == None or "\0" in text:
+            continue
+        unit = -1
+        pending = []
+        depth = 0
+        in_macro = 0
+        macro = ""
+        header = ""
+        stamp_text = ""
+        stamp_name = ""
+        stamp_start = 0
+        branch_depth = 0
+        skipped_from = 0
+        directive_continues = False
+        for index, line in enumerate(blank(blank(_split_lines(text), "comments"), "literals")):
+            number = index + 1
+            if in_macro:
+                continues = re.search(r"\\\s*$", line) != None
+                line = re.sub(r"\\\s*$", "", line, 1)
+                if in_macro == 2:
+                    if not ")" in line:
+                        macro_parameters[macro] += line
+                        if not continues:
+                            in_macro = 0
+                        continue
+                    macro_parameters[macro] += line[:line.find(")")]
+                    line = line[line.find(")") + 1:]
+                    in_macro = 1
+                macro_body[macro].append([line, number])
+                if not continues:
+                    in_macro = 0
+                continue
+            if directive_continues or ("#" in line and re.match(r"\s*#", line)):
+                define = None if directive_continues else re.match(r"\s*#\s*define\s+nk_define_[a-z0-9_]*\(", line)
+                if define:
+                    macro = re.sub(r"^.*define\s+", "", define.group(0)[:-1], 1)
+                    rest = line[define.end():]
+                    continues = re.search(r"\\\s*$", rest) != None
+                    rest = re.sub(r"\\\s*$", "", rest, 1)
+                    macro_path[macro] = path
+                    macro_body[macro] = []
+                    if not ")" in rest:
+                        macro_parameters[macro] = rest
+                        in_macro = 2 if continues else 0
+                        continue
+                    macro_parameters[macro] = rest[:rest.find(")")]
+                    macro_body[macro].append([rest[rest.find(")") + 1:], number])
+                    in_macro = 1 if continues else 0
+                    continue
+                if not directive_continues:
+                    if re.match(r"\s*#\s*if", line):
+                        branch_depth += 1
+                    elif re.match(r"\s*#\s*(else|elif)", line) and not skipped_from:
+                        skipped_from = branch_depth
+                    elif re.match(r"\s*#\s*endif", line):
+                        if skipped_from == branch_depth:
+                            skipped_from = 0
+                        branch_depth -= 1
+                directive_continues = re.search(r"\\\s*$", line) != None
+                continue
+            if unit >= 0:
+                pending.append([line, number])
+                if skipped_from:
+                    continue
+                depth += line.count("{") - line.count("}")
+                if depth > 0:
+                    continue
+                _narrow_units_note(units, unit, pending, path)
+                if units["kind"][unit] == "record":
+                    _narrow_units_close_record(units, unit, line)
+                unit = -1
+                header = ""
+                continue
+            if stamp_text != "":
+                stamp_text += " " + line
+                if _balance(stamp_text) <= 0:
+                    stamps.append([stamp_name, stamp_text, -1, path, stamp_start, path, stamp_start, 0])
+                    stamp_text = ""
+                continue
+            if skipped_from:
+                continue
+            stamp = re.match(r"\s*nk_define_[a-z0-9_]*\(", line)
+            if stamp:
+                stamp_name = stamp.group(0)[:-1].lstrip()
+                stamp_start = number
+                stamp_text = line
+                if _balance(stamp_text) <= 0:
+                    stamps.append([stamp_name, stamp_text, -1, path, stamp_start, path, stamp_start, 0])
+                    stamp_text = ""
+                continue
+            start = 0
+            for mark in re.finditer("[{};]", line):
+                if mark.group(0) != "{":
+                    header = ""
+                    start = mark.end()
+                    continue
+                header += line[start:mark.start()]
+                start = mark.end()
+                if re.search(r"(^|[^A-Za-z0-9_])(namespace|extern)([^A-Za-z0-9_]|$)", header) and not "(" in header:
+                    header = ""
+                    continue
+                if re.search(r"(^|[^A-Za-z0-9_])(struct|union|enum)([^A-Za-z0-9_]|$)", header) and not re.search(r"\)[\sA-Za-z&]*$", header):
+                    unit = _narrow_units_open(units, "record", path, 0)
+                    tag = re.search(r"(struct|union|enum)\s+[A-Za-z_][A-Za-z0-9_]*", header)
+                    _narrow_units_define(units, unit, re.sub(r"^(struct|union|enum)\s+", "", tag.group(0), 1) if tag else "")
+                elif ")" in header and not "=" in re.sub(r"^.*\)", "", header, 1):
+                    unit = _narrow_units_open(units, "function", path, 0)
+                    _narrow_units_define(units, unit, _call_name(header))
+                else:
+                    unit = _narrow_units_open(units, "other", path, 0)
+                rest = line[mark.end():]
+                pending = [[rest, number]]
+                depth = 1 + rest.count("{") - rest.count("}")
+                if depth <= 0:
+                    _narrow_units_note(units, unit, pending, path)
+                    if units["kind"][unit] == "record":
+                        _narrow_units_close_record(units, unit, rest)
+                    unit = -1
+                header = ""
+                start = -1
+                break
+            if start >= 0:
+                header += line[start:]
+            header += " "
+        if unit >= 0:
+            _narrow_units_note(units, unit, pending, path)
+    offenders = {}
+    for step in range(1 << 30):
+        if step >= len(stamps):
+            break
+        macro, text, parent, report_path, stamp_line, argument_path, argument_line, level = stamps[step]
+        arguments = _stamp_arguments(text)
+        narrowed = any([re.fullmatch(NARROW_DTYPE_WORD + "|" + BLOCK_SCALED_WORD, re.sub("_t$", "", re.sub("^nk_", "", argument, 1), 1)) != None
+                        for argument in arguments])
+        if narrowed and any([argument in ["f64", "nk_f64_t", "double"] for argument in arguments]):
+            offenders.setdefault(argument_path, {})[argument_line] = True
+        if not macro in macro_body or level > 8:
+            continue
+        unit = _narrow_units_open(units, "stamp", report_path, stamp_line)
+        units["narrowing"][unit] = narrowed or (parent >= 0 and units["narrowing"][parent])
+        if units["narrowing"][unit]:
+            units["narrow"][unit] = True
+        values = {}
+        for position, word in enumerate(macro_parameters[macro].split(",")):
+            word = word.strip()
+            value = arguments[position] if position < len(arguments) else ""
+            if word == "...":
+                word = "__VA_ARGS__"
+                value = ", ".join(arguments[position:])
+            if word != "":
+                values[word] = value
+        expansion = _pasted([entry[0] for entry in macro_body[macro]], values)
+        _narrow_units_note(units, unit, [[expanded, entry[1]] for expanded, entry in zip(expansion, macro_body[macro])], macro_path[macro])
+        for index, expanded in enumerate(expansion):
+            number = macro_body[macro][index][1]
+            if re.match(r"\s*(NUMKONG_[A-Z_]+|__global__|static)\s[^=;]*\(", expanded):
+                _narrow_units_define(units, unit, _call_name(expanded))
+            typed = ("}" in expanded or "typedef" in expanded) and re.search(r"(typedef\s+(struct|union)\s+|\}\s*)nk_[a-z0-9_]+_t", expanded)
+            if typed:
+                _narrow_units_define(units, unit, re.sub(r"^.*[\s}]", "", typed.group(0), 1))
+            nested = "nk_define_" in expanded and re.search(r"nk_define_[a-z0-9_]*\(", expanded)
+            if nested and not re.search(r"#\s*define", expanded):
+                joined = expanded[nested.start():]
+                for follow in range(index + 1, len(expansion)):
+                    if _balance(joined) <= 0:
+                        break
+                    joined += " " + expansion[follow]
+                stamps.append([nested.group(0)[:-1], joined, unit, report_path, stamp_line, macro_path[macro], number, level + 1])
+    narrow = units["narrow"]
+    queue = [unit for unit in range(len(narrow)) if narrow[unit]]
+    reached = {}
+    for step in range(len(narrow) + 1):
+        if step >= len(queue):
+            break
+        for name in units["references"][queue[step]]:
+            if name in reached:
+                continue
+            reached[name] = True
+            if _is_unreached_name(name):
+                continue
+            for other in units["definers"].get(name, []):
+                if not narrow[other]:
+                    narrow[other] = True
+                    queue.append(other)
+    for unit in range(len(narrow)):
+        if not narrow[unit] or not units["wide"][unit]:
+            continue
+        for path, number in units["wide"][unit]:
+            offenders.setdefault(path, {})[number] = True
+        if units["kind"][unit] == "stamp":
+            offenders.setdefault(units["path"][unit], {})[units["line"][unit]] = True
+    return offenders
+
+fact("narrow_kernel_f64_lines", _narrow_kernel_f64_lines)
+
+def _narrow_kernels_avoid_f64(c):
+    # Whole-file mode judges every line; the fact reports only lines of these shapes, so none means nothing to compute.
+    judged = lambda number: not c.ranges() or c.is_added(number)
+    shaped = c.hit_lines(["hint", "continued"]) + [number + 1 for number in c.hit_lines("continued")]
+    if not c.added() or not [number for number in shaped if judged(number)]:
+        return []
+    raw = c.lines()
+    wide = ["line %d: %s" % (number, raw[number - 1]) for number in sorted(c.fact("narrow_kernel_f64_lines").get(c.path(), {}))
+            if judged(number)]
+    if not wide:
+        return []
+    return [c.deny(wide, "%s uses F64 in a kernel for types narrower than F32, or in a helper, struct or stamp it reaches;\n" % c.path() +
+                         "            such kernels compute in F32 or exact integers, F64 belongs to F32 and F64 inputs and to test oracles:")]
+
+check("narrow_kernels_avoid_f64", _narrow_kernels_avoid_f64, paths = KERNEL_HEADERS, when = "always",
+      patterns = {"hint": F64_HINT + "|nk_define_", "continued": r"\\\s*$"})
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE nk_f32_t nk_probe_scaled_haswell_(nk_f32_t value) {
+    nk_f64_t wide = value;
+    return (nk_f32_t)wide;
+}
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE nk_f32_t nk_probe_bf16_haswell_(nk_bf16_t const *values) {
+    __m256d sum_f64x4 = _mm256_setzero_pd();
+    return values ? 0 : 1;
+}
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE nk_f32_t nk_probe_e4m3_haswell_(nk_e4m3_t const *values) {
+    return (nk_f32_t)nk_probe_sum_f64x2_haswell_(values);
+}
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/rvvhalf.h", text = _kernel_header("include/numkong/probe/rvvhalf.h", r"""NUMKONG_INLINE void nk_probe_f16_rvvhalf_(nk_size_t vector_length) {
+    vfloat64m4_t sum_f64m4 = __riscv_vfmv_v_f_f64m4(0, vector_length);
+}
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""NUMKONG_DEVICE nk_f32_t nk_probe_f16_simt_(nk_f32_t value) { return (nk_f32_t)__dmul_rn(value, value); }
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f64_t, nk_assign_from_to_, nk_f32_to_i8_serial_)
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE nk_f32_t nk_probe_step_f32_serial_(void) {
+    nk_f64_t wide = 1;
+    return (nk_f32_t)wide;
+}
+
+#define nk_define_dot_(input_type, math_type) \
+    NUMKONG_API void nk_probe_##input_type##_serial(nk_##math_type##_t *result) { *result = nk_probe_step_##math_type##_serial_(); }
+
+nk_define_dot_(f16, f32)
+"""))
+example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE void nk_f32_to_i8_serial_(nk_f32_t const *from, nk_i8_t *to) {
+    nk_f64_t const clamped = *from > 127.0f ? 127.0 : (nk_f64_t)*from;
+    *to = (nk_i8_t)clamped;
+}
+
+NUMKONG_INLINE void nk_probe_i8_serial_(nk_f32_t const *from, nk_i8_t *to) { nk_f32_to_i8_serial_(from, to); }
+"""))
+example(accepts = "narrow_kernels_avoid_f64", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE nk_f64_t nk_probe_exact_serial_(nk_f32_t value) {
+    nk_f64_t wide = value;
+    return wide;
+}
+
+NUMKONG_INLINE nk_f64_t nk_probe_f64_serial_(nk_f64_t value) { return value; }
+
+NUMKONG_INLINE nk_size_t nk_probe_i8_serial_(nk_i8_t const *from) {
+    // Sizes an F64 buffer without computing in it
+    return sizeof(nk_f64_t) + (nk_size_t)*from;
+}
+
+NUMKONG_INLINE void nk_f64_to_i8_serial_(nk_f64_t const *from, nk_i8_t *to) { *to = (nk_i8_t)*from; }
+
+NUMKONG_INLINE nk_f32_t nk_probe_scaled_serial_(nk_f32_t value) {
+    nk_f32_t narrow = value;
+    return narrow;
+}
+"""))
+
+def _kernel_documented_at_declaration(c):
+    documented = [hit.line for hit in c.hits("api") if c.is_added(hit.line - 1) and c.has("closer", hit.line - 1)]
+    if not documented:
+        return []
+    return [c.deny(documented, "%s documents a public kernel definition;\n" % c.path() +
+                               "            move the docblock to its declaration in c/numkong/<family>.h and @copydoc it:")]
+
+check("kernel_documented_at_declaration", _kernel_documented_at_declaration, paths = KERNEL_HEADERS, view = "raw",
+      patterns = {"api": "^NUMKONG_API ", "closer": r"\*/\s*$"}, unless = ["closer"])
+example(rejects = "kernel_documented_at_declaration", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""/** Documented here. */
+NUMKONG_API void nk_probe_haswell(void) {}
+"""))
+
+REGISTER_DTYPES = "(f16|f32|f64|bf16|i4|i8|i16|i32|i64|u1|u4|u8|u16|u32|u64)"
+REGISTER_MASK_TYPE = r"(__mmask[0-9]+|svbool_t|vbool[0-9]+_t)"
+REGISTER_VECTOR_TYPE = (r"(__m(128|256|512)[id]?|__m512bh|v128_t|(float|int|uint|bfloat|poly)[0-9]+x[0-9]+(x[234])?_t|" +
+                        r"sv(float|int|uint|bfloat)[0-9]*_t|v(float|int|uint|bfloat)[0-9]+m[1248](x[234])?_t|nk_v[a-z0-9]+_t|" +
+                        r"nk_b(32|64|128|256|512)_vec_t)")
+
+def _register_grammar(name):
+    """The register naming convention of an ISA header, by its file name, or "" for none."""
+    fixed = ["haswell.h", "skylake.h", "icelake.h", "genoa.h", "sapphire.h", "sapphireamx.h", "graniteamx.h", "alder.h",
+             "sierra.h", "turin.h", "v128.h", "v128relaxed.h", "loongsonasx.h", "powervsx.h", "powermma.h"]
+    if name in fixed or _glob_affix(name, "diamond", ".h") or _glob_affix(name, "neon", ".h"):
+        return "fixed"
+    if _glob_affix(name, "sve", ".h") or _glob_affix(name, "sme", ".h"):
+        return "sve"
+    if _glob_affix(name, "rvv", ".h"):
+        return "rvv"
+    return ""
+
+def _register_name_valid(name, grammar, is_mask):
+    if is_mask:
+        if grammar == "fixed":
+            return re.search("_m(8|16|32|64)$", name) != None
+        if grammar == "sve":
+            return re.search("_b(8|16|32|64)x$", name) != None
+        return re.search("_b(1|2|4|8|16|32|64)$", name) != None
+    if grammar == "fixed":
+        return (re.search("_(f16|f32|f64|bf16|e2m3|e3m2|e4m3|e5m2|i4|i8|i16|i32|i64|u1|u4|u8|u16|u32|u64)x[0-9]+(x[234])?$", name) != None or
+                re.search("_b(8|16|32|64)x[0-9]+$", name) != None)
+    if grammar == "sve":
+        return re.search("_" + REGISTER_DTYPES + "x$", name) != None
+    return re.search("_" + REGISTER_DTYPES + "m[1248](x[234])?$", name) != None
+
+def _parentheses(text):
+    """How many more parentheses a line opens than it closes, outside string literals."""
+    text = re.sub(r'"(\\.|[^"\\])*"', "", text)
+    return text.count("(") - text.count(")")
+
+def _misnamed_declarators(number, text, register_type, is_mask, multiple, grammar):
+    """Reports each declarator after a register type whose name breaks the grammar; `multiple` walks a comma list."""
+    reports = []
+    for _ in range(len(text) + 1):
+        if text == "":
+            break
+        text = re.sub(r"^\s*(const\s+)?[*\s]*", "", text, 1)
+        name = re.sub(r"[^A-Za-z0-9_].*", "", text, 1)
+        rest = text[len(name):]
+        if re.match(r"\s*(\(|##)", rest):
+            return reports
+        exempt = re.search("(_vec|_tail|_tile)$", name) != None or name == "state"
+        if name != "" and not exempt and not _register_name_valid(name, grammar, is_mask):
+            reports.append("line %d: %s %s" % (number, register_type, name))
+        if not multiple:
+            return reports
+        depth = 0
+        following = ""
+        for position in range(len(rest)):
+            character = rest[position]
+            if character in "([{":
+                depth += 1
+            elif character in "])}":
+                if not depth:
+                    return reports
+                depth -= 1
+            elif not depth and character == ";":
+                return reports
+            elif not depth and character == ",":
+                following = rest[position + 1:]
+                break
+        text = following
+    return reports
+
+def _register_names_carry_dtype_and_width(c):
+    grammar = _register_grammar(_file_name(c))
+    if grammar == "":
+        return []
+    exempt = {}
+    for number, line in enumerate(c.lines(), 1):
+        if "nk-nolint: naming" in line:
+            exempt[number] = True
+    misnamed = []
+    depth = 0
+    for number, text in enumerate(c.lines(view = "code"), 1):
+        previous_depth = depth
+        depth += _parentheses(text)
+        if not c.is_added(number) or number in exempt:
+            continue
+        for token in re.split(r"\s+", text):
+            is_mask = re.fullmatch(REGISTER_MASK_TYPE, token) != None
+            if not is_mask and re.fullmatch(REGISTER_VECTOR_TYPE, token) == None:
+                continue
+            match = re.search(r"(^|\s)" + token + r"(\s|$)", text)
+            position = match.start()
+            if re.match(r"\s", text[position:]):
+                position += 1
+            prefix = text[:position]
+            declaration = previous_depth + _parentheses(prefix) == 0 and re.match(r"\s*((static|const)\s+)*$", prefix) != None
+            if token.startswith("nk_b") and not declaration:
+                continue
+            misnamed.extend(_misnamed_declarators(number, text[position + len(token):], token, is_mask, declaration, grammar))
+            break
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s names a SIMD register against the %s convention,\n" % (c.path(), grammar) +
+                             "            <role>_<dtype>x<lanes>, _<dtype>x or _<dtype>m<lmul>, with masks per ISA;\n" +
+                             "            rename it, or grandfather one line with a trailing `// nk-nolint: naming`:")]
+
+check("register_names_carry_dtype_and_width", _register_names_carry_dtype_and_width, paths = KERNEL_HEADERS,
+      patterns = {"register": r"(^|\s)(" + REGISTER_MASK_TYPE + "|" + REGISTER_VECTOR_TYPE + r")(\s|$)"})
+example(rejects = "register_names_carry_dtype_and_width", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_API void nk_probe_haswell(void) {
+    __m256 sum = _mm256_setzero_ps();
+}
+"""))
+example(accepts = "register_names_carry_dtype_and_width", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_API void nk_probe_haswell(void) {
+    __m256 sum_f32x8 = _mm256_setzero_ps();
+    __m256 legacy = _mm256_setzero_ps(); // nk-nolint: naming
+    /* __m256 commented_out = 0; */
+}
+"""))
+example(rejects = "register_names_carry_dtype_and_width", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""typedef struct probe_t {
+    nk_b512_vec_t low, high;
+} probe_t;
+"""))
+example(rejects = "register_names_carry_dtype_and_width", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""typedef struct probe_t {
+    __m512 low_f32x16, high;
+} probe_t;
+"""))
+example(accepts = "register_names_carry_dtype_and_width", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""typedef struct probe_t {
+    __m512 low_f32x16, high_f32x16;
+    nk_b512_vec_t input_vec, output_vec;
+} probe_t;
+NUMKONG_INLINE void probe(nk_b512_vec_t a,
+                          nk_b512_vec_t b, __m512 *maximum_f32x16, __m512 scale_f32x16,
+                          nk_b512_vec_t *destination, nk_size_t count) {
+    __m512 sum_f32x16 = _mm512_add_ps(a.zmm_ps, b.zmm_ps), zero_f32x16 = _mm512_setzero_ps();
+}
+NUMKONG_INLINE void convert(__m512i input_i32x16, __m512 *low_f32x16, __m512 *high_f32x16) {
+    __m512 sum_f32x16 = (__m512)input_i32x16;
+}
+NUMKONG_INLINE void masked(__mmask16 columns_m16, __m256i *a_bf16x16,
+                          __m256i *b_bf16x16) {}
+"""))
+
+check("predicated_loads_avoid_serial", patterns = {"load": "nk_partial_load_[A-Za-z0-9_]+_serial_"},
+      paths = ["include/numkong/*/" + name for name in ["sve*.h", "sme*.h", "rvv*.h", "sapphire*.h", "diamond*.h", "skylake.h",
+                                                         "icelake.h", "genoa.h", "graniteamx.h", "turin.h"]],
+      message = "{path} uses a serial partial loader in a predicated backend; use its masked or vector-length-controlled load:")
+example(accepts = "predicated_loads_avoid_serial", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""NUMKONG_INLINE void probe(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_skylake_(src, dst, n);
+}
+"""))
+example(rejects = "predicated_loads_avoid_serial", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""NUMKONG_INLINE void probe(void const *src, void *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(rejects = "predicated_loads_avoid_serial", path = "include/numkong/probe/diamondamx.h", text = _kernel_header("include/numkong/probe/diamondamx.h", r"""NUMKONG_INLINE void probe(void const *src, void *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(rejects = "predicated_loads_avoid_serial", path = "include/numkong/probe/sve2.h", text = _kernel_header("include/numkong/probe/sve2.h", r"""NUMKONG_INLINE void probe(void const *src, void *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(rejects = "predicated_loads_avoid_serial", path = "include/numkong/probe/smef64.h", text = _kernel_header("include/numkong/probe/smef64.h", r"""NUMKONG_INLINE void probe(void const *src, void *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(rejects = "predicated_loads_avoid_serial", path = "include/numkong/probe/rvvhalf.h", text = _kernel_header("include/numkong/probe/rvvhalf.h", r"""NUMKONG_INLINE void probe(void const *src, void *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(accepts = "predicated_loads_avoid_serial", path = "include/numkong/probe/neon.h", text = _kernel_header("include/numkong/probe/neon.h", r"""NUMKONG_INLINE void probe(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+example(accepts = "predicated_loads_avoid_serial", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE void probe(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_serial_(src, dst, n);
+}
+"""))
+PROSE_IN_SKYLAKE = r"""NUMKONG_INLINE void probe(void) {
+    /* Kept as prose. */
+}
+"""
+example(accepts = "predicated_loads_avoid_serial", path = "include/numkong/probe/skylake.h",
+        head = _kernel_header("include/numkong/probe/skylake.h", PROSE_IN_SKYLAKE),
+        text = _kernel_header("include/numkong/probe/skylake.h", PROSE_IN_SKYLAKE).replace("Kept as prose.", "nk_partial_load_b8x16_serial_(src, dst, n);"))
+
+check("sme_kernels_avoid_neon", paths = ["include/numkong/*/sme*.h"],
+      patterns = {"neon": r"_neon_?\(|(^|[^A-Za-z0-9_])v[a-z0-9_]+_[suf](8|16|32|64)\(|(^|[^A-Za-z0-9_])(b?float|u?int|poly)(8|16|32|64)x[0-9]+(x[0-9]+)?_t|nk_b(64|128)_vec_t"},
+      message = "{path} uses NEON in an SME backend;\n" +
+                "            streaming kernels stay in predicated SVE, including their tails and finishing passes:")
+example(rejects = "sme_kernels_avoid_neon", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE void probe(nk_f32_t const *dots, nk_f32_t norm, nk_f32_t const *norms, nk_f32_t *out) {
+    nk_angular_through_f32_from_dot_neon_(dots, norm, norms, out);
+}
+"""))
+example(rejects = "sme_kernels_avoid_neon", path = "include/numkong/probe/smef64.h", text = _kernel_header("include/numkong/probe/smef64.h", r"""NUMKONG_INLINE nk_f64_t probe(nk_f64_t value) {
+    return vget_lane_f64(vsqrt_f64(vdup_n_f64(value)), 0);
+}
+"""))
+example(accepts = "sme_kernels_avoid_neon", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE svuint16x2_t probe(nk_u16_t const *data) NUMKONG_STREAMING_ {
+    svbool_t const predicate_b16x = svptrue_b16();
+    return svcreate2_u16(svld1_u16(predicate_b16x, data), svld1_u16(predicate_b16x, data + svcnth()));
+}
+"""))
+
+def _directive_condition(text):
+    text = re.sub(r"^\s*#\s*[a-z]+\s*", "", text, 1)
+    return re.sub(" $", "", re.sub(r"\s+", " ", text), 1)
+
+def _capability_guards_shaped(c):
+    prefix = c.setting("macro_prefix")
+    capability = _capability(c)
+    upper = capability.upper()
+    shape = ""
+    opening = []
+    inner = ""
+    if capability == "serial":
+        shape = "serial"
+        inner = prefix + "_TARGET_SERIAL"
+    elif capability in ["simt", "kernels"]:
+        shape = "portable"
+    else:
+        architecture = c.fact("capability_architectures").get(capability, "")
+        if architecture == "":
+            return [c.deny([c.path()], "%s is named after no capability c/%s/types.h detects:" % (c.path(), c.setting("include_root").removeprefix("include/")))]
+        inner = prefix + "_TARGET_" + upper
+        if architecture == upper:
+            shape = "floor"
+            opening = [prefix + "_ARCH_" + upper + "_"]
+        else:
+            shape = "gpu" if architecture in ["CUDA", "ROCM"] else "capability"
+            opening = [prefix + "_ARCH_" + architecture + "_", prefix + "_ARCH_" + architecture + "_" + upper + "_"]
+    layout = "opens #if " + ", then #if ".join(opening) + " right after its include guard" if opening else "opens no guard"
+    if inner != "":
+        layout += ", with its public kernels in #if " + inner
+    kernel_macros = c.fact("kernel_codegen_macros") if inner != "" else {}
+    code = c.lines(view = "code")
+    raw = c.lines()
+    reports = []
+    kind = {}
+    guard = {}
+    group = {}
+    pushed = {}
+    popped = {}
+    depth = 0
+    outer_depth = 0
+    stage = 0
+    opened = 0
+    open_alive = 0
+    groups = 0
+    inner_open = 0
+    inner_code = 0
+    inner_raw = ""
+    inner_count = 0
+    targets_seen = 0
+    push_open = 0
+    push_in_inner = 0
+    code_since_push = 0
+    pushes = 0
+    extern_open = 0
+    outside_reported = False
+    after_reported = False
+    index = 0
+    for _ in range(len(code)):
+        if index >= len(code):
+            break
+        line = index + 1
+        text = code[index]
+        raw_line = raw[index]
+        index += 1
+        for _ in range(len(code)):
+            if not ("\\" in text and re.search(r"^\s*#.*\\\s*$", text) and index < len(code)):
+                break
+            text = re.sub(r"\\\s*$", " ", text, 1) + code[index]
+            index += 1
+        if text.strip(" \t\n\r\f\v") == "":
+            continue
+        directive = ""
+        match = "#" in text and re.match(r"\s*#\s*[a-z]+", text)
+        if match:
+            directive = re.sub(r"[\s#]", "", match.group(0))
+        platform = (directive in ["if", "ifdef", "ifndef", "elif"] and re.search(prefix + "_(ARCH|TARGET)_", text) != None and
+                    re.search(prefix + "_ARCH_(BIG_ENDIAN|64BIT)_", text) == None)
+        if stage == 0 and directive == "ifndef" and not platform:
+            depth += 1
+            kind[depth] = "include"
+            outer_depth = depth
+            stage = 1
+            continue
+        if stage == 0 and directive == "pragma" and "once" in text:
+            stage = 2
+            continue
+        if stage == 1 and directive == "define":
+            stage = 2
+            continue
+        stage = 2
+        if directive == "if" and opened < len(opening) and depth == outer_depth + opened and _directive_condition(text) == opening[opened]:
+            depth += 1
+            kind[depth] = "open"
+            guard[depth] = opening[opened]
+            opened += 1
+            open_alive += 1
+            groups += 1
+            group[depth] = groups
+            continue
+        if directive in ["if", "ifdef", "ifndef"]:
+            depth += 1
+            guard[depth] = _directive_condition(text)
+            kind[depth] = "plain"
+            groups += 1
+            group[depth] = groups
+            if not platform:
+                continue
+            if opening:
+                directly_inside = open_alive == len(opening) and kind.get(depth - 1, "") == "open"
+            else:
+                directly_inside = open_alive == 0 and kind.get(depth - 1, "") in ["", "include"]
+            if directive == "if" and inner != "" and guard[depth] == inner and directly_inside:
+                kind[depth] = "inner"
+                inner_open = 1
+                targets_seen = 1
+                inner_code = 0
+                inner_raw = raw_line
+                inner_count += 1
+                if inner_count > 1 and shape != "serial":
+                    reports.append("line %d: repeats #if %s; group the helpers ahead of one block of kernels" % (line, inner))
+                if shape != "serial" and push_open and not push_in_inner and not code_since_push:
+                    reports.append("line %d: pushes its pragma over no building block; a header of kernels only pushes it first inside #if %s" % (line, inner))
+                continue
+            if shape == "portable" and guard[depth] == prefix + "_ARCH_CUDA_ || " + prefix + "_ARCH_ROCM_":
+                continue
+            workaround = (re.search(prefix + "_TARGET_", guard[depth]) == None and
+                          re.search(r"defined\((__GNUC__|__clang__|_MSC_VER)\)", guard[depth]) != None)
+            if shape == "serial" and workaround:
+                continue
+            reports.append("line %d: tests %s, which its shape does not allow" % (line, guard[depth]))
+            continue
+        if directive in ["elif", "else"]:
+            if platform:
+                reports.append("line %d: tests %s, which its shape does not allow" % (line, _directive_condition(text)))
+            elif kind.get(depth, "") in ["open", "inner"]:
+                reports.append("line %d: branches its guard %s with #%s" % (line, guard.get(depth, ""), directive))
+            continue
+        if directive == "endif":
+            if kind.get(depth, "") in ["open", "inner"]:
+                found = re.match(r"[^/]*//\s*", raw_line)
+                comment = raw_line[found.end():] if found else ""
+                comment = re.sub(" $", "", re.sub(r"\s+", " ", comment), 1)
+                closing = guard.get(depth, "")
+                if not (comment == closing or (comment.endswith(" ...") and closing.startswith(comment[:-3]))):
+                    reports.append("line %d: closes %s without naming it in a // comment" % (line, closing))
+                if kind[depth] == "open":
+                    open_alive -= 1
+                else:
+                    inner_open = 0
+            kind[depth] = ""
+            depth -= 1
+            continue
+        if shape != "serial" and directive == "pragma" and re.search(r"attribute\s+push|GCC\s+push_options", text):
+            key = str(group.get(depth, ""))
+            already = pushed.get(key, 0)
+            pushed[key] = already + 1
+            if not already:
+                push_open = 1
+                push_in_inner = inner_open
+                code_since_push = 0
+                pushes += 1
+                if inner_open and inner_code:
+                    reports.append("line %d: pushes its pragma after code in #if %s; a header of kernels only pushes it first" % (line, inner))
+                if inner_open and not "//" in inner_raw:
+                    reports.append("line %d: opens #if %s over its pragma without the one-line comment saying why" % (line, inner))
+        if shape != "serial" and directive == "pragma" and re.search(r"attribute\s+pop|GCC\s+pop_options", text):
+            key = str(group.get(depth, ""))
+            already = popped.get(key, 0)
+            popped[key] = already + 1
+            if not already:
+                if push_in_inner != inner_open:
+                    reports.append("line %d: pops its pragma on the other side of #endif %s from its push" % (line, inner))
+                push_open = 0
+        if directive == "" and "extern" in text and re.match(r'\s*extern\s+"C"\s*\{', text):
+            extern_open = 1
+            if open_alive < len(opening):
+                reports.append("line %d: opens extern \"C\" outside its guards, which enclose it" % line)
+            if targets_seen:
+                reports.append("line %d: opens extern \"C\" in or after #if %s, which it encloses" % (line, inner))
+            if pushes:
+                reports.append("line %d: opens extern \"C\" after its pragma push, which it encloses" % line)
+            continue
+        if directive == "" and extern_open and re.match(r"\s*}\s*$", text) and "extern \"C\"" in raw_line:
+            extern_open = 0
+            if inner_open or push_open:
+                reports.append("line %d: closes extern \"C\" before #endif %s and its pragma pop, which it encloses" % (line, inner))
+            if open_alive < len(opening):
+                reports.append("line %d: closes extern \"C\" outside its guards, which enclose it" % line)
+            continue
+        if directive == "":
+            code_since_push = 1
+            if inner_open:
+                inner_code = 1
+        if open_alive < len(opening) and directive != "include" and not outside_reported:
+            reports.append("line %d: sits outside its guards, which open right after the include guard and hold everything" % line)
+            outside_reported = True
+        if shape == "gpu" and targets_seen and not inner_open and directive == "" and not re.match(r"\s*}\s*$", text) and not after_reported:
+            reports.append("line %d: follows the kernels; building blocks sit above the first #if %s_TARGET_ region" % (line, prefix))
+            after_reported = True
+        if inner != "" and not inner_open and (text.startswith(prefix) or "_define_" in text):
+            stamped = re.match(r"[a-z]+_define_[A-Za-z0-9_]*\(", text)
+            if re.match("(" + prefix + "_API|" + prefix + r"_PUBLIC)\s", text) or (stamped and stamped.group(0)[:-1] in kernel_macros):
+                reports.append("line %d: defines a public kernel outside #if %s" % (line, inner))
+    if opened < len(opening):
+        reports.append("line %d: never opens #if %s" % (len(code), opening[opened]))
+    if not reports:
+        return []
+    return [c.deny(reports, "%s breaks the guards of a %s capability header, which %s;\n" % (c.path(), shape, layout) +
+                            "            extern \"C\" encloses the pragma, which encloses the building blocks and the target region or opens\n" +
+                            "            first inside it; no other condition tests %s_ARCH_ or %s_TARGET_, and each\n" % (prefix, prefix) +
+                            "            guard's #endif names it:")]
+
+check("capability_guards_shaped", _capability_guards_shaped, paths = KERNEL_HEADERS)
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#include "numkong/types.h"
+
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_API int nk_probe_haswell(int value) { return nk_probe_haswell_(value); }
+#endif // NUMKONG_TARGET_HASWELL
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/powermma.h", text = _kernel_header("include/numkong/probe/powermma.h", r"""#if NUMKONG_ARCH_PPC64_
+#if NUMKONG_ARCH_PPC64_POWERMMA_
+
+#include "numkong/types.h"
+
+#if NUMKONG_TARGET_POWERMMA
+NUMKONG_API int nk_probe_powermma(int value) { return value; }
+#endif // NUMKONG_TARGET_POWERMMA
+
+#endif // NUMKONG_ARCH_PPC64_POWERMMA_
+#endif // NUMKONG_ARCH_PPC64_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/cuda.cuh", text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+
+#include "numkong/types.h"
+
+#if NUMKONG_TARGET_CUDA
+NUMKONG_API int nk_probe_cuda(int value) { return value; }
+#endif // NUMKONG_TARGET_CUDA
+
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/cuda.cuh", text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+
+#define nk_define_dot_(name) \
+    NUMKONG_API int nk_probe_##name##_cuda(int value) { return value; }
+
+#if NUMKONG_TARGET_CUDA
+nk_define_dot_(f32)
+#endif // NUMKONG_TARGET_CUDA
+
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#define nk_define_dot_(name) \
+    NUMKONG_INLINE int nk_probe_##name##_haswell_(int value) { return value; }
+
+nk_define_dot_(f32)
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#define nk_define_dot_(name) \
+    NUMKONG_API int nk_probe_##name##_haswell(int value) { return value; }
+
+nk_define_dot_(f32)
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
+#pragma GCC push_options
+#pragma GCC target("arch=armv8-a")
+#endif
+
+#if NUMKONG_TARGET_SERIAL
+NUMKONG_API int nk_probe_serial(int value) { return value; }
+#endif // NUMKONG_TARGET_SERIAL
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#if NUMKONG_ARCH_ARM64_
+static int nk_probe_arm64_(int value) { return value; }
+#endif
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/ampere.cuh", text = _kernel_header("include/numkong/probe/ampere.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_AMPERE_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+NUMKONG_DEVICE int nk_probe_ampere_(int value) { return value; }
+
+#if NUMKONG_TARGET_AMPERE
+static __global__ void __launch_bounds__(nk_probe_threads_ampere_k, 1) nk_probe_ampere_kernel_(int *value) {
+    *value = nk_probe_ampere_(*value);
+}
+#endif // NUMKONG_TARGET_AMPERE
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // NUMKONG_ARCH_CUDA_AMPERE_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_INLINE int nk_probe_twice_haswell_(int value) { return nk_probe_haswell_(value) * 2; }
+#endif // NUMKONG_TARGET_HASWELL
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if NUMKONG_TARGET_HASWELL // Kernels only: an empty pragma region would fail under -Werror
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+#endif // NUMKONG_TARGET_HASWELL
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_INLINE int nk_probe_twice_haswell_(int value) { return nk_probe_haswell_(value) * 2; }
+#endif // NUMKONG_TARGET_HASWELL
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+#endif // NUMKONG_TARGET_HASWELL
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+#endif // NUMKONG_TARGET_HASWELL
+
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#include "numkong/types.h"
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+NUMKONG_API int nk_probe_haswell(int value) { return value; }
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""#if NUMKONG_ARCH_X8664_
+#if NUMKONG_ARCH_X8664_HASWELL_
+NUMKONG_INLINE int nk_probe_skylake_(int value) { return value; }
+#endif // NUMKONG_ARCH_X8664_HASWELL_
+#endif // NUMKONG_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/hopper.cuh", text = _kernel_header("include/numkong/probe/hopper.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_HOPPER_
+#if NUMKONG_TARGET_HOPPER
+#if NUMKONG_TARGET_BLACKWELL
+NUMKONG_INLINE int nk_probe_hopper_(int value) { return value; }
+#endif // NUMKONG_TARGET_BLACKWELL
+#endif // NUMKONG_TARGET_HOPPER
+#endif // NUMKONG_ARCH_CUDA_HOPPER_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_ARM64_
+#if NUMKONG_ARCH_ARM64_HASWELL_
+#if NUMKONG_TARGET_HASWELL
+NUMKONG_INLINE int nk_probe_haswell_(int value) { return value; }
+#endif // NUMKONG_TARGET_HASWELL
+#endif // NUMKONG_ARCH_ARM64_HASWELL_
+#endif // NUMKONG_ARCH_ARM64_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/ampere.cuh", text = _kernel_header("include/numkong/probe/ampere.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_AMPERE_
+
+#if NUMKONG_TARGET_AMPERE || NUMKONG_TARGET_HOPPER
+static __global__ void __launch_bounds__(nk_probe_threads_ampere_k, 1) nk_probe_ampere_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_AMPERE || NUMKONG_TARGET_HOPPER
+
+#endif // NUMKONG_ARCH_CUDA_AMPERE_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/ampere.cuh", text = _kernel_header("include/numkong/probe/ampere.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_AMPERE_
+
+#if NUMKONG_TARGET_HOPPER
+static __global__ void __launch_bounds__(nk_probe_threads_ampere_k, 1) nk_probe_ampere_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_HOPPER
+
+#endif // NUMKONG_ARCH_CUDA_AMPERE_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/cdna3.cuh", text = _kernel_header("include/numkong/probe/cdna3.cuh", r"""#if NUMKONG_ARCH_ROCM_
+#if NUMKONG_ARCH_ROCM_CDNA3_
+
+#if NUMKONG_TARGET_CDNA3
+static __global__ void __launch_bounds__(nk_probe_threads_cdna3_k, 1) nk_probe_cdna3_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_CDNA3
+
+NUMKONG_DEVICE int nk_probe_cdna3_(int value) { return value; }
+
+#endif // NUMKONG_ARCH_ROCM_CDNA3_
+#endif // NUMKONG_ARCH_ROCM_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/rocm.cuh", text = _kernel_header("include/numkong/probe/rocm.cuh", r"""#if NUMKONG_ARCH_ROCM_
+#if NUMKONG_TARGET_ROCM
+static __global__ void __launch_bounds__(nk_probe_threads_rocm_k, 1) nk_probe_rocm_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_CUDA
+#endif
+"""))
+example(rejects = "capability_guards_shaped", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+#if NUMKONG_TARGET_CUDA
+NUMKONG_INLINE int nk_probe_simt_(int value) { return value; }
+#endif // NUMKONG_TARGET_CUDA
+#endif // NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+"""))
+
+RUNTIME_DECLARATION = r'^(extern\s+"C"\s+)?(NUMKONG_[A-Z_]+|static|inline)\s[^(=;]*[^A-Za-z0-9_]nk_[a-z0-9_]+\s*\('
+
+def _runtime_guards_match_declarations(c):
+    gpu_capabilities = "|".join([name for name, architecture in c.fact("capability_architectures").items()
+                                 if architecture in ["CUDA", "ROCM", "METAL"]])
+    misguarded = []
+    guard = {}
+    guard_line = {}
+    depth = 0
+    for number, text in _hit_texts(c, ["if", "elif", "endif", "declaration"]).items():
+        if c.has("if", number):
+            depth += 1
+            guard[depth] = text
+            guard_line[depth] = number
+            continue
+        if c.has("elif", number):
+            guard[depth] = text
+            guard_line[depth] = number
+            continue
+        if c.has("endif", number):
+            depth -= 1
+            continue
+        if depth <= 0:
+            continue
+        match = re.match(RUNTIME_DECLARATION, text)
+        if not (c.is_added(number) or c.is_added(guard_line.get(depth, 0))):
+            continue
+        name = re.sub(r".*[^a-z0-9_]", "", re.sub(r"\s*\($", "", match.group(0), 1), 1)
+        service = re.search("allocator|memory_|stream_|event|count_devices|capabilities_(detected|compiled|enabled)", name) != None
+        if service and re.search("NUMKONG_TARGET_(CUDA|ROCM|METAL)([^A-Za-z0-9_]|$)", guard.get(depth, "")):
+            misguarded.append("line %d: service %s under %s" % (number, name, guard[depth]))
+        elif not service and re.search("_(" + gpu_capabilities + ")$", name) and re.search("NUMKONG_ARCH_(CUDA|ROCM|METAL)_", guard.get(depth, "")):
+            misguarded.append("line %d: kernel %s under %s" % (number, name, guard[depth]))
+    if not misguarded:
+        return []
+    return [c.deny(misguarded, "%s guards a declaration by the wrong family; runtime services sit under NUMKONG_ARCH_<VENDOR>_,\n" % c.path() +
+                               "            kernel declarations and dispatch entries under NUMKONG_TARGET_<CAPABILITY>:")]
+
+check("runtime_guards_match_declarations", _runtime_guards_match_declarations,
+      paths = ["c/numkong/*.h", "include/numkong/*.h", "include/numkong/*.cuh", "src/*.c", "src/dispatch/*.c"], exclude = KERNEL_HEADERS,
+      patterns = {"if": r"^\s*#\s*if", "elif": r"^\s*#\s*elif", "endif": r"^\s*#\s*endif", "declaration": RUNTIME_DECLARATION},
+      unless = ["endif"])
+example(rejects = "runtime_guards_match_declarations", path = "c/numkong/probe.h", text = source_file("c/numkong/probe.h", r"""#if NUMKONG_TARGET_CUDA
+NUMKONG_API int nk_probe_stream_init_cuda(void **stream);
+#endif
+"""))
+example(rejects = "runtime_guards_match_declarations", path = "c/numkong/probe.h", text = source_file("c/numkong/probe.h", r"""#if NUMKONG_ARCH_CUDA_
+NUMKONG_API int nk_probe_f32_hopper(int value);
+#endif
+"""))
+example(accepts = "runtime_guards_match_declarations", path = "c/numkong/probe.h", text = source_file("c/numkong/probe.h", r"""#if NUMKONG_ARCH_CUDA_
+NUMKONG_API int nk_probe_stream_init_cuda(void **stream);
+#endif
+
+#if NUMKONG_TARGET_HOPPER
+NUMKONG_API int nk_probe_f32_hopper(int value);
+#endif
+"""))
+example(accepts = "runtime_guards_match_declarations", path = "c/numkong/probe.h", text = source_file("c/numkong/probe.h", r"""#if NUMKONG_TARGET_HOPPER // never NUMKONG_TARGET_CUDA here
+NUMKONG_API int nk_probe_stream_init_cuda(void **stream);
+#endif
+"""))
+
+def _backend_includes_no_dispatch_umbrella(c):
+    umbrellas = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "umbrella").items() if not c.has("kept", number)]
+    if not c.added() or not umbrellas:
+        return []
+    return [c.deny(umbrellas, "%s includes a dispatch umbrella;\n" % c.path() +
+                              "            include the sibling <family>/<isa>.h and call its kernel instead:")]
+
+check("backend_includes_no_dispatch_umbrella", _backend_includes_no_dispatch_umbrella, paths = KERNEL_HEADERS,
+      exclude = ["include/numkong/*/serial.h"], view = "raw", when = "always",
+      patterns = {"umbrella": r'^#include "numkong/[A-Za-z0-9_]+\.h"', "kept": r'"numkong/(types|metal)\.h"'})
+example(rejects = "backend_includes_no_dispatch_umbrella", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#include "numkong/dot.h"
+"""))
+example(accepts = "backend_includes_no_dispatch_umbrella", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#include "numkong/types.h"
+#include "numkong/dot/haswell.h"
+"""))
+
+def _tiers_skip_own_family_header(c):
+    prefix = c.setting("project_include_prefix")
+    own = "^\\s*#\\s*include\\s*[<\"]" + prefix + "/" + c.path().split("/")[2] + "\\.h[>\"]"
+    included = ["line %d: %s" % (hit.line, hit.text.rstrip()) for hit in c.hits("include") if re.search(own, hit.text)]
+    if not included:
+        return []
+    return [c.deny(included, "%s includes its family's public header;\n" % c.path() +
+                             "            shared constants and types belong in c/%s/types.h:" % prefix)]
+
+check("tiers_skip_own_family_header", _tiers_skip_own_family_header, paths = KERNEL_HEADERS, patterns = {"include": INCLUDE_LINE})
+example(rejects = "tiers_skip_own_family_header", path = "include/@project_include_prefix@/probe/serial.h", text = source_file("include/@project_include_prefix@/probe/serial.h", r"""#include "@project_include_prefix@/probe.h"
+"""))
+example(accepts = "tiers_skip_own_family_header", path = "include/@project_include_prefix@/probe/serial.h", text = source_file("include/@project_include_prefix@/probe/serial.h", r"""#include "@project_include_prefix@/other.h"
+"""))
+
+def _guarded_lines(c, continue_directives_only, skip_defines):
+    """Walks the code lines joined across raw backslash continuations, as `[line, text, guards]` outside directives.
+
+    `guards` lists the open conditions, `#else` negating its `#if`; `continue_directives_only` joins only directives.
+    """
+    code = c.lines(view = "code")
+    raw = c.lines()
+    walked = []
+    guard = {}
+    depth = 0
+    index = 0
+    for _ in range(len(code)):
+        if index >= len(code):
+            break
+        line = index + 1
+        text = code[index]
+        raw_line = raw[index]
+        index += 1
+        for _ in range(len(code)):
+            if not ((not continue_directives_only or re.match(r"\s*#", text)) and re.search(r"\\\s*$", raw_line) and index < len(code)):
+                break
+            raw_line = raw[index]
+            text = re.sub(r"\\\s*$", " ", text, 1) + " " + code[index]
+            index += 1
+        if skip_defines and re.match(r"\s*#\s*define", text):
+            continue
+        if re.match(r"\s*#\s*if", text):
+            depth += 1
+            guard[depth] = re.sub(r"^\s*#\s*if(n?def)?\s*", "", text, 1)
+            continue
+        if re.match(r"\s*#\s*elif", text):
+            guard[depth] = re.sub(r"^\s*#\s*elif\s*", "", text, 1)
+            continue
+        if re.match(r"\s*#\s*else", text):
+            guard[depth] = "!(" + guard.get(depth, "") + ")"
+            continue
+        if re.match(r"\s*#\s*endif", text):
+            depth -= 1
+            continue
+        if re.match(r"\s*#", text):
+            continue
+        walked.append([line, text, [guard.get(level, "") for level in range(1, depth + 1)]])
+    return walked
+
+def _gpu_kernels_under_their_own_target(c):
+    if not c.added() or not c.hit_lines("gpu"):
+        return []
+    prefix = c.setting("macro_prefix")
+    own = ""
+    if c.path().startswith(c.setting("include_root") + "/") and "/" in c.path()[len(c.setting("include_root")) + 1:]:
+        own = prefix + "_TARGET_" + _capability(c).upper()
+    misplaced = []
+    for walked in _guarded_lines(c, False, True):
+        text = walked[1]
+        if not (re.search(r"(^|[^A-Za-z0-9_])__global__([^A-Za-z0-9_]|$)", text) or
+                (re.search(r"(^|[^A-Za-z0-9_])(__device__|__constant__)([^A-Za-z0-9_]|$)", text) and
+                 not re.search("__(force|no)inline__", text) and re.search(r"^[^(]*(\[|=)", text))):
+            continue
+        targets = 0
+        target = ""
+        for condition in walked[2]:
+            if not re.search(prefix + "_TARGET_", condition):
+                continue
+            targets += 1
+            target = re.sub(" $", "", re.sub(r"\s+", " ", condition), 1)
+        if own != "":
+            wrong = not targets
+        else:
+            wrong = targets > 1 or (targets > 0 and not re.search("^" + prefix + "_TARGET_[A-Z0-9]+$", target))
+        if wrong:
+            misplaced.append("line %d: under %s: %s" % (walked[0], target if targets else "no target", text))
+    if not misplaced:
+        return []
+    return [c.deny(misplaced, "%s defines a GPU kernel or table outside its own #if %s;\n" % (c.path(), own if own else prefix + "_TARGET_<CAPABILITY>") +
+                              "            each generation file wraps the shared device bodies in its own kernels and tables, under its target alone:")]
+
+check("gpu_kernels_under_their_own_target", _gpu_kernels_under_their_own_target,
+      paths = ["include/numkong/*.cuh", "include/numkong/*/*.cuh"], when = "always", patterns = {"gpu": "__global__|__device__|__constant__"})
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+static __global__ void __launch_bounds__(nk_probe_threads_simt_k, 1) nk_probe_simt_kernel_(int *value) {}
+#endif // NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+"""))
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/numkong/cuda.cuh", text = source_file("include/numkong/cuda.cuh", r"""#if NUMKONG_TARGET_CUDA || NUMKONG_TARGET_AMPERE
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k, 1) nk_probe_cuda_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_CUDA || NUMKONG_TARGET_AMPERE
+"""))
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/numkong/cuda.cuh", text = source_file("include/numkong/cuda.cuh", r"""#if NUMKONG_TARGET_CUDA
+#if NUMKONG_TARGET_AMPERE
+static __device__ int nk_probe_table_cuda_[4] = {1, 2, 3, 4};
+#endif // NUMKONG_TARGET_AMPERE
+#endif // NUMKONG_TARGET_CUDA
+"""))
+example(accepts = "gpu_kernels_under_their_own_target", path = "include/numkong/cuda.cuh", text = source_file("include/numkong/cuda.cuh", r"""#if NUMKONG_TARGET_CUDA
+static __device__ int nk_probe_table_cuda_[4] = {1, 2, 3, 4};
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k, 1) nk_probe_cuda_kernel_(int *value) {}
+#endif // NUMKONG_TARGET_CUDA
+"""))
+
+def _gpu_targets_hold_launches_only(c):
+    if not c.added() or not c.hit_lines("device"):
+        return []
+    misplaced = []
+    for walked in _guarded_lines(c, True, False):
+        if re.match(r"\s*NUMKONG_DEVICE\s", walked[1]) and any(["NUMKONG_TARGET_" in condition for condition in walked[2]]):
+            misplaced.append("line %d: building block inside a target: %s" % (walked[0], walked[1]))
+    if not misplaced:
+        return []
+    return [c.deny(misplaced, "%s puts a GPU kernel outside every #if NUMKONG_TARGET_ region or a building block inside one;\n" % c.path() +
+                              "            kernels, the tables only they read and their launchers go under the targets that launch them,\n" +
+                              "            NUMKONG_DEVICE helpers at the vendor's scope above:")]
+
+check("gpu_targets_hold_launches_only", _gpu_targets_hold_launches_only, paths = ["include/numkong/*/*.cuh"], when = "always",
+      patterns = {"device": r"^\s*NUMKONG_DEVICE\s"})
+example(rejects = "gpu_targets_hold_launches_only", path = "include/numkong/probe/ampere.cuh", text = _kernel_header("include/numkong/probe/ampere.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_AMPERE_
+
+#if NUMKONG_TARGET_AMPERE
+NUMKONG_DEVICE int nk_probe_ampere_(int value) { return value; }
+#endif // NUMKONG_TARGET_AMPERE
+
+#endif // NUMKONG_ARCH_CUDA_AMPERE_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+
+check("cuda_headers_stay_c", paths = ["include/numkong/*.cuh", "include/numkong/*/*.cuh"], unless = ["extern"],
+      patterns = {"construct": r"(^|[^A-Za-z0-9_])(template\s*<|class\s+[A-Za-z_]|namespace\s|auto\s+[A-Za-z_*&]|nullptr|new\s+[A-Za-z_]|delete\s|std::|constexpr\s|noexcept|public:|private:|protected:|operator\s*[^(])|<<<",
+                  "extern": r'extern\s+"C"'},
+      message = "{path} adds C++, but include/numkong .cuh tiers are C with `extern \"C\"` linkage;\n" +
+                "            write C, and launch with cudaLaunchKernel and an explicit dim3 instead of <<< >>>:")
+example(rejects = "cuda_headers_stay_c", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""template <typename type_> struct probe;
+"""))
+example(accepts = "cuda_headers_stay_c", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""/* No template <typename> or std:: here, and no nullptr either. */
+extern "C" void nk_probe_cuda(void);
+"""))
+
+check("launches_report_status", paths = ["src/*.cu", "src/*.hip"], patterns = {"launch": "<<<"},
+      message = "{path} launches with <<< >>>, which loses the launch status; call the vendor's launch API:")
+example(rejects = "launches_report_status", path = "src/capabilities/probe.cu", text = source_file("src/capabilities/probe.cu", r"""void probe(void) { nk_probe_simt_kernel_<<<1, 32>>>(); }
+"""))
+example(accepts = "launches_report_status", path = "src/capabilities/probe.cu", text = source_file("src/capabilities/probe.cu", r"""/* Never <<< >>>, which drops the status. */
+void probe(void) { cudaLaunchKernel(kernel, grid, block, arguments, 0, stream); }
+"""))
+
+GLOBAL_KERNEL = r"(^|[^A-Za-z0-9_])__global__([^A-Za-z0-9_]|$)"
+
+def _kernels_bounded_by_named_widths(c):
+    if not c.added() or not c.hit_lines("global"):
+        return []
+    unbounded = []
+    start = 0
+    touched = False
+    declaration = ""
+    for number, text in enumerate(c.lines(view = "code"), 1):
+        if c.has("global", number):
+            start = number
+            touched = False
+            declaration = ""
+        if not start:
+            continue
+        touched = touched or c.is_added(number)
+        declaration += " " + text
+        if not re.search("[{;]", text):
+            continue
+        declaration = re.sub(r"[\s\\]+", " ", declaration)
+        if touched and not re.search(r"__launch_bounds__\( *[a-z][a-z0-9_#]*_k *(, *([a-z][a-z0-9_#]*_k|[0-9]+) *)?\)", declaration):
+            unbounded.append("%d:%s" % (start, declaration[:160]))
+        start = 0
+    if not unbounded:
+        return []
+    return [c.deny(unbounded, "%s declares a kernel without a named launch width; write\n" % c.path() +
+                              "            `static __global__ void __launch_bounds__(<family>_threads_<tier>_k)`, the constant its launch passes:")]
+
+check("kernels_bounded_by_named_widths", _kernels_bounded_by_named_widths,
+      paths = ["include/numkong/*.cuh", "include/numkong/*/*.cuh", "src/*.cu", "src/*.hip"], when = "always",
+      patterns = {"global": GLOBAL_KERNEL})
+example(rejects = "kernels_bounded_by_named_widths", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""static __global__ void nk_probe_cuda_kernel_(nk_size_t count) {}
+"""))
+example(rejects = "kernels_bounded_by_named_widths", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""static __global__ void __launch_bounds__(256) nk_probe_cuda_kernel_(nk_size_t count) {}
+"""))
+example(rejects = "kernels_bounded_by_named_widths", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""static __global__ void __launch_bounds__(nk_probe_warps_k * 32) nk_probe_cuda_kernel_(nk_size_t count) {}
+"""))
+example(accepts = "kernels_bounded_by_named_widths", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""/* Every __global__ here declares its width. */
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k) nk_probe_cuda_kernel_(nk_size_t count) {}
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k, nk_probe_blocks_cuda_k)
+    nk_probe_resident_cuda_kernel_(nk_size_t count) {}
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k, 1) nk_probe_single_cuda_kernel_(void) {}
+static __global__
+__launch_bounds__(nk_probe_threads_cuda_k,
+                  nk_probe_blocks_cuda_k) void nk_probe_wrapped_cuda_kernel_(nk_size_t count) {}
+"""))
+
+check("cpython_format_shortcuts_absent", paths = ["python/*.c", "python/*.h"],
+      patterns = {"shortcut": r"\b(Py_BuildValue|PyArg_Parse[A-Za-z]*|PyArg_UnpackTuple|PyObject_CallFunction|PyObject_CallMethod)\s*\("},
+      message = "{path} calls a format-string shortcut of the CPython API; parse METH_FASTCALL arguments by hand,\n" +
+                "            build tuples with PyTuple_Pack and PyLong_From*, and call with PyObject_CallOneArg:")
+example(rejects = "cpython_format_shortcuts_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""static PyObject *probe(PyObject *type, Py_ssize_t width) { return PyObject_CallFunction(type, "n", width); }
+"""))
+example(accepts = "cpython_format_shortcuts_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""/* Built by hand rather than with Py_BuildValue("(nn)", ...). */
+static PyObject *probe(PyObject *type, PyObject *width) { return PyObject_CallFunctionObjArgs(type, width, NULL); }
+"""))
+
+def _vendor_tested_only_in_kernels(c):
+    vendor_header = _file_name(c) in ["cuda.cuh", "rocm.cuh"]
+    guard_seen = False
+    tests = []
+    for number, text in _hit_texts(c, "vendor").items():
+        if not guard_seen and vendor_header and text.startswith("#if "):
+            guard_seen = True
+            continue
+        if c.is_added(number):
+            tests.append("%d:%s" % (number, text))
+    if not tests:
+        return []
+    return [c.deny(tests, "%s tests the GPU compiler in host code; put the body in the vendor's cuda.cuh or rocm.cuh:" % c.path())]
+
+check("vendor_tested_only_in_kernels", _vendor_tested_only_in_kernels,
+      paths = ["c/numkong/*.h", "include/numkong/*.h", "include/numkong/*/*.h", "include/numkong/cuda.cuh", "include/numkong/rocm.cuh",
+               "include/numkong/*/cuda.cuh", "include/numkong/*/rocm.cuh", "src/*.c", "src/*.h", "src/*.cu", "src/*.hip"],
+      exclude = ["c/numkong/types.h", "include/numkong/*/simt.cuh"], patterns = {"vendor": "__CUDACC__|__HIP__|__HIP_DEVICE_COMPILE__"})
+example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/cuda.cuh", text = source_file("include/numkong/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_ && defined(__CUDACC__) && !defined(__HIP__)
+#if defined(__HIP__)
+void probe(void) { hipFree(0); }
+#endif
+#endif
+"""))
+example(accepts = "vendor_tested_only_in_kernels", path = "include/numkong/rocm.cuh", text = source_file("include/numkong/rocm.cuh", r"""#if NUMKONG_ARCH_ROCM_ && defined(__HIP__)
+void probe(void) { hipFree(0); }
+#endif // NUMKONG_ARCH_ROCM_ && defined(__HIP__)
+"""))
+example(accepts = "vendor_tested_only_in_kernels", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#if defined(__HIP__)
+void probe(void) { __builtin_amdgcn_s_barrier(); }
+#endif
+"""))
+
+def _registration_paths_unmixed(c):
+    if not c.added() or not c.hit_lines("opener"):
+        return []
+    prefix = c.setting("project_namespace_alias")
+    generations = "|".join(c.setting("generation_suffixes"))
+    mixed = []
+    collecting = False
+    text = ""
+    start = 0
+    touched = False
+    for number, line in enumerate(c.lines(view = "code"), 1):
+        if not collecting and c.has("opener", number):
+            collecting = True
+            text = ""
+            start = number
+            touched = False
+        if not collecting:
+            continue
+        text += " " + line
+        if c.is_added(number):
+            touched = True
+        if not ";" in line:
+            continue
+        collecting = False
+        if (touched and re.search("(^|[^A-Za-z0-9_])" + prefix + "_[a-z0-9_]+_best([^A-Za-z0-9_]|$)", text) and
+            re.search("(^|[^A-Za-z0-9_])" + prefix + "_[a-z0-9_]+_(" + generations + ")([^A-Za-z0-9_]|$)", text)):
+            mixed.append("line %d: %s" % (start, text[:160]))
+    if not mixed:
+        return []
+    return [c.deny(mixed, "%s mixes a dispatch export with a generation kernel in one registration; test each through its own:" % c.path())]
+
+check("registration_paths_unmixed", _registration_paths_unmixed, paths = within(["test", "bench"], [".c", ".h", ".cpp", ".hpp", ".cu", ".cuh", ".hip"]),
+      when = "always", patterns = {"opener": r"run_(kernel|test)_case\(|_backend_t const [A-Za-z_0-9]* *\{"})
+example(rejects = "registration_paths_unmixed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void run_probe_cases() {
+    run_kernel_case("nk_dot_f32_best", test_dot_f32, haswell, cpu_best<nk_dot_f32_best>,
+                    nk_dot_f32_haswell);
+}
+"""))
+example(accepts = "registration_paths_unmixed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void run_probe_cases() {
+    run_kernel_case("nk_dot_f32_serial", test_dot_f32, serial, nk_dot_f32_serial);
+    run_kernel_case("test_dot_f32(cpu_best<nk_dot_f32_best>)", test_dot_f32, serial, cpu_best<nk_dot_f32_best>);
+}
+"""))
+
+CHAR_POINTER = r"(^|[^A-Za-z0-9_])char(\s+const)?\s*\*"
+SIGNED_CHAR_POINTER = r"(^|[^A-Za-z0-9_])(un)?signed\s+char(\s+const)?\s*\*"
+# A string literal a pointer is bound to or returns, on its line or the next, makes it text in any file.
+STRING_BINDING = r"(=|return)\s*R?\""
+
+def _kernels_address_bytes_as_nk_byte_t(c):
+    text = "(" + "|".join([glob.replace(".", r"\.").replace("*", "[^/]*") for glob in c.setting("text_char_paths")]) + ")"
+    signed = re.fullmatch(text, c.path()) != None
+    # A whole-file run judges every line; the code view hits every line the literal-blanked one does.
+    candidates = [number for number in c.hit_lines("signed" if signed else "char") if not c.ranges() or c.is_added(number)]
+    if not c.added() or not candidates:
+        return []
+    pointer = SIGNED_CHAR_POINTER if signed else CHAR_POINTER
+    code = blank(c.lines(view = "code"), "literals")
+    raw = c.lines()
+    return [c.deny(["+" + raw[number - 1]],
+                   "%s:%d addresses bytes through a char pointer; spell byte pointers nk_byte_t (nk_u8_t is for integer data, char only for text)\n" % (c.path(), number) +
+                   "            before: char const *row = (char const *)a + i * stride_bytes;\n" +
+                   "            after:  nk_byte_t const *row = (nk_byte_t const *)a + i * stride_bytes;")
+            for number in candidates if re.search(pointer, code[number - 1]) and
+            not re.search(STRING_BINDING, " ".join(code[number - 1:number + 1]))]
+
+check("kernels_address_bytes_as_nk_byte_t", _kernels_address_bytes_as_nk_byte_t, when = "always",
+      paths = within(["c/numkong", "include/numkong"], [".c", ".h", ".cpp", ".hpp", ".cu", ".cuh"]),
+      patterns = {"char": CHAR_POINTER, "signed": SIGNED_CHAR_POINTER})
+example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE nk_f32_t nk_probe_row_serial_(void const *a, nk_size_t i, nk_size_t stride_bytes) {
+    char const *row = (char const *)a + i * stride_bytes;
+    return *(nk_f32_t const *)row;
+}
+"""))
+example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE nk_f32_t *nk_probe_row_serial_(nk_f32_t *c, nk_size_t i, nk_size_t stride_bytes) {
+    return (nk_f32_t *)((char *)c + i * stride_bytes);
+}
+"""))
+example(rejects = "kernels_address_bytes_as_nk_byte_t", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""NUMKONG_INLINE void nk_probe_clear_(unsigned char *scratch, nk_size_t count) {
+    for (nk_size_t index = 0; index != count; ++index) scratch[index] = 0;
+}
+"""))
+example(accepts = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""typedef unsigned char nk_byte_t;
+
+NUMKONG_INLINE nk_f32_t nk_probe_row_serial_(void const *a, nk_size_t i, nk_size_t stride_bytes) {
+    nk_byte_t const *row = (nk_byte_t const *)a + i * stride_bytes;
+    return *(nk_f32_t const *)row;
+}
+"""))
+example(accepts = "kernels_address_bytes_as_nk_byte_t", path = "c/numkong/types.h", text = source_file("c/numkong/types.h", r"""NUMKONG_CONSTEXPR char const *nk_probe_name_(nk_status_t status) { return status ? "failed" : "succeeded"; }
+"""))
+example(accepts = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE void nk_probe_row_serial_(void) {
+    nk_probe_note_serial_("(char const *)row"); // Once spelled (char *)row.
+}
+"""))
+CHAR_ROW = r"""NUMKONG_INLINE nk_f32_t nk_probe_row_serial_(void const *a, nk_size_t i, nk_size_t stride_bytes) {
+    char const *row = (char const *)a + i * stride_bytes;
+    return *(nk_f32_t const *)row;
+}
+"""
+example(accepts = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/probe/serial.h",
+        head = _kernel_header("include/numkong/probe/serial.h", CHAR_ROW),
+        text = _kernel_header("include/numkong/probe/serial.h", CHAR_ROW).replace("#endif // NUMKONG_TARGET_SERIAL\n",
+            "NUMKONG_INLINE nk_f32_t nk_probe_next_serial_(nk_f32_t value) { return value; }\n\n#endif // NUMKONG_TARGET_SERIAL\n"))
+
+example(rejects = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_unapproved_(name) \
+    NUMKONG_API void nk_probe_##name##_serial(void) {}
+"""))
+example(accepts = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_dot_(name) \
+    NUMKONG_API void nk_probe_##name##_serial(void) {}
+"""))
+example(rejects = "template_parameter_names", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""template <typename stage_t, uint dtype>
+struct probe {};
+"""))
+example(rejects = "template_parameter_names", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename value_type_,
+          unsigned width>
+struct probe {};
+"""))
+example(accepts = "template_parameter_names", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""template <typename stage_type_, uint dtype_>
+struct probe {
+    using stage_t = stage_type_;
+    static constexpr uint dtype = dtype_;
+};
+"""))
+example(rejects = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void test_probe() { fmt::println("probe passed"); }
+"""))
+example(rejects = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void test_probe() { std::cout << "probe passed\n"; }
+"""))
+example(accepts = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""/* A passing body never calls printf() or fmt::println(). */
+void test_probe() { fmt::println(stderr, "probe failed"); }
+"""))
+example(accepts = "test_bodies_quiet", path = "test/main_cpu.cpp", text = source_file("test/main_cpu.cpp", r"""void print_summary() { fmt::println("All tests passed."); }
+"""))
+def _release_files(version, stale = None):
+    """Every version site a release stamps at one version, with `stale` as `[path, old, new]` editing one site."""
+    major, minor, patch = version.split("-")[0].split(".")
+    platforms = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]
+    files = {
+        "VERSION": version + "\n",
+        "Cargo.toml": "[package]\nname = \"numkong\"\nversion = \"%s\"\n" % version,
+        "package.json": ("{\n  \"name\": \"numkong\",\n  \"version\": \"%s\",\n  \"optionalDependencies\": {\n" % version +
+                         "".join(["    \"@numkong/%s\": \"%s\",\n" % (platform, version) for platform in platforms]) + "  }\n}\n"),
+        "c/numkong/types.h": "#define NUMKONG_VERSION_MAJOR %s\n#define NUMKONG_VERSION_MINOR %s\n#define NUMKONG_VERSION_PATCH %s\n" % (major, minor, patch),
+        "Package.swift": ("let release = \"https://github.com/ashvardanian/NumKong/releases/download/v%s\"\n" % version +
+                          "let appleChecksum = \"%s\"\nlet portableChecksum = \"%s\"\n" % ("a" * 64, "a" * 64)),
+    }
+    for platform in platforms:
+        files["javascript/@numkong-%s/package.json" % platform] = "{\n  \"name\": \"@numkong/%s\",\n  \"version\": \"%s\",\n}\n" % (platform, version)
+    if stale:
+        files[stale[0]] = files[stale[0]].replace(stale[1], stale[2])
+    return files
+
+example(accepts = "message_release", files = _release_files("8.1.0-rc.9"), message = "Release: v8.1.0-rc.9\n")
+example(rejects = "message_release", files = _release_files("8.1.0-rc.9", ["javascript/@numkong-win32-x64/package.json", "8.1.0-rc.9", "8.1.0-rc.8"]), message = "Release: v8.1.0-rc.9\n")
+example(rejects = "message_release", files = _release_files("8.1.0", ["c/numkong/types.h", "MINOR 1", "MINOR 0"]), message = "Release: v8.1.0\n")
+example(rejects = "message_release", files = _release_files("8.1.0", ["Package.swift", "a" * 64, "0" * 64]), message = "Release: v8.1.0\n")
+example(rejects = "message_subject", files = _release_files("8.1.0"), message = "Make: Bump the version\n")
+
+# endregion NumKong Rules
