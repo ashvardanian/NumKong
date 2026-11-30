@@ -834,7 +834,8 @@ nk_f64_t shapes_storage_bound(shapes_reference_cloud_<math_type_> const &cloud) 
         nk_f64_t const spreads[3] = {to_double(cloud.spreads[0]), to_double(cloud.spreads[1]),
                                      to_double(cloud.spreads[2])};
         nk_f64_t const gap = nk::min_of(spreads[0] - spreads[1], spreads[1] - spreads[2]);
-        displacement += (terms + 16) * roundoff * radius * radius * radius / gap;
+        nk_f64_t const turn = (terms + 16) * roundoff * radius * radius * radius / gap;
+        displacement += gap > 0 && turn < 2 * radius ? turn : 2 * radius;
     }
     return displacement;
 }

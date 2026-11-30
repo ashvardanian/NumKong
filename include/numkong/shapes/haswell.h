@@ -704,9 +704,9 @@ NUMKONG_INLINE void nk_shapes_plan_step_f16_haswell_(nk_f32_t *plan, nk_i64_t *g
         for (nk_size_t lane = 0; lane != 8; ++lane) products_u64x4[lane] = _mm256_setzero_si256();
         for (nk_size_t other = 0; other != rows; ++other) {
             nk_u32_t const *weights_row = weights + other * columns + column;
-            __m256i const weights_low_u64x4 = _mm256_cvtepu32_epi64(_mm_loadu_si128((__m128i const *)weights_row));
-            __m256i const weights_high_u64x4 = _mm256_cvtepu32_epi64(
-                _mm_loadu_si128((__m128i const *)(weights_row + 4)));
+            __m256i const weights_u32x8 = _mm256_maskload_epi32((int const *)weights_row, plan_i32x8);
+            __m256i const weights_low_u64x4 = _mm256_cvtepu32_epi64(_mm256_castsi256_si128(weights_u32x8));
+            __m256i const weights_high_u64x4 = _mm256_cvtepu32_epi64(_mm256_extracti128_si256(weights_u32x8, 1));
             for (nk_size_t lane = 0; lane != 4; ++lane) {
                 __m256i const distance_u64x4 = _mm256_set1_epi64x((long long)tile_distances[lane][other]);
                 products_u64x4[2 * lane] = _mm256_add_epi64(products_u64x4[2 * lane],

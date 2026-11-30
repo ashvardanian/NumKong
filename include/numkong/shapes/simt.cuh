@@ -4706,10 +4706,9 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                 !nk_shapes_packs_finite_f32_simt_(row_pack, column_pack))                                              \
                 loss = nk_f64_nan_();                                                                                  \
             else if (!rows || !columns) loss = rows == columns ? 0 : NUMKONG_F64_INF;                                  \
-            /* Costs that compare with nothing, as NaN points give, leave no start */                                  \
-            else if (!(flip_records[nk_gromov_start_flip_f32_simt_(flip_records, 0) * nk_shapes_record_simt_k] <       \
-                       NUMKONG_F64_INF) &&                                                                             \
-                     !(flip_records[nk_gromov_start_flip_f32_simt_(flip_records, 1) * nk_shapes_record_simt_k] <       \
+            /* A start loads its own parity's plan; the product start loads none */                                    \
+            else if (start < 2 &&                                                                                      \
+                     !(flip_records[nk_gromov_start_flip_f32_simt_(flip_records, start) * nk_shapes_record_simt_k] <   \
                        NUMKONG_F64_INF))                                                                               \
                 loss = NUMKONG_F64_INF;                                                                                \
             else {                                                                                                     \
@@ -4783,11 +4782,9 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
                 !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack))                                              \
                 loss = nk_f32_nan_();                                                                                  \
             else if (!rows || !columns) loss = rows == columns ? 0 : NUMKONG_F32_INF;                                  \
-            /* Costs that compare with nothing, as points past the f16 range or NaN give, leave no                     \
-             *  start */                                                                                               \
-            else if (!(flip_records[nk_gromov_start_flip_f16_simt_(flip_records, 0) * nk_shapes_record_simt_k] <       \
-                       NUMKONG_F32_INF) &&                                                                             \
-                     !(flip_records[nk_gromov_start_flip_f16_simt_(flip_records, 1) * nk_shapes_record_simt_k] <       \
+            /* A start loads its own parity's plan; the product start loads none */                                    \
+            else if (start < 2 &&                                                                                      \
+                     !(flip_records[nk_gromov_start_flip_f16_simt_(flip_records, start) * nk_shapes_record_simt_k] <   \
                        NUMKONG_F32_INF))                                                                               \
                 loss = NUMKONG_F32_INF;                                                                                \
             else {                                                                                                     \

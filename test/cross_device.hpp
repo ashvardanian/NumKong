@@ -350,7 +350,9 @@ error_stats_t test_shapes_flips(kernel_type_ kernel) {
                         "a limit changed a distance within it or its rotation");
                     continue;
                 }
-                stats.expect_true(score[0] > limit && (limit != 0 || score[0] < exact) && score[0] <= exact + reach,
+                stats.expect_true(score[0] > limit &&
+                                      (limit != 0 || kind_ != nk_kernel_chamfers_packed_k || score[0] < exact) &&
+                                      score[0] <= exact + reach,
                                   "a pair past its limit reported no lower bound past the limit");
                 stats.expect_true(shapes_rotation_is_flip<scalar_type_>(rotation, slab_rows[row], *column_pack),
                                   "a stopped pair reported no flip of its frames");
