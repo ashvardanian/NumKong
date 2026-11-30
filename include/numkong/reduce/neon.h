@@ -4353,21 +4353,29 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_neon(               //
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
     nk_bf16_t const *data_ptr, nk_size_t count,              //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    float32x4_t sum_f32x4 = vdupq_n_f32(0), sumsq_f32x4 = vdupq_n_f32(0);
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
+    float32x4_t const zeros_f32x4 = vdupq_n_f32(0), high_threshold_f32x4 = vdupq_n_f32(high_threshold);
+    float32x4_t sum_low_f32x4 = zeros_f32x4, sum_high_f32x4 = zeros_f32x4, sumsq_f32x4 = zeros_f32x4;
     nk_size_t index = 0;
     for (; index + 4 <= count; index += 4) {
         float32x4_t const values_f32x4 = nk_load_bf16x4_as_f32_neon_(data_ptr + index);
-        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
+        uint32x4_t const high_u32x4 = vcageq_f32(values_f32x4, high_threshold_f32x4);
+        sum_low_f32x4 = vaddq_f32(sum_low_f32x4, vbslq_f32(high_u32x4, zeros_f32x4, values_f32x4));
+        sum_high_f32x4 = vfmaq_n_f32(sum_high_f32x4, vbslq_f32(high_u32x4, values_f32x4, zeros_f32x4), high_scale);
         sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
     }
     if (index < count) {
         nk_b64_vec_t tail_vec;
         nk_partial_load_b16x4_serial_(data_ptr + index, &tail_vec, count - index);
         float32x4_t const values_f32x4 = nk_bf16x4_to_f32x4_neon_(vcreate_u16(tail_vec.u64));
-        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
+        uint32x4_t const high_u32x4 = vcageq_f32(values_f32x4, high_threshold_f32x4);
+        sum_low_f32x4 = vaddq_f32(sum_low_f32x4, vbslq_f32(high_u32x4, zeros_f32x4, values_f32x4));
+        sum_high_f32x4 = vfmaq_n_f32(sum_high_f32x4, vbslq_f32(high_u32x4, values_f32x4, zeros_f32x4), high_scale);
         sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
     }
-    *sum_ptr = vaddvq_f32(sum_f32x4), *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
+    *sum_ptr = nk_reduce_moments_join_bf16_serial_(vaddvq_f32(sum_low_f32x4), vaddvq_f32(sum_high_f32x4));
+    *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
 }
 
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_neon(              //

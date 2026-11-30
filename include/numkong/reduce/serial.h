@@ -281,18 +281,36 @@ NUMKONG_INLINE void nk_reduce_moments_strided_f16_serial_(   //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
-/** Sums BF16 values @p stride apart, and their squares, in F32. */
-NUMKONG_INLINE void nk_reduce_moments_strided_bf16_serial_(   //
+/** Sums BF16 values @p stride apart into a low sum, a high sum scaled by 2^-64, and their squares, in F32. */
+NUMKONG_INLINE void nk_reduce_moments_split_bf16_serial_(     //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
-    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_f32_t sum = 0, sumsq = 0;
+    nk_f32_t *sum_low_ptr, nk_f32_t *sum_high_ptr, nk_f32_t *sumsq_ptr) {
+    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums never overflow F32.
+    nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
+    nk_f32_t sum_low = 0, sum_high = 0, sumsq = 0;
     unsigned char const *ptr = (unsigned char const *)data;
     for (nk_size_t i = 0; i < count; ++i, ptr += stride) {
         nk_f32_t val;
         nk_bf16_to_f32_serial_((nk_bf16_t const *)ptr, &val);
-        sum += val, sumsq += val * val;
+        if (nk_f32_abs_(val) >= high_threshold) sum_high += val * high_scale;
+        else sum_low += val;
+        sumsq += val * val;
     }
-    *sum_ptr = sum, *sumsq_ptr = sumsq;
+    *sum_low_ptr = sum_low, *sum_high_ptr = sum_high, *sumsq_ptr = sumsq;
+}
+
+/** Joins the low sum and the 2^-64 scaled high sum of `nk_reduce_moments_split_bf16_serial_`. */
+NUMKONG_INLINE nk_f32_t nk_reduce_moments_join_bf16_serial_(nk_f32_t sum_low, nk_f32_t sum_high) {
+    return sum_high * 18446744073709551616.0f + sum_low;
+}
+
+/** Sums BF16 values @p stride apart, and their squares, in F32. */
+NUMKONG_INLINE void nk_reduce_moments_strided_bf16_serial_(   //
+    nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
+    nk_f32_t sum_low, sum_high;
+    nk_reduce_moments_split_bf16_serial_(data, count, stride, &sum_low, &sum_high, sumsq_ptr);
+    *sum_ptr = nk_reduce_moments_join_bf16_serial_(sum_low, sum_high);
 }
 
 /** Sums E4M3 values @p stride apart, and their squares, in F32. */
