@@ -20,19 +20,26 @@ void run_cross_serial_cases() {
                     nk_dots_pack_size_f64_serial, nk_dots_packed_shape_f64_serial, nk_dots_pack_f64_serial);
     run_kernel_case("nk_dots_packed_f32_serial", test_dots_packed<f32_t>, serial, nk_dots_pack_size_f32_serial,
                     nk_dots_pack_f32_serial,
-                    with_workspace(nk_dots_packed_f32_serial, nk_dots_packed_workspace_f32_serial));
+                    with_workspace(nk_dots_packed_f32_serial, nk_dots_packed_workspace_f32_serial),
+                    nk_dots_pack_transposed_f32_serial, nk_dots_packed_shape_f32_serial, nk_angulars_packed_f32_serial);
     run_kernel_case("nk_dots_pack_f32_serial", test_dots_pack_layout<f32_t, host_backend_t>, serial,
                     nk_dots_pack_size_f32_serial, nk_dots_packed_shape_f32_serial, nk_dots_pack_f32_serial);
-    run_kernel_case("nk_dots_packed_bf16_serial", test_dots_packed<bf16_t>, serial, nk_dots_pack_size_bf16_serial,
-                    nk_dots_pack_bf16_serial,
-                    with_workspace(nk_dots_packed_bf16_serial, nk_dots_packed_workspace_bf16_serial));
+    run_kernel_case(
+        "nk_dots_packed_bf16_serial", test_dots_packed<bf16_t>, serial, nk_dots_pack_size_bf16_serial,
+        nk_dots_pack_bf16_serial, with_workspace(nk_dots_packed_bf16_serial, nk_dots_packed_workspace_bf16_serial),
+        nk_dots_pack_transposed_bf16_serial, nk_dots_packed_shape_bf16_serial, nk_angulars_packed_bf16_serial);
     run_kernel_case("nk_dots_pack_bf16_serial", test_dots_pack_layout<bf16_t, host_backend_t>, serial,
                     nk_dots_pack_size_bf16_serial, nk_dots_packed_shape_bf16_serial, nk_dots_pack_bf16_serial);
     run_kernel_case("nk_dots_packed_f16_serial", test_dots_packed<f16_t>, serial, nk_dots_pack_size_f16_serial,
                     nk_dots_pack_f16_serial,
-                    with_workspace(nk_dots_packed_f16_serial, nk_dots_packed_workspace_f16_serial));
+                    with_workspace(nk_dots_packed_f16_serial, nk_dots_packed_workspace_f16_serial),
+                    nk_dots_pack_transposed_f16_serial, nk_dots_packed_shape_f16_serial, nk_angulars_packed_f16_serial);
     run_kernel_case("nk_dots_pack_f16_serial", test_dots_pack_layout<f16_t, host_backend_t>, serial,
                     nk_dots_pack_size_f16_serial, nk_dots_packed_shape_f16_serial, nk_dots_pack_f16_serial);
+    run_kernel_case("nk_dots_packed_gradients_bf16_serial", test_dots_packed_gradients<bf16_t>, serial,
+                    nk_dots_packed_gradients_bf16_serial);
+    run_kernel_case("nk_dots_packed_gradients_f16_serial", test_dots_packed_gradients<f16_t>, serial,
+                    nk_dots_packed_gradients_f16_serial);
     run_kernel_case("nk_dots_packed_e5m2_serial", test_dots_packed<e5m2_t>, serial, nk_dots_pack_size_e5m2_serial,
                     nk_dots_pack_e5m2_serial,
                     with_workspace(nk_dots_packed_e5m2_serial, nk_dots_packed_workspace_e5m2_serial));

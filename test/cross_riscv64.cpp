@@ -20,15 +20,18 @@ void run_cross_riscv64_cases() {
     run_kernel_case("nk_dots_pack_f64_rvv", test_dots_pack_layout<f64_t, host_backend_t>, rvv,
                     nk_dots_pack_size_f64_rvv, nk_dots_packed_shape_f64_rvv, nk_dots_pack_f64_rvv);
     run_kernel_case("nk_dots_packed_f32_rvv", test_dots_packed<f32_t>, rvv, nk_dots_pack_size_f32_rvv,
-                    nk_dots_pack_f32_rvv, with_workspace(nk_dots_packed_f32_rvv, nk_dots_packed_workspace_f32_rvv));
+                    nk_dots_pack_f32_rvv, with_workspace(nk_dots_packed_f32_rvv, nk_dots_packed_workspace_f32_rvv),
+                    nk_dots_pack_transposed_f32_rvv, nk_dots_packed_shape_f32_rvv, nk_angulars_packed_f32_rvv);
     run_kernel_case("nk_dots_pack_f32_rvv", test_dots_pack_layout<f32_t, host_backend_t>, rvv,
                     nk_dots_pack_size_f32_rvv, nk_dots_packed_shape_f32_rvv, nk_dots_pack_f32_rvv);
     run_kernel_case("nk_dots_packed_bf16_rvv", test_dots_packed<bf16_t>, rvv, nk_dots_pack_size_bf16_rvv,
-                    nk_dots_pack_bf16_rvv, with_workspace(nk_dots_packed_bf16_rvv, nk_dots_packed_workspace_bf16_rvv));
+                    nk_dots_pack_bf16_rvv, with_workspace(nk_dots_packed_bf16_rvv, nk_dots_packed_workspace_bf16_rvv),
+                    nk_dots_pack_transposed_bf16_rvv, nk_dots_packed_shape_bf16_rvv, nk_angulars_packed_bf16_rvv);
     run_kernel_case("nk_dots_pack_bf16_rvv", test_dots_pack_layout<bf16_t, host_backend_t>, rvv,
                     nk_dots_pack_size_bf16_rvv, nk_dots_packed_shape_bf16_rvv, nk_dots_pack_bf16_rvv);
     run_kernel_case("nk_dots_packed_f16_rvv", test_dots_packed<f16_t>, rvv, nk_dots_pack_size_f16_rvv,
-                    nk_dots_pack_f16_rvv, with_workspace(nk_dots_packed_f16_rvv, nk_dots_packed_workspace_f16_rvv));
+                    nk_dots_pack_f16_rvv, with_workspace(nk_dots_packed_f16_rvv, nk_dots_packed_workspace_f16_rvv),
+                    nk_dots_pack_transposed_f16_rvv, nk_dots_packed_shape_f16_rvv, nk_angulars_packed_f16_rvv);
     run_kernel_case("nk_dots_pack_f16_rvv", test_dots_pack_layout<f16_t, host_backend_t>, rvv,
                     nk_dots_pack_size_f16_rvv, nk_dots_packed_shape_f16_rvv, nk_dots_pack_f16_rvv);
     run_kernel_case("nk_dots_packed_e5m2_rvv", test_dots_packed<e5m2_t>, rvv, nk_dots_pack_size_e5m2_rvv,

@@ -38,6 +38,8 @@ void bench_cross_serial(bench_settings_t const &env) {
                            nk_dots_packed_f32_serial);
     run_dots_packed<bf16_k>(env, "dots_packed_bf16_serial", nk_dots_pack_size_bf16_serial, nk_dots_pack_bf16_serial,
                             nk_dots_packed_bf16_serial);
+    run_dots_packed_gradients<bf16_k>(env, "dots_packed_gradients_bf16_serial", nk_dots_packed_gradients_bf16_serial);
+    run_dots_packed_gradients<f16_k>(env, "dots_packed_gradients_f16_serial", nk_dots_packed_gradients_f16_serial);
     run_dots_packed<f16_k>(env, "dots_packed_f16_serial", nk_dots_pack_size_f16_serial, nk_dots_pack_f16_serial,
                            nk_dots_packed_f16_serial);
     run_dots_packed<e5m2_k>(env, "dots_packed_e5m2_serial", nk_dots_pack_size_e5m2_serial, nk_dots_pack_e5m2_serial,

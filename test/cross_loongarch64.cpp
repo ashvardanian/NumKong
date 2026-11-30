@@ -22,19 +22,25 @@ void run_cross_loongarch64_cases() {
                     nk_dots_pack_f64_loongsonasx);
     run_kernel_case("nk_dots_packed_f32_loongsonasx", test_dots_packed<f32_t>, loongsonasx,
                     nk_dots_pack_size_f32_loongsonasx, nk_dots_pack_f32_loongsonasx,
-                    with_workspace(nk_dots_packed_f32_loongsonasx, nk_dots_packed_workspace_f32_loongsonasx));
+                    with_workspace(nk_dots_packed_f32_loongsonasx, nk_dots_packed_workspace_f32_loongsonasx),
+                    nk_dots_pack_transposed_f32_loongsonasx, nk_dots_packed_shape_f32_loongsonasx,
+                    nk_angulars_packed_f32_loongsonasx);
     run_kernel_case("nk_dots_pack_f32_loongsonasx", test_dots_pack_layout<f32_t, host_backend_t>, loongsonasx,
                     nk_dots_pack_size_f32_loongsonasx, nk_dots_packed_shape_f32_loongsonasx,
                     nk_dots_pack_f32_loongsonasx);
     run_kernel_case("nk_dots_packed_bf16_loongsonasx", test_dots_packed<bf16_t>, loongsonasx,
                     nk_dots_pack_size_bf16_loongsonasx, nk_dots_pack_bf16_loongsonasx,
-                    with_workspace(nk_dots_packed_bf16_loongsonasx, nk_dots_packed_workspace_bf16_loongsonasx));
+                    with_workspace(nk_dots_packed_bf16_loongsonasx, nk_dots_packed_workspace_bf16_loongsonasx),
+                    nk_dots_pack_transposed_bf16_loongsonasx, nk_dots_packed_shape_bf16_loongsonasx,
+                    nk_angulars_packed_bf16_loongsonasx);
     run_kernel_case("nk_dots_pack_bf16_loongsonasx", test_dots_pack_layout<bf16_t, host_backend_t>, loongsonasx,
                     nk_dots_pack_size_bf16_loongsonasx, nk_dots_packed_shape_bf16_loongsonasx,
                     nk_dots_pack_bf16_loongsonasx);
     run_kernel_case("nk_dots_packed_f16_loongsonasx", test_dots_packed<f16_t>, loongsonasx,
                     nk_dots_pack_size_f16_loongsonasx, nk_dots_pack_f16_loongsonasx,
-                    with_workspace(nk_dots_packed_f16_loongsonasx, nk_dots_packed_workspace_f16_loongsonasx));
+                    with_workspace(nk_dots_packed_f16_loongsonasx, nk_dots_packed_workspace_f16_loongsonasx),
+                    nk_dots_pack_transposed_f16_loongsonasx, nk_dots_packed_shape_f16_loongsonasx,
+                    nk_angulars_packed_f16_loongsonasx);
     run_kernel_case("nk_dots_pack_f16_loongsonasx", test_dots_pack_layout<f16_t, host_backend_t>, loongsonasx,
                     nk_dots_pack_size_f16_loongsonasx, nk_dots_packed_shape_f16_loongsonasx,
                     nk_dots_pack_f16_loongsonasx);

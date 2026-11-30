@@ -531,6 +531,12 @@ typedef enum {
     /** GEMM computation. */
     nk_kernel_dots_packed_k = 'G',
 
+    /** GEMM B matrix packing from its transpose, into the bytes of the plain pack. */
+    nk_kernel_dots_pack_transposed_k = '_',
+
+    /** Gradient of the packed GEMM's B matrix, the transposed product of C's gradient and A. */
+    nk_kernel_dots_packed_gradients_k = '"',
+
     /** GEMM packed shape read (width, depth). */
     nk_kernel_dots_packed_shape_k = 'J',
 
@@ -739,6 +745,8 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_dots_pack_size_k: return "dots_pack_size";
     case nk_kernel_dots_pack_k: return "dots_pack";
     case nk_kernel_dots_packed_k: return "dots_packed";
+    case nk_kernel_dots_pack_transposed_k: return "dots_pack_transposed";
+    case nk_kernel_dots_packed_gradients_k: return "dots_packed_gradients";
     case nk_kernel_dots_packed_shape_k: return "dots_packed_shape";
     case nk_kernel_dots_symmetric_k: return "dots_symmetric";
     case nk_kernel_dots_packed_workspace_k: return "dots_packed_workspace";
@@ -834,6 +842,8 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "dots_pack_size")) return nk_kernel_dots_pack_size_k;
     if (nk_same_literal_(name, length, "dots_pack")) return nk_kernel_dots_pack_k;
     if (nk_same_literal_(name, length, "dots_packed")) return nk_kernel_dots_packed_k;
+    if (nk_same_literal_(name, length, "dots_pack_transposed")) return nk_kernel_dots_pack_transposed_k;
+    if (nk_same_literal_(name, length, "dots_packed_gradients")) return nk_kernel_dots_packed_gradients_k;
     if (nk_same_literal_(name, length, "dots_packed_shape")) return nk_kernel_dots_packed_shape_k;
     if (nk_same_literal_(name, length, "dots_symmetric")) return nk_kernel_dots_symmetric_k;
     if (nk_same_literal_(name, length, "dots_packed_workspace")) return nk_kernel_dots_packed_workspace_k;
@@ -1004,6 +1014,15 @@ typedef nk_status_t (*nk_dots_packed_punned_t)(void const *a, void const *b_pack
                                                nk_size_t columns, nk_size_t depth, nk_size_t a_stride,
                                                nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
                                                nk_stream_t stream);
+
+/** Packing from the transpose reads @p b as depth rows of columns values. */
+typedef nk_dots_pack_punned_t nk_dots_pack_transposed_punned_t;
+
+typedef nk_status_t (*nk_dots_packed_gradients_punned_t)(nk_f32_t const *c_gradient, void const *a,
+                                                         nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                         nk_size_t depth, nk_size_t c_gradient_stride,
+                                                         nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                         nk_stream_t stream);
 
 typedef nk_status_t (*nk_dots_packed_workspace_punned_t)(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                          nk_workspace_t *workspace, nk_stream_t stream);

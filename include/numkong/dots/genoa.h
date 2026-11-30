@@ -14,6 +14,7 @@
 
 #include "numkong/dot/genoa.h"
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`
+#include "numkong/dots/haswell.h"   // transposed packing; Genoa implies Haswell
 #include "numkong/cast/icelake.h"   // `nk_load_e4m3x32_to_bf16x32_icelake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
@@ -120,6 +121,22 @@ nk_define_cross_packed_(dots, e5m2, genoa, e5m2, bf16, f32, nk_b512_vec_t, nk_do
                         nk_partial_load_b16x32_skylake_, nk_dot_through_bf16_update_genoa_,
                         nk_dot_through_bf16_finalize_genoa_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_genoa(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                           nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_genoa_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/32, sizeof(nk_bf16_t),
+                                                                 columns_begin);
+    nk_bf16_t *packed = (nk_bf16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    nk_dots_pack_transposed_b16_haswell_(b, depth, b_stride, columns_begin, columns_end, (nk_u16_t *)packed,
+                                         values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; column++)
+        norms[column] = nk_dots_reduce_sumsq_bf16_genoa_(packed + column * values_stride, depth, sizeof(nk_bf16_t));
+    return nk_success_k;
+}
 
 #endif // NUMKONG_TARGET_GENOA
 

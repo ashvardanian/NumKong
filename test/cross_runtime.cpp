@@ -75,6 +75,10 @@ void run_cross_runtime_cases() {
     run_kernel_case("nk_dots_pack_f16_best", test_dots_pack_layout<f16_t, host_backend_t>, serial,
                     cpu_best<nk_dots_pack_size_f16_best>, cpu_best<nk_dots_packed_shape_f16_best>,
                     cpu_best<nk_dots_pack_f16_best>);
+    run_kernel_case("nk_dots_packed_gradients_bf16_best", test_dots_packed_gradients<bf16_t>, serial,
+                    cpu_best<nk_dots_packed_gradients_bf16_best>);
+    run_kernel_case("nk_dots_packed_gradients_f16_best", test_dots_packed_gradients<f16_t>, serial,
+                    cpu_best<nk_dots_packed_gradients_f16_best>);
     run_kernel_case("nk_dots_packed_i8_best", test_dots_packed<i8_t>, serial, cpu_best<nk_dots_pack_size_i8_best>,
                     cpu_best<nk_dots_pack_i8_best>,
                     with_workspace(cpu_best<nk_dots_packed_i8_best>, cpu_best<nk_dots_packed_workspace_i8_best>));

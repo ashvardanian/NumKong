@@ -147,6 +147,22 @@ nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, neonfhm, f16, nk_dot_from_wid
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
 
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_neonfhm(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_neonfhm_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/8, sizeof(nk_f16_t),
+                                                                 columns_begin);
+    nk_f16_t *packed = (nk_f16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    nk_dots_transpose_rows_b16_neon_((nk_u16_t const *)b, b_stride, columns_begin, columns_end, depth,
+                                     (nk_u16_t *)(packed + columns_begin * values_stride), values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column)
+        norms[column] = nk_dots_reduce_sumsq_f16_neon_(packed + column * values_stride, depth, sizeof(nk_f16_t));
+    return nk_success_k;
+}
+
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__clang__)

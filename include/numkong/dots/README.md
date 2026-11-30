@@ -77,7 +77,8 @@ Row grouping (`group_size=16`) zero-pads partial groups at matrix edges for unif
 
 `nk_dots_packed_f32_haswell`, `nk_dots_packed_f32_skylake`, `nk_dots_packed_f32_neon` use a 4×4 tile kernel with 16 accumulators to handle ~80% of the work.
 A 1×8 tile kernel with 8 accumulators handles edge rows that don't fill a full 4-row tile.
-No depth blocking is used — the kernel relies on hardware prefetch for streaming A/B access patterns.
+The shared tiles use no depth blocking and rely on hardware prefetch for streaming A and B.
+`nk_dots_packed_bf16_neonbfdot` walks depth in 2048-value panels, so four packed B columns stay in L1 across 64 rows, and blocks of up to three rows take 8 columns at a time over the whole depth.
 Row loads are amortized across multiple dot products: each A row is loaded once and multiplied against 4 B columns per tile pass.
 
 ### Folding Block Scales into Operands

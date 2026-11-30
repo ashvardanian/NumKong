@@ -358,6 +358,19 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_graniteamx(            //
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_graniteamx(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                               nk_size_t b_stride, void *b_packed,
+                                                               nk_size_t columns_begin, nk_size_t columns_end,
+                                                               nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f32_t *norms = nk_dots_pack_transposed_b16_sapphireamx_((nk_u16_t const *)b, columns, depth, b_stride, b_packed,
+                                                               columns_begin, columns_end, nk_cap_graniteamx_k);
+    for (nk_size_t column = columns_begin; column < columns_end; column += 16)
+        nk_dots_column_sumsq_f16_sapphireamx_(b + column, b_stride, depth,
+                                              columns_end - column < 16 ? columns_end - column : 16, norms + column);
+    return nk_success_k;
+}
+
 /** F16 GEMM of @p a rows against pre-packed B columns into F32 @p c, on AMX-FP16 tiles. */
 NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
     nk_f16_t const *a, void const *b_packed, nk_f32_t *c,  //
@@ -388,7 +401,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     // Tile buffers for A (only used for edge tiles)
     nk_dots_f16_a16x32_graniteamx_t a_tile_top, a_tile_bottom;
@@ -977,7 +993,10 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
     nk_size_t const row_blocks_count = nk_size_divide_round_up_(rows, 32);
     nk_size_t const col_blocks_count = column_tiles_count / 2;
 
-    if (depth_tiles_count == 0) return nk_success_k;
+    if (depth_tiles_count == 0) {
+        nk_dots_bf16_zero_results_sapphireamx_((nk_f32_t *)c, rows, column_count, c_stride / sizeof(nk_f32_t));
+        return nk_success_k;
+    }
 
     nk_dots_e5m2_a16x32_graniteamx_t a_tile_top, a_tile_bottom;
     nk_dots_e5m2_state2x2_graniteamx_t c_accum_buffer;

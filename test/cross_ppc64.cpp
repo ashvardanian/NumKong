@@ -19,19 +19,23 @@ void run_cross_ppc64_cases() {
                     with_workspace(nk_dots_packed_f64_powervsx, nk_dots_packed_workspace_f64_powervsx));
     run_kernel_case("nk_dots_pack_f64_powervsx", test_dots_pack_layout<f64_t, host_backend_t>, powervsx,
                     nk_dots_pack_size_f64_powervsx, nk_dots_packed_shape_f64_powervsx, nk_dots_pack_f64_powervsx);
-    run_kernel_case("nk_dots_packed_f32_powervsx", test_dots_packed<f32_t>, powervsx, nk_dots_pack_size_f32_powervsx,
-                    nk_dots_pack_f32_powervsx,
-                    with_workspace(nk_dots_packed_f32_powervsx, nk_dots_packed_workspace_f32_powervsx));
+    run_kernel_case(
+        "nk_dots_packed_f32_powervsx", test_dots_packed<f32_t>, powervsx, nk_dots_pack_size_f32_powervsx,
+        nk_dots_pack_f32_powervsx, with_workspace(nk_dots_packed_f32_powervsx, nk_dots_packed_workspace_f32_powervsx),
+        nk_dots_pack_transposed_f32_powervsx, nk_dots_packed_shape_f32_powervsx, nk_angulars_packed_f32_powervsx);
     run_kernel_case("nk_dots_pack_f32_powervsx", test_dots_pack_layout<f32_t, host_backend_t>, powervsx,
                     nk_dots_pack_size_f32_powervsx, nk_dots_packed_shape_f32_powervsx, nk_dots_pack_f32_powervsx);
     run_kernel_case("nk_dots_packed_bf16_powervsx", test_dots_packed<bf16_t>, powervsx, nk_dots_pack_size_bf16_powervsx,
                     nk_dots_pack_bf16_powervsx,
-                    with_workspace(nk_dots_packed_bf16_powervsx, nk_dots_packed_workspace_bf16_powervsx));
+                    with_workspace(nk_dots_packed_bf16_powervsx, nk_dots_packed_workspace_bf16_powervsx),
+                    nk_dots_pack_transposed_bf16_powervsx, nk_dots_packed_shape_bf16_powervsx,
+                    nk_angulars_packed_bf16_powervsx);
     run_kernel_case("nk_dots_pack_bf16_powervsx", test_dots_pack_layout<bf16_t, host_backend_t>, powervsx,
                     nk_dots_pack_size_bf16_powervsx, nk_dots_packed_shape_bf16_powervsx, nk_dots_pack_bf16_powervsx);
-    run_kernel_case("nk_dots_packed_f16_powervsx", test_dots_packed<f16_t>, powervsx, nk_dots_pack_size_f16_powervsx,
-                    nk_dots_pack_f16_powervsx,
-                    with_workspace(nk_dots_packed_f16_powervsx, nk_dots_packed_workspace_f16_powervsx));
+    run_kernel_case(
+        "nk_dots_packed_f16_powervsx", test_dots_packed<f16_t>, powervsx, nk_dots_pack_size_f16_powervsx,
+        nk_dots_pack_f16_powervsx, with_workspace(nk_dots_packed_f16_powervsx, nk_dots_packed_workspace_f16_powervsx),
+        nk_dots_pack_transposed_f16_powervsx, nk_dots_packed_shape_f16_powervsx, nk_angulars_packed_f16_powervsx);
     run_kernel_case("nk_dots_pack_f16_powervsx", test_dots_pack_layout<f16_t, host_backend_t>, powervsx,
                     nk_dots_pack_size_f16_powervsx, nk_dots_packed_shape_f16_powervsx, nk_dots_pack_f16_powervsx);
     run_kernel_case("nk_dots_packed_i8_powervsx", test_dots_packed<i8_t>, powervsx, nk_dots_pack_size_i8_powervsx,
@@ -128,19 +132,23 @@ void run_cross_ppc64_cases() {
 
 #if NUMKONG_TARGET_POWERMMA
     auto const powermma = nk_cap_powermma_k;
-    run_kernel_case("nk_dots_packed_f32_powermma", test_dots_packed<f32_t>, powermma, nk_dots_pack_size_f32_powermma,
-                    nk_dots_pack_f32_powermma,
-                    with_workspace(nk_dots_packed_f32_powermma, nk_dots_packed_workspace_f32_powermma));
+    run_kernel_case(
+        "nk_dots_packed_f32_powermma", test_dots_packed<f32_t>, powermma, nk_dots_pack_size_f32_powermma,
+        nk_dots_pack_f32_powermma, with_workspace(nk_dots_packed_f32_powermma, nk_dots_packed_workspace_f32_powermma),
+        nk_dots_pack_transposed_f32_powermma, nk_dots_packed_shape_f32_powermma, nk_angulars_packed_f32_powermma);
     run_kernel_case("nk_dots_pack_f32_powermma", test_dots_pack_layout<f32_t, host_backend_t>, powermma,
                     nk_dots_pack_size_f32_powermma, nk_dots_packed_shape_f32_powermma, nk_dots_pack_f32_powermma);
     run_kernel_case("nk_dots_packed_bf16_powermma", test_dots_packed<bf16_t>, powermma, nk_dots_pack_size_bf16_powermma,
                     nk_dots_pack_bf16_powermma,
-                    with_workspace(nk_dots_packed_bf16_powermma, nk_dots_packed_workspace_bf16_powermma));
+                    with_workspace(nk_dots_packed_bf16_powermma, nk_dots_packed_workspace_bf16_powermma),
+                    nk_dots_pack_transposed_bf16_powermma, nk_dots_packed_shape_bf16_powermma,
+                    nk_angulars_packed_bf16_powermma);
     run_kernel_case("nk_dots_pack_bf16_powermma", test_dots_pack_layout<bf16_t, host_backend_t>, powermma,
                     nk_dots_pack_size_bf16_powermma, nk_dots_packed_shape_bf16_powermma, nk_dots_pack_bf16_powermma);
-    run_kernel_case("nk_dots_packed_f16_powermma", test_dots_packed<f16_t>, powermma, nk_dots_pack_size_f16_powermma,
-                    nk_dots_pack_f16_powermma,
-                    with_workspace(nk_dots_packed_f16_powermma, nk_dots_packed_workspace_f16_powermma));
+    run_kernel_case(
+        "nk_dots_packed_f16_powermma", test_dots_packed<f16_t>, powermma, nk_dots_pack_size_f16_powermma,
+        nk_dots_pack_f16_powermma, with_workspace(nk_dots_packed_f16_powermma, nk_dots_packed_workspace_f16_powermma),
+        nk_dots_pack_transposed_f16_powermma, nk_dots_packed_shape_f16_powermma, nk_angulars_packed_f16_powermma);
     run_kernel_case("nk_dots_pack_f16_powermma", test_dots_pack_layout<f16_t, host_backend_t>, powermma,
                     nk_dots_pack_size_f16_powermma, nk_dots_packed_shape_f16_powermma, nk_dots_pack_f16_powermma);
     run_kernel_case("nk_dots_packed_i8_powermma", test_dots_packed<i8_t>, powermma, nk_dots_pack_size_i8_powermma,

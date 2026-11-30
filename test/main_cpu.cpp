@@ -132,7 +132,8 @@ static error_stats_t test_best_sqrt() {
 
 /** For every kind and dtype, under each prefix of the runnable capabilities and under the GPU
  *  capabilities alone, a found kernel reports one capability of that mask and a missing one comes
- *  back with null outputs. */
+ *  back with null outputs. Under a CPU prefix, a transposed pack of a training dtype finds the
+ *  capability a plain pack finds, so both packs carry one stamp. */
 static error_stats_t test_find_kernel() {
     nk_kernel_kind_t const kinds[] = {
         nk_kernel_dot_k,
@@ -177,6 +178,8 @@ static error_stats_t test_find_kernel() {
         nk_kernel_dots_pack_size_k,
         nk_kernel_dots_pack_k,
         nk_kernel_dots_packed_k,
+        nk_kernel_dots_pack_transposed_k,
+        nk_kernel_dots_packed_gradients_k,
         nk_kernel_dots_packed_shape_k,
         nk_kernel_dots_symmetric_k,
         nk_kernel_dots_packed_workspace_k,
@@ -249,7 +252,20 @@ static error_stats_t test_find_kernel() {
                 else
                     stats.expect_true(kernel && std::has_single_bit(capability) && (capability & mask),
                                       "a found kernel reported a capability outside its mask");
+                if (kind != nk_kernel_dots_pack_transposed_k || (mask & nk_cap_gpus_k) ||
+                    (dtype != nk_bf16_k && dtype != nk_f16_k && dtype != nk_f32_k))
+                    continue;
+                nk_kernel_punned_t pack = nullptr;
+                nk_capability_t pack_capability = 0;
+                nk_status_t const pack_status = nk_find_kernel_punned(nk_kernel_dots_pack_k, dtype, mask, &pack,
+                                                                      &pack_capability);
+                stats.expect_true(pack_status == status && pack_capability == capability,
+                                  "a capability packs a dtype but not its transpose");
             }
+    for (nk_dtype_t dtype : {nk_bf16_k, nk_f16_k, nk_f32_k, nk_i8_k})
+        stats.expect_true(nk_kernel_output_dtype(nk_kernel_dots_packed_gradients_k, dtype) ==
+                              (dtype == nk_bf16_k || dtype == nk_f16_k ? nk_f32_k : nk_dtype_unknown_k),
+                          "the gradient of a packed B reports an output for a dtype it has no kernel for");
     return stats;
 }
 
