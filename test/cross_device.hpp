@@ -27,6 +27,41 @@ std::vector<std::span<scalar_type_ const>> back_to_back_clouds(nk::vector<scalar
     return clouds;
 }
 
+/** Packs one cloud on the host through the default capabilities, as @c nk::shapes_packed::make
+ *  calls it: the packer of every device scenario that names no other. */
+template <typename scalar_type_>
+nk_status_t host_pack(typename scalar_type_::raw_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept {
+    return static_cast<nk_status_t>(nk::shapes_pack<scalar_type_>(points, count, packed));
+}
+
+#if NUMKONG_ARCH_CUDA_
+
+/** Packs one cloud with the CUDA warp pack on one warp, as @c host_pack does on the host, defined
+ *  in @c test/shapes_cuda.cu . */
+nk_status_t warp_pack_f16_cuda(nk_f16_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept;
+nk_status_t warp_pack_f32_cuda(nk_f32_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept;
+#endif // NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_ROCM_
+
+/** Packs one cloud with the ROCm warp pack on one wavefront, as @c host_pack does on the host,
+ *  defined in @c test/shapes_cuda.cu . */
+nk_status_t warp_pack_f16_rocm(nk_f16_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept;
+nk_status_t warp_pack_f32_rocm(nk_f32_t const *points, nk_size_t count, void *packed, nk_stream_t) noexcept;
+#endif // NUMKONG_ARCH_ROCM_
+
+/** Packs @p clouds into @p backend memory through @p pack_ , one call per cloud. */
+template <typename scalar_type_, auto pack_, typename backend_type_>
+nk::expected<nk::shapes_packed<scalar_type_, typename backend_type_::template allocator<char>>> device_packs(
+    backend_type_ const &backend, std::vector<std::span<scalar_type_ const>> const &clouds) {
+    auto const pack_size = [](nk_size_t points, nk_size_t *bytes) noexcept {
+        auto const [size, status] = nk::shapes_pack_size<scalar_type_>(points);
+        *bytes = size;
+        return static_cast<nk_status_t>(status);
+    };
+    return nk::shapes_packed<scalar_type_, typename backend_type_::template allocator<char>>::make(
+        clouds, allocator_of<char>(backend), pack_size, pack_);
+}
+
 /** @p count random clouds of @p scalar_type_ of @p points each, kept in @p coordinates and packed
  *  on the host into @p backend memory. */
 template <typename scalar_type_, typename backend_type_>
@@ -40,11 +75,30 @@ auto device_random_packed(backend_type_ const &backend, split_mix_generator_t &g
     return std::move(packs.value);
 }
 
+/** Six random clouds of @p points each, kept in @p coordinates: two in range, two moved near the
+ *  type's range by a power of two, one with a NaN coordinate and one with an infinite one. Rows
+ *  take the even ones and columns the odd ones, so each kind meets every mix of them. */
+template <typename scalar_type_>
+std::vector<std::span<scalar_type_ const>> special_clouds(split_mix_generator_t &generator, std::size_t points,
+                                                          nk::vector<scalar_type_> &coordinates) {
+    coordinates = make_vector<scalar_type_>(6 * points * 3);
+    fill_random(generator, coordinates);
+    nk_f64_t largest = 0;
+    for (std::size_t i = 0; i != coordinates.size_values(); ++i)
+        largest = nk::max_of(largest, std::fabs(to_double(coordinates[i])));
+    nk_f64_t const power = std::exp2(std::floor(std::log2(to_double(scalar_type_::finite_max()) / largest)));
+    for (std::size_t i = 2 * points * 3; i != 4 * points * 3; ++i)
+        coordinates[i] = narrow<scalar_type_>(to_double(coordinates[i]) * power);
+    coordinates[4 * points * 3 + 1] = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::quiet_NaN());
+    coordinates[5 * points * 3 + 2] = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::infinity());
+    return back_to_back_clouds(coordinates, 6, points);
+}
+
 /** Superposed RMSD on the device against the serial kernel on the same packs, within twice the fold
  *  the matrix units sum in their own order, n × ε × spread² through the square root, then against
  *  the reference in the scalar's reference type on the raw clouds, within that fold plus the
  *  displacement both clouds' packing allows. */
-template <typename scalar_type_, typename backend_type_, typename kernel_type_>
+template <typename scalar_type_, typename backend_type_, auto pack_ = host_pack<scalar_type_>, typename kernel_type_>
 error_stats_t test_rmsds_packed(kernel_type_ kernel) {
     using distance_t = typename scalar_type_::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
@@ -88,6 +142,45 @@ error_stats_t test_rmsds_packed(kernel_type_ kernel) {
             distance_t const actual = results[cell];
             stats.accumulate_bounded(actual, expected[cell], fold + displacement);
         }
+
+    // A NaN or infinite coordinate makes every RMSD it touches NaN, and frames near the type's
+    // range score within the bound, against each other and against frames in range
+    nk::vector<scalar_type_> special_coordinates;
+    std::vector<std::span<scalar_type_ const>> const special = special_clouds(generator, points, special_coordinates);
+    std::vector<std::span<scalar_type_ const>> const special_rows = {special[0], special[2], special[4]};
+    std::vector<std::span<scalar_type_ const>> const special_columns = {special[1], special[3], special[5]};
+    auto const [special_row_packs, special_row_status] = device_packs<scalar_type_, pack_>(backend, special_rows);
+    auto const [special_column_packs, special_column_status] = device_packs<scalar_type_, pack_>(backend,
+                                                                                                 special_columns);
+    stats.expect_status(special_row_status), stats.expect_status(special_column_status);
+    backend.call(kernel, special_row_packs.data(), nk_size_t(3), special_column_packs.data(), nk_size_t(3),
+                 results.raw_values_data(), 3 * sizeof(raw_distance_t));
+    if (!stats.expect_status(backend.synchronize())) return stats;
+    std::vector<std::span<scalar_type_ const>> const finite_rows = {special[0], special[2]};
+    std::vector<std::span<scalar_type_ const>> const finite_columns = {special[1], special[3]};
+    std::vector<shapes_reference_cloud_<reference_t>> const special_row_references =
+        shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_rows);
+    std::vector<shapes_reference_cloud_<reference_t>> const special_column_references =
+        shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_columns);
+    stats.expect_status(
+        shapes_rmsds_reference<scalar_type_>(finite_rows, finite_columns, expected.data(), 2 * sizeof(reference_t)));
+    for (std::size_t row = 0; row != 3; ++row)
+        for (std::size_t column = 0; column != 3; ++column) {
+            distance_t const actual = results[row * 3 + column];
+            if (row == 2 || column == 2) {
+                stats.accumulate_bounded(actual, std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
+                continue;
+            }
+            nk_f64_t const reach = spread(special_row_references[row]) + spread(special_column_references[column]);
+            nk_f64_t const reference = to_double(expected[row * 2 + column]);
+            nk_f64_t const squares = points * nk_accumulation_error_bound(distance_t::dtype()) * reach * reach;
+            nk_f64_t const fold = reference > 0 ? nk::min_of(std::sqrt(squares), squares / reference)
+                                                : std::sqrt(squares);
+            nk_f64_t const displacement =
+                shapes_storage_bound<scalar_type_, nk_kernel_rmsds_packed_k>(special_row_references[row]) +
+                shapes_storage_bound<scalar_type_, nk_kernel_rmsds_packed_k>(special_column_references[column]);
+            stats.accumulate_bounded(actual, expected[row * 2 + column], fold + displacement);
+        }
     return stats;
 }
 
@@ -123,7 +216,8 @@ bool shapes_rotation_is_flip(nk_f32_t const *rotation, void const *a_packed, voi
  *  norm split into two halves, and recompute every nearest square from the coordinate differences,
  *  so a distance moves by the root of a few roundings of the norms in the distance type, and a
  *  rotation, built from the same frames, by a few F32 roundings of each entry. */
-template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename kernel_type_>
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, auto pack_ = host_pack<scalar_type_>,
+          typename kernel_type_>
 error_stats_t test_shapes_flips(kernel_type_ kernel) {
     using distance_t = typename scalar_type_::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
@@ -188,6 +282,47 @@ error_stats_t test_shapes_flips(kernel_type_ kernel) {
         for (std::size_t entry = 0; entry != 9; ++entry)
             stats.accumulate_bounded(f32_t::from_raw(rotation[cell * 9 + entry]), expected_rotations[cell * 9 + entry],
                                      entry_bound);
+    }
+
+    // A NaN or infinite coordinate makes every distance and rotation it touches NaN, and clouds
+    // near the type's range score within the bound, against each other and clouds in range
+    {
+        nk::vector<scalar_type_> special_coordinates;
+        std::vector<std::span<scalar_type_ const>> const special = special_clouds(generator, points,
+                                                                                  special_coordinates);
+        std::vector<std::span<scalar_type_ const>> const special_rows = {special[0], special[2], special[4]};
+        std::vector<std::span<scalar_type_ const>> const special_columns = {special[1], special[3], special[5]};
+        auto const [special_row_packs, special_row_status] = device_packs<scalar_type_, pack_>(backend, special_rows);
+        auto const [special_column_packs, special_column_status] = device_packs<scalar_type_, pack_>(backend,
+                                                                                                     special_columns);
+        stats.expect_status(special_row_status), stats.expect_status(special_column_status);
+        if (!device(special_row_packs.data(), 3, special_column_packs.data(), 3, &unbounded)) return stats;
+        std::vector<std::span<scalar_type_ const>> const finite_rows = {special[0], special[2]};
+        std::vector<std::span<scalar_type_ const>> const finite_columns = {special[1], special[3]};
+        std::vector<shapes_reference_cloud_<reference_t>> const special_row_references =
+            shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_rows);
+        std::vector<shapes_reference_cloud_<reference_t>> const special_column_references =
+            shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_columns);
+        shapes_nearest_reference<scalar_type_, kind_>(finite_rows, finite_columns, expected.data(),
+                                                      2 * sizeof(reference_t), expected_rotations.data());
+        for (std::size_t row = 0; row != 3; ++row)
+            for (std::size_t column = 0; column != 3; ++column) {
+                distance_t const actual = distance_t::from_raw(score[row * 3 + column]);
+                if (row == 2 || column == 2) {
+                    stats.accumulate_bounded(actual, std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
+                    for (std::size_t entry = 0; entry != 9; ++entry)
+                        stats.expect_true(std::isnan(rotation[(row * 3 + column) * 9 + entry]),
+                                          "a non-finite cloud's rotation is a number");
+                    continue;
+                }
+                shapes_reference_cloud_<reference_t> const &row_reference = special_row_references[row];
+                shapes_reference_cloud_<reference_t> const &column_reference = special_column_references[column];
+                nk_f64_t const reach = to_double(row_reference.max_radius) + to_double(column_reference.max_radius);
+                nk_f64_t const squares = 8 * nk_accumulation_error_bound(distance_t::dtype()) * reach * reach;
+                stats.accumulate_bounded(actual, expected[row * 2 + column],
+                                         std::sqrt(squares) + shapes_storage_bound<scalar_type_, kind_>(row_reference) +
+                                             shapes_storage_bound<scalar_type_, kind_>(column_reference));
+            }
     }
 
     // Limits below, at and above each exact distance, on clouds spanning several slabs.
@@ -271,8 +406,8 @@ auto device_transport_packs(backend_type_ const &backend, split_mix_generator_t 
  *  enters the first arc within the tolerance of a block's least, but f16 costs round in f32, far
  *  above that tolerance, so f16 rings may settle in another local optimum: Wasserstein-Procrustes
  *  ones within the root, Gromov-Wasserstein ones within the f32 rounding of their costs. */
-template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename workspace_size_type_,
-          typename kernel_type_>
+template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, auto pack_ = host_pack<scalar_type_>,
+          typename workspace_size_type_, typename kernel_type_>
 error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_type_ kernel) {
     using distance_t = typename scalar_type_::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
@@ -353,6 +488,57 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                         stats.accumulate_bounded(actual, reference_t(fit), fit_bound + 3 * entry_bound * column_radius);
                     }
                 }
+            }
+    }
+
+    // A NaN or infinite coordinate makes every distance and rotation it touches NaN, and clouds
+    // near the type's range score within the bound, against each other and clouds in range
+    {
+        nk::vector<scalar_type_> coordinates;
+        std::vector<std::span<scalar_type_ const>> const clouds = special_clouds(generator, points, coordinates);
+        std::vector<std::span<scalar_type_ const>> const row_clouds = {clouds[0], clouds[2], clouds[4]};
+        std::vector<std::span<scalar_type_ const>> const column_clouds = {clouds[1], clouds[3], clouds[5]};
+        auto const [row_packs, row_status] = device_packs<scalar_type_, pack_>(backend, row_clouds);
+        auto const [column_packs, column_status] = device_packs<scalar_type_, pack_>(backend, column_clouds);
+        stats.expect_status(row_status), stats.expect_status(column_status);
+        backend.call(kernel, row_packs.data(), nk_size_t(3), column_packs.data(), nk_size_t(3),
+                     results.raw_values_data(), 3 * sizeof(raw_distance_t), rotations.raw_values_data(),
+                     static_cast<void *>(workspace.raw_values_data()), bytes);
+        if (!stats.expect_status(backend.synchronize())) return stats;
+        std::vector<std::span<scalar_type_ const>> const finite_rows = {clouds[0], clouds[2]};
+        std::vector<std::span<scalar_type_ const>> const finite_columns = {clouds[1], clouds[3]};
+        std::vector<shapes_reference_cloud_<reference_t>> const row_references =
+            shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_rows);
+        std::vector<shapes_reference_cloud_<reference_t>> const column_references =
+            shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_columns);
+        stats.expect_status(
+            shapes_transport_reference<scalar_type_, kind_, nk_kernel_shapes_pack_k, reference_t, reference_t>(
+                finite_rows, finite_columns, expected.data(), 2 * sizeof(reference_t), nullptr));
+        for (std::size_t row = 0; row != 3; ++row)
+            for (std::size_t column = 0; column != 3; ++column) {
+                distance_t const actual = results[row * 3 + column];
+                if (row == 2 || column == 2) {
+                    stats.accumulate_bounded(actual, std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
+                    for (std::size_t entry = 0; entry != 9; ++entry)
+                        stats.expect_true(std::isnan(to_double(rotations[(row * 3 + column) * 9 + entry])),
+                                          "a non-finite cloud's rotation is a number");
+                    continue;
+                }
+                nk_f64_t const reach = to_double(row_references[row].max_radius) +
+                                       to_double(column_references[column].max_radius);
+                nk_f64_t const reference = to_double(expected[row * 2 + column]);
+                nk_f64_t const bound =
+                    procrustes_k
+                        ? nk::min_of(
+                              std::sqrt(nk_wassersteinprocrustes_error_bound(dtype, 2 * points) * reach * reach),
+                              nk_wassersteinprocrustes_error_bound(dtype, 2 * points) * reach * reach / reference)
+                        : nk::min_of(
+                              0.5 * std::sqrt(nk_gromovwassersteins_error_bound(dtype, 2 * points) * reach * reach),
+                              nk_gromovwassersteins_error_bound(dtype, 2 * points) * reach * reach / (8 * reference));
+                nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +
+                                              shapes_storage_bound<scalar_type_, kind_>(column_references[column]);
+                stats.accumulate_bounded(actual, expected[row * 2 + column],
+                                         bound + (procrustes_k ? 1 : 2) * displacement);
             }
     }
     return stats;

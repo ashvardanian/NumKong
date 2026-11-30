@@ -613,18 +613,28 @@ shapes_reference_cloud_<math_type_> shapes_pack_reference(typename in_type_::raw
     mat3x3_to_quaternion_(frame, quaternion);
     quaternion_to_mat3x3_(quaternion, frame);
 
+    // Rounding into the input type past its range goes through a power of two, as packing divides
+    // such clouds by one, and as rounding commutes with it, by the least that keeps them finite
     cloud.coordinates.resize(count * 3);
-    math_t moments[6] {}, max_norm {};
+    nk_f64_t largest = 0;
     for (std::size_t i = 0; i != count; ++i) {
         math_t const centered[3] = {widen(points[i * 3 + 0]) - centroid[0], widen(points[i * 3 + 1]) - centroid[1],
                                     widen(points[i * 3 + 2]) - centroid[2]};
+        for (std::size_t axis = 0; axis != 3; ++axis) {
+            math_t const value = (frame[0 * 3 + axis] * centered[0] + frame[1 * 3 + axis] * centered[1] +
+                                  frame[2 * 3 + axis] * centered[2]) /
+                                 scale;
+            cloud.coordinates[i * 3 + axis] = value;
+            largest = nk::max_of(largest, std::fabs(to_double(value)));
+        }
+    }
+    nk_f64_t storage = 1;
+    while (largest / storage > to_double(in_type_::finite_max())) storage *= 2;
+    math_t moments[6] {}, max_norm {};
+    for (std::size_t i = 0; i != count; ++i) {
         math_t *packed = &cloud.coordinates[i * 3];
         for (std::size_t axis = 0; axis != 3; ++axis)
-            packed[axis] = widen(
-                narrow<in_type_>(to_double((frame[0 * 3 + axis] * centered[0] + frame[1 * 3 + axis] * centered[1] +
-                                            frame[2 * 3 + axis] * centered[2]) /
-                                           scale))
-                    .raw_);
+            packed[axis] = widen(narrow<in_type_>(to_double(packed[axis]) / storage).raw_) * math_t(storage);
         moments[0] = moments[0] + packed[0] * packed[0], moments[1] = moments[1] + packed[1] * packed[0];
         moments[2] = moments[2] + packed[1] * packed[1], moments[3] = moments[3] + packed[2] * packed[0];
         moments[4] = moments[4] + packed[2] * packed[1], moments[5] = moments[5] + packed[2] * packed[2];

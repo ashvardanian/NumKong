@@ -22,21 +22,28 @@
  *  Each cloud is packed once, on its own, by @c nk_shapes_pack_*: centered on its centroid and
  *  rotated onto its principal axes, the eigenvectors of its covariance in descending eigenvalue
  *  order. @c nk_shapes_pack_normalized_* also divides it by its RMS distance from the centroid, the
- *  root of its covariance's trace, and keeps that as the pack's @c scale, which plain packs and
- *  clouds without spread leave at 1. A pack is opaque and starts on an @c nk_default_alignment_k
- *  boundary, like every NumKong buffer. @c nk_shapes_packed_shape_* reads its points and constants,
- *  and @c nk_shapes_unpack_* restores each input point from its packed x′, rounded once into the
- *  input type, as
+ *  root of its covariance's trace, and keeps that as the pack's @c scale, or 1 for a cloud without
+ *  spread. Plain packs keep 1 too, unless their rotated points would overflow the input type, or
+ *  pass 2¹⁰⁰ in @c f64, where sums of squares would: then they divide by the least power of two
+ *  that keeps them in range, kept as @c scale, on every backend that packs. A pack is opaque and
+ *  starts on an @c nk_default_alignment_k boundary, like every NumKong buffer.
+ *  @c nk_shapes_packed_shape_* reads its points and constants, and @c nk_shapes_unpack_* restores
+ *  each input point from its packed x′, rounded once into the input type, as
  *
  *      x = scale × 𝑄ᵀ × x′ + centroid
  *
  *  Every capability reads every pack, since the layout is shared, while each packs in its own
  *  arithmetic and rounds its own way. The many-to-many kernels take arrays of pointers to packs
  *  on both sides, gathered however the caller stores them. Every kind compares the packed
- *  coordinates, so mixing plain and normalized packs in one call is the caller's choice.
+ *  coordinates, a plain pack's times its power-of-two @c scale, so mixing plain and normalized
+ *  packs in one call is the caller's choice.
  *
- *  The spreads and largest radius that @c nk_shapes_packed_shape_* reads work like the norms of
- *  dense vectors: they bound the distances for free.
+ *  A NaN or infinite coordinate leaves the pack's largest radius NaN, and every kind reports NaN
+ *  for a pair holding such a pack, with a NaN rotation.
+ *
+ *  The spreads and largest radius that @c nk_shapes_packed_shape_* reads, a plain pack's stored
+ *  ones times its power-of-two @c scale , work like the norms of dense vectors: they bound the
+ *  distances for free.
  *
  *  - Hausdorff ≥ |max_radius_a − max_radius_b| over the largest radii
  *  - Wasserstein-Procrustes ≥ √Σₖ (√λa,ₖ − √λb,ₖ)² over the descending spreads
@@ -84,9 +91,9 @@
  *
  *  Distances land in a @b [rows,columns] matrix with a byte stride between rows. The optional
  *  rotations land in a contiguous @b [rows,columns,3,3] tensor of row-major matrices, each taking a
- *  column cloud onto a row cloud through the centroids and scales of the packs:
+ *  column cloud onto a row cloud, with s a normalized pack's scale and 1 for a plain pack:
  *
- *      aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā
+ *      aᵢ ≈ (s_a / s_b) × R × (bⱼ − b̄) + ā
  *
  *  @section shapes_precision Precision
  *
@@ -174,6 +181,8 @@ NUMKONG_API nk_status_t nk_shapes_pack_f16_best(nk_f16_t const *points, nk_size_
  *
  *  Every kind then compares shapes regardless of size, and a rotation between two normalized packs
  *  takes the column cloud onto the row cloud as aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā.
+ *  An RMS that is an exact power of two past 1 is kept one step higher, as the kinds read such a
+ *  scale as a plain pack's unit, which moves a distance by at most one rounding.
  */
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f64_best(nk_f64_t const *points, nk_size_t count, void *packed,
                                                            nk_capability_t capabilities, nk_stream_t stream);
@@ -186,6 +195,10 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_best(nk_f16_t const *point
 
 /**
  *  @brief Reads a pack's points and constants, skipping every null output.
+ *
+ *  A plain pack's spreads and largest radius come out times the square of its power-of-two scale
+ *  and times that scale, so they bound the distances in input units.
+ *
  *  @param[in] packed A pack of @c f64 points, plain or normalized.
  *  @param[out] points Null, or the number of 3D points.
  *  @param[out] centroid Null, or the 3 coordinates of the mean input point.
