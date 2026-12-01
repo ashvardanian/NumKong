@@ -471,7 +471,10 @@ endif ()
 # nested build the first `FetchContent_Declare` wins.
 if (NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH)
     include(FetchContent)
-    FetchContent_Declare(fmt GIT_REPOSITORY https://github.com/fmtlib/fmt.git GIT_TAG 12.2.0 FIND_PACKAGE_ARGS 12.2.0)
+    FetchContent_Declare(
+        fmt GIT_REPOSITORY https://github.com/fmtlib/fmt.git GIT_TAG 1be298e1bd68957e4cd352e1f676f00e07dcfb57 # 12.2.0
+        FIND_PACKAGE_ARGS 12.2.0
+    )
     FetchContent_MakeAvailable(fmt)
 endif ()
 
