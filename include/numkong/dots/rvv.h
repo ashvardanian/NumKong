@@ -99,6 +99,7 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_rvv_(nk_bf16_t const *data, nk
     nk_f32_t sum, sumsq;
     nk_unused_(stride);
     nk_reduce_moments_contiguous_bf16_rvv_(data, count, &sum, &sumsq);
+    nk_reduce_moments_rescan_bf16_serial_(data, count, sizeof(nk_bf16_t), &sum, &sumsq);
     return sumsq;
 }
 NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_f16_rvv_(nk_f16_t const *data, nk_size_t count, nk_size_t stride) {
@@ -2637,6 +2638,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_rvv(nk_bf16_t const *b, nk_
         }
         nk_f32_t sum, sumsq;
         nk_reduce_moments_strided_bf16_rvv_((nk_bf16_t const *)source, depth, b_stride, &sum, &sumsq);
+        nk_reduce_moments_rescan_bf16_serial_((nk_bf16_t const *)source, depth, b_stride, &sum, &sumsq);
         norms[column] = sumsq;
     }
     return nk_success_k;

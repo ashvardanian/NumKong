@@ -1179,6 +1179,93 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     }
 }
 
+/** The terms of a BF16 vector whose squares sum 1/8 ulp below FLT_MAX, 256 values apart to meet in
+ *  one lane of every CPU and GPU reducer: F32 sums of them in this order round up to +Inf. */
+inline constexpr std::array<double, 17> bf16_terms_near_max_k = {
+    69 * 0x1p52, 246 * 0x1p52, 2032 * 0x1p52, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50,
+    0x1.8p50,    0x1.8p50,     0x1p51,        0x1p51,   0x1p51,   0x1p63,   0x1p63,   0x1p63};
+
+/** Packs by @p pack the vector of @c bf16_terms_near_max_k and the same vector scaled by 2^-63 in
+ *  turn, and expects the angular of the other against it within the published bound of 0, as only
+ *  finite packed and query norms let it. A query of +Inf and 0 against a packed -Inf and 0 must
+ *  give NaN, as only infinite norms do. */
+template <typename backend_type_, typename pack_type_, typename angulars_kernel_type_>
+void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backend, pack_type_ pack,
+                                      angulars_kernel_type_ angulars_fn) {
+    std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
+    std::size_t const a_stride = backend.row_stride(depth * sizeof(bf16_t));
+    backend_vector<bf16_t::angular_result_t, backend_type_> angular = make_vector<bf16_t::angular_result_t>(backend, 1);
+    for (bool const large_query : {false, true}) {
+        backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, a_stride / sizeof(bf16_t)),
+                                              b = make_vector<bf16_t>(backend, depth);
+        for (std::size_t index = 0; index < depth; ++index) a[index] = b[index] = narrow<bf16_t>(0.0);
+        for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term) {
+            double const whole = bf16_terms_near_max_k[term], scaled = whole * 0x1p-63;
+            a[256 * term] = narrow<bf16_t>(large_query ? whole : scaled);
+            b[256 * term] = narrow<bf16_t>(large_query ? scaled : whole);
+        }
+        backend_vector<std::byte, backend_type_> const packed = pack(b, depth);
+        backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
+                     1, 1, depth, a_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+        if (!stats.expect_status(backend.synchronize())) return;
+        accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.0, 0.0, depth);
+    }
+    double const infinity = std::numeric_limits<double>::infinity();
+    std::size_t const infinite_stride = backend.row_stride(2 * sizeof(bf16_t));
+    backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, infinite_stride / sizeof(bf16_t)),
+                                          b = make_vector<bf16_t>(backend, 2);
+    a[0] = narrow<bf16_t>(infinity), b[0] = narrow<bf16_t>(-infinity), a[1] = b[1] = narrow<bf16_t>(0.0);
+    backend_vector<std::byte, backend_type_> const packed = pack(b, 2);
+    backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(), 1, 1,
+                 2, infinite_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+    if (!stats.expect_status(backend.synchronize())) return;
+    stats.expect_true(std::isnan(to_double(angular[0])), "a BF16 norm of only infinities and zeros is not infinite");
+}
+
+/** Two BF16 rows of a Gram matrix, of @c bf16_terms_near_max_k and the same scaled by 2^-63, and
+ *  expects their angular within the published bound of 0, as only finite in-tile norms let it. */
+template <typename backend_type_, typename launch_type_>
+void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
+    std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
+    std::size_t const stride = backend.row_stride(depth * sizeof(bf16_t)), stride_values = stride / sizeof(bf16_t);
+    backend_vector<bf16_t, backend_type_> vectors = make_vector<bf16_t>(backend, 2 * stride_values);
+    backend_vector<bf16_t::angular_result_t, backend_type_> angulars = make_vector<bf16_t::angular_result_t>(backend,
+                                                                                                             4);
+    for (std::size_t index = 0; index < 2 * stride_values; ++index) vectors[index] = narrow<bf16_t>(0.0);
+    for (std::size_t term = 0; term < bf16_terms_near_max_k.size(); ++term)
+        vectors[256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term]),
+                      vectors[stride_values + 256 * term] = narrow<bf16_t>(bf16_terms_near_max_k[term] * 0x1p-63);
+    if (!stats.expect_status(launch(vectors.raw_values_data(), 2, depth, stride, angulars.raw_values_data(),
+                                    2 * sizeof(bf16_t::angular_result_t))))
+        return;
+    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.0, 0.0, depth);
+}
+
+/** @c expect_packed_norm_near_max_bf16 over the plain pack and the pack from the transpose. */
+template <typename backend_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename pack_transposed_kernel_type_, typename packed_shape_kernel_type_, typename angulars_kernel_type_>
+void expect_dots_pack_norms_near_max(error_stats_t &stats, backend_type_ &backend,
+                                     pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                                     pack_transposed_kernel_type_ pack_transposed_fn, packed_shape_kernel_type_,
+                                     angulars_kernel_type_ angulars_fn) {
+    for (bool const transposed : {false, true})
+        expect_packed_norm_near_max_bf16(
+            stats, backend,
+            [&](backend_vector<bf16_t, backend_type_> const &b,
+                std::size_t depth) -> backend_vector<std::byte, backend_type_> {
+                backend_vector<std::byte, backend_type_> packed = make_vector<std::byte>(
+                    backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
+                if (transposed)
+                    backend.call(pack_transposed_fn, b.raw_values_data(), 1, depth, sizeof(bf16_t),
+                                 packed.raw_values_data(), 0, 1);
+                else
+                    backend.call(pack_fn, b.raw_values_data(), 1, depth, depth * sizeof(bf16_t),
+                                 packed.raw_values_data(), 0, 1);
+                return packed;
+            },
+            angulars_fn);
+}
+
 /** Packed GEMM over @c dots_packed_cases against @c dots_reference, with C stride padding left
  *  untouched. Given a packer from the transpose, its packed shape and an angulars kernel, it also
  *  packs B from its transpose in two column windows: that pack reads back B's shape, multiplies
@@ -1243,6 +1330,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         if (!stats.expect_status(backend.synchronize())) return stats;
         for (std::size_t column = 0; column < columns; ++column)
             stats.expect_true(to_double(c[column]) == 0, "a BF16 dot over no depth is not zero");
+        if constexpr (sizeof...(transposed_kernel_types_) != 0)
+            expect_dots_pack_norms_near_max(stats, backend, packed_size_fn, pack_fn, transposed_kernels...);
     }
     if constexpr (scalar_type_::dtype() == nk_nvfp4_k) {
         auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
@@ -2200,6 +2289,17 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         return backend.synchronize();
     };
     if constexpr (angular) expect_angular_edges<scalar_type_, packed_kind>(stats, backend, generator, launch);
+    if constexpr (angular && scalar_type_::dtype() == nk_bf16_k) {
+        auto const pack_row = [&](backend_vector<bf16_t, backend_type_> const &b,
+                                  std::size_t depth) -> backend_vector<std::byte, backend_type_> {
+            backend_vector<std::byte, backend_type_> packed = make_vector<std::byte>(
+                backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
+            backend.call(pack_fn, b.raw_values_data(), 1, depth, depth * sizeof(bf16_t), packed.raw_values_data(), 0,
+                         1);
+            return packed;
+        };
+        expect_packed_norm_near_max_bf16(stats, backend, pack_row, spatials_fn);
+    }
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, packed_kind>(stats, backend, launch);
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
@@ -2295,6 +2395,8 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
         return backend.synchronize();
     };
     if constexpr (angular) expect_angular_edges<scalar_type_, symmetric_kind>(stats, backend, generator, launch);
+    if constexpr (angular && scalar_type_::dtype() == nk_bf16_k)
+        expect_symmetric_norms_near_max_bf16(stats, backend, launch);
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, symmetric_kind>(stats, backend, launch);
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();

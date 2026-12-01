@@ -4353,38 +4353,49 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_neon(               //
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
     nk_bf16_t const *data_ptr, nk_size_t count,              //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
-    nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
-    float32x4_t const zeros_f32x4 = vdupq_n_f32(0), high_threshold_f32x4 = vdupq_n_f32(high_threshold);
-    float32x4_t sum_low_f32x4 = zeros_f32x4, sum_high_f32x4 = zeros_f32x4, sumsq_f32x4 = zeros_f32x4;
+    float32x4_t sum_f32x4 = vdupq_n_f32(0), sumsq_f32x4 = vdupq_n_f32(0);
     nk_size_t index = 0;
     for (; index + 4 <= count; index += 4) {
         float32x4_t const values_f32x4 = nk_load_bf16x4_as_f32_neon_(data_ptr + index);
-        uint32x4_t const high_u32x4 = vcageq_f32(values_f32x4, high_threshold_f32x4);
-        sum_low_f32x4 = vaddq_f32(sum_low_f32x4, vbslq_f32(high_u32x4, zeros_f32x4, values_f32x4));
-        sum_high_f32x4 = vfmaq_n_f32(sum_high_f32x4, vbslq_f32(high_u32x4, values_f32x4, zeros_f32x4), high_scale);
+        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
         sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
     }
     if (index < count) {
         nk_b64_vec_t tail_vec;
         nk_partial_load_b16x4_serial_(data_ptr + index, &tail_vec, count - index);
         float32x4_t const values_f32x4 = nk_bf16x4_to_f32x4_neon_(vcreate_u16(tail_vec.u64));
-        uint32x4_t const high_u32x4 = vcageq_f32(values_f32x4, high_threshold_f32x4);
-        sum_low_f32x4 = vaddq_f32(sum_low_f32x4, vbslq_f32(high_u32x4, zeros_f32x4, values_f32x4));
-        sum_high_f32x4 = vfmaq_n_f32(sum_high_f32x4, vbslq_f32(high_u32x4, values_f32x4, zeros_f32x4), high_scale);
+        sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
         sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);
     }
-    *sum_ptr = nk_reduce_moments_join_bf16_serial_(vaddvq_f32(sum_low_f32x4), vaddvq_f32(sum_high_f32x4));
-    *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
+    *sum_ptr = vaddvq_f32(sum_f32x4), *sumsq_ptr = vaddvq_f32(sumsq_f32x4);
+}
+
+/** Sums and squares @p count BF16 values @p stride apart, in chunks the accumulators hold. */
+NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_neon_(         //
+    nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 8;
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)((nk_byte_t const *)data_ptr + start * stride);
+        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_f32_t sum, sumsq;
+        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_neon_(chunk_ptr, chunk_count, &sum, &sumsq);
+        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
+            *sum_ptr = sum, *sumsq_ptr = sumsq;
+            return;
+        }
+        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
+    }
+    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
 }
 
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_neon(              //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_neon_(data_ptr, count, sum_ptr, sumsq_ptr);
-    else nk_reduce_moments_strided_bf16_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
+    nk_reduce_moments_chunked_bf16_neon_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
 

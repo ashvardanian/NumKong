@@ -101,6 +101,69 @@ nk_define_lane_sumsq_metal_(e2m1, e2m1x2_t, f32)
 
 #undef nk_define_lane_sumsq_metal_
 
+/** Whether a BF16 row's F32 sum of squares @p sumsq over @p depth values keeps clear of both ends
+ *  of F32's range, from 2^-100 up, as @c nk_reduce_moments_in_range_bf16_serial_ decides, a NaN one
+ *  included. Bit tests stand in for the comparisons fast math drops. */
+inline bool nk_bf16_sumsq_in_range_metal_(float sumsq, uint depth) {
+    uint const bits = as_type<uint>(sumsq) & 0x7FFFFFFFu;
+    float const padding = 1 + (4.0f * float(depth) + 256) * as_type<float>(0x33800000u);
+    return (bits >= 0x0D800000u && as_type<uint>(sumsq * padding) < 0x7E800000u) || bits > 0x7F800000u;
+}
+
+/** The squares of the @p depth BF16 values at GPU address @p row_address in 32-bit digits of
+ *  2^-266, each exact, rounded once to F32 on one thread. Outlined, so packs whose norms stay clear
+ *  of F32's range never carry its digits. */
+__attribute__((noinline)) float nk_bf16_sumsq_fixed_metal_(ulong row_address, uint depth) {
+    device uchar const *row = (device uchar const *)row_address;
+    ulong digits[19] = {0};
+    bool saw_nan = false, saw_infinity = false;
+    for (uint index = 0; index < depth; ++index) {
+        ulong const offset = 2ul * index;
+        uint const bits = uint(row[offset]) | uint(row[offset + 1]) << 8;
+        uint const exponent = (bits >> 7) & 0xFFu, mantissa = bits & 0x7Fu;
+        if (exponent == 0xFFu) {
+            saw_nan = saw_nan || mantissa != 0, saw_infinity = saw_infinity || mantissa == 0;
+            continue;
+        }
+        uint const significand = exponent ? 0x80u | mantissa : mantissa, shift = exponent ? 2 * (exponent - 1) : 0;
+        ulong const square = ulong(significand * significand) << (shift % 32);
+        digits[shift / 32] += square & 0xFFFFFFFFul, digits[shift / 32 + 1] += square >> 32;
+        if ((index & 0x3FFFFFFFu) == 0x3FFFFFFFu)
+            for (uint digit = 0; digit + 1 < 19; ++digit)
+                digits[digit + 1] += digits[digit] >> 32, digits[digit] &= 0xFFFFFFFFul;
+    }
+    for (uint digit = 0; digit + 1 < 19; ++digit)
+        digits[digit + 1] += digits[digit] >> 32, digits[digit] &= 0xFFFFFFFFul;
+    if (saw_nan) return as_type<float>(0x7FC00000u);
+    if (saw_infinity) return as_type<float>(0x7F800000u);
+    int top = 19;
+    while (top && !digits[top - 1]) --top;
+    if (!top) return 0;
+    int top_bit = 32 * (top - 1);
+    for (ulong rest = digits[top - 1] >> 1; rest; rest >>= 1) ++top_bit;
+    if (top_bit - 266 >= 128) return as_type<float>(0x7F800000u);
+    // The last kept bit sits 23 below the leading one, or at F32's subnormal step 2^-149.
+    int const last_exponent = max(top_bit - 266 - 23, -149), last_bit = last_exponent + 266;
+    uint rounded = 0;
+    for (int bit = top_bit; bit >= last_bit; --bit) rounded = rounded << 1 | uint(digits[bit / 32] >> (bit % 32) & 1);
+    int const guard_bit = last_bit - 1;
+    ulong const guard = digits[guard_bit / 32] >> (guard_bit % 32) & 1;
+    ulong sticky = digits[guard_bit / 32] & ((1ul << (guard_bit % 32)) - 1);
+    for (int digit = 0; digit < guard_bit / 32; ++digit) sticky |= digits[digit];
+    rounded += uint(guard & ulong(sticky != 0 || (rounded & 1)));
+    uint const result = (uint(last_exponent + 149) << 23) + rounded;
+    return as_type<float>(min(result, 0x7F800000u));
+}
+
+/** A BF16 row's F32 squared norm in every lane: the @c simd_sum of the lanes' shares, as
+ *  @c nk_bf16_lane_sumsq_metal_ gives them, or the row's fixed-point sum when that sum nears either
+ *  end of F32's range. Callers publish it as is, as another float sum may flush a subnormal. */
+float nk_bf16_sumsq_rescanned_metal_(ulong row_address, uint depth, uint lane, device uchar const *scales,
+                                     float tensor_scale) {
+    float const norm = simd_sum(nk_bf16_lane_sumsq_metal_(row_address, depth, lane, scales, tensor_scale));
+    return nk_bf16_sumsq_in_range_metal_(norm, depth) ? norm : nk_bf16_sumsq_fixed_metal_(row_address, depth);
+}
+
 /** The launch record of a pack, laid out as the C launcher's record of the same name. It opens
  *  with the GPU addresses of B, the packed buffer, B's block scales and its tensor scale, the last
  *  two 0 when absent, as for every format without them. */
@@ -165,11 +228,11 @@ void nk_cross_pack_column_metal_(constant nk_cross_pack_arguments_metal_t &argum
 }
 
 /*  A column's packed norm from each lane's share, as @c nk_cross_pack_norm_f32_cuda_ merges CUDA's:
- *  F32 and U32 shares sum across the simdgroup, and a block-scaled norm comes whole. */
+ *  F32 and U32 shares sum across the simdgroup, and block-scaled and BF16 norms come whole. */
 
 inline uint nk_cross_pack_norm_f32_metal_(float share) { return as_type<uint>(simd_sum(share)); }
 inline uint nk_cross_pack_norm_u32_metal_(uint share) { return simd_sum(share); }
-inline uint nk_cross_pack_norm_scaled_metal_(float norm) { return as_type<uint>(norm); }
+inline uint nk_cross_pack_norm_whole_metal_(float norm) { return as_type<uint>(norm); }
 
 /**
  *  @brief Stamps the pack kernel of @p input_type_name on the Metal capability @p isa_suffix, as
@@ -243,18 +306,18 @@ float nk_f32_angular_metal_(float dot, float a_norm, float b_norm) {
     if (nk_f32_any_subnormal_metal_(dot_bits, a_bits, b_bits))
         return nk_f32_angular_subnormal_metal_(dot, a_norm, b_norm);
     float const distance = 1.0f - dot * rsqrt(a_norm) * rsqrt(b_norm);
-    return distance > 0 ? distance : 0.0f;
+    return distance < 0 ? 0.0f : distance;
 }
 
 /** A Euclidean distance from its dot and squared norms, as @c nk_f32_euclidean_simt_: a NaN dot
- *  gives NaN. */
+ *  or squared distance gives NaN. */
 float nk_f32_euclidean_metal_(float dot, float a_norm, float b_norm) {
     uint const dot_bits = as_type<uint>(dot), a_bits = as_type<uint>(a_norm), b_bits = as_type<uint>(b_norm);
     if ((dot_bits & 0x7fffffff) > 0x7f800000) return dot;
     if (nk_f32_any_subnormal_metal_(dot_bits, a_bits, b_bits))
         return nk_f32_euclidean_subnormal_metal_(dot, a_norm, b_norm);
     float const squared = a_norm + b_norm - 2.0f * dot;
-    return squared > 0 ? sqrt(squared) : 0.0f;
+    return squared < 0 ? 0.0f : sqrt(squared);
 }
 
 /** A distance from an exact integer dot and squared norms, as @c nk_cross_integer_metric_simt_ in
@@ -310,6 +373,19 @@ struct nk_cross_shared_metal_t {
     uint b_slab[nk_cross_slab_metal_k][nk_cross_tile_metal_k + 1];
     uint norms[2][nk_cross_tile_metal_k];
 };
+
+/** The F32 squared @p norm of a tile's BF16 line @p line of operand @p operand, a row of A for 0
+ *  and a Gram matrix's column of B for 1, rescanned in fixed point when it nears F32's range. The
+ *  threads past them sum no line and keep @p norm. */
+float nk_cross_line_norm_bf16_metal_(constant nk_cross_arguments_metal_t &arguments, uint first_row, uint first_column,
+                                     uint operand, uint line, float norm) {
+    bool const summed = operand == 0 || (operand == 1 && arguments.upper_triangle);
+    if (!summed || nk_bf16_sumsq_in_range_metal_(norm, arguments.depth)) return norm;
+    uint const index = (operand ? first_column : first_row) + line;
+    if (index >= (operand ? arguments.column_count : arguments.rows_end)) return norm;
+    return nk_bf16_sumsq_fixed_metal_(
+        operand ? arguments.b + index * arguments.b_stride : arguments.a + index * arguments.a_stride, arguments.depth);
+}
 
 /** Publishes the tile's row norms and its column norms as 32-bit words, as
  *  @c nk_cross_publish_norms_b32_simt_ does: a Gram matrix sums its columns' own, and a packed B's
@@ -691,8 +767,11 @@ void nk_cross_tile_bf16_metal_(nk_cross_metric_metal_t metric, constant nk_cross
         nk_cross_fold_slab_f32_metal_(metric, arguments, shared, thread_index, sums, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    if (metric != nk_cross_dot_metal_k)
+    if (metric != nk_cross_dot_metal_k) {
+        norm = nk_cross_line_norm_bf16_metal_(arguments, first_row, first_column, thread_index / side,
+                                              thread_index % side, norm);
         nk_cross_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
+    }
     nk_cross_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, sums);
 }
 
@@ -873,7 +952,7 @@ nk_define_cross_pack_rows_metal_(u8, metal, u32, nk_u8_lane_sumsq_metal_, 0)
 nk_define_cross_pack_rows_metal_(i4, metal, u32, nk_i4_lane_sumsq_metal_, 0)
 nk_define_cross_pack_rows_metal_(u4, metal, u32, nk_u4_lane_sumsq_metal_, 0)
 nk_define_cross_pack_rows_metal_(f16, metal, f32, nk_f16_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(bf16, metal, f32, nk_bf16_lane_sumsq_metal_, 0)
+nk_define_cross_pack_rows_metal_(bf16, metal, whole, nk_bf16_sumsq_rescanned_metal_, 0)
 nk_define_cross_pack_rows_metal_(e4m3, metal, f32, nk_e4m3_lane_sumsq_metal_, 0)
 nk_define_cross_pack_rows_metal_(e5m2, metal, f32, nk_e5m2_lane_sumsq_metal_, 0)
 nk_define_cross_pack_rows_metal_(e3m2, metal, f32, nk_e3m2_lane_sumsq_metal_, 0)
@@ -919,7 +998,7 @@ float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm) {
     state.exponent = dot_exponent;
     float const normalized = nk_cross_scaled_dot_metal_(state, nk_cross_tensor_product_metal_(a_inverse, b_inverse));
     float const distance = 1 - normalized;
-    return distance > 0 ? distance : 0;
+    return distance < 0 ? 0.0f : distance;
 }
 
 float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
@@ -938,7 +1017,8 @@ float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
     nk_cross_scaled_add_metal_(state, -doubled_mantissa, b_exponent);
     uint const squared_bits = nk_cross_scaled_bits_metal_(state.sum, state.exponent);
     float const squared = as_type<float>(squared_bits);
-    if ((squared_bits & 0x80000000) || (squared_bits & 0x7fffffff) == 0 || isnan(squared)) return 0;
+    if ((squared_bits & 0x7fffffff) > 0x7f800000) return squared;
+    if ((squared_bits & 0x80000000) || (squared_bits & 0x7fffffff) == 0) return 0;
     if ((squared_bits & 0x7f800000) != 0) return sqrt(squared);
     int exponent;
     float const mantissa = nk_cross_float_mantissa_metal_(squared, exponent);
@@ -1286,12 +1366,12 @@ void nk_cross_scaled_store_tile_metal_(nk_cross_metric_metal_t metric, constant 
     }
 }
 
-nk_define_cross_pack_rows_metal_(mxfp8e4m3, metal, scaled, nk_cross_scaled_norm_mxfp8e4m3_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp8e5m2, metal, scaled, nk_cross_scaled_norm_mxfp8e5m2_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp6e2m3, metal, scaled, nk_cross_scaled_norm_mxfp6e2m3_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp6e3m2, metal, scaled, nk_cross_scaled_norm_mxfp6e3m2_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp4, metal, scaled, nk_cross_scaled_norm_mxfp4_metal_, 32)
-nk_define_cross_pack_rows_metal_(nvfp4, metal, scaled, nk_cross_scaled_norm_nvfp4_metal_, 16)
+nk_define_cross_pack_rows_metal_(mxfp8e4m3, metal, whole, nk_cross_scaled_norm_mxfp8e4m3_metal_, 32)
+nk_define_cross_pack_rows_metal_(mxfp8e5m2, metal, whole, nk_cross_scaled_norm_mxfp8e5m2_metal_, 32)
+nk_define_cross_pack_rows_metal_(mxfp6e2m3, metal, whole, nk_cross_scaled_norm_mxfp6e2m3_metal_, 32)
+nk_define_cross_pack_rows_metal_(mxfp6e3m2, metal, whole, nk_cross_scaled_norm_mxfp6e3m2_metal_, 32)
+nk_define_cross_pack_rows_metal_(mxfp4, metal, whole, nk_cross_scaled_norm_mxfp4_metal_, 32)
+nk_define_cross_pack_rows_metal_(nvfp4, metal, whole, nk_cross_scaled_norm_nvfp4_metal_, 16)
 
 /*  Each block-scaled dtype's @b [64,64] tile on the SIMT cores, each block's sums scaled into
  *  compensated pairs; a distance tile's norms run sequentially per row, after the diagonal exit. */

@@ -352,6 +352,9 @@ void nk_cross_tile_bf16_apple9_(nk_cross_metric_metal_t metric, constant nk_cros
         nk_cross_fold_step_bf16_apple9_(metric, arguments, shared, thread_index, simdgroup, sums, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    if (metric != nk_cross_dot_metal_k)
+        norm = nk_cross_line_norm_bf16_metal_(arguments, first_row, first_column, thread_index / side,
+                                              thread_index % side, norm);
     nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane, sums,
                                 norm);
 }

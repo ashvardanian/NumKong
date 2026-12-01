@@ -460,6 +460,7 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna4_(nk_cross_metric_t metric, nk_diago
                                          b_fragments);
             nk_dots_bf16_multiply_cdna4_(accumulators, a_fragments, b_fragments);
         }
+        nk_cross_rescan_norms_bf16_cdna3_(row_squares, column_squares, arguments, first_row, first_column, real_norms);
         nk_cross_finish_tile_cdna3_(nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, 1.0f, metric, band, arguments,
                                     &shared, first_row, first_column, slabs, accumulators, integer_norms, real_norms,
                                     sums);
@@ -863,8 +864,17 @@ NUMKONG_DEVICE void nk_cross_tile_u4_cdna4_(nk_cross_metric_t metric, nk_diagona
 
 #pragma region BF16
 
+/** Rescans the norms of a BF16 pack near F32's range, after the pack kernel wrote them. */
+static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
+    nk_dots_pack_bf16_cdna4_finish_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t,
+                                           nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
+                                           nk_size_t columns_end, nk_size_t depth_values_padded) {
+    nk_cross_pack_finish_bf16_simt_(b, column_count, depth, b_stride, b_packed, columns_begin, columns_end,
+                                    depth_values_padded);
+}
 nk_define_cross_pack_rocm_(bf16, cdna4, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_bf16_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
+                           (void const *)nk_dots_pack_bf16_cdna4_finish_kernel_)
 nk_define_cross_rocm_(dot, bf16, cdna4, cdna3, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 
@@ -873,7 +883,7 @@ nk_define_cross_rocm_(dot, bf16, cdna4, cdna3, bf16, bf16, f32, /*depth_simd_dim
 #pragma region F16
 
 nk_define_cross_pack_rocm_(f16, cdna4, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_f16_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f16, cdna4, cdna3, f16, f16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 
@@ -882,7 +892,7 @@ nk_define_cross_rocm_(dot, f16, cdna4, cdna3, f16, f16, f32, /*depth_simd_dimens
 #pragma region E5M2
 
 nk_define_cross_pack_rocm_(e5m2, cdna4, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e5m2_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -891,7 +901,7 @@ nk_define_cross_rocm_(dot, e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dim
 #pragma region E4M3
 
 nk_define_cross_pack_rocm_(e4m3, cdna4, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e4m3_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -900,7 +910,7 @@ nk_define_cross_rocm_(dot, e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dim
 #pragma region E3M2
 
 nk_define_cross_pack_rocm_(e3m2, cdna4, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e3m2_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -909,7 +919,7 @@ nk_define_cross_rocm_(dot, e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dim
 #pragma region E2M3
 
 nk_define_cross_pack_rocm_(e2m3, cdna4, e2m3, e2m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e2m3_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -919,7 +929,7 @@ nk_define_cross_rocm_(dot, e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dim
 
 nk_define_cross_pack_rocm_(e2m1, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/f32,
                            nk_e2m1_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m1, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 
@@ -928,7 +938,7 @@ nk_define_cross_rocm_(dot, e2m1, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd
 #pragma region I8
 
 nk_define_cross_pack_rocm_(i8, cdna4, i8, i8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i8_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i8, cdna4, cdna3, i8, i8, i32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -937,7 +947,7 @@ nk_define_cross_rocm_(dot, i8, cdna4, cdna3, i8, i8, i32, /*depth_simd_dimension
 #pragma region I4
 
 nk_define_cross_pack_rocm_(i4, cdna4, i4x2, i4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i4_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i4, cdna4, cdna3, i4x2, i4x2, i32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 
@@ -946,7 +956,7 @@ nk_define_cross_rocm_(dot, i4, cdna4, cdna3, i4x2, i4x2, i32, /*depth_simd_dimen
 #pragma region U8
 
 nk_define_cross_pack_rocm_(u8, cdna4, u8, u8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u8_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u8, cdna4, cdna3, u8, u8, u32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 
@@ -955,7 +965,7 @@ nk_define_cross_rocm_(dot, u8, cdna4, cdna3, u8, u8, u32, /*depth_simd_dimension
 #pragma region U4
 
 nk_define_cross_pack_rocm_(u4, cdna4, u4x2, u4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u4_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u4, cdna4, cdna3, u4x2, u4x2, u32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 

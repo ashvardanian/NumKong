@@ -2890,8 +2890,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_skylake(nk_bf16_t const *x, nk_f32_
             for (nk_size_t start = 0; start < columns; start += 64) {
                 nk_size_t const count = columns - start < 64 ? columns - start : 64;
                 nk_f32_t partial_sum, partial_sumsq;
-                nk_reduce_moments_chunked_bf16_skylake_(group_input + start, count, sizeof(nk_bf16_t), &partial_sum,
-                                                        &partial_sumsq);
+                nk_reduce_moments_contiguous_bf16_skylake_(group_input + start, count, &partial_sum, &partial_sumsq);
                 sumsq += partial_sumsq;
             }
             nk_each_rmsnorm_output_bf16_skylake_(

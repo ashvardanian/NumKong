@@ -5563,7 +5563,8 @@ NUMKONG_INLINE void nk_dots_column_sumsq_finish_sapphireamx_(__m512 const accumu
 }
 
 /** Sums of squares of @p column_count columns, at most 16, of a BF16 B read as @p depth rows of
- *  @p b_stride bytes, in the lane order of @c nk_dots_reduce_sumsq_bf16_skylake_. */
+ *  @p b_stride bytes, in the lane order of @c nk_dots_reduce_sumsq_bf16_skylake_ and rescanned like
+ *  it near F32's range. */
 NUMKONG_INLINE void nk_dots_column_sumsq_bf16_sapphireamx_(nk_bf16_t const *b, nk_size_t b_stride, nk_size_t depth,
                                                            nk_size_t column_count, nk_f32_t *norms) {
     nk_size_t const chunk = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
@@ -5581,6 +5582,10 @@ NUMKONG_INLINE void nk_dots_column_sumsq_bf16_sapphireamx_(nk_bf16_t const *b, n
             accumulators_f32x16[lane] = _mm512_fmadd_ps(values_f32x16, values_f32x16, accumulators_f32x16[lane]);
         }
         nk_dots_column_sumsq_finish_sapphireamx_(accumulators_f32x16, column_count, norms);
+    }
+    for (nk_size_t column = 0; column < column_count; column++) {
+        nk_f32_t sum;
+        nk_reduce_moments_rescan_bf16_serial_(b + column, depth, b_stride, &sum, norms + column);
     }
 }
 

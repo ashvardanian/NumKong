@@ -41,45 +41,32 @@ extern "C" {
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512bf16", "f16c", "fma", "bmi", "bmi2")
 #endif
 
-/** Adds 32 BF16 lanes to the moments, summing lanes of 2^64 and up scaled by 2^-64. */
-NUMKONG_INLINE void nk_reduce_moments_split_bf16x32_genoa_( //
-    __m512i data_i16x32, __m512 *sum_low_f32x16,            //
-    __m512 *sum_high_f32x16, __m512 *sumsq_f32x16) {
-    // The split keeps mixed-sign partial sums in F32 range; scaling keeps Inf and NaN.
-    __m512bh const ones_bf16x32 = nk_m512bh_from_m512i_(_mm512_set1_epi16(0x3F80));
-    __m512bh const high_scale_bf16x32 = nk_m512bh_from_m512i_(_mm512_set1_epi16(0x1F80));
-    __m512i const magnitude_i16x32 = _mm512_and_si512(data_i16x32, _mm512_set1_epi16(0x7FFF));
-    __mmask32 const high_m32 = _mm512_cmpge_epu16_mask(magnitude_i16x32, _mm512_set1_epi16(0x5F80));
-    __m512bh const low_bf16x32 = nk_m512bh_from_m512i_(_mm512_maskz_mov_epi16((__mmask32)~high_m32, data_i16x32));
-    __m512bh const high_bf16x32 = nk_m512bh_from_m512i_(_mm512_maskz_mov_epi16(high_m32, data_i16x32));
-    __m512bh const data_bf16x32 = nk_m512bh_from_m512i_(data_i16x32);
-    *sum_low_f32x16 = _mm512_dpbf16_ps(*sum_low_f32x16, low_bf16x32, ones_bf16x32);
-    *sum_high_f32x16 = _mm512_dpbf16_ps(*sum_high_f32x16, high_bf16x32, high_scale_bf16x32);
-    *sumsq_f32x16 = _mm512_dpbf16_ps(*sumsq_f32x16, data_bf16x32, data_bf16x32);
-}
-
 NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_genoa_( //
     nk_bf16_t const *data_ptr, nk_size_t count,               //
-    nk_f32_t *sum_low_ptr, nk_f32_t *sum_high_ptr, nk_f32_t *sumsq_ptr) {
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
 
-    __m512 sum_low_f32x16 = _mm512_setzero_ps(), sum_high_f32x16 = _mm512_setzero_ps();
+    // bf16(1.0) = 0x3F80. Pack 32 of them as __m512bh.
+    __m512bh ones_bf16x32 = nk_m512bh_from_m512i_(_mm512_set1_epi16(0x3F80));
+    __m512 sum_f32x16 = _mm512_setzero_ps();
     __m512 sumsq_f32x16 = _mm512_setzero_ps();
     nk_size_t idx = 0;
 
-    for (; idx + 32 <= count; idx += 32)
-        nk_reduce_moments_split_bf16x32_genoa_(_mm512_loadu_si512(data_ptr + idx), &sum_low_f32x16, &sum_high_f32x16,
-                                               &sumsq_f32x16);
+    for (; idx + 32 <= count; idx += 32) {
+        __m512bh data_bf16x32 = nk_m512bh_from_m512i_(_mm512_loadu_si512(data_ptr + idx));
+        sum_f32x16 = _mm512_dpbf16_ps(sum_f32x16, data_bf16x32, ones_bf16x32);
+        sumsq_f32x16 = _mm512_dpbf16_ps(sumsq_f32x16, data_bf16x32, data_bf16x32);
+    }
 
     // Tail: masked load for remaining elements (< 32)
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         __mmask32 tail_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, (unsigned int)remaining);
-        nk_reduce_moments_split_bf16x32_genoa_(_mm512_maskz_loadu_epi16(tail_m32, data_ptr + idx), &sum_low_f32x16,
-                                               &sum_high_f32x16, &sumsq_f32x16);
+        __m512bh data_bf16x32 = nk_m512bh_from_m512i_(_mm512_maskz_loadu_epi16(tail_m32, data_ptr + idx));
+        sum_f32x16 = _mm512_dpbf16_ps(sum_f32x16, data_bf16x32, ones_bf16x32);
+        sumsq_f32x16 = _mm512_dpbf16_ps(sumsq_f32x16, data_bf16x32, data_bf16x32);
     }
 
-    *sum_low_ptr = nk_reduce_add_f32x16_skylake_(sum_low_f32x16);
-    *sum_high_ptr = nk_reduce_add_f32x16_skylake_(sum_high_f32x16);
+    *sum_ptr = nk_reduce_add_f32x16_skylake_(sum_f32x16);
     *sumsq_ptr = nk_reduce_add_f32x16_skylake_(sumsq_f32x16);
 }
 
@@ -87,26 +74,21 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_genoa_( //
 NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_genoa_(        //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_size_t stride_elements = stride / sizeof(nk_bf16_t);
-    int aligned = (stride % sizeof(nk_bf16_t) == 0);
-    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (!aligned) nk_reduce_moments_strided_bf16_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
-    else {
-        nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
-        nk_f32_t sum_low = 0, sum_high = 0, sumsq = 0;
-        for (nk_size_t start = 0; start < count; start += chunk_limit) {
-            nk_bf16_t const *chunk_ptr = data_ptr + start * stride_elements;
-            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_f32_t chunk_low, chunk_high, chunk_sumsq;
-            if (stride_elements == 1)
-                nk_reduce_moments_contiguous_bf16_genoa_(chunk_ptr, chunk_count, &chunk_low, &chunk_high, &chunk_sumsq);
-            else
-                nk_reduce_moments_split_bf16_serial_(chunk_ptr, chunk_count, stride, &chunk_low, &chunk_high,
-                                                     &chunk_sumsq);
-            sum_low += chunk_low, sum_high += chunk_high, sumsq += chunk_sumsq;
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)((nk_byte_t const *)data_ptr + start * stride);
+        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_f32_t sum, sumsq;
+        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_genoa_(chunk_ptr, chunk_count, &sum, &sumsq);
+        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
+            *sum_ptr = sum, *sumsq_ptr = sumsq;
+            return;
         }
-        *sum_ptr = nk_reduce_moments_join_bf16_serial_(sum_low, sum_high), *sumsq_ptr = sumsq;
+        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
     }
+    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_e4m3_genoa_( //

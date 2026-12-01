@@ -175,8 +175,7 @@ void nk_cross_row_norms_bf16_apple10_(constant nk_cross_arguments_metal_t &argum
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_cross_simdgroups_apple10_k) {
         ulong const address = nk_cross_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_bf16_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address ? nk_bf16_sumsq_rescanned_metal_(address, arguments.depth, lane, nullptr, 1) : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle)

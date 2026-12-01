@@ -364,6 +364,33 @@ nk_define_lane_sumsq_simt_(e2m1, 32)
 
 #undef nk_define_lane_sumsq_simt_
 
+/** The squares of the @p depth BF16 values of @p row summed in fixed point on one thread and
+ *  rounded once to F32. Outlined, as only columns near F32's range reach it. */
+static __device__ __noinline__ nk_f32_t nk_bf16_sumsq_fixed_simt_(nk_byte_t const *row, nk_size_t depth) {
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t index = 0; index < depth; ++index) {
+        nk_reduce_fixed_moments_add_bf16_serial_(&moments, (nk_u16_t)(row[2 * index] | row[2 * index + 1] << 8));
+        if ((index & 0x3FFFFFFFu) == 0x3FFFFFFFu) nk_reduce_fixed_moments_carry_bf16_serial_(&moments);
+    }
+    nk_f32_t sum, sumsq;
+    nk_reduce_fixed_moments_round_bf16_serial_(&moments, &sum, &sumsq);
+    return sumsq;
+}
+
+/** Rescans in fixed point the norms of a BF16 pack's columns @p columns_begin to @p columns_end,
+ *  one thread a column, whose F32 sums of squares near F32's range, as the CPU packs rescan theirs.
+ *  The norms follow the @p column_count packed rows of @p depth_values_padded values. */
+NUMKONG_DEVICE void nk_cross_pack_finish_bf16_simt_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
+                                                    nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
+                                                    nk_size_t columns_end, nk_size_t depth_values_padded) {
+    nk_f32_t *norms = (nk_f32_t *)(b_packed + sizeof(nk_cross_packed_buffer_header_t) +
+                                   column_count * depth_values_padded * sizeof(nk_bf16_t));
+    for (nk_size_t column = columns_begin + (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; column < columns_end;
+         column += (nk_size_t)gridDim.x * blockDim.x)
+        if (!nk_reduce_moments_in_range_bf16_serial_(norms[column], depth))
+            norms[column] = nk_bf16_sumsq_fixed_simt_(b + column * b_stride, depth);
+}
+
 NUMKONG_DEVICE nk_u64_t nk_i8_lane_sumsq_simt_(unsigned char const *row, nk_size_t depth, unsigned lane,
                                                unsigned char const *, nk_f32_t) {
     nk_u64_t sum = 0;
@@ -1249,6 +1276,33 @@ NUMKONG_DEVICE void nk_cross_stage_slab_u4_b4x8_simt_(nk_cross_tile_arguments_t 
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_cross_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
+    }
+}
+
+/** The F32 squared @p norm of BF16 line @p index of the @p count lines at @p lines, @p stride bytes
+ *  apart, rescanned in fixed point when it nears F32's range. */
+NUMKONG_DEVICE nk_f32_t nk_cross_line_norm_bf16_simt_(nk_byte_t const *lines, nk_size_t stride, nk_size_t index,
+                                                      nk_size_t count, nk_size_t depth, nk_f32_t norm) {
+    if (index >= count || nk_reduce_moments_in_range_bf16_serial_(norm, depth)) return norm;
+    return nk_bf16_sumsq_fixed_simt_(lines + index * stride, depth);
+}
+
+/** Rescans the merged F32 norms of the BF16 rows this thread publishes, and of its columns for a
+ *  Gram matrix, as @c nk_cross_line_norm_bf16_simt_ does, before the tile uses them. */
+NUMKONG_DEVICE void nk_cross_rescan_norms_bf16_simt_(nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, nk_fui32_t a_norms[nk_cross_loads_simt_k],
+                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
+    if (threadIdx.x % nk_cross_slab_simt_k) return;
+#pragma unroll
+    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+        unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
+                                  step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+        a_norms[step].f = nk_cross_line_norm_bf16_simt_(arguments->a, arguments->a_stride, first_row + tile_row,
+                                                        arguments->rows_end, arguments->depth, a_norms[step].f);
+        if (nk_cross_symmetric_simt_(band))
+            b_norms[step].f = nk_cross_line_norm_bf16_simt_(arguments->b, arguments->b_stride, first_column + tile_row,
+                                                            arguments->column_count, arguments->depth, b_norms[step].f);
     }
 }
 

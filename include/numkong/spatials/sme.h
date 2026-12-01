@@ -56,7 +56,9 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_sme_streaming_(nk_bf16_t const
         svbfloat16_t values_bf16x = svld1_bf16(predicate_b16x, (nk_bf16_for_arm_simd_t const *)(data + i));
         accumulator_f32x = svbfdot_f32(accumulator_f32x, values_bf16x, values_bf16x);
     }
-    return nk_svaddv_f32_(svptrue_b32(), accumulator_f32x);
+    nk_f32_t sum, sumsq = nk_svaddv_f32_(svptrue_b32(), accumulator_f32x);
+    nk_reduce_moments_rescan_bf16_serial_(data, count, sizeof(nk_bf16_t), &sum, &sumsq);
+    return sumsq;
 }
 
 NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e4m3_sme_streaming_(nk_e4m3_t const *data,

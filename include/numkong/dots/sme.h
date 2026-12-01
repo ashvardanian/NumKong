@@ -2160,14 +2160,23 @@ NUMKONG_INLINE void nk_dots_pack_bf16_tiles_sme_(           //
     nk_bf16_t const *b, nk_size_t columns, nk_size_t depth, //
     nk_size_t b_stride, void *b_packed, nk_size_t columns_begin, nk_size_t columns_end) {
     nk_size_t tile_begin, tile_end;
+    nk_size_t const vector_bytes = nk_cntb_sme_();
     nk_size_t const norms_offset = nk_dots_pack_window_sme_(b_packed, columns, depth,
-                                                            nk_size_divide_round_up_(depth, 2), nk_cntb_sme_(),
+                                                            nk_size_divide_round_up_(depth, 2), vector_bytes,
                                                             columns_begin, columns_end, &tile_begin, &tile_end);
+    nk_f32_t *norms = (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset);
     nk_start_sme_streaming_();
     nk_dots_pack_bf16_sme_streaming_(b, b_stride, columns, depth,
-                                     (nk_u16_t *)((char *)b_packed + sizeof(nk_dots_sme_packed_header_t)),
-                                     (nk_f32_t *)((char *)b_packed + norms_offset), tile_begin, tile_end);
+                                     (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_sme_packed_header_t)), norms,
+                                     tile_begin, tile_end);
     nk_stop_sme_streaming_();
+    nk_size_t const tile_dimension = vector_bytes / sizeof(nk_f32_t);
+    for (nk_size_t column = tile_begin * tile_dimension; column < nk_min_of_two(columns, tile_end * tile_dimension);
+         ++column) {
+        nk_f32_t sum;
+        nk_reduce_moments_rescan_bf16_serial_((nk_bf16_t const *)((nk_byte_t const *)b + column * b_stride), depth,
+                                              sizeof(nk_bf16_t), &sum, norms + column);
+    }
 }
 
 /** Byte offsets of a block-scaled SME pack: header, values, FP4 block factors, relative norms and
@@ -4498,14 +4507,22 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_sme(nk_bf16_t const *b, nk_
                                                          nk_size_t columns_end, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t tile_begin, tile_end;
+    nk_size_t const vector_bytes = nk_cntb_sme_();
     nk_size_t const norms_offset = nk_dots_pack_window_sme_(b_packed, columns, depth,
-                                                            nk_size_divide_round_up_(depth, 2), nk_cntb_sme_(),
+                                                            nk_size_divide_round_up_(depth, 2), vector_bytes,
                                                             columns_begin, columns_end, &tile_begin, &tile_end);
+    nk_f32_t *norms = (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset);
     nk_start_sme_streaming_();
     nk_dots_pack_transposed_bf16_sme_streaming_(
-        b, b_stride, columns, depth, (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_sme_packed_header_t)),
-        (nk_f32_t *)((nk_byte_t *)b_packed + norms_offset), tile_begin, tile_end);
+        b, b_stride, columns, depth, (nk_u16_t *)((nk_byte_t *)b_packed + sizeof(nk_dots_sme_packed_header_t)), norms,
+        tile_begin, tile_end);
     nk_stop_sme_streaming_();
+    nk_size_t const tile_dimension = vector_bytes / sizeof(nk_f32_t);
+    for (nk_size_t column = tile_begin * tile_dimension; column < nk_min_of_two(columns, tile_end * tile_dimension);
+         ++column) {
+        nk_f32_t sum;
+        nk_reduce_moments_rescan_bf16_serial_(b + column, depth, b_stride, &sum, norms + column);
+    }
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,

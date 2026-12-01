@@ -1943,10 +1943,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_rvv_( //
     nk_bf16_t const *data_ptr, nk_size_t count,             //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
-    nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
-    vfloat32m2_t const zeros_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
-    vfloat32m2_t sum_low_f32m2 = zeros_f32m2, sum_high_f32m2 = zeros_f32m2;
+    vfloat32m2_t sum_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     vfloat32m2_t sumsq_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
 
     for (nk_size_t vector_length; count > 0; count -= vector_length, data_ptr += vector_length) {
@@ -1955,22 +1952,13 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_rvv_( //
 
         // Convert bf16 → f32 (m1 → m2)
         vfloat32m2_t data_f32m2 = nk_bf16m1_to_f32m2_rvv_(data_u16m1, vector_length);
-        vbool16_t high_b16 = __riscv_vmfge_vf_f32m2_b16(__riscv_vfabs_v_f32m2(data_f32m2, vector_length),
-                                                        high_threshold, vector_length);
-        vfloat32m2_t low_f32m2 = __riscv_vmerge_vvm_f32m2(data_f32m2, zeros_f32m2, high_b16, vector_length);
-        vfloat32m2_t high_f32m2 = __riscv_vmerge_vvm_f32m2(zeros_f32m2, data_f32m2, high_b16, vector_length);
-        sum_low_f32m2 = __riscv_vfadd_vv_f32m2_tu(sum_low_f32m2, sum_low_f32m2, low_f32m2, vector_length);
-        sum_high_f32m2 = __riscv_vfmacc_vf_f32m2_tu(sum_high_f32m2, high_scale, high_f32m2, vector_length);
+        sum_f32m2 = __riscv_vfadd_vv_f32m2_tu(sum_f32m2, sum_f32m2, data_f32m2, vector_length);
         sumsq_f32m2 = __riscv_vfmacc_vv_f32m2_tu(sumsq_f32m2, data_f32m2, data_f32m2, vector_length);
     }
 
     // Horizontal reduction
     vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
-    nk_f32_t sum_low = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(sum_low_f32m2, zero_f32m1, max_vector_length));
-    nk_f32_t sum_high = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(sum_high_f32m2, zero_f32m1, max_vector_length));
-    *sum_ptr = nk_reduce_moments_join_bf16_serial_(sum_low, sum_high),
+    *sum_ptr = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m2_f32m1(sum_f32m2, zero_f32m1, max_vector_length)),
     *sumsq_ptr = __riscv_vfmv_f_s_f32m1_f32(
         __riscv_vfredusum_vs_f32m2_f32m1(sumsq_f32m2, zero_f32m1, max_vector_length));
 }
@@ -1979,10 +1967,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_bf16_rvv_(          //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-    // Terms of 2^64 and up are summed scaled by 2^-64, so mixed-sign partial sums stay in F32.
-    nk_f32_t const high_threshold = 18446744073709551616.0f, high_scale = 5.42101086242752217e-20f;
-    vfloat32m2_t const zeros_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
-    vfloat32m2_t sum_low_f32m2 = zeros_f32m2, sum_high_f32m2 = zeros_f32m2;
+    vfloat32m2_t sum_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     vfloat32m2_t sumsq_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     unsigned char const *ptr = (unsigned char const *)data_ptr;
 
@@ -1992,24 +1977,38 @@ NUMKONG_INLINE void nk_reduce_moments_strided_bf16_rvv_(          //
 
         // Convert bf16 → f32 (m1 → m2)
         vfloat32m2_t data_f32m2 = nk_bf16m1_to_f32m2_rvv_(data_u16m1, vector_length);
-        vbool16_t high_b16 = __riscv_vmfge_vf_f32m2_b16(__riscv_vfabs_v_f32m2(data_f32m2, vector_length),
-                                                        high_threshold, vector_length);
-        vfloat32m2_t low_f32m2 = __riscv_vmerge_vvm_f32m2(data_f32m2, zeros_f32m2, high_b16, vector_length);
-        vfloat32m2_t high_f32m2 = __riscv_vmerge_vvm_f32m2(zeros_f32m2, data_f32m2, high_b16, vector_length);
-        sum_low_f32m2 = __riscv_vfadd_vv_f32m2_tu(sum_low_f32m2, sum_low_f32m2, low_f32m2, vector_length);
-        sum_high_f32m2 = __riscv_vfmacc_vf_f32m2_tu(sum_high_f32m2, high_scale, high_f32m2, vector_length);
+        sum_f32m2 = __riscv_vfadd_vv_f32m2_tu(sum_f32m2, sum_f32m2, data_f32m2, vector_length);
         sumsq_f32m2 = __riscv_vfmacc_vv_f32m2_tu(sumsq_f32m2, data_f32m2, data_f32m2, vector_length);
     }
 
     // Horizontal reduction
     vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
-    nk_f32_t sum_low = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(sum_low_f32m2, zero_f32m1, max_vector_length));
-    nk_f32_t sum_high = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(sum_high_f32m2, zero_f32m1, max_vector_length));
-    *sum_ptr = nk_reduce_moments_join_bf16_serial_(sum_low, sum_high),
+    *sum_ptr = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m2_f32m1(sum_f32m2, zero_f32m1, max_vector_length)),
     *sumsq_ptr = __riscv_vfmv_f_s_f32m1_f32(
         __riscv_vfredusum_vs_f32m2_f32m1(sumsq_f32m2, zero_f32m1, max_vector_length));
+}
+
+/** Sums and squares @p count BF16 values @p stride apart, in chunks the accumulators hold. */
+NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_rvv_(          //
+    nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
+    int aligned = (stride % sizeof(nk_bf16_t) == 0);
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * __riscv_vsetvlmax_e32m2();
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)((nk_byte_t const *)data_ptr + start * stride);
+        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_f32_t sum, sumsq;
+        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_rvv_(chunk_ptr, chunk_count, &sum, &sumsq);
+        else if (aligned) nk_reduce_moments_strided_bf16_rvv_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
+            *sum_ptr = sum, *sumsq_ptr = sumsq;
+            return;
+        }
+        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
+    }
+    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
 }
 
 NUMKONG_INLINE vuint16m1_t nk_fp16m1_to_comparable_u16m1_rvv_(vuint16m1_t raw_u16m1, nk_size_t vector_length) {
@@ -3487,13 +3486,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_rvv(               //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_size_t stride_elements = stride / sizeof(nk_bf16_t);
-    int aligned = (stride % sizeof(nk_bf16_t) == 0);
-
-    if (count == 0) *sum_ptr = 0.0f, *sumsq_ptr = 0.0f;
-    else if (!aligned) nk_reduce_moments_strided_bf16_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
-    else if (stride_elements == 1) nk_reduce_moments_contiguous_bf16_rvv_(data_ptr, count, sum_ptr, sumsq_ptr);
-    else nk_reduce_moments_strided_bf16_rvv_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
+    nk_reduce_moments_chunked_bf16_rvv_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
 

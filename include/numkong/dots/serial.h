@@ -595,6 +595,7 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_f16_serial_(nk_f16_t const *data, n
 NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_serial_(nk_bf16_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_strided_bf16_serial_(data, count, stride, &sum, &sumsq);
+    nk_reduce_moments_rescan_bf16_serial_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e4m3_serial_(nk_e4m3_t const *data, nk_size_t count, nk_size_t stride) {

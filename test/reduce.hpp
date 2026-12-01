@@ -12,11 +12,15 @@
 #ifndef NUMKONG_TEST_REDUCE_HPP
 #define NUMKONG_TEST_REDUCE_HPP
 
-#include <cmath> // `std::ldexp`, `std::ilogb`
+#include <cmath>   // `std::ldexp`, `std::ilogb`
+#include <cstddef> // `std::byte`
+#include <cstring> // `std::memcpy`
 
-#include <algorithm>   // `std::fill_n`
-#include <random>      // `std::uniform_int_distribution`
-#include <type_traits> // `std::is_same_v`
+#include <algorithm>        // `std::fill_n`
+#include <initializer_list> // `std::initializer_list`
+#include <limits>           // `std::numeric_limits`
+#include <random>           // `std::uniform_int_distribution`
+#include <type_traits>      // `std::is_same_v`
 
 #include "numkong/reduce.hpp" // `nk::reduce_moments`, `nk::reduce_minmax`
 
@@ -90,18 +94,22 @@ error_stats_t test_reduce_moments(typename input_type_::reduce_moments_kernel_t 
     auto buffer = make_vector<input_type_>(backend, n * (max_stride_k + sizeof(input_type_)));
     auto sum = make_vector<sum_t>(backend, 1);
     auto sumsq = make_vector<sumsq_t>(backend, 1);
-    auto compare = [&](backend_vector<input_type_, backend_type_> const &input, std::size_t count, std::size_t stride) {
+    auto compare_against = [&](backend_vector<input_type_, backend_type_> const &input, std::size_t count,
+                               std::size_t stride, backend_vector<input_type_, backend_type_> const &oracle,
+                               std::size_t oracle_stride) -> bool {
         stats.error_bound = nk_reduce_moments_error_bound(input_type_::dtype(), count);
         backend.call(kernel, input.raw_values_data(), count, stride, sum.raw_values_data(), sumsq.raw_values_data());
         if (!stats.expect_status(backend.synchronize())) return false;
         sum_reference_t sum_reference;
         sumsq_reference_t sumsq_reference;
-        reduce_moments_reference<input_type_, sum_reference_t, sumsq_reference_t>(input.values_data(), count, stride,
-                                                                                  &sum_reference, &sumsq_reference);
+        reduce_moments_reference<input_type_, sum_reference_t, sumsq_reference_t>(
+            oracle.values_data(), count, oracle_stride, &sum_reference, &sumsq_reference);
         stats.accumulate(sum[0], sum_reference);
         stats.accumulate(sumsq[0], sumsq_reference);
         return true;
     };
+    auto compare = [&](backend_vector<input_type_, backend_type_> const &input, std::size_t count,
+                       std::size_t stride) -> bool { return compare_against(input, count, stride, input, stride); };
     // Long runs of the largest magnitude overflow any narrow accumulator that is not split in time.
     if constexpr (input_type_::bits_per_dimension() <= 16 && nk::dimensions_per_value<input_type_>() == 1) {
         std::size_t const count = 1'048'577;
@@ -114,6 +122,75 @@ error_stats_t test_reduce_moments(typename input_type_::reduce_moments_kernel_t 
         std::fill_n(extremes.values_data(), extremes.size_values(), value);
         if (!compare(extremes, 33, sizeof(input_type_)) || !compare(extremes, count, sizeof(input_type_)) ||
             !compare(extremes, count, 8 * sizeof(input_type_)))
+            return stats;
+    }
+    // BF16 shares F32's range: sums cancelling near it stay finite, and non-finite ones stay IEEE.
+    if constexpr (std::is_same_v<input_type_, bf16_t>) {
+        // Each buffer ends at its last value, so a kernel reading past it trips the sanitizers.
+        auto place = [&](std::initializer_list<double> head, std::initializer_list<double> tail, std::size_t count,
+                         std::size_t step = 1) -> backend_vector<input_type_, backend_type_> {
+            auto values = make_vector<input_type_>(backend, (count - 1) * step + 1);
+            std::size_t index = 0;
+            for (double value : head) values[step * index++] = narrow<input_type_>(value);
+            index = count - tail.size();
+            for (double value : tail) values[step * index++] = narrow<input_type_>(value);
+            return values;
+        };
+        std::size_t const bytes = sizeof(input_type_);
+        if (!compare(place({0x1p127, -0x1p103, 0x1p127, -0x1p103}, {}, 4), 4, bytes) || // exactly F32_MAX
+            !compare(place({0x1p127, 0x1p127, -0x1p103, -0x1p103}, {}, 4), 4, bytes) ||
+            !compare(place({-0x1p127, 0x1p103, -0x1p127, 0x1p103}, {}, 4), 4, bytes) ||
+            !compare(place({0x1p127, -0x1p103, 0x1p127, -0x1p103}, {}, 4, 3), 4, 3 * bytes) ||
+            !compare(place({0x1p127, -0x1p127, 0x1p127}, {}, 3), 3, bytes) ||
+            !compare(place({0x1p-133, 0, 0, 0, 1, -1}, {}, 6), 6, bytes)) // a subnormal body, a cancelling tail
+            return stats;
+        // Values 3 bytes apart: the rescan reads each unaligned, and the oracle reads them aligned
+        backend_vector<input_type_, backend_type_> const aligned = place({0x1p127, -0x1p103, 0x1p127, -0x1p103}, {}, 4);
+        backend_vector<input_type_, backend_type_> unaligned = make_vector<input_type_>(backend, 6);
+        for (std::size_t index = 0; index != 4; ++index)
+            std::memcpy(reinterpret_cast<std::byte *>(unaligned.values_data()) + 3 * index,
+                        aligned.values_data() + index, bytes);
+        if (!compare_against(unaligned, 4, 3, aligned, bytes)) return stats;
+        std::size_t const count = 2'097'155; // spans the chunks of every tier
+        if (!compare(place({0x1p127, -0x1p103}, {0x1p127, -0x1p103}, count), count, bytes)) return stats;
+        // Squares 1/8 ULP below F32_MAX, whose 3-value tail rounds up when grouped
+        auto squares = place({0x1p63, 0x1p63, 0x1p63, 69 * 0x1p52, 0, 0, 0, 246 * 0x1p52, 0, 0, 0, 2032 * 0x1p52}, {},
+                             47);
+        for (std::size_t pack = 3; pack != 11; ++pack) squares[pack * 4 + 3] = narrow<input_type_>(0x1.8p50);
+        for (std::size_t index = 44; index != 47; ++index) squares[index] = narrow<input_type_>(0x1p51);
+        if (!compare(squares, 47, bytes)) return stats;
+        // An in-range serial chunk whose rounded squares and the next chunk's sum past F32_MAX
+        auto chunks = place({2032 * 0x1p52, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50, 0x1.8p50,
+                             0x1.8p50, 0x1p51, 0x1p51, 0x1p51},
+                            {0x1p63, 0x1p63, 0x1p63, 69 * 0x1p52, 246 * 0x1p52}, 65'541);
+        if (!compare(chunks, 65'541, bytes)) return stats;
+        auto expect_exact = [&](backend_vector<input_type_, backend_type_> const &input, std::size_t count,
+                                double expected_sum, double expected_sumsq) -> bool {
+            backend.call(kernel, input.raw_values_data(), count, bytes, sum.raw_values_data(), sumsq.raw_values_data());
+            if (!stats.expect_status(backend.synchronize())) return false;
+            auto same = [](double actual, double expected) -> bool {
+                return std::isnan(expected) ? std::isnan(actual) : actual == expected;
+            };
+            return stats.expect_true(same(to_double(sum[0]), expected_sum) && same(to_double(sumsq[0]), expected_sumsq),
+                                     "BF16 moments at F32's range break IEEE");
+        };
+        auto expect_classes = [&](std::initializer_list<double> values, double expected_sum,
+                                  double expected_sumsq) -> bool {
+            return expect_exact(place(values, {}, values.size()), values.size(), expected_sum, expected_sumsq);
+        };
+        double const nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+        // Ones across many GPU blocks, then a pair whose squares overflow: every block's sum counts
+        std::size_t const spread = 65'538;
+        backend_vector<input_type_, backend_type_> ones = place({}, {0x1p127, -0x1p127}, spread);
+        std::fill_n(ones.values_data(), spread - 2, narrow<input_type_>(1.0));
+        if (!expect_exact(ones, spread, 65'536, inf)) return stats;
+        if (!expect_classes({nan, 1}, nan, nan) || !expect_classes({inf, 1}, inf, inf) ||
+            !expect_classes({-inf, 1}, -inf, inf) || !expect_classes({inf, -inf}, nan, inf) ||
+            !expect_classes({inf, nan}, nan, nan) || !expect_classes({-inf, 0x1p127, 0x1p127}, -inf, inf) ||
+            !expect_classes({0x1p127, -inf, 0x1p127}, -inf, inf) || !expect_classes({0x1p127, 0x1p127}, inf, inf) ||
+            !expect_classes({-0x1p127, -0x1p127}, -inf, inf) || !expect_classes({0x1p127, -0x1p127}, 0, inf) ||
+            !expect_classes({0x1p127, -0x1p127, 0x1p-133}, 0x1p-133, inf) ||
+            !expect_classes({0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, 0x1p-73, 0x1p-148))
             return stats;
     }
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
