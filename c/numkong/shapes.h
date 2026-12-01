@@ -11,11 +11,15 @@
  *  - Chamfer: the mean distance from every point to its nearest partner, both ways, halved
  *  - Wasserstein-Procrustes: the transport distance after a rotation or reflection fit to the plan
  *  - Gromov-Wasserstein: the transport distance between the two clouds' own distance matrices
+ *  - Warping-Procrustes: the residual along the best warping path of two ordered chains after the
+ *    best proper rigid fit
  *
- *  None of the last four needs a correspondence between points, and the two sides may differ in
- *  size: a 20-atom molecule scores against a 60-atom one without padding or resampling. Every kind
- *  is invariant to rotation, reflection and translation, and between normalized packs to scale as
- *  well, so mirror images score as equals and the returned rotation's determinant tells them apart.
+ *  None of the four unordered kinds needs a correspondence between points, and the two sides may
+ *  differ in size: a 20-atom molecule scores against a 60-atom one without padding or resampling.
+ *  Warping-Procrustes finds the correspondence of two ordered chains itself, so they may differ in
+ *  size too. Every kind is invariant to rotation and translation, the unordered kinds to reflection
+ *  as well, so mirror images score as equals and the returned rotation's determinant tells them
+ *  apart, and between normalized packs every kind is invariant to scale.
  *
  *  @section shapes_packing Packing
  *
@@ -118,24 +122,25 @@
  *
  *  @section shapes_workspace Workspace
  *
- *  A transport plan depends on both clouds, so it cannot live in either pack, and Chamfer keeps the
- *  shorter cloud's running minima. These kinds take a caller's workspace on an
- *  @c nk_default_alignment_k boundary, of a size the @c nk_workspace_t record of their
- *  @c *_packed_workspace_* query accepts for each side's largest cloud: Θ(min(n, m)) bytes for
- *  Chamfer, zero on GPUs, Θ(n + m) for Wasserstein-Procrustes and Θ(n² + m² + n × m) for
- *  Gromov-Wasserstein. The CPU capabilities take one fixed size and refuse less. Metal takes from
- *  one pair's slots up to 1,024 pairs', in steps of one pair. CUDA and ROCm take from one pair slot
- *  up, in steps of one slot. Where the bounds size a workspace, in CPU Chamfer and in transport, a
- *  pack above its side's largest cloud is refused where the host reads the packs, and its pairs
- *  score NaN on CUDA and ROCm, whose host cannot. Hausdorff, RMSD and GPU Chamfer read no bound.
- *  Every capability scores a grid of empty clouds as zeros.
+ *  A transport plan depends on both clouds, so it cannot live in either pack, Chamfer keeps the
+ *  shorter cloud's running minima, and Warping-Procrustes keeps a warping grid. These kinds take a
+ *  caller's workspace on an @c nk_default_alignment_k boundary, of a size the @c nk_workspace_t
+ *  record of their @c *_packed_workspace_* query accepts for each side's largest cloud: Θ(min(n,m))
+ *  bytes for Chamfer, zero on GPUs, Θ(n+m) for Wasserstein-Procrustes, Θ(n²+m²+nm) for
+ *  Gromov-Wasserstein and Θ(max(n,m)²) for Warping-Procrustes. The CPU capabilities take one fixed
+ *  size and refuse less. Metal takes from one pair's slots up to 1,024 pairs', in steps of one
+ *  pair. CUDA and ROCm take from one pair slot up, in steps of one slot. Where the bounds size a
+ *  workspace, in CPU Chamfer, in transport and in Warping-Procrustes, a pack above its side's
+ *  largest cloud is refused where the host reads the packs, and its pairs score NaN on CUDA and
+ *  ROCm, whose host cannot. Hausdorff, RMSD and GPU Chamfer read no bound. Every capability scores
+ *  a grid of empty clouds as zeros.
  *
  *  Every backend of a kind takes the same parameters:
  *
  *  - RMSD takes none of them
  *  - Hausdorff takes a limit and rotations
  *  - Chamfer takes a limit, a workspace and rotations
- *  - Wasserstein-Procrustes and Gromov-Wasserstein take a workspace and rotations
+ *  - the transport kinds and Warping-Procrustes take a workspace and rotations
  */
 #ifndef NUMKONG_SHAPES_H
 #define NUMKONG_SHAPES_H

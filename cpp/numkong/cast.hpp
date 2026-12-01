@@ -139,7 +139,13 @@ to_type_ cast(from_type_ value) noexcept {
     }
 }
 
-/** @copydoc cast(from_type_) */
+/**
+ *  @brief Converts one scalar through @c nk_cast_best, within @p capabilities and on @p stream.
+ *  @param[in] value The scalar to convert.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The converted scalar and the status of the cast.
+ */
 template <a_numeric_dtype from_type_, a_numeric_dtype to_type_>
 expected<to_type_> cast(from_type_ value, nk_capability_t capabilities, nk_stream_t stream) noexcept {
     to_type_ result {};

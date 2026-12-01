@@ -1,12 +1,14 @@
 # NumKong for C
 
 NumKong's native SDK is the reference surface for the project.
-The plain C ABI exposes every kernel family directly: dot products, dense distances, binary metrics, probability divergences, geospatial solvers, curved-space kernels, sparse intersections, many-to-many shape distances, packed matrix multiplication, symmetric self-similarity, late-interaction scoring, elementwise arithmetic, reductions, type conversions, scalar math, and trigonometry.
+The plain C ABI exposes every kernel family directly: dot products, dense distances, binary metrics, probability divergences, geospatial solvers, curved-space kernels, sparse intersections, many-to-many shape distances, alignments of ordered chains, packed matrix multiplication, symmetric self-similarity, late-interaction scoring, attention, elementwise arithmetic, training gradients, reductions, type conversions, scalar math, and trigonometry.
 The ABI is stable, versioned, and callable from any language that can load a shared library.
 There is no runtime overhead: no hidden thread pool, no implicit allocation, no garbage collector interaction.
-The [C++ SDK](../cpp/README.md) is a typed layer over this ABI, adding result promotion and owning containers.
+The [C++ SDK](../cpp/README.md) is a typed layer over this ABI, adding result promotion over the owning containers of `numkong::types`.
 
 ## Quickstart
+
+This program asks which capabilities the CPU runs, prepares the thread, and takes the dot product of two `f32` arrays through its `_best` dispatch point:
 
 ```c
 #include <numkong/numkong.h>
@@ -45,14 +47,25 @@ Packing handles internal layout itself and does not require caller-side alignmen
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                                                                                             | [OpenBLAS][openblas]                                              | [Eigen][eigen]                                                                          |
-| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
-| Operation families           | dots, distances, binary, probability, geospatial, curved, shapes, sparse, MaxSim, elementwise, reductions, cast, trig               | dense linear algebra only                                         | dense LA, some reductions and elementwise                                               |
-| Precision                    | Sub-byte to Float64 dtypes; automatic widening per scalar type; Kahan-compensated summation; 0 ULP Float32/Float64 where applicable | Float32, Float64 only; same-type in/out; no compensated summation | Float16/BFloat16 partial; no Float8 or sub-byte; manual casts; no compensated summation |
-| Runtime SIMD dispatch        | per call, by capability mask, across x86, Arm, RISC-V, and GPUs                                                                     | load-time CPU detection; one kernel set per process               | compile-time ISA flags only                                                             |
-| Packed matrix, GEMM-like     | `nk_dots_pack_*` — pack once, reuse across query batches                                                                            | internal opaque packing per GEMM call; no persistent packed form  | no equivalent packed reuse abstraction                                                  |
-| Symmetric kernels, SYRK-like | skips duplicate pairs, up to 2x speedup for self-distance                                                                           | `SSYRK`/`DSYRK` for rank-k updates                                | `.selfadjointView` for rank-k updates                                                   |
-| Memory model                 | Caller-owned buffers; the C++ SDK adds containers with per-container allocators                                                     | Caller-managed buffers; no container abstraction                  | Lazy expression templates avoid most temporaries; `aligned_allocator` provided          |
+| Feature                      | NumKong                | [OpenBLAS][openblas]   | [Eigen][eigen]                 |
+| :--------------------------- | :--------------------- | :--------------------- | :----------------------------- |
+| Operation families           | beyond linear algebra¹ | dense linear algebra   | dense linear algebra and more² |
+| Precision                    | sub-byte to Float64³   | Float32 and Float64⁴   | partial Float16 and BFloat16⁵  |
+| Runtime SIMD dispatch        | per call⁶              | once, at load time     | at compile time                |
+| Packed matrix, GEMM-like     | `nk_dots_pack_*`⁷      | opaque, inside a call  | none                           |
+| Symmetric kernels, SYRK-like | skips duplicate pairs⁸ | `SSYRK` and `DSYRK`    | `.selfadjointView`             |
+| Memory model                 | caller-owned buffers⁹  | caller-managed buffers | expression templates¹⁰         |
+
+> ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, gradients, reductions, casts and trigonometry.
+> ² Some reductions and elementwise operations.
+> ³ Each scalar type widens automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP where applicable.
+> ⁴ Inputs and outputs share one type, and sums are not compensated.
+> ⁵ No Float8 or sub-byte types, casts are manual, and sums are not compensated.
+> ⁶ By capability mask, across x86, Arm, RISC-V, Power, LoongArch and GPUs.
+> ⁷ Pack once, then reuse the packed form across query batches.
+> ⁸ Up to 2x faster for self-distances.
+> ⁹ The C++ SDK adds containers with per-container allocators.
+> ¹⁰ Lazy expression templates avoid most temporaries, and `aligned_allocator` is provided.
 
 [openblas]: https://github.com/OpenMathLib/OpenBLAS
 [eigen]: https://gitlab.com/libeigen/eigen
@@ -393,6 +406,43 @@ Between normalized packs, a rotation takes column cloud `b` onto row cloud `a` a
 
 In C++, [`nk::shapes_packed`](../cpp/README.md#many-to-many-shape-distances) owns many packs in one allocation.
 
+## Chain Alignments
+
+The alignments family compares ordered chains, like protein backbones, curves or poses, through a correspondence of their points, which it finds and fits.
+`nk_alignment_*` is the semiglobal alignment of a similarity matrix with affine gaps, free at both ends, `nk_warping_*` the dynamic time warping of a cost matrix anchored at both corners, and `nk_superposition_*` the proper rotation and translation taking the paired points of one chain onto another, by Kabsch's method.
+Every call is one-to-one over `f64` or `f32` inputs, and the two dynamic programs take the caller's workspace and optional bands, which limit each row to a window of columns.
+
+```c
+nk_f64_t const similarities[] = {2, -1, -1, -1, 2, -1, -1, -1, 2}; // 3 rows of 3 columns
+nk_size_t const alignment = nk_default_alignment_k;
+nk_workspace_t scratch = {0};
+nk_alignment_workspace_f64_best(3, 3, &scratch, capabilities, NULL);
+nk_size_t const workspace_bytes = scratch.fastest_bytes;
+void *workspace = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
+nk_u32_t path_rows[6], path_columns[6]; // room for rows + columns pairs
+nk_size_t path_count = 0;
+nk_f64_t score = 0;
+nk_alignment_f64_best(similarities, 3, 3, 3 * sizeof(nk_f64_t), NULL, NULL, 1.0, 0.5, path_rows, path_columns, 6,
+                      &path_count, &score, workspace, workspace_bytes, capabilities, NULL);
+
+nk_f64_t const moving[] = {0, 0, 0, 1, 0, 0, 1, 1, 0}, target[] = {0, 0, 1, 0, 1, 1, -1, 1, 1}; // 3 points each
+nk_f64_t rotation[9], translation[3], rmsd = 0; // target ≈ rotation × moving + translation
+nk_superposition_f64_best(moving, 3, target, 3, path_rows, path_columns, path_count, rotation, translation, &rmsd,
+                          capabilities, NULL);
+```
+
+Paths list `(row, column)` pairs in order, so the matched pairs of an alignment feed a superposition directly.
+In the shapes family, [Warping-Procrustes](../include/numkong/shapes/README.md#ordered-chains) alternates warping and superposition between every pair of packed chains.
+
+## Training Gradients
+
+The backward kernels recompute what they need from the forward's inputs and write `f32` gradients.
+`nk_each_swiglu_gradients_*` and `nk_each_rmsnorm_gradients_*` differentiate the fused SwiGLU and grouped RMSNorm for `f32`, `f16` and `bf16` inputs.
+`nk_each_crossentropy_*` takes the softmax cross-entropy of each row of `f32` or `bf16` logits against its target class, and writes its gradient in the same pass.
+For C = A × Bᵀ, `nk_dots_packed_gradients_*` sums the gradient of C times A into the gradient of B, for `bf16` and `f16`.
+The gradient of A is the packed product of C's gradient against B, packed by `nk_dots_pack_transposed_*`, which reads a matrix stored as depth rows of columns values.
+`nk_attention_packed_gradients_*` writes the query, key and value gradients of attention, as the [attention guide](../include/numkong/attention/README.md) describes.
+
 ## Capabilities and Devices
 
 Linking the library is the default, and the way to ship one binary across many CPU generations.
@@ -407,19 +457,27 @@ Ask for `enabled` unless you specifically mean one of the raw axes.
 The two axes are independent, and conflating them fails quietly rather than loudly: a binary whose ISA probes failed still reports this machine's full `detected` mask while containing no SIMD kernels at all.
 To dispatch over fewer capabilities, pass a narrower mask to the call itself; there is no process-wide setting to change.
 
-| Word       | Question                                                      | When                                                                                                       | Scope                         |
-| :--------- | :------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure, as CMake compiles `probes/<capability>.c`, then compile, as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_` | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile, as `NUMKONG_TARGET_<CAPABILITY>`                                                                  | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile, as both macros default where no build writes them, and at runtime where no OS is asked            | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime, as `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report, the latter asking the driver        | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime, as `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report                                      | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime, `detected` and `compiled` at once, less a refused AMX grant                                       | The device                    |
+| Word       | Question                                                      | When                     | Scope                         |
+| :--------- | :------------------------------------------------------------ | :----------------------- | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure, then compile¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile²                 | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile³                 | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴                 | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime⁵                 | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime⁶                 | The device                    |
+
+> ¹ As CMake compiles `probes/<capability>.c`, then as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_`.
+> ² As `NUMKONG_TARGET_<CAPABILITY>`.
+> ³ As both macros default where no build writes them, and at runtime where no OS is asked.
+> ⁴ As `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report, the latter asking the driver.
+> ⁵ As `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report.
+> ⁶ `detected` and `compiled` at once, less a refused AMX grant.
 
 A monoversioned build names one machine: one CPU, and at most one GPU architecture per vendor that every GPU in it shares.
 It compiles the best capability that machine runs and folds every dispatch row to it, and CMake refuses two CUDA or two ROCm architectures with `NUMKONG_MULTIVERSIONED=OFF`.
 On any other machine, or under a mask narrowed below the folded capability, a dispatch point answers `nk_missing_kernel_k`, never a crash or a slower kernel.
 The scalar math and element conversions, like `nk_f32_sqrt_best` and `nk_f16_to_f32_best`, return values rather than statuses, so their rows keep every kernel.
+A dispatch point of a family or dtype the build leaves out answers `nk_unsupported_k` instead, as [Building and Cross-Compiling](#building-and-cross-compiling) describes.
 
 `nk_configure_thread_cpu` prepares the calling thread for the capabilities it is given, and only those.
 Most capabilities need nothing: AMX on Linux costs one `arch_prctl` syscall, which grants tile state to the whole process, and fused BF16 dot products on Arm cost one `FPCR` write per thread.
@@ -474,12 +532,16 @@ The library compiles every capability whose probe in `probes/` compiles, each sc
 LASX, POWER9 and POWER10 scope that way only under GCC 15 or newer; Clang's intrinsics headers stay closed without `-mlasx`, `-mcpu=power9` or `-mcpu=power10`.
 Header-only units enable the capabilities their own flags name.
 
+`NUMKONG_FAMILIES` and `NUMKONG_DTYPES` are semicolon-separated lists of the kernel families and dtypes the libraries compile, every one by default.
+`scalar` and `cast` always compile, a family needs the families whose kernels it calls, like `dots` needs `dot` and `reduce`, and CMake refuses a list that leaves one out.
+A dispatch point or finder of a left-out family or dtype answers `nk_unsupported_k`, so a smaller library keeps every entry point.
+
 ## Threading Model
 
 The C library creates no threads, uses no OpenMP, and keeps no hidden thread pool.
 Its shared and static builds link pthreads only for `pthread_once`, which runs capability detection once per process.
 Parallelism is host-controlled: partition work across row ranges and dispatch through [ForkUnion](https://github.com/ashvardanian/ForkUnion), `std::thread`, or any external scheduler, as the [C++ guide](../cpp/README.md#parallelism) shows.
-The Python and Node bindings parallelize their batched calls through `src/parallel.c`, which the C library never links: OpenMP on Linux and FreeBSD, Grand Central Dispatch on macOS, and the system thread pool on Windows.
+The Python and Node bindings parallelize their batched calls through `src/parallel.c`, which the C library never links: OpenMP on Linux and FreeBSD where the compiler provides it and POSIX threads otherwise, Grand Central Dispatch on macOS, and the system thread pool on Windows.
 
 ## External Memory
 

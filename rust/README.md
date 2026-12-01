@@ -10,6 +10,8 @@ That matters for fp16, bf16, fp8, packed bits, and strided reductions.
 
 ## Quickstart
 
+This program prepares the calling thread for the kernels, then takes the dot product of two `f32` arrays:
+
 ```rust
 use numkong::{Capabilities, Dot};
 
@@ -42,15 +44,23 @@ The `parallel` feature is the intended native orchestration layer.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                                                                               | [nalgebra][nalgebra]                                 | [ndarray][ndarray]                                   |
-| :--------------------------- | :-------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------------- |
-| Operation families           | dots, distances, binary, probability, geospatial, curved, shapes, sparse, MaxSim, elementwise, reductions, cast, trig | linear algebra, decompositions                       | general n-dimensional arithmetic                     |
-| Precision                    | BFloat16 through sub-byte; automatic widening; Kahan summation; 0 ULP in Float32/Float64                              | Float32/Float64 only; no widening; standard accuracy | Float32/Float64 only; no widening; standard accuracy |
-| Runtime SIMD dispatch        | per call, the highest capability the CPU runs and the build holds, across x86, Arm, RISC-V                            | none                                                 | none                                                 |
-| Packed matrix, GEMM-like     | pack once, reuse across query batches                                                                                 | standard matmul; no persistent packing               | `dot` for matmul; no persistent packing              |
-| Symmetric kernels, SYRK-like | skip duplicate pairs, up to 2x speedup for self-distance                                                              | no duplicate-pair skipping                           | no duplicate-pair skipping                           |
-| Memory model                 | Caller-owned; `Tensor`/`DotsPackedMatrix` support custom allocators                                                   | Heap-allocated matrices; custom storage trait        | Heap-allocated; no custom allocator support          |
-| Host-side parallelism        | row-range partitioning via reusable `ThreadPool`; no hidden threads                                                   | Rayon-based parallelism possible                     | Rayon-based parallelism possible                     |
+| Feature                      | NumKong                         | [nalgebra][nalgebra]           | [ndarray][ndarray]                |
+| :--------------------------- | :------------------------------ | :----------------------------- | :-------------------------------- |
+| Operation families           | beyond linear algebra¹          | linear algebra, decompositions | n-dimensional arithmetic          |
+| Precision                    | sub-byte to Float64²            | Float32 and Float64 only³      | Float32 and Float64 only³         |
+| Runtime SIMD dispatch        | per call⁴                       | none                           | none                              |
+| Packed matrix, GEMM-like     | pack once, reuse across batches | matmul, no packing             | `dot`, no packing                 |
+| Symmetric kernels, SYRK-like | skips duplicate pairs⁵          | no duplicate-pair skipping     | no duplicate-pair skipping        |
+| Memory model                 | caller-owned⁶                   | heap matrices, custom storage  | heap arrays, no custom allocators |
+| Host-side parallelism        | reusable `ThreadPool`⁷          | Rayon, optionally              | Rayon, optionally                 |
+
+> ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, reductions, casts and trigonometry.
+> ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ³ No widening, at standard accuracy.
+> ⁴ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
+> ⁵ Up to 2x faster for self-distances.
+> ⁶ `Tensor` and `DotsPackedMatrix` take custom allocators.
+> ⁷ Partitioning rows, with no hidden threads.
 
 [nalgebra]: https://github.com/dimforge/nalgebra
 [ndarray]: https://github.com/rust-ndarray/ndarray
@@ -95,6 +105,7 @@ Backend selection follows the target architecture.
 ARM gets NEON, SVE, and SME, with SME available on Linux, FreeBSD, and macOS.
 x86-64 gets Haswell (AVX2), Skylake/Ice Lake/Sapphire Rapids AVX-512 variants, and AMX on Linux and Windows only.
 RISC-V gets RVV backends on Linux and FreeBSD.
+Power gets POWER9 VSX and POWER10 MMA, and LoongArch gets LASX, only when the C compiler `build.rs` drives is GCC 15 or newer.
 WebAssembly gets the one SIMD capability the Rust target declares, as the next section shows.
 A backend the compiler cannot build is left out, and `NUMKONG_MARCH=native` tunes the scaffolding for the build host, as described in [CONTRIBUTING.md](../CONTRIBUTING.md#target-baseline-policy).
 
@@ -276,6 +287,8 @@ assert!(jaccard_sets > 0.0 && jaccard_sets < 1.0); // |A ∩ B| / |A ∪ B|
 ```
 
 ## Probability Metrics
+
+Kullback-Leibler divergence depends on which distribution comes first, while Jensen-Shannon does not, as the asserts check:
 
 ```rust
 use numkong::{JensenShannon, KullbackLeibler};
@@ -674,6 +687,27 @@ results.resize(clouds.len() * clouds.len(), 0.0_f32);
 workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.fastest_bytes, 0_u8);
 stream.scope(|scope| packs.chamfers_on(scope, &packs, &mut results, None, limit, &mut workspace))?;
 ```
+
+## Chain Alignments
+
+`Alignments`, implemented for `f64` and `f32`, compares ordered chains, like protein backbones or time series, one pair at a time.
+`alignment` is the semiglobal alignment of a similarity matrix with affine gaps, `warping` the dynamic time warping of a cost matrix anchored at both corners, and `superposition` the proper rotation and translation taking the paired points of one chain onto another.
+Paths land in the caller's `path_rows` and `path_columns`, each at least `rows + columns` long, and the two dynamic programs take a workspace of `workspace_bytes` bytes, aligned to `DEFAULT_ALIGNMENT`.
+
+```rust
+use numkong::{Alignments, DEFAULT_ALIGNMENT};
+
+let costs = [0.0_f64, 1.0, 1.0, 0.0];
+let bytes = f64::workspace_bytes(2, 2).unwrap();
+let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
+let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
+let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
+let workspace = &mut backing[offset..offset + bytes];
+let (count, cost) = f64::warping(&costs, 2, 2, &mut rows, &mut columns, workspace).unwrap();
+assert_eq!((count, cost), (2, 0.0));
+```
+
+`superposition` takes both chains as slices of `[f64; 3]` points and the path's rows and columns as its pairs, and returns a `Superposition` holding the rotation, the translation and the RMSD.
 
 ## Tolerance Comparison
 

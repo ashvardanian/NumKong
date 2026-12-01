@@ -6135,7 +6135,7 @@ constexpr value_ref<value_type_> dimension_ref_at_(void *value, std::size_t sub_
 template <typename value_type_>
 using value_copy = std::remove_cvref_t<decltype(dimension_at_<value_type_>(nullptr, 0))>;
 
-/** One dimension read in place, the twin of @ref value_ref: a const reference, or a packed code. */
+/** One dimension read in place, the twin of @c value_ref: a const reference, or a packed code. */
 template <typename value_type_>
 using value_cref =
     std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ const &, value_copy<value_type_>>;
@@ -6336,8 +6336,8 @@ namespace ashvardanian::numkong {
  *  - <tt>{}</tt> — clean float value, composes with C++23 range formatting
  *  - <tt>{:#}</tt> — annotated: <tt>3.14 [0x4248]</tt>
  *  - <tt>{:.2f}</tt> — precision/type forwarded to @c std::formatter<float>
- *  - <tt>{:x}</tt> / <tt>{:#x}</tt> / <tt>{:X}</tt> — hex bits, with an optional @c 0x prefix
- *  - <tt>{:b}</tt> / <tt>{:#b}</tt> — binary bits, with an optional @c 0b prefix
+ *  - <tt>{:x}</tt> / <tt>{:\#x}</tt> / <tt>{:X}</tt> — hex bits, with an optional @c 0x prefix
+ *  - <tt>{:b}</tt> / <tt>{:\#b}</tt> — binary bits, with an optional @c 0b prefix
  */
 struct scalar_format_spec_t {
     enum class mode_t : unsigned char { float_val_k, hex_k, binary_k };

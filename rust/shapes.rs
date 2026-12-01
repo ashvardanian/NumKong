@@ -4,6 +4,8 @@
 //! its principal axes, so a pack is the same on every machine. Its methods then score every packed
 //! cloud of one set, the rows, against every packed cloud of another, the columns:
 //!
+//! - [`ShapesPackedMatrix::rmsds`]: the root mean square deviation of matched frames after the
+//!   best rotation
 //! - [`ShapesPackedMatrix::hausdorffs`]: the worst nearest-partner distance either way
 //! - [`ShapesPackedMatrix::chamfers`]: the mean nearest-partner distance both ways, halved
 //! - [`ShapesPackedMatrix::wassersteinprocrustes`]: the exact transport RMSD after the best
@@ -14,14 +16,15 @@
 //! - [`ShapesPackedMatrix::warpingprocrustes`]: the residual along the best warping path of two
 //!   ordered chains after the best proper rigid fit
 //!
-//! Hausdorff, Chamfer and the two transport kinds need no correspondence between points, and the
-//! two sides may differ in size; Warping-Procrustes finds the correspondence of two ordered chains
-//! itself, so they may differ in size too. Every kind is invariant to rotation and translation, the
-//! four unordered kinds to reflection as well, and between packs made by
-//! [`ShapesPackedMatrix::new_normalized`], which divide each cloud by its RMS distance from the
-//! centroid, to scale as well. Distances are `f32` for `f16` clouds and `f64` for the others, and
-//! the optional rotations are row-major `[f32; 9]` matrices taking each column cloud onto each row
-//! cloud through the centroids and scales: `aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā`.
+//! RMSD matches frames one to one. Hausdorff, Chamfer and the two transport kinds need no
+//! correspondence between points, and the two sides may differ in size; Warping-Procrustes finds
+//! the correspondence of two ordered chains itself, so they may differ in size too. Every kind is
+//! invariant to rotation and translation, the four unordered kinds to reflection as well, and
+//! between packs made by [`ShapesPackedMatrix::new_normalized`], which divide each cloud by its RMS
+//! distance from the centroid, to scale as well. Distances are `f32` for `f16` clouds and `f64` for
+//! the others, and the optional rotations are row-major `[f32; 9]` matrices taking each column
+//! cloud onto each row cloud through the centroids and scales:
+//! `aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā`.
 //!
 //! The pack layout is private: the accessors report each cloud's pose and bounds, and
 //! [`ShapesPackedMatrix::unpack`] writes a cloud back in its original pose and scale.

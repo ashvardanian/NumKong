@@ -53,7 +53,8 @@ scalar_type_ sqrt(scalar_type_ value) noexcept {
     return sqrt_(value, default_capabilities());
 }
 
-/** @copydoc sqrt */
+/** The square root of @p value within @p capabilities, or @c missing_kernel_k for a @p stream or a
+ *  mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<scalar_type_> sqrt(scalar_type_ value, nk_capability_t capabilities, nk_stream_t stream) noexcept {
     status_t const status = scalar_status_(capabilities, stream);
@@ -75,7 +76,8 @@ scalar_type_ rsqrt(scalar_type_ value) noexcept {
     return rsqrt_(value, default_capabilities());
 }
 
-/** @copydoc rsqrt */
+/** The reciprocal square root of @p value within @p capabilities, or @c missing_kernel_k for a
+ *  @p stream or a mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<scalar_type_> rsqrt(scalar_type_ value, nk_capability_t capabilities, nk_stream_t stream) noexcept {
     status_t const status = scalar_status_(capabilities, stream);
@@ -99,7 +101,8 @@ scalar_type_ fma(scalar_type_ a, scalar_type_ b, scalar_type_ c) noexcept {
     return fma_(a, b, c, default_capabilities());
 }
 
-/** @copydoc fma */
+/** @p a × @p b + @p c rounded once within @p capabilities, or @c missing_kernel_k for a
+ *  @p stream or a mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<scalar_type_> fma(scalar_type_ a, scalar_type_ b, scalar_type_ c, nk_capability_t capabilities,
                            nk_stream_t stream) noexcept {
@@ -140,7 +143,8 @@ scalar_type_ saturating_add(scalar_type_ a, scalar_type_ b) noexcept {
     return saturating_add_(a, b, default_capabilities());
 }
 
-/** @copydoc saturating_add */
+/** The clamped @p a + @p b within @p capabilities, or @c missing_kernel_k for a @p stream or a
+ *  mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<scalar_type_> saturating_add(scalar_type_ a, scalar_type_ b, nk_capability_t capabilities,
                                       nk_stream_t stream) noexcept {
@@ -181,7 +185,8 @@ scalar_type_ saturating_mul(scalar_type_ a, scalar_type_ b) noexcept {
     return saturating_mul_(a, b, default_capabilities());
 }
 
-/** @copydoc saturating_mul */
+/** The clamped @p a × @p b within @p capabilities, or @c missing_kernel_k for a @p stream or a
+ *  mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<scalar_type_> saturating_mul(scalar_type_ a, scalar_type_ b, nk_capability_t capabilities,
                                       nk_stream_t stream) noexcept {
@@ -210,7 +215,8 @@ int order(scalar_type_ a, scalar_type_ b) noexcept {
     return order_(a, b, default_capabilities());
 }
 
-/** @copydoc order */
+/** The total order of @p a and @p b within @p capabilities, or @c missing_kernel_k for a
+ *  @p stream or a mask without CPU capabilities. */
 template <a_numeric_dtype scalar_type_>
 expected<int> order(scalar_type_ a, scalar_type_ b, nk_capability_t capabilities, nk_stream_t stream) noexcept {
     status_t const status = scalar_status_(capabilities, stream);

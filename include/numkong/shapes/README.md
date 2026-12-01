@@ -2,7 +2,8 @@
 
 NumKong compares 3D point clouds of any size, with no correspondence between their points, scoring every cloud of one list against every cloud of another.
 The uses are shape search over molecules and conformers, protein structures, and scanned or sampled surfaces.
-Every kind is invariant to rotation, reflection and translation, and between normalized packs to scale as well.
+Warping-Procrustes compares ordered chains instead, like protein backbones or trajectories, and finds their correspondence itself by warping one chain onto the other.
+Every kind is invariant to rotation and translation, the unordered kinds to reflection too, and between normalized packs to scale as well.
 
 Chamfer charges every point the distance to its nearest partner in the other cloud, in both directions, and Hausdorff keeps the worst of those charges:
 
@@ -98,6 +99,9 @@ Every capability reduces each input type the same way, so the bounds below hold 
 | Gromov-Wasserstein     | `f64`  | 384 · 2⁻⁵¹                  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
 | Gromov-Wasserstein     | `f32`  | (16 · (n + m) + 288) · 2⁻⁵¹ | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
 | Gromov-Wasserstein     | `f16`  | (4 · (n + m) + 288) · 2⁻²²  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Warping-Procrustes     | `f64`  | 40 · 2⁻⁵¹                   | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
+| Warping-Procrustes     | `f32`  | (n + m + 40) · 2⁻⁵¹         | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
+| Warping-Procrustes     | `f16`  | (n + m + 40) · 2⁻²²         | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
 | Superposed RMSD        | `f64`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
 | Superposed RMSD        | `f32`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
 | Superposed RMSD        | `f16`  | (n + 16) · 2⁻²²             | `nk_rmsds_error_bound`                 | n × spread², squared |
@@ -109,7 +113,7 @@ A rotation entry holds within `nk_shapes_rotation_error_bound`.
 
 ## Superposed RMSD
 
-RMSD is the one kind that needs a correspondence, as between the frames of one molecular dynamics trajectory, where every frame holds the same atoms in the same order.
+RMSD is the one kind that needs a given correspondence, as between the frames of one molecular dynamics trajectory, where every frame holds the same atoms in the same order.
 Clustering such a trajectory takes the RMSD of every pair of frames after the best rotation, which with $G = \sum_i \|x_i\|^2$ over a centered frame and $M = \sum_i a_i b_i^T$ is:
 
 $$
@@ -127,10 +131,24 @@ Each kernel sums every frame's $G$ from its packed points, once per tile of 64 f
 | `f32`      | `f64`     | `f64`         | `f32`         | Kabsch rotation, compensated residual pass |
 | `f16`      | `f32`     | `f32`         | `f16`         | $G_a + G_b - 2\lambda$, clamped at zero    |
 
-These are the rules of the one-to-one Kabsch kernels the shapes family replaced.
+These are the rules of the one-to-one Kabsch kernels the shapes family replaced, while the [alignments family](../alignments/README.md) fits one pair of chains through `nk_superposition_*`.
 Folding into $G_a + G_b - 2 \lambda$ cancels to $\sqrt{\varepsilon}$ of the math type once two frames align, which stays below the rounding of `f16` points but not of `f32` or `f64` ones, so those sum $\|a_i - R b_i\|^2$ directly with TwoProd and TwoSum.
 `nk_shapes_pack_f64` writes `f64` packs with the layout of `f32` ones and `f64` points.
 Packing rounds each rotated point once, which moves an RMSD by at most $\sqrt{3} \, u \, (r_a + r_b)$ for the unit roundoff $u$ of the input type and the largest radii $r$ of the packs.
+
+## Ordered Chains
+
+Warping-Procrustes compares ordered chains, whose points follow one another but need not match one to one, like two protein backbones of different lengths.
+`nk_warpingprocrustes_packed_*` reads the packs of `nk_shapes_pack_*`, which keep the point order, and takes each pair in its canonical order, so the result is symmetric.
+It starts from the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an anchored warping path over the squared residuals $\|a_i - (R b_j + t)\|^2$ and a proper rigid fit over that path:
+
+$$
+\text{WP}(A, B) = \min_{R \in SO(3),\, t,\, W} \sqrt{\sum_{(i, j) \in W} \|a_i - (R b_j + t)\|^2}
+$$
+
+Here $W$ is a warping path from the first pair of points to the last, and the kernel reports the best of its 12 rounds, not a proven minimum.
+Two empty chains are at zero and an empty and a non-empty one at infinity.
+The [alignments family](../alignments/README.md) runs the same warping and superposition one pair at a time over the caller's own matrices.
 
 ## Packing
 

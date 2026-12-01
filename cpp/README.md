@@ -1,6 +1,6 @@
 # NumKong for C++
 
-The C++ SDK is a thin, typed layer over the C ABI of [`c/numkong/`](../c/README.md): every verb forwards to the dispatch point of a C kernel, which runs the best capability a mask allows, and the SDK adds owning containers and views without hiding the dispatch model or the mixed-precision policy.
+The C++ SDK is a thin, typed layer over the C ABI of [`c/numkong/`](../c/README.md): every verb forwards to the dispatch point of a C kernel, which runs the best capability a mask allows, over the owning containers and views of `numkong::types`, without hiding the dispatch model or the mixed-precision policy.
 Results take each input's own type alias, and the wider references that check the kernels live in [`test/`](../test/README.md), never here.
 It stays allocator-aware and close enough to inline through, in two layers.
 The containers live in `include/numkong/`: `types.hpp`, `memory.hpp`, `vector.hpp`, `tensor.hpp`, `matrix.hpp` and `packed.hpp` hold the vocabulary of scalars, allocators, vectors, tensors and packed owners, need only the C headers, and link nothing.
@@ -13,6 +13,8 @@ Overloads over the `nk::a_vector_of` and matrix concepts accept any contiguous r
 Owning types, like `nk::tensor`, `nk::packed_matrix`, `nk::packed_maxsim` and `nk::packed_attention`, allocate through your allocator for repeated workloads.
 
 ## Installation
+
+Fetch the repository at configure time and link the target that matches how much of NumKong you need:
 
 ```cmake
 include(FetchContent)
@@ -27,13 +29,15 @@ FetchContent_MakeAvailable(numkong)
 target_link_libraries(my_target PRIVATE numkong::cpp) # or numkong::header numkong::types
 ```
 
-`numkong::cpp` adds `cpp/` as an include root beside the `c/` of `numkong::abi`, requires C++23, and links `numkong::static`, so the verbs dispatch through the compiled kernels.
+`numkong::cpp` adds `cpp/`, installed into `include/numkong/` beside the C headers, as an include root beside the `c/` and `include/` of `numkong::types`, requires C++23, and links `numkong::static`, so the verbs dispatch through the compiled kernels.
 The supported floor is GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
 Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
 `numkong::header` with `numkong::types` compiles every kernel into your own translation units instead and offers the containers, but not the verbs, which link the library; the [C guide](../c/README.md#installation) lists every target and the header-only trade-off.
 An installed NumKong provides the same targets through `find_package(numkong CONFIG REQUIRED)`.
 
 ## Quickstart
+
+This program takes one dot product through the container overload and another through the raw-pointer overload, then packs a matrix for reuse:
 
 ```cpp
 #include <vector>
@@ -296,6 +300,23 @@ nk::f64_t distances[4];
 status = nk::hausdorffs_packed<nk::f32_t>(packs, packs, distances, 2 * sizeof(nk::f64_t), nullptr,
                                           nk::f64_t::positive_infinity());
 ```
+
+## Chain Alignments
+
+`nk::alignment`, `nk::warping` and `nk::superposition` forward to the [C alignment kernels](../c/README.md#chain-alignments) over `nk::f64_t` or `nk::f32_t` chains, and `nk::alignment_workspace` and `nk::warping_workspace` size the scratch of the two dynamic programs:
+
+```cpp
+nk::f64_t const costs[] = {0, 1, 1, 0}; // 2 rows of 2 columns
+auto [record, status] = nk::warping_workspace<nk::f64_t>(2, 2);
+std::vector<std::byte, nk::aligned_allocator<std::byte>> workspace(record.fastest_bytes);
+nk_u32_t path_rows[4], path_columns[4];
+nk_size_t count = 0;
+nk::f64_t cost;
+status = nk::warping<nk::f64_t>(costs, 2, 2, 2 * sizeof(nk::f64_t), nullptr, nullptr, path_rows, path_columns, 4,
+                                &count, &cost, workspace);
+```
+
+`nk::superposition` takes the path's rows and columns as its pairs and writes the rotation, the translation and the RMSD taking one chain onto the other.
 
 ## MaxSim
 

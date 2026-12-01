@@ -57,6 +57,8 @@ _FloatTypeName = Literal[
 _ComplexTypeName = Literal[
     "complex128",
     "complex64",
+    "bfloat16c",  #! Not supported by NumPy
+    "bf16c",  #! Not supported by NumPy
     "bcomplex32",  #! Not supported by NumPy
     "complex32",  #! Not supported by NumPy
 ]
@@ -407,6 +409,14 @@ class Tensor(memoryview):
 
     def clear(self) -> None:
         """Reset to an empty shape (size 0) while keeping the allocated capacity."""
+        ...
+
+    def moments(self) -> tuple[float, float]:
+        """Return the sum and the sum of squares of all elements."""
+        ...
+
+    def minmax(self) -> tuple[float, int, float, int] | None:
+        """Return `(min_value, min_index, max_value, max_index)`, or None when every element is NaN."""
         ...
 
     def sum(
@@ -2412,6 +2422,9 @@ def dots_packed_gradients(
     float32's range saturates at its largest value. Inputs and outputs are aligned to their dtype,
     and outputs are writable, with rows apart from the inputs and from each other.
 
+    The gradient of `b` and the cast run on the CPU tiers of `capabilities`, every enabled one by
+    default, while the gradient of `a` runs on the tier that packed `b_transposed`.
+
     Args:
       a: The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.
       b_transposed: `b` packed by `dots_pack(b, transposed=True)` in the dtype of `a`.
@@ -2419,8 +2432,6 @@ def dots_packed_gradients(
       a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
       b_gradient: float32 [columns,depth] output, overwritten.
       threads: Worker threads, 0 for every core the affinity mask allows.
-      capabilities: CPU tiers for the gradient of `b` and the cast, every enabled one by default.
-        The gradient of `a` runs on the tier that packed `b_transposed`.
 
     Returns:
       The gradients of `a` and `b`, the given ones or new ones.
@@ -2432,6 +2443,7 @@ def hammings_pack(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
+    out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> PackedMatrix:
@@ -2442,7 +2454,9 @@ def hammings_pack(
     Args:
       b: Source matrix of shape [columns,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Packing dtype, 'uint1' when None.
-      threads: Worker threads.
+      out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
+        least PackedMatrix.pack_size() bytes.
+      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2706,7 +2720,10 @@ def attention_packed_gradients(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
-    """Compute the bf16 query, key and value gradients of `attention_packed` under the same band."""
+    """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
+
+    The KV-cache must be bfloat16, the one dtype `attention_pack` takes with a gradients kernel.
+    """
     ...
 
 # NeoX split-half rotary position embedding.
@@ -2996,3 +3013,60 @@ def warpingprocrustes_packed_workspace(
     ...
 
 # endregion Shapes
+
+# region Alignments
+
+def alignment(
+    similarities: _BufferType,
+    /,
+    *,
+    gap_open: float = 0.0,
+    gap_extend: float = 0.0,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, float]:
+    """Align the rows and columns of a similarity matrix semiglobally, with affine gaps and free end gaps.
+
+    Ties prefer the diagonal, then the row gap, then the column gap.
+
+    Args:
+      similarities: The [rows,columns] float64 or float32 scores, with contiguous rows.
+      gap_open: The cost of a gap's first step.
+      gap_extend: The cost of each further step of a gap.
+
+    Returns:
+      The [matches,2] uint32 matched (row, column) pairs, and the score: the best cell of the last row
+      or column, or zero.
+    """
+    ...
+
+def warping(costs: _BufferType, /, **dispatch: Unpack[_Dispatch]) -> tuple[Tensor, float]:
+    """Warp the rows onto the columns of a cost matrix, anchored at both corners.
+
+    Args:
+      costs: The [rows,columns] float64 or float32 costs, with contiguous rows.
+
+    Returns:
+      The [cells,2] uint32 (row, column) warping path, and its cost.
+    """
+    ...
+
+def superposition(
+    a: _BufferType,
+    b: _BufferType,
+    path: _BufferType,
+    /,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor, float]:
+    """Fit the proper rotation and translation taking the paired points of `a` onto `b`, b ≈ R × a + t.
+
+    Args:
+      a: The [a_count,3] moving points, C-contiguous float64 or float32.
+      b: The [b_count,3] target points, of the same dtype.
+      path: The [pairs,2] uint32 index pairs into `a` and `b`, like alignment() and warping() return.
+
+    Returns:
+      The [3,3] float64 rotation, the [3] float64 translation and the RMSD of the paired points.
+    """
+    ...
+
+# endregion Alignments

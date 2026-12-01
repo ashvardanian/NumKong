@@ -47,6 +47,10 @@ def dots_symmetric(a: np.ndarray) -> np.ndarray:
 | `u4`       | `u32`       | 4-bit unsigned integers, packed nibble pairs     |
 | `u1`       | `u32`       | 1-bit binary packed octets, popcount of AND      |
 
+`nk_dots_pack_transposed_*` packs a B stored as depth rows of columns values, the layout of a plain A × B product, for `f32`, `f16` and `bf16` on every CPU capability that packs them.
+`nk_dots_packed_gradients_*` is the training gradient of the packed B: for `bf16` and `f16` inputs it sums the `f32` gradient of C times A over the rows into an `f32` gradient of B, in row order, on serial, Haswell, Skylake and NEON.
+The gradient of A is then a packed product of C's gradient against B packed through `nk_dots_pack_transposed_*`.
+
 ## Guarantees
 
 Every capability sums each input group the same way, so `nk_dot_error_bound` holds on all of them:

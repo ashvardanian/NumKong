@@ -882,7 +882,7 @@ struct tensor_span {
  *  @brief The bytes a typed @p view spans, as @c std::as_bytes takes a span: the same rank and
  *      outer byte strides, the last extent counting its storage bytes one byte apart.
  *
- *  Empty when the last dimension is strided or ends mid-value, as @ref tensor_view::reshape fails
+ *  Empty when the last dimension is strided or ends mid-value, as @c tensor_view::reshape fails
  *  closed, since its bytes would then not lie end to end.
  */
 template <typename value_type_, std::size_t max_rank_>
@@ -912,7 +912,7 @@ constexpr tensor_span<std::byte, max_rank_> as_writable_bytes(tensor_span<value_
 }
 
 /**
- *  @brief The @p value_type_ values @p bytes hold, the reverse of @ref as_bytes : the same rank and
+ *  @brief The @p value_type_ values @p bytes hold, the reverse of @c as_bytes : the same rank and
  *      outer byte strides, the last extent counting the logical dimensions its bytes store.
  *
  *  Empty when the last dimension's bytes are strided or end mid-value, or when the base or an

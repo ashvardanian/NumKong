@@ -342,6 +342,8 @@ NUMKONG_API void nk_f32_to_e3m2_best(nk_f32_t const *src, nk_e3m2_t *dest, nk_ca
  *
  *  A zero byte decodes to 0, 0xFF to NaN as the block-NaN sentinel, and any other v to 2^(v - 127).
  *
+ *  @param[in] src The scalar to convert.
+ *  @param[out] dest Receives the converted scalar.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -355,6 +357,8 @@ NUMKONG_API void nk_ue8m0_to_f32_best(nk_ue8m0_t const *src, nk_f32_t *dest, nk_
  *  the split sits at the geometric midpoint √2 × 2^e. NaN maps to 0xFF as the block-NaN sentinel,
  *  zero and subnormals map to 0x00, and overflow saturates to 0xFE.
  *
+ *  @param[in] src The scalar to convert.
+ *  @param[out] dest Receives the converted scalar.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -362,6 +366,8 @@ NUMKONG_API void nk_f32_to_ue8m0_best(nk_f32_t const *src, nk_ue8m0_t *dest, nk_
 
 /**
  *  @brief Converts a UE4M3 byte to f32: the NVFP4 scale, an E4M3 with its sign bit forced to 0.
+ *  @param[in] src The scalar to convert.
+ *  @param[out] dest Receives the converted scalar.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -374,6 +380,8 @@ NUMKONG_API void nk_ue4m3_to_f32_best(nk_ue4m3_t const *src, nk_f32_t *dest, nk_
  *  even like the underlying E4M3 encoder, matching the NVFP4 and OCP scale convention. NaN maps to
  *  the E4M3 NaN code 0x7F.
  *
+ *  @param[in] src The scalar to convert.
+ *  @param[out] dest Receives the converted scalar.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -381,7 +389,9 @@ NUMKONG_API void nk_f32_to_ue4m3_best(nk_f32_t const *src, nk_ue4m3_t *dest, nk_
 
 /**
  *  @brief Decode one NVFP4 block (16 elements) to f32.
+ *  @param[in] src The block to decode.
  *  @param[in] tensor_scale The per-tensor multiplier.
+ *  @param[out] dest Receives the 16 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -390,6 +400,9 @@ NUMKONG_API void nk_nvfp4_to_f32x16_best(nk_nvfp4_t const *src, nk_f32_t tensor_
 
 /**
  *  @brief Encode 16 f32 values into one NVFP4 block, deriving a UE4M3 scale via per-block amax.
+ *  @param[in] src The 16 values to encode.
+ *  @param[in] tensor_scale The per-tensor multiplier, divided out before the block scale.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -398,6 +411,8 @@ NUMKONG_API void nk_f32x16_to_nvfp4_best(nk_f32_t const *src, nk_f32_t tensor_sc
 
 /**
  *  @brief Decode one MXFP4 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -405,6 +420,8 @@ NUMKONG_API void nk_mxfp4_to_f32x32_best(nk_mxfp4_t const *src, nk_f32_t *dest, 
 
 /**
  *  @brief Encode 32 f32 values into one MXFP4 block, deriving a UE8M0 scale.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -412,6 +429,8 @@ NUMKONG_API void nk_f32x32_to_mxfp4_best(nk_f32_t const *src, nk_mxfp4_t *dest, 
 
 /**
  *  @brief Decode one MXFP6 E2M3 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -419,6 +438,8 @@ NUMKONG_API void nk_mxfp6e2m3_to_f32x32_best(nk_mxfp6e2m3_t const *src, nk_f32_t
 
 /**
  *  @brief Encode 32 f32 values into one MXFP6 E2M3 block.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -426,6 +447,8 @@ NUMKONG_API void nk_f32x32_to_mxfp6e2m3_best(nk_f32_t const *src, nk_mxfp6e2m3_t
 
 /**
  *  @brief Decode one MXFP6 E3M2 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -433,6 +456,8 @@ NUMKONG_API void nk_mxfp6e3m2_to_f32x32_best(nk_mxfp6e3m2_t const *src, nk_f32_t
 
 /**
  *  @brief Encode 32 f32 values into one MXFP6 E3M2 block.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -440,6 +465,8 @@ NUMKONG_API void nk_f32x32_to_mxfp6e3m2_best(nk_f32_t const *src, nk_mxfp6e3m2_t
 
 /**
  *  @brief Decode one MXFP8 E4M3 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -447,6 +474,8 @@ NUMKONG_API void nk_mxfp8e4m3_to_f32x32_best(nk_mxfp8e4m3_t const *src, nk_f32_t
 
 /**
  *  @brief Encode 32 f32 values into one MXFP8 E4M3 block.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -454,6 +483,8 @@ NUMKONG_API void nk_f32x32_to_mxfp8e4m3_best(nk_f32_t const *src, nk_mxfp8e4m3_t
 
 /**
  *  @brief Decode one MXFP8 E5M2 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -461,6 +492,8 @@ NUMKONG_API void nk_mxfp8e5m2_to_f32x32_best(nk_mxfp8e5m2_t const *src, nk_f32_t
 
 /**
  *  @brief Encode 32 f32 values into one MXFP8 E5M2 block.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -468,6 +501,8 @@ NUMKONG_API void nk_f32x32_to_mxfp8e5m2_best(nk_f32_t const *src, nk_mxfp8e5m2_t
 
 /**
  *  @brief Decode one MXINT8 block (32 elements) to f32.
+ *  @param[in] src The block to decode.
+ *  @param[out] dest Receives the 32 values.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */
@@ -475,6 +510,8 @@ NUMKONG_API void nk_mxint8_to_f32x32_best(nk_mxint8_t const *src, nk_f32_t *dest
 
 /**
  *  @brief Encode 32 f32 values into one MXINT8 block.
+ *  @param[in] src The 32 values to encode.
+ *  @param[out] dest Receives the block.
  *  @param[in] capabilities The CPU's capabilities, like @c nk_capabilities_enabled_cpu reports;
  *      serial always stays.
  */

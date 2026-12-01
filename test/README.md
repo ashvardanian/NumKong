@@ -9,6 +9,8 @@ No GTest dependency — the framework is self-contained in `harness.hpp`.
 
 ### Building
 
+Configure a release build with the tests on, compile it, and run the suite:
+
 ```sh
 cmake -B build_release -D CMAKE_BUILD_TYPE=Release -D NUMKONG_BUILD_TEST=1
 cmake --build build_release --config Release --parallel
@@ -34,6 +36,8 @@ ctest --test-dir build_cuda -R '^numkong_cpu(_shared)?_test$' --output-on-failur
 ```
 
 ### Running
+
+Narrow a run to the cases whose labels match a regex, or relax its exit code and lengthen each case:
 
 ```sh
 NUMKONG_FILTER=dot build_release/numkong_cpu_test             # run only the cases whose labels match "dot"
@@ -180,6 +184,8 @@ Set `NUMKONG_IN_QEMU=1` to shrink test shapes under emulation, and in Python the
 
 ## Rust
 
+Run the crate tests from the repository root, with or without its optional features:
+
 ```sh
 cargo test -p numkong
 cargo test -p numkong -- --nocapture    # with output
@@ -188,6 +194,8 @@ cargo check -p numkong --no-default-features  # no-std compatibility
 ```
 
 ## Python
+
+Install the package in editable mode with both test groups, then run the suite:
 
 ```sh
 pip install -e . --group test --group test-oracles
@@ -240,6 +248,8 @@ A secondary NumPy baseline at native precision — f64 for floats, i64 for integ
 
 ## JavaScript
 
+Run the suite against the Node.js native addon through npm:
+
 ```sh
 npm test                                # Node.js native addon
 ```
@@ -264,6 +274,8 @@ npx playwright test --config test/playwright.config.ts    # Browser via Playwrig
 | `NUMKONG_DIMS`    | `3,16,128,1536` | Comma-separated vector dimensions                             |
 
 ## Swift
+
+Build the package and run its tests through SwiftPM:
 
 ```sh
 swift build && swift test -v

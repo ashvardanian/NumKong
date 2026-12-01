@@ -420,6 +420,8 @@ expected<shapes_packed<value_type_, allocator_type_>> shapes_pack(
 /**
  *  @brief The workspace record of @c warpingprocrustes_packed between batches of up to
  *      @p row_points and @p column_points points.
+ *  @param[in] row_points Most points in any row chain.
+ *  @param[in] column_points Most points in any column chain.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  */
