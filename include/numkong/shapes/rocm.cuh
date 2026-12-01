@@ -27,8 +27,10 @@
 
 /*  Warp shims: the transport stamp reads a team of one warp through them, a workgroup fence
  *  ordering the lanes' global and shared writes without waiting on the other half of a wave64,
- *  xor shuffles folding its scans, and the first lane's words of each half for the rest. */
+ *  xor shuffles folding its scans, and the first lane's words of each half for the rest. The
+ *  block barrier the warp entries meet at is the plain one, as a wavefront arrives whole. */
 NUMKONG_DEVICE void nk_shapes_warp_sync_rocm_(void) { __threadfence_block(); }
+NUMKONG_DEVICE void nk_shapes_block_sync_rocm_(void) { __syncthreads(); }
 NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_rocm_(nk_f64_t value, unsigned offset) {
     return nk_shuffle_xor_f64_rocm_(value, offset);
 }

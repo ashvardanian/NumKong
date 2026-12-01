@@ -36,8 +36,10 @@
 #include "numkong/cuda.cuh"
 
 /*  Warp shims: the transport stamp reads a team of one warp through them, its barrier ordering
- *  the lanes' writes, xor shuffles folding its scans, and lane 0's words for the rest. */
+ *  the lanes' writes, xor shuffles folding its scans, and lane 0's words for the rest. The block
+ *  barrier the warp entries meet at counts threads, as a caller's warp may reach it split. */
 NUMKONG_DEVICE void nk_shapes_warp_sync_cuda_(void) { __syncwarp(0xFFFFFFFFu); }
+NUMKONG_DEVICE void nk_shapes_block_sync_cuda_(void) { __barrier_sync(0); }
 NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_cuda_(nk_f64_t value, unsigned offset) {
     return nk_shuffle_xor_f64_cuda_(value, offset);
 }

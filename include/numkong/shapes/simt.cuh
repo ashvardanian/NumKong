@@ -4868,12 +4868,12 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         nk_f32_t best = nk_wassersteinprocrustes_flips_packed_f16_##vendor##_(a_packed, b_packed, scratch, records,    \
                                                                               rank, warps, lane);                      \
         if (warps == 1) return unit * nk_sqrt_f32_simt_(best);                                                         \
-        __syncthreads();                                                                                               \
+        nk_shapes_block_sync_##vendor##_();                                                                            \
         best = NUMKONG_F32_INF;                                                                                        \
         for (int flip = 0; flip != 8; ++flip)                                                                          \
             best = records[flip * nk_shapes_record_simt_k] < best ? records[flip * nk_shapes_record_simt_k] : best;    \
         /* No warp scores its next pair into records before every warp has read them */                                \
-        __syncthreads();                                                                                               \
+        nk_shapes_block_sync_##vendor##_();                                                                            \
         return unit * nk_sqrt_f32_simt_(best);                                                                         \
     }                                                                                                                  \
                                                                                                                        \
@@ -4944,12 +4944,12 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         nk_f64_t best = nk_wassersteinprocrustes_flips_packed_f32_##vendor##_(a_packed, b_packed, scratch, records,    \
                                                                               rank, warps, lane);                      \
         if (warps == 1) return unit * nk_sqrt_f64_simt_(best);                                                         \
-        __syncthreads();                                                                                               \
+        nk_shapes_block_sync_##vendor##_();                                                                            \
         best = NUMKONG_F64_INF;                                                                                        \
         for (int flip = 0; flip != 8; ++flip)                                                                          \
             best = records[flip * nk_shapes_record_simt_k] < best ? records[flip * nk_shapes_record_simt_k] : best;    \
         /* No warp scores its next pair into records before every warp has read them */                                \
-        __syncthreads();                                                                                               \
+        nk_shapes_block_sync_##vendor##_();                                                                            \
         return unit * nk_sqrt_f64_simt_(best);                                                                         \
     }                                                                                                                  \
                                                                                                                        \
@@ -5219,7 +5219,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         /* A start runs on the warp that kept its plan, tied flips going to the first one */                           \
         unsigned owners[3] = {0, 0, 2 % warps};                                                                        \
         if (warps != 1) {                                                                                              \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
             for (int start = 0; start != 2; ++start) {                                                                 \
                 int const flip = nk_gromov_start_flip_f16_simt_(records, start);                                       \
                 kept_costs[start] = records[flip * nk_shapes_record_simt_k], owners[start] = (unsigned)flip % warps;   \
@@ -5270,10 +5270,10 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             }                                                                                                          \
         }                                                                                                              \
         if (warps != 1) {                                                                                              \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
             for (int start = 0; start != 3; ++start) losses[start] = records[(8 + start) * nk_shapes_record_simt_k];   \
             /* No warp scores its next pair into records before every warp has read them */                            \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
         }                                                                                                              \
         nk_f32_t best = NUMKONG_F32_INF;                                                                               \
         for (int start = 0; start != 3; ++start) best = losses[start] < best ? losses[start] : best;                   \
@@ -5339,7 +5339,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         }                                                                                                              \
         unsigned owners[3] = {0, 0, 2 % warps};                                                                        \
         if (warps != 1) {                                                                                              \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
             for (int start = 0; start != 2; ++start) {                                                                 \
                 int const flip = nk_gromov_start_flip_f32_simt_(records, start);                                       \
                 kept_costs[start] = records[flip * nk_shapes_record_simt_k], owners[start] = (unsigned)flip % warps;   \
@@ -5392,10 +5392,10 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             }                                                                                                          \
         }                                                                                                              \
         if (warps != 1) {                                                                                              \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
             for (int start = 0; start != 3; ++start) losses[start] = records[(8 + start) * nk_shapes_record_simt_k];   \
             /* No warp scores its next pair into records before every warp has read them */                            \
-            __syncthreads();                                                                                           \
+            nk_shapes_block_sync_##vendor##_();                                                                        \
         }                                                                                                              \
         nk_f64_t best = NUMKONG_F64_INF;                                                                               \
         for (int start = 0; start != 3; ++start) best = losses[start] < best ? losses[start] : best;                   \
