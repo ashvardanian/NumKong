@@ -25,7 +25,7 @@
  *  engines, and the scalar cost behind the tree's potentials runs the same lanes, so tree arcs keep
  *  a zero reduced cost.
  *  Equal clouds run the serial shortest paths around row relaxing in the same lanes, and a
- *  Gromov-Wasserstein step sums Dx × W in register tiles.
+ *  Gromov-Wasserstein step sums Dx × W in register tiles, unfused like every capability's.
  *
  *  RMSD sums four @c f16 points per step in f32 lanes, or two @c f32 or @c f64 points in f64 lanes,
  *  through the zero padding. It takes @c relaxed_madd, as no two of its sums must round alike, and
@@ -64,6 +64,7 @@ extern "C" {
 
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("relaxed-simd"))), apply_to = function)
+#pragma STDC FP_CONTRACT OFF // float_control is ignored on WebAssembly, LoongArch and GPUs
 #endif
 
 /** The square root of @p number , which every SIMD128 engine computes exactly. */
@@ -1016,15 +1017,14 @@ NUMKONG_INLINE nk_u32_t nk_shapes_transport_f16_v128relaxed_(nk_shapes_workspace
 }
 
 /** One Frank-Wolfe step like @c nk_shapes_plan_step_f64_serial_, with Dx × W summed in register
- *  tiles of 4 rows by 4 columns. A tile past the last row repeats it, and the columns past the
- *  last tile sum one cell at a time. */
-NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_v128relaxed_(nk_f64_t *plan, nk_f64_t *gradient,
-                                                             nk_f64_t const *weights, nk_f64_t const *row_distances,
-                                                             nk_size_t rows, nk_size_t columns, nk_f64_t keep,
-                                                             nk_f64_t step) {
+ *  tiles of 4 rows by 4 columns, each lane's sum in the serial order and unfused, so it rounds as
+ *  every capability does. A tile past the last row repeats it, and the columns past the last tile
+ *  sum one cell at a time. */
+NUMKONG_INLINE void nk_shapes_plan_step_f64_v128relaxed_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
+                                                         nk_f64_t const *row_distances, nk_size_t rows,
+                                                         nk_size_t columns, nk_f64_t keep, nk_f64_t step) {
     nk_size_t const tiles_end = columns & ~(nk_size_t)3;
     v128_t const keep_f64x2 = wasm_f64x2_splat(keep), step_f64x2 = wasm_f64x2_splat(step);
-    v128_t score_f64x2 = wasm_f64x2_splat(0);
     nk_size_t const column_tiles = tiles_end / 4;
     for (nk_size_t tile = 0; tile != nk_size_divide_round_up_(rows, 4) * column_tiles; ++tile) {
         nk_size_t const row = tile / column_tiles * 4, column = tile % column_tiles * 4;
@@ -1040,10 +1040,11 @@ NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_v128relaxed_(nk_f64_t *plan, nk_
             v128_t const weights_high_f64x2 = wasm_v128_load(weights_row + 2);
             for (nk_size_t lane = 0; lane != 4; ++lane) {
                 v128_t const distance_f64x2 = wasm_v128_load64_splat(tile_distances[lane] + other);
-                products_f64x2[2 * lane] = wasm_f64x2_relaxed_madd(distance_f64x2, weights_low_f64x2,
-                                                                   products_f64x2[2 * lane]);
-                products_f64x2[2 * lane + 1] = wasm_f64x2_relaxed_madd(distance_f64x2, weights_high_f64x2,
-                                                                       products_f64x2[2 * lane + 1]);
+                // Unfused on purpose: relaxed_madd fuses on some engines only
+                v128_t const low_f64x2 = wasm_f64x2_mul(distance_f64x2, weights_low_f64x2);
+                v128_t const high_f64x2 = wasm_f64x2_mul(distance_f64x2, weights_high_f64x2);
+                products_f64x2[2 * lane] = wasm_f64x2_add(products_f64x2[2 * lane], low_f64x2);
+                products_f64x2[2 * lane + 1] = wasm_f64x2_add(products_f64x2[2 * lane + 1], high_f64x2);
             }
         }
         for (nk_size_t lane = 0; lane != tile_rows; ++lane) {
@@ -1051,29 +1052,27 @@ NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_v128relaxed_(nk_f64_t *plan, nk_
             nk_f64_t *gradient_cells = gradient + (row + lane) * columns + column;
             v128_t const plan_low_f64x2 = wasm_f64x2_mul(keep_f64x2, wasm_v128_load(plan_cells));
             v128_t const plan_high_f64x2 = wasm_f64x2_mul(keep_f64x2, wasm_v128_load(plan_cells + 2));
-            v128_t const gradient_low_f64x2 = wasm_f64x2_relaxed_madd(
-                step_f64x2, products_f64x2[2 * lane], wasm_f64x2_mul(keep_f64x2, wasm_v128_load(gradient_cells)));
-            v128_t const gradient_high_f64x2 = wasm_f64x2_relaxed_madd(
-                step_f64x2, products_f64x2[2 * lane + 1],
-                wasm_f64x2_mul(keep_f64x2, wasm_v128_load(gradient_cells + 2)));
+            v128_t const gradient_low_f64x2 = wasm_f64x2_add(wasm_f64x2_mul(keep_f64x2, wasm_v128_load(gradient_cells)),
+                                                             wasm_f64x2_mul(step_f64x2, products_f64x2[2 * lane]));
+            v128_t const gradient_high_f64x2 = wasm_f64x2_add(
+                wasm_f64x2_mul(keep_f64x2, wasm_v128_load(gradient_cells + 2)),
+                wasm_f64x2_mul(step_f64x2, products_f64x2[2 * lane + 1]));
             wasm_v128_store(plan_cells, plan_low_f64x2), wasm_v128_store(plan_cells + 2, plan_high_f64x2);
             wasm_v128_store(gradient_cells, gradient_low_f64x2);
             wasm_v128_store(gradient_cells + 2, gradient_high_f64x2);
-            score_f64x2 = wasm_f64x2_relaxed_madd(gradient_low_f64x2, plan_low_f64x2, score_f64x2);
-            score_f64x2 = wasm_f64x2_relaxed_madd(gradient_high_f64x2, plan_high_f64x2, score_f64x2);
         }
     }
-    nk_f64_t score = wasm_f64x2_extract_lane(score_f64x2, 0) + wasm_f64x2_extract_lane(score_f64x2, 1);
     for (nk_size_t row = 0; row != rows; ++row)
         for (nk_size_t column = tiles_end; column != columns; ++column) {
             nk_size_t const cell = row * columns + column;
-            nk_f64_t product = 0;
-            for (nk_size_t other = 0; other != rows; ++other)
-                product += row_distances[row * rows + other] * weights[other * columns + column];
-            plan[cell] *= keep, gradient[cell] = keep * gradient[cell] + step * product;
-            score += gradient[cell] * plan[cell];
+            nk_f64_t sum = 0;
+            for (nk_size_t other = 0; other != rows; ++other) {
+                nk_f64_t const product = row_distances[row * rows + other] * weights[other * columns + column];
+                sum = sum + product;
+            }
+            nk_f64_t const kept = keep * gradient[cell], stepped = step * sum;
+            plan[cell] = keep * plan[cell], gradient[cell] = kept + stepped;
         }
-    return score;
 }
 
 NUMKONG_INLINE nk_f32_t nk_shapes_wasserstein_procrustes_f16_v128relaxed_(nk_shapes_workspace_f16_serial_t const *views,
@@ -1174,8 +1173,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f32_v128relaxed_(nk_shapes_
     nk_shapes_gromov_start_f64_serial_(&search);
     for (int request; (request = nk_shapes_gromov_next_f64_serial_(&search, views, rotation)) != 0;) {
         if (request == nk_shapes_plan_step_k)
-            search.plan_score = nk_shapes_plan_step_f64_v128relaxed_(
-                search.plan, search.gradient, search.weights, row_distances, rows, columns, search.keep, search.step);
+            nk_shapes_plan_step_f64_v128relaxed_(search.plan, search.gradient, search.weights, row_distances, rows,
+                                                 columns, search.keep, search.step);
         else
             nk_shapes_transport_f64_v128relaxed_(views, search.gradient, rows, columns, search.tolerance, request,
                                                  NUMKONG_NULL);
@@ -2068,6 +2067,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f32_v128relaxed(nk_
 #endif // NUMKONG_TARGET_V128RELAXED
 
 #if defined(__clang__)
+#pragma STDC FP_CONTRACT DEFAULT
 #pragma clang attribute pop
 #endif
 

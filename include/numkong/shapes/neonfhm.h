@@ -53,9 +53,13 @@ extern "C" {
 
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+fp16+fp16fml"))), apply_to = function)
+#pragma STDC FP_CONTRACT OFF // float_control is ignored on WebAssembly, LoongArch and GPUs
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("arch=armv8.2-a+simd+fp16+fp16fml")
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off) // MSVC keeps no stack for it, and off is its /fp:precise default
 #endif
 
 /** Lowers the running minima of the 8 flips by one outer point's squared distances to the first
@@ -408,6 +412,7 @@ NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_neonfhm(nk_size_t row_poi
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if defined(__clang__)
+#pragma STDC FP_CONTRACT DEFAULT
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options

@@ -42,7 +42,7 @@
  *  __riscv_vfsqrt_v_f64m4                  Distances of all 8 flips at once
  *  __riscv_vmfeq_vf_f64m2_b32              Finds the entering arc's lane in a priced block
  *  __riscv_vfirst_m_b32                    First lane reaching the block's least reduced cost
- *  __riscv_vfmacc_vv_f64m2                 Arc costs in fused multiply-adds
+ *  __riscv_vfmacc_vv_f32m1                 Arc costs of f16 clouds in fused multiply-adds
  *  @endverbatim
  */
 #ifndef NUMKONG_SHAPES_RVV_H
@@ -64,9 +64,13 @@ extern "C" {
 #if NUMKONG_TARGET_RVV // Kernels only: an empty pragma region would fail under -Werror
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=+v"))), apply_to = function)
+#pragma STDC FP_CONTRACT OFF // float_control is ignored on WebAssembly, LoongArch and GPUs
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("arch=+v")
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off) // MSVC keeps no stack for it, and off is its /fp:precise default
 #endif
 
 /** The parts of the 8 flips' squared distances from one outer point to @p vector_length inner
@@ -964,10 +968,11 @@ NUMKONG_INLINE vfloat64m2_t nk_shapes_point_costs_f64m2_rvv_(nk_shapes_workspace
         __riscv_vle64_v_f64m2(rotated_points + stride, vector_length), row_points[stride + row], vector_length);
     vfloat64m2_t const delta_z_f64m2 = __riscv_vfrsub_vf_f64m2(
         __riscv_vle64_v_f64m2(rotated_points + 2 * stride, vector_length), row_points[2 * stride + row], vector_length);
-    vfloat64m2_t const planar_f64m2 = __riscv_vfmacc_vv_f64m2(
-        __riscv_vfmul_vv_f64m2(delta_y_f64m2, delta_y_f64m2, vector_length), delta_x_f64m2, delta_x_f64m2,
-        vector_length);
-    return __riscv_vfmacc_vv_f64m2(planar_f64m2, delta_z_f64m2, delta_z_f64m2, vector_length);
+    vfloat64m2_t const planar_f64m2 = __riscv_vfadd_vv_f64m2(
+        __riscv_vfmul_vv_f64m2(delta_x_f64m2, delta_x_f64m2, vector_length),
+        __riscv_vfmul_vv_f64m2(delta_y_f64m2, delta_y_f64m2, vector_length), vector_length);
+    return __riscv_vfadd_vv_f64m2(planar_f64m2, __riscv_vfmul_vv_f64m2(delta_z_f64m2, delta_z_f64m2, vector_length),
+                                  vector_length);
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_point_cost_f64_rvv_(nk_shapes_workspace_f64_serial_t const *views, nk_size_t row,
@@ -1119,12 +1124,11 @@ NUMKONG_INLINE nk_u32_t nk_shapes_transport_f16_rvv_(nk_shapes_workspace_f16_ser
 }
 
 /** One Frank-Wolfe step like @c nk_shapes_plan_step_f64_serial_, with Dx × W summed in tiles of 4
- *  rows by a register group of columns. A tile past the last row repeats it. */
-NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_rvv_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
-                                                     nk_f64_t const *row_distances, nk_size_t rows, nk_size_t columns,
-                                                     nk_f64_t keep, nk_f64_t step) {
-    nk_size_t const max_vector_length = __riscv_vsetvlmax_e64m2();
-    vfloat64m2_t score_f64m2 = __riscv_vfmv_v_f_f64m2(0, max_vector_length);
+ *  rows by a register group of columns, each lane's sum in the serial order and unfused, so it
+ *  rounds as every capability does. A tile past the last row repeats it. */
+NUMKONG_INLINE void nk_shapes_plan_step_f64_rvv_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
+                                                 nk_f64_t const *row_distances, nk_size_t rows, nk_size_t columns,
+                                                 nk_f64_t keep, nk_f64_t step) {
     for (nk_size_t row = 0; row < rows; row += 4) {
         nk_size_t const tile_rows = rows - row < 4 ? rows - row : 4;
         nk_f64_t const *tile_distances[4];
@@ -1138,14 +1142,19 @@ NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_rvv_(nk_f64_t *plan, nk_f64_t *g
             for (nk_size_t other = 0; other != rows; ++other) {
                 vfloat64m2_t const weights_f64m2 = __riscv_vle64_v_f64m2(weights + other * columns + column,
                                                                          vector_length);
-                first_f64m2 = __riscv_vfmacc_vf_f64m2(first_f64m2, tile_distances[0][other], weights_f64m2,
-                                                      vector_length);
-                second_f64m2 = __riscv_vfmacc_vf_f64m2(second_f64m2, tile_distances[1][other], weights_f64m2,
-                                                       vector_length);
-                third_f64m2 = __riscv_vfmacc_vf_f64m2(third_f64m2, tile_distances[2][other], weights_f64m2,
-                                                      vector_length);
-                fourth_f64m2 = __riscv_vfmacc_vf_f64m2(fourth_f64m2, tile_distances[3][other], weights_f64m2,
-                                                       vector_length);
+                // Unfused on purpose, so every capability rounds the product before the sum
+                first_f64m2 = __riscv_vfadd_vv_f64m2(
+                    first_f64m2, __riscv_vfmul_vf_f64m2(weights_f64m2, tile_distances[0][other], vector_length),
+                    vector_length);
+                second_f64m2 = __riscv_vfadd_vv_f64m2(
+                    second_f64m2, __riscv_vfmul_vf_f64m2(weights_f64m2, tile_distances[1][other], vector_length),
+                    vector_length);
+                third_f64m2 = __riscv_vfadd_vv_f64m2(
+                    third_f64m2, __riscv_vfmul_vf_f64m2(weights_f64m2, tile_distances[2][other], vector_length),
+                    vector_length);
+                fourth_f64m2 = __riscv_vfadd_vv_f64m2(
+                    fourth_f64m2, __riscv_vfmul_vf_f64m2(weights_f64m2, tile_distances[3][other], vector_length),
+                    vector_length);
             }
             for (nk_size_t lane = 0; lane != tile_rows; ++lane) {
                 nk_f64_t *plan_cells = plan + (row + lane) * columns + column;
@@ -1156,17 +1165,14 @@ NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_rvv_(nk_f64_t *plan, nk_f64_t *g
                                                                 : fourth_f64m2;
                 vfloat64m2_t const plan_f64m2 = __riscv_vfmul_vf_f64m2(__riscv_vle64_v_f64m2(plan_cells, vector_length),
                                                                        keep, vector_length);
-                vfloat64m2_t const gradient_f64m2 = __riscv_vfmacc_vf_f64m2(
+                vfloat64m2_t const gradient_f64m2 = __riscv_vfadd_vv_f64m2(
                     __riscv_vfmul_vf_f64m2(__riscv_vle64_v_f64m2(gradient_cells, vector_length), keep, vector_length),
-                    step, products_f64m2, vector_length);
+                    __riscv_vfmul_vf_f64m2(products_f64m2, step, vector_length), vector_length);
                 __riscv_vse64_v_f64m2(plan_cells, plan_f64m2, vector_length);
                 __riscv_vse64_v_f64m2(gradient_cells, gradient_f64m2, vector_length);
-                score_f64m2 = __riscv_vfmacc_vv_f64m2_tu(score_f64m2, gradient_f64m2, plan_f64m2, vector_length);
             }
         }
     }
-    return __riscv_vfmv_f_s_f64m1_f64(
-        __riscv_vfredusum_vs_f64m2_f64m1(score_f64m2, __riscv_vfmv_s_f_f64m1(0, 1), max_vector_length));
 }
 
 NUMKONG_INLINE nk_f32_t nk_shapes_wasserstein_procrustes_f16_rvv_(nk_shapes_workspace_f16_serial_t const *views,
@@ -1259,8 +1265,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f32_rvv_(nk_shapes_workspac
     nk_shapes_gromov_start_f64_serial_(&search);
     for (int request; (request = nk_shapes_gromov_next_f64_serial_(&search, views, rotation)) != 0;) {
         if (request == nk_shapes_plan_step_k)
-            search.plan_score = nk_shapes_plan_step_f64_rvv_(search.plan, search.gradient, search.weights,
-                                                             row_distances, rows, columns, search.keep, search.step);
+            nk_shapes_plan_step_f64_rvv_(search.plan, search.gradient, search.weights, row_distances, rows, columns,
+                                         search.keep, search.step);
         else
             nk_shapes_transport_f64_rvv_(views, search.gradient, rows, columns, search.tolerance, request,
                                          NUMKONG_NULL);
@@ -2231,6 +2237,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f32_rvv(nk_size_t r
 }
 
 #if defined(__clang__)
+#pragma STDC FP_CONTRACT DEFAULT
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options

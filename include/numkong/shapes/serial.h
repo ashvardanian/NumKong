@@ -327,13 +327,17 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
                                                    nk_##type##_t *svd_diagonal, nk_##type##_t *svd_right) {    \
         /* Past @p limit Jacobi's squares of Aᵀ * A overflow, so A shrinks by a power of two, which          \
          * keeps both factors and scales the singular values back */                                           \
-        nk_##type##_t a[9], largest = 0, shrink = 1;                                                           \
+        nk_##type##_t scaled[9], largest = 0, shrink = 1;                                                      \
         for (int cell = 0; cell != 9; ++cell) {                                                                \
             nk_##type##_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];                      \
             largest = magnitude > largest ? magnitude : largest;                                               \
         }                                                                                                      \
         while (largest * shrink > (limit)) shrink *= (nk_##type##_t)0x1p-16;                                   \
-        for (int cell = 0; cell != 9; ++cell) a[cell] = input[cell] * shrink;                                  \
+        nk_##type##_t const *a = input;                                                                        \
+        if (shrink != 1) {                                                                                     \
+            for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;                         \
+            a = scaled;                                                                                        \
+        }                                                                                                      \
         /* Compute Aᵀ * A (symmetric) */                                                                       \
         nk_##type##_t ata[6];                                                                                  \
         ata[0] = nk_sum_three_squares_##type##_serial_(a[0], a[3], a[6]);                                      \
@@ -395,6 +399,17 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
 #pragma GCC push_options
 #pragma GCC target("arch=armv8-a")
+#endif
+
+/*  Every product rounds before its sum, so each capability rounds in serial's order. NVCC's front
+ *  end warns on both pragmas, and its device code rounds products by intrinsics anyway. */
+#if defined(__clang__) && !defined(__NVCC__)
+#pragma STDC FP_CONTRACT OFF // float_control is ignored on WebAssembly, LoongArch and GPUs
+#elif defined(__GNUC__) && !defined(__NVCC__)
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off) // MSVC keeps no stack for it, and off is its /fp:precise default
 #endif
 
 /* Size bias for release. Gated on NDEBUG so Debug builds keep -O0 for stepping. */
@@ -1267,7 +1282,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f64_serial_(nk_f64_t const *points,
         else if (upper_tied || lower_tied)                                                                            \
             nk_shapes_turn_plane_##input_type##_serial_(points, count, centroid, basis);                              \
         nk_shapes_frame_##math_type##_serial_(basis, upper_tied, header->frame, axes);                                \
-        /* Rescaled clouds halve points before centering, so opposite f64 extremes stay finite */                     \
+        /* Rescaled clouds halve points before centering, so opposite f64 extremes stay finite,                       \
+         * and 𝑄 stays unit, as dividing it by an f64 scale near the range leaves it subnormal */                  \
         nk_##math_type##_t prescale = scale >= 2 ? 0.5 : 1, divisor = scale * prescale;                               \
         /* An RMS past the range, an infinite scale, divides prescaled points by its Dot2 sum */                      \
         if (!nk_shapes_finite_##math_type##_serial_(scale)) {                                                         \
@@ -2786,26 +2802,30 @@ NUMKONG_INLINE nk_f64_t nk_shapes_wasserstein_procrustes_f64_serial_(nk_shapes_w
     return search.best;
 }
 
-/** One Frank-Wolfe step of the dense plan and its gradient toward a vertex V, given by its weights
- *  W = V × Dy: the plan scales by @p keep, and each gradient row becomes G × @p keep plus @p step
- *  times that row of Dx × W. Returns ⟨G, P⟩ of both as it leaves them, before the caller adds the
- *  vertex's own arcs to the plan. */
-NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_f64_serial_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
-                                                        nk_f64_t const *row_distances, nk_size_t rows,
-                                                        nk_size_t columns, nk_f64_t keep, nk_f64_t step) {
-    nk_f64_t score = 0;
+/** One Frank-Wolfe step of an f32 pair's dense plan and gradient toward a vertex V, given by its
+ *  weights W = V × Dy: the plan scales by @p keep, and each gradient cell becomes G × @p keep plus
+ *  @p step times that cell of Dx × W, summed over Dx's row in ascending order into @p products, one
+ *  row of scratch. Every product and sum rounds on its own, in the order every capability takes. */
+NUMKONG_INLINE void nk_shapes_plan_step_f64_serial_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
+                                                    nk_f64_t const *row_distances, nk_f64_t *products, nk_size_t rows,
+                                                    nk_size_t columns, nk_f64_t keep, nk_f64_t step) {
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *plan_row = plan + row * columns, *gradient_row = gradient + row * columns;
-        for (nk_size_t column = 0; column != columns; ++column) plan_row[column] *= keep, gradient_row[column] *= keep;
+        for (nk_size_t column = 0; column != columns; ++column) products[column] = 0;
         for (nk_size_t other = 0; other != rows; ++other) {
-            nk_f64_t const weighted = step * row_distances[row * rows + other];
+            nk_f64_t const distance = row_distances[row * rows + other];
             nk_f64_t const *weights_row = weights + other * columns;
-            for (nk_size_t column = 0; column != columns; ++column)
-                gradient_row[column] += weighted * weights_row[column];
+            for (nk_size_t column = 0; column != columns; ++column) {
+                // Unfused on purpose, so every capability rounds the product before the sum
+                nk_f64_t const product = distance * weights_row[column];
+                products[column] = products[column] + product;
+            }
         }
-        for (nk_size_t column = 0; column != columns; ++column) score += gradient_row[column] * plan_row[column];
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f64_t const kept = keep * gradient_row[column], stepped = step * products[column];
+            gradient_row[column] = kept + stepped, plan_row[column] = keep * plan_row[column];
+        }
     }
-    return score;
 }
 
 /** @p value times two to the power @p exponent in F32, through powers of two that stay normal. */
@@ -2863,7 +2883,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_compensated_f64_serial_(nk_f64_t *pl
     return score + score_compensation;
 }
 
-/** Plain distances between every two points of an f32 or f64 cloud, in @c f64. */
+/** Plain distances between every two points of an f32 or f64 cloud, in @c f64, rounded as every
+ *  capability rounds them. */
 NUMKONG_INLINE void nk_shapes_distances_f64_serial_(nk_f64_t const *points, nk_size_t count, nk_size_t stride,
                                                     nk_f64_t *distances) {
     for (nk_size_t first = 0; first != count; ++first)
@@ -2871,8 +2892,10 @@ NUMKONG_INLINE void nk_shapes_distances_f64_serial_(nk_f64_t const *points, nk_s
             nk_f64_t const delta_x = points[first] - points[second];
             nk_f64_t const delta_y = points[stride + first] - points[stride + second];
             nk_f64_t const delta_z = points[2 * stride + first] - points[2 * stride + second];
-            distances[first * count + second] = nk_sqrt_f64_serial_(delta_x * delta_x + delta_y * delta_y +
-                                                                    delta_z * delta_z);
+            // Unfused on purpose: separate statements keep a contracting compiler from fusing them
+            nk_f64_t const square_x = delta_x * delta_x, square_y = delta_y * delta_y, square_z = delta_z * delta_z;
+            nk_f64_t const planar = square_x + square_y;
+            distances[first * count + second] = nk_sqrt_f64_serial_(planar + square_z);
         }
 }
 
@@ -2894,17 +2917,21 @@ enum {
  *  names a capability. Its @c next returns a solver once the caller owes a transport solve over
  *  @c gradient down to @c tolerance, and a start ends once its Frank-Wolfe gap, in loss units, is
  *  within @c tolerance. It returns @c nk_shapes_plan_step_k once the caller owes a step by @c keep
- *  and @c step toward the vertex whose @c weights it wrote, with the step's product in
- *  @c plan_score, since a capability has register tiles for Dx × W. The costs −G of an assignment
- *  between equal clouds stay above the column potentials' floor of −max Dx × max Dy, as a plan's
- *  mass sums to one. */
+ *  and @c step toward the vertex whose @c weights it wrote, since a capability has register tiles
+ *  for Dx × W, and the step's product lands in @c plan_score: for f64 clouds from the caller, and
+ *  for f32 clouds mixed from the vertex's scores. f32 clouds round every sum on its own in one
+ *  order, their arcs sorted by column and then row, so every capability, GPUs among them, walks
+ *  the same steps in that order. The costs −G of an assignment between equal clouds stay above the
+ *  column potentials' floor of −max Dx × max Dy, as a plan's mass sums to one. */
 typedef struct nk_shapes_gromov_f64_serial_t {
     nk_f64_t *plan, *gradient, *weights, *potential;
     nk_f64_t const *row_distances, *column_distances;
-    nk_u32_t *tree, *vertex;
-    nk_u32_t const *improper_plan;
+    nk_u32_t *tree, *vertex, *improper_plan;
     nk_size_t rows, columns, cells, arcs, tree_stride, plan_stride, points_stride;
     nk_f64_t mass, row_spread, column_spread, ceiling, plan_score, keep, step, tolerance, best;
+
+    /** The last vertex's ⟨G, V⟩ and ⟨Gᵥ, V⟩, from which an f32 step mixes the plan's new score. */
+    nk_f64_t vertex_score, vertex_curvature;
     int start, step_index, awaiting;
 } nk_shapes_gromov_f64_serial_t;
 
@@ -2924,21 +2951,32 @@ NUMKONG_INLINE void nk_shapes_gromov_bind_f64_serial_(nk_shapes_gromov_f64_seria
     search->tolerance = tolerance, search->awaiting = nk_shapes_gromov_opening_k;
 }
 
-/** Sums both clouds' spreads and bounds the gradient by their largest distances, after
+/** Σ D² / count² of an f32 cloud's @p distances, summed along each row and then over the rows in
+ *  ascending order, rounding as every capability does, with the largest distance in @p reach. */
+NUMKONG_INLINE nk_f64_t nk_shapes_gromov_spread_f64_serial_(nk_f64_t const *distances, nk_size_t count,
+                                                            nk_f64_t *reach) {
+    nk_f64_t spread = 0, largest = 0;
+    for (nk_size_t row = 0; row != count; ++row) {
+        nk_f64_t row_spread = 0;
+        for (nk_size_t other = 0; other != count; ++other) {
+            nk_f64_t const distance = distances[row * count + other];
+            // Unfused on purpose, so every capability rounds the square before the sum
+            nk_f64_t const square = distance * distance;
+            row_spread = row_spread + square, largest = distance > largest ? distance : largest;
+        }
+        spread = spread + row_spread;
+    }
+    *reach = largest;
+    return spread / (nk_f64_t)(count * count);
+}
+
+/** Sums both f32 clouds' spreads and bounds the gradient by their largest distances, after
  *  Wasserstein-Procrustes, leaving the first start to the first @c next. */
 NUMKONG_INLINE void nk_shapes_gromov_start_f64_serial_(nk_shapes_gromov_f64_serial_t *search) {
-    nk_size_t const rows = search->rows, columns = search->columns;
-    nk_f64_t row_spread = 0, column_spread = 0, row_reach = 0, column_reach = 0;
-    for (nk_size_t cell = 0; cell != rows * rows; ++cell) {
-        nk_f64_t const distance = search->row_distances[cell];
-        row_spread += distance * distance, row_reach = distance > row_reach ? distance : row_reach;
-    }
-    for (nk_size_t cell = 0; cell != columns * columns; ++cell) {
-        nk_f64_t const distance = search->column_distances[cell];
-        column_spread += distance * distance, column_reach = distance > column_reach ? distance : column_reach;
-    }
-    search->row_spread = row_spread / (nk_f64_t)(rows * rows);
-    search->column_spread = column_spread / (nk_f64_t)(columns * columns);
+    nk_f64_t row_reach, column_reach;
+    search->row_spread = nk_shapes_gromov_spread_f64_serial_(search->row_distances, search->rows, &row_reach);
+    search->column_spread = nk_shapes_gromov_spread_f64_serial_(search->column_distances, search->columns,
+                                                                &column_reach);
     search->ceiling = row_reach * column_reach;
 }
 
@@ -2974,8 +3012,51 @@ NUMKONG_INLINE void nk_shapes_gromov_weights_f64_serial_(nk_shapes_gromov_f64_se
         nk_f64_t const weight = (nk_f64_t)arcs[2 * plan_stride + arc] / search->mass;
         nk_f64_t const *distances_from = search->column_distances + arcs[plan_stride + arc] * columns;
         nk_f64_t *weights_row = weights + arcs[arc] * columns;
-        for (nk_size_t column = 0; column != columns; ++column) weights_row[column] += weight * distances_from[column];
+        for (nk_size_t column = 0; column != columns; ++column) {
+            // Unfused on purpose, so every capability rounds the product before the sum
+            nk_f64_t const product = weight * distances_from[column];
+            weights_row[column] = weights_row[column] + product;
+        }
     }
+}
+
+/** Sorts the @p arcs of a plan by column, then row, in place, by two stable counting passes over
+ *  @p scratch of the larger side plus 1 and 3 × @p arcs words, so its sums run in the order GPU
+ *  teams walk their column lists in. */
+NUMKONG_INLINE void nk_shapes_plan_sort_serial_(nk_u32_t *plan, nk_size_t plan_stride, nk_size_t arcs, nk_size_t rows,
+                                                nk_size_t columns, nk_u32_t *scratch) {
+    nk_u32_t *counts = scratch, *sorted = scratch + (rows > columns ? rows : columns) + 1;
+    for (int pass = 0; pass != 2; ++pass) {
+        // The row pass first, so the stable column pass leaves each column's rows ascending
+        nk_u32_t const *source = pass ? sorted : plan;
+        nk_u32_t *target = pass ? plan : sorted;
+        nk_size_t const source_stride = pass ? arcs : plan_stride, target_stride = pass ? plan_stride : arcs;
+        nk_u32_t const *keys = pass ? source + source_stride : source;
+        nk_size_t const buckets = pass ? columns : rows;
+        for (nk_size_t bucket = 0; bucket <= buckets; ++bucket) counts[bucket] = 0;
+        for (nk_size_t arc = 0; arc != arcs; ++arc) ++counts[keys[arc] + 1];
+        for (nk_size_t bucket = 0; bucket != buckets; ++bucket) counts[bucket + 1] += counts[bucket];
+        for (nk_size_t arc = 0; arc != arcs; ++arc) {
+            nk_u32_t const slot = counts[keys[arc]]++;
+            for (int field = 0; field != 3; ++field)
+                target[field * target_stride + slot] = source[field * source_stride + arc];
+        }
+    }
+}
+
+/** ⟨G, V⟩ of a plan V given by its arcs, each arc's mass times its gradient cell, summed in the
+ *  arcs' order. */
+NUMKONG_INLINE nk_f64_t nk_shapes_gromov_score_f64_serial_(nk_shapes_gromov_f64_serial_t const *search,
+                                                           nk_u32_t const *arcs) {
+    nk_size_t const plan_stride = search->plan_stride;
+    nk_f64_t score = 0;
+    for (nk_size_t arc = 0; arc != search->arcs; ++arc) {
+        if (!arcs[2 * plan_stride + arc]) continue;
+        nk_f64_t const weight = (nk_f64_t)arcs[2 * plan_stride + arc] / search->mass;
+        nk_f64_t const product = search->gradient[arcs[arc] * search->columns + arcs[plan_stride + arc]] * weight;
+        score = score + product;
+    }
+    return score;
 }
 
 /** Spreads the current start into the dense plan. Returns 1 when the caller owes the step that
@@ -2995,7 +3076,8 @@ NUMKONG_INLINE int nk_shapes_gromov_open_f64_serial_(nk_shapes_gromov_f64_serial
         search->keep = search->step = 1;
         return 1;
     }
-    // The product plan's gradient is the outer product of the two matrices' row sums
+    // The product plan's gradient is the outer product of the two matrices' row sums, its score
+    // summed along each row and then over the rows, as every capability sums it
     nk_f64_t score = 0;
     for (nk_size_t column = 0; column != columns; ++column) {
         nk_f64_t column_sum = 0;
@@ -3003,13 +3085,15 @@ NUMKONG_INLINE int nk_shapes_gromov_open_f64_serial_(nk_shapes_gromov_f64_serial
         weights[column] = column_sum;
     }
     for (nk_size_t row = 0; row != rows; ++row) {
-        nk_f64_t row_sum = 0;
+        nk_f64_t row_sum = 0, row_score = 0;
         for (nk_size_t other = 0; other != rows; ++other) row_sum += row_distances[row * rows + other];
         for (nk_size_t column = 0; column != columns; ++column) {
             plan[row * columns + column] = 1 / mass;
             gradient[row * columns + column] = row_sum * weights[column] / mass;
-            score += gradient[row * columns + column] * plan[row * columns + column];
+            nk_f64_t const product = gradient[row * columns + column] * plan[row * columns + column];
+            row_score = row_score + product;
         }
+        score = score + row_score;
     }
     search->plan_score = score;
     return 0;
@@ -3061,8 +3145,10 @@ NUMKONG_INLINE int nk_shapes_gromov_solver_f64_serial_(nk_shapes_gromov_f64_seri
 /** The exact line-search step from the plan toward a vertex of the quadratic loss. */
 NUMKONG_INLINE nk_f64_t nk_shapes_gromov_line_search_f64_serial_(nk_f64_t vertex_score, nk_f64_t vertex_curvature,
                                                                  nk_f64_t plan_score) {
-    nk_f64_t const slope = vertex_score - plan_score;
-    nk_f64_t const curvature = vertex_curvature - 2 * vertex_score + plan_score;
+    // Unfused on purpose: f32 clouds take this step in one order on every capability
+    nk_f64_t const slope = vertex_score - plan_score, twice_score = 2 * vertex_score;
+    nk_f64_t const bent = vertex_curvature - twice_score;
+    nk_f64_t const curvature = bent + plan_score;
     nk_f64_t const quadratic = -2 * curvature, linear = -4 * slope;
     nk_f64_t step = quadratic + linear < 0 ? 1 : 0;
     if (quadratic > 0) {
@@ -3082,22 +3168,40 @@ NUMKONG_INLINE void nk_shapes_gromov_vertex_f64_serial_(nk_shapes_gromov_f64_ser
     nk_shapes_gromov_weights_f64_serial_(search, search->vertex);
 }
 
-/** Scores the last solve's vertex against the plan. Returns 1 when the caller owes a step toward
- *  it, or 0 once the gap or the line search ends the start. */
+/** Scores the last solve's vertex of an f32 pair against the plan, its arcs sorted by column and
+ *  row and each sum in that order, as every capability takes them. Returns 1 when the caller owes a
+ *  step toward it, or 0 once the gap or the line search ends the start. */
 NUMKONG_INLINE int nk_shapes_gromov_aim_f64_serial_(nk_shapes_gromov_f64_serial_t *search) {
     nk_size_t const rows = search->rows, columns = search->columns, plan_stride = search->plan_stride;
-    nk_u32_t const *vertex = search->vertex;
-    nk_f64_t vertex_score = 0, vertex_curvature = 0;
-    nk_shapes_gromov_vertex_f64_serial_(search);
+    nk_u32_t *vertex = search->vertex;
+    nk_f64_t vertex_curvature = 0;
+    if (rows == columns)
+        for (nk_size_t column = 0; column != columns; ++column) {
+            vertex[column] = search->tree[search->tree_stride + column];
+            vertex[plan_stride + column] = (nk_u32_t)column, vertex[2 * plan_stride + column] = (nk_u32_t)rows;
+        }
+    else {
+        nk_shapes_tree_arcs_serial_(rows, columns, search->tree, search->tree_stride, vertex, plan_stride);
+        // The next solve rewalks the tree's potentials, so they lend their words to the sort
+        nk_shapes_plan_sort_serial_(vertex, plan_stride, search->arcs, rows, columns, (nk_u32_t *)search->potential);
+    }
+    nk_shapes_gromov_weights_f64_serial_(search, vertex);
     for (nk_size_t arc = 0; arc != search->arcs; ++arc) {
+        if (!vertex[2 * plan_stride + arc]) continue;
         nk_size_t const row = vertex[arc], column = vertex[plan_stride + arc];
         nk_f64_t const weight = (nk_f64_t)vertex[2 * plan_stride + arc] / search->mass;
         nk_f64_t vertex_gradient = 0;
-        for (nk_size_t other = 0; other != rows; ++other)
-            vertex_gradient += search->row_distances[row * rows + other] * search->weights[other * columns + column];
-        vertex_score += search->gradient[row * columns + column] * weight;
-        vertex_curvature += vertex_gradient * weight;
+        for (nk_size_t other = 0; other != rows; ++other) {
+            // Unfused on purpose, so every capability rounds the product before the sum
+            nk_f64_t const product = search->row_distances[row * rows + other] *
+                                     search->weights[other * columns + column];
+            vertex_gradient = vertex_gradient + product;
+        }
+        nk_f64_t const curved = vertex_gradient * weight;
+        vertex_curvature = vertex_curvature + curved;
     }
+    nk_f64_t const vertex_score = nk_shapes_gromov_score_f64_serial_(search, vertex);
+    search->vertex_score = vertex_score, search->vertex_curvature = vertex_curvature;
     if (4 * (vertex_score - search->plan_score) <= search->tolerance) return 0;
     search->step = nk_shapes_gromov_line_search_f64_serial_(vertex_score, vertex_curvature, search->plan_score);
     search->keep = 1 - search->step;
@@ -3130,15 +3234,24 @@ NUMKONG_INLINE int nk_shapes_gromov_aim_compensated_f64_serial_(nk_shapes_gromov
     return search->step != 0;
 }
 
-/** Adds the vertex's arcs to the plan the caller just stepped, and their share to its score. */
+/** Adds the vertex's arcs to the f32 pair's plan the caller just stepped, and mixes the scores into
+ *  its new ⟨G, P⟩ = keep² ⟨G, P⟩ + 2 keep step ⟨G, V⟩ + step² ⟨Gᵥ, V⟩, as ⟨Gᵥ, P⟩ is ⟨G, V⟩ for
+ *  symmetric Dx and Dy, so no sum over the cells orders it. */
 NUMKONG_INLINE void nk_shapes_gromov_land_f64_serial_(nk_shapes_gromov_f64_serial_t *search) {
     nk_size_t const columns = search->columns, plan_stride = search->plan_stride;
     nk_u32_t const *vertex = search->vertex;
+    nk_f64_t const keep = search->keep, step = search->step;
     for (nk_size_t arc = 0; arc != search->arcs; ++arc) {
         nk_size_t const cell = vertex[arc] * columns + vertex[plan_stride + arc];
-        nk_f64_t const weight = search->step * ((nk_f64_t)vertex[2 * plan_stride + arc] / search->mass);
-        search->plan[cell] += weight, search->plan_score += search->gradient[cell] * weight;
+        nk_f64_t const weight = step * ((nk_f64_t)vertex[2 * plan_stride + arc] / search->mass);
+        search->plan[cell] = search->plan[cell] + weight;
     }
+    // Unfused on purpose, so every capability mixes the scores alike
+    nk_f64_t const kept_score = keep * search->plan_score, stepped_score = step * search->vertex_score;
+    nk_f64_t const kept_vertex = keep * search->vertex_score, stepped_curvature = step * search->vertex_curvature;
+    nk_f64_t const towards = kept_score + stepped_score, away = kept_vertex + stepped_curvature;
+    nk_f64_t const kept_towards = keep * towards, stepped_away = step * away;
+    search->plan_score = kept_towards + stepped_away;
 }
 
 /** Like @c nk_shapes_gromov_land_f64_serial_ with the score compensated, for @c f64 clouds. */
@@ -3157,8 +3270,13 @@ NUMKONG_INLINE void nk_shapes_gromov_land_compensated_f64_serial_(nk_shapes_grom
 
 /** Moves a start on to what it owes next, a step or a solve, or returns 0 once it ends. */
 NUMKONG_INLINE int nk_shapes_gromov_advance_f64_serial_(nk_shapes_gromov_f64_serial_t *search) {
+    nk_u32_t *start_plan = search->start ? search->improper_plan : search->vertex;
     if (search->awaiting == nk_shapes_gromov_opening_k) {
         search->awaiting = nk_shapes_gromov_start_step_k;
+        // A start's potentials are free until its first solve opens them
+        if (search->start != 2)
+            nk_shapes_plan_sort_serial_(start_plan, search->plan_stride, search->arcs, search->rows, search->columns,
+                                        (nk_u32_t *)search->potential);
         if (nk_shapes_gromov_open_f64_serial_(search)) return nk_shapes_plan_step_k;
     }
     if (search->awaiting == nk_shapes_gromov_solve_k) {
@@ -3166,7 +3284,10 @@ NUMKONG_INLINE int nk_shapes_gromov_advance_f64_serial_(nk_shapes_gromov_f64_ser
         search->awaiting = nk_shapes_gromov_vertex_step_k;
         return nk_shapes_plan_step_k;
     }
-    if (search->awaiting == nk_shapes_gromov_start_step_k) search->step_index = 0;
+    if (search->awaiting == nk_shapes_gromov_start_step_k) {
+        search->step_index = 0;
+        if (search->start != 2) search->plan_score = nk_shapes_gromov_score_f64_serial_(search, start_plan);
+    }
     else {
         nk_shapes_gromov_land_f64_serial_(search);
         if (++search->step_index == 32) return 0;
@@ -3213,7 +3334,9 @@ NUMKONG_INLINE int nk_shapes_gromov_next_f64_serial_(nk_shapes_gromov_f64_serial
     for (;; search->awaiting = nk_shapes_gromov_opening_k) {
         int const request = nk_shapes_gromov_advance_f64_serial_(search);
         if (request) return request;
-        nk_f64_t const loss = search->row_spread + search->column_spread - 2 * search->plan_score;
+        // Unfused on purpose, so every capability compares the same loss
+        nk_f64_t const spreads = search->row_spread + search->column_spread, twice_score = 2 * search->plan_score;
+        nk_f64_t const loss = spreads - twice_score;
         int const improved = loss < search->best, last_start = ++search->start == 3;
         if (!improved && last_start) return 0;
         if (!improved) continue;
@@ -3580,8 +3703,8 @@ NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f32_serial_(nk_shapes_works
     nk_shapes_gromov_start_f64_serial_(&search);
     for (int request; (request = nk_shapes_gromov_next_f64_serial_(&search, views, rotation)) != 0;) {
         if (request == nk_shapes_plan_step_k)
-            search.plan_score = nk_shapes_plan_step_f64_serial_(search.plan, search.gradient, search.weights,
-                                                                row_distances, rows, columns, search.keep, search.step);
+            nk_shapes_plan_step_f64_serial_(search.plan, search.gradient, search.weights, row_distances,
+                                            views->rotated_points, rows, columns, search.keep, search.step);
         else
             nk_shapes_transport_f64_serial_(views, search.gradient, rows, columns, search.tolerance, request,
                                             NUMKONG_NULL);
@@ -4918,6 +5041,12 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_serial(void const *const *a_packed, 
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif
+
+#if defined(__clang__) && !defined(__NVCC__)
+#pragma STDC FP_CONTRACT DEFAULT
+#elif defined(__GNUC__) && !defined(__NVCC__)
+#pragma GCC pop_options
 #endif
 
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_

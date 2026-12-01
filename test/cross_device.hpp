@@ -404,10 +404,10 @@ auto device_transport_packs(backend_type_ const &backend, split_mix_generator_t 
 /** A backend's transport @p kernel against its template in the scalar's reference type on random
  *  and tied clouds of unequal sizes, within the bound the CPU capabilities meet: under a root, the
  *  roundings of a plan of up to n + m − 1 arcs, each at most the squared sum of both radii, and the
- *  simplex tolerance. Tied clouds keep wider types in the template's local optimum, as every solver
- *  enters the first arc within the tolerance of a block's least, but f16 costs round in f32, far
- *  above that tolerance, so f16 rings may settle in another local optimum: Wasserstein-Procrustes
- *  ones within the root, Gromov-Wasserstein ones within the f32 rounding of their costs. */
+ *  simplex tolerance. Tied clouds hold wider types to the serial kernel on the same packs within
+ *  that bound, as the template may settle in another local optimum, but f16 costs round in f32, far
+ *  above that tolerance, so f16 rings may land in another local optimum, Wasserstein-Procrustes
+ *  ones within the root and Gromov-Wasserstein ones within their costs' f32 rounding. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, auto pack_ = host_pack<scalar_type_>,
           typename workspace_size_type_, typename kernel_type_>
 error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_type_ kernel) {
@@ -456,6 +456,25 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
         stats.expect_status(
             shapes_transport_reference<scalar_type_, kind_, nk_kernel_shapes_pack_k, reference_t, reference_t>(
                 row_clouds, column_clouds, expected.data(), columns * sizeof(reference_t), nullptr));
+        // Tied clouds hold several optima of one cost, so f32 and wider types are held to the
+        // serial kernel's distances on the same packs, within the same bound, not the template's
+        if (layout != transport_layout_t::random_k && !std::is_same_v<scalar_type_, f16_t>) {
+            auto const [serial_bytes, serial_status] =
+                procrustes_k ? nk::wassersteinprocrustes_workspace_size<scalar_type_>(largest, largest, nk_cap_serial_k)
+                             : nk::gromovwassersteins_workspace_size<scalar_type_>(largest, largest, nk_cap_serial_k);
+            stats.expect_status(serial_status);
+            auto serial_workspace = make_vector<std::byte>(serial_bytes);
+            auto serial_results = make_vector<distance_t>(rows * columns);
+            std::span<std::byte> const serial_span {serial_workspace.raw_values_data(), serial_bytes};
+            stats.expect_status((
+                procrustes_k ? nk::wassersteinprocrustes_packed<scalar_type_>
+                             : nk::gromovwassersteins_packed<scalar_type_>)(row_packs.data(), rows, column_packs.data(),
+                                                                            columns, serial_results.values_data(),
+                                                                            columns * sizeof(raw_distance_t), nullptr,
+                                                                            serial_span, nk_cap_serial_k, nullptr));
+            for (std::size_t cell = 0; cell != rows * columns; ++cell)
+                expected[cell] = reference_t(to_double(serial_results[cell]));
+        }
         for (std::size_t row = 0; row != rows; ++row)
             for (std::size_t column = 0; column != columns; ++column) {
                 auto const radius = [](void const *packed) { return shapes_packed_radius<scalar_type_>(packed); };

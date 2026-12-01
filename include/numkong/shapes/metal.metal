@@ -599,10 +599,14 @@ inline void nk_svd3x3_f32_metal_(thread float const *input, thread float *svd_le
                                  thread float *svd_right) {
 #pragma clang fp contract(off) reassociate(off)
     // Past 2²⁹ Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two, as in serial
-    float a[9], largest = 0, shrink = 1;
+    float scaled[9], largest = 0, shrink = 1;
     for (uint cell = 0; cell != 9; ++cell) largest = fmax(largest, fabs(input[cell]));
     while (largest * shrink > 0x1p29f) shrink *= 0x1p-16f;
-    for (uint cell = 0; cell != 9; ++cell) a[cell] = input[cell] * shrink;
+    thread float const *a = input;
+    if (shrink != 1) {
+        for (uint cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;
+        a = scaled;
+    }
     float ata[9], quaternion[4] = {0, 0, 0, 1}, product[9];
     for (uint row = 0; row != 3; ++row)
         for (uint column = row; column != 3; ++column)

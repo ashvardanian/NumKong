@@ -45,24 +45,33 @@ __global__ void warp_pack_kernel_(raw_type_ const *points, nk_size_t count, void
     pack_(points, count, packed);
 }
 
-/** Each block's warp scores pair @c blockIdx.x through the warp walkers, and its lane 0 through the
- *  single-thread ones, leaving Chamfer, Hausdorff, then their single-thread twins per pair. */
-template <typename distance_type_, auto chamfer_, auto hausdorff_, auto single_chamfer_, auto single_hausdorff_>
-__global__ void walkers_kernel_(void const *const *a_packed, void const *const *b_packed, distance_type_ *scores) {
+/** Each block's warp scores pair @c blockIdx.x through the warp walkers, the transport ones over
+ *  its own @p scratch_bytes of @p scratch , and its lane 0 through the single-thread ones, leaving
+ *  per pair Chamfer, Hausdorff, their single-thread twins, then Wasserstein-Procrustes and
+ *  Gromov-Wasserstein in that order. */
+template <typename distance_type_, auto chamfer_, auto hausdorff_, auto single_chamfer_, auto single_hausdorff_,
+          auto procrustes_, auto gromov_>
+__global__ void walkers_kernel_(void const *const *a_packed, void const *const *b_packed, unsigned char *scratch,
+                                std::size_t scratch_bytes, distance_type_ *scores) {
     unsigned const pair = blockIdx.x, lane = threadIdx.x;
+    void *own = scratch + pair * scratch_bytes;
     distance_type_ const limit = distance_type_(NUMKONG_F64_INF);
     distance_type_ const chamfer = chamfer_(a_packed[pair], b_packed[pair], limit, lane);
     distance_type_ const hausdorff = hausdorff_(a_packed[pair], b_packed[pair], limit, lane);
+    distance_type_ const procrustes = procrustes_(a_packed[pair], b_packed[pair], own, nullptr, 0, 1, lane);
+    distance_type_ const gromov = gromov_(a_packed[pair], b_packed[pair], own, nullptr, 0, 1, lane);
     if (lane != 0) return;
-    scores[pair * 4 + 0] = chamfer, scores[pair * 4 + 1] = hausdorff;
-    scores[pair * 4 + 2] = single_chamfer_(a_packed[pair], b_packed[pair], limit);
-    scores[pair * 4 + 3] = single_hausdorff_(a_packed[pair], b_packed[pair], limit);
+    scores[pair * 6 + 0] = chamfer, scores[pair * 6 + 1] = hausdorff;
+    scores[pair * 6 + 2] = single_chamfer_(a_packed[pair], b_packed[pair], limit);
+    scores[pair * 6 + 3] = single_hausdorff_(a_packed[pair], b_packed[pair], limit);
+    scores[pair * 6 + 4] = procrustes, scores[pair * 6 + 5] = gromov;
 }
 
-/** The direct Chamfer and Hausdorff walkers, warp and single-thread, between a finite cloud,
- *  clouds holding NaN, +Inf and -Inf, and an empty one: every pair with a non-finite cloud is NaN,
- *  even against the empty cloud, and the empty cloud against the finite one is +Inf. @p walkers
- *  launches @c walkers_kernel_ over the pairs and synchronizes. */
+/** The direct Chamfer and Hausdorff walkers, warp and single-thread, and the transport ones,
+ *  between a finite cloud, clouds holding NaN, +Inf and -Inf, and an empty one: the finite cloud
+ *  against itself scores zero within each kind's bound, every pair with a non-finite cloud is NaN,
+ *  even against the empty cloud, and the empty cloud against the finite one is +Inf.
+ *  @p walkers launches @c walkers_kernel_ over the pairs and synchronizes. */
 template <typename scalar_type_, typename backend_type_, auto pack_, auto walkers_>
 error_stats_t test_shapes_walkers() {
     using distance_t = typename scalar_type_::shapes_distance_t;
@@ -78,21 +87,29 @@ error_stats_t test_shapes_walkers() {
     std::vector<std::span<scalar_type_ const>> clouds = back_to_back_clouds(coordinates, 4, points);
     clouds.push_back({});
     std::size_t const finite = 0, empty = 4;
-    std::size_t const pairs[][2] = {{finite, 1}, {finite, 2}, {finite, 3},     {1, finite},    {empty, 1},
-                                    {2, empty},  {empty, 3},  {empty, finite}, {finite, empty}};
+    std::size_t const pairs[][2] = {{finite, finite}, {finite, 1}, {finite, 2}, {finite, 3},     {1, finite},
+                                    {empty, 1},       {2, empty},  {empty, 3},  {empty, finite}, {finite, empty}};
     std::vector<std::span<scalar_type_ const>> a_clouds, b_clouds;
     for (auto const &pair : pairs) a_clouds.push_back(clouds[pair[0]]), b_clouds.push_back(clouds[pair[1]]);
     auto const [a_packs, a_status] = device_packs<scalar_type_, pack_>(backend, a_clouds);
     auto const [b_packs, b_status] = device_packs<scalar_type_, pack_>(backend, b_clouds);
     stats.expect_status(a_status), stats.expect_status(b_status);
-    auto scores = make_vector<distance_t>(backend, std::size(pairs) * 4);
+    auto scores = make_vector<distance_t>(backend, std::size(pairs) * 6);
     if (!stats.expect_status(walkers_(a_packs.data(), b_packs.data(), std::size(pairs), scores.raw_values_data())))
         return stats;
     nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
-    for (std::size_t pair = 0; pair != std::size(pairs); ++pair) {
+    nk_f64_t const radius = shapes_packed_radius<scalar_type_>(a_packs[0]);
+    nk_f64_t const procrustes_bound = shapes_distance_bound<scalar_type_, nk_kernel_wassersteinprocrustes_packed_k>(
+        points, points, radius, radius, 0, 0);
+    nk_f64_t const gromov_bound = shapes_distance_bound<scalar_type_, nk_kernel_gromovwassersteins_packed_k>(
+        points, points, radius, radius, 0, 0);
+    // Chamfer and Hausdorff bounds scale with the zero a cloud scores against itself
+    for (std::size_t walker = 0; walker != 4; ++walker) stats.accumulate_bounded(scores[walker], 0.0, 0);
+    stats.accumulate_bounded(scores[4], 0.0, procrustes_bound), stats.accumulate_bounded(scores[5], 0.0, gromov_bound);
+    for (std::size_t pair = 1; pair != std::size(pairs); ++pair) {
         bool const finite_pair = pairs[pair][0] % 4 == 0 && pairs[pair][1] % 4 == 0;
-        for (std::size_t walker = 0; walker != 4; ++walker) {
-            distance_t const actual = scores[pair * 4 + walker];
+        for (std::size_t walker = 0; walker != 6; ++walker) {
+            distance_t const actual = scores[pair * 6 + walker];
             stats.accumulate_bounded(actual, finite_pair ? infinity : std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
         }
     }
@@ -125,25 +142,35 @@ nk_status_t warp_pack_f32_rocm(nk_f32_t const *points, nk_size_t count, void *pa
     return warp_pack_rocm_(warp_pack_kernel_<nk_f32_t, nk_shapes_pack_f32_rocm_>, points, count, packed);
 }
 
-/** Launches @p kernel over @p pairs pairs, one wavefront each, and waits for it. */
+/** Launches @p kernel over @p pairs pairs, one wavefront each, over its own @p scratch_bytes of
+ *  scratch, and waits for it. */
 template <typename distance_type_>
-nk_status_t walkers_rocm_(void (*kernel)(void const *const *, void const *const *, distance_type_ *),
-                          void const *const *a_packed, void const *const *b_packed, std::size_t pairs,
-                          distance_type_ *scores) noexcept {
-    kernel<<<static_cast<unsigned>(pairs), 32>>>(a_packed, b_packed, scores);
-    return hipDeviceSynchronize() == hipSuccess ? nk_success_k : nk_missing_gpu_k;
+nk_status_t walkers_rocm_(void (*kernel)(void const *const *, void const *const *, unsigned char *, std::size_t,
+                                         distance_type_ *),
+                          std::size_t scratch_bytes, void const *const *a_packed, void const *const *b_packed,
+                          std::size_t pairs, distance_type_ *scores) noexcept {
+    unsigned char *scratch = nullptr;
+    if (hipMalloc(&scratch, pairs * scratch_bytes) != hipSuccess) return nk_bad_alloc_k;
+    kernel<<<static_cast<unsigned>(pairs), 32>>>(a_packed, b_packed, scratch, scratch_bytes, scores);
+    bool const finished = hipDeviceSynchronize() == hipSuccess;
+    static_cast<void>(hipFree(scratch));
+    return finished ? nk_success_k : nk_missing_gpu_k;
 }
 
 nk_status_t walkers_f16_rocm(void const *const *a, void const *const *b, std::size_t pairs, nk_f32_t *scores) noexcept {
-    return walkers_rocm_(walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_rocm_, nk_hausdorff_warp_packed_f16_rocm_,
-                                         nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_>,
-                         a, b, pairs, scores);
+    return walkers_rocm_(
+        walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_rocm_, nk_hausdorff_warp_packed_f16_rocm_,
+                        nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_,
+                        nk_wassersteinprocrustes_warp_packed_f16_rocm_, nk_gromovwassersteins_warp_packed_f16_rocm_>,
+        nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
 nk_status_t walkers_f32_rocm(void const *const *a, void const *const *b, std::size_t pairs, nk_f64_t *scores) noexcept {
-    return walkers_rocm_(walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_rocm_, nk_hausdorff_warp_packed_f32_rocm_,
-                                         nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_>,
-                         a, b, pairs, scores);
+    return walkers_rocm_(
+        walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_rocm_, nk_hausdorff_warp_packed_f32_rocm_,
+                        nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_,
+                        nk_wassersteinprocrustes_warp_packed_f32_rocm_, nk_gromovwassersteins_warp_packed_f32_rocm_>,
+        nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
 void run_shapes_rocm_cases() {
@@ -188,25 +215,35 @@ nk_status_t warp_pack_f32_cuda(nk_f32_t const *points, nk_size_t count, void *pa
     return warp_pack_cuda_(warp_pack_kernel_<nk_f32_t, nk_shapes_pack_f32_cuda_>, points, count, packed);
 }
 
-/** Launches @p kernel over @p pairs pairs, one warp each, and waits for it. */
+/** Launches @p kernel over @p pairs pairs, one warp each, over its own @p scratch_bytes of
+ *  scratch, and waits for it. */
 template <typename distance_type_>
-nk_status_t walkers_cuda_(void (*kernel)(void const *const *, void const *const *, distance_type_ *),
-                          void const *const *a_packed, void const *const *b_packed, std::size_t pairs,
-                          distance_type_ *scores) noexcept {
-    kernel<<<static_cast<unsigned>(pairs), 32>>>(a_packed, b_packed, scores);
-    return cudaDeviceSynchronize() == cudaSuccess ? nk_success_k : nk_missing_gpu_k;
+nk_status_t walkers_cuda_(void (*kernel)(void const *const *, void const *const *, unsigned char *, std::size_t,
+                                         distance_type_ *),
+                          std::size_t scratch_bytes, void const *const *a_packed, void const *const *b_packed,
+                          std::size_t pairs, distance_type_ *scores) noexcept {
+    unsigned char *scratch = nullptr;
+    if (cudaMalloc(&scratch, pairs * scratch_bytes) != cudaSuccess) return nk_bad_alloc_k;
+    kernel<<<static_cast<unsigned>(pairs), 32>>>(a_packed, b_packed, scratch, scratch_bytes, scores);
+    bool const finished = cudaDeviceSynchronize() == cudaSuccess;
+    static_cast<void>(cudaFree(scratch));
+    return finished ? nk_success_k : nk_missing_gpu_k;
 }
 
 nk_status_t walkers_f16_cuda(void const *const *a, void const *const *b, std::size_t pairs, nk_f32_t *scores) noexcept {
-    return walkers_cuda_(walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_cuda_, nk_hausdorff_warp_packed_f16_cuda_,
-                                         nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_>,
-                         a, b, pairs, scores);
+    return walkers_cuda_(
+        walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_cuda_, nk_hausdorff_warp_packed_f16_cuda_,
+                        nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_,
+                        nk_wassersteinprocrustes_warp_packed_f16_cuda_, nk_gromovwassersteins_warp_packed_f16_cuda_>,
+        nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
 nk_status_t walkers_f32_cuda(void const *const *a, void const *const *b, std::size_t pairs, nk_f64_t *scores) noexcept {
-    return walkers_cuda_(walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_cuda_, nk_hausdorff_warp_packed_f32_cuda_,
-                                         nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_>,
-                         a, b, pairs, scores);
+    return walkers_cuda_(
+        walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_cuda_, nk_hausdorff_warp_packed_f32_cuda_,
+                        nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_,
+                        nk_wassersteinprocrustes_warp_packed_f32_cuda_, nk_gromovwassersteins_warp_packed_f32_cuda_>,
+        nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
 
 void run_shapes_cuda_cases() {
