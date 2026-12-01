@@ -4,7 +4,7 @@ project(numkong_cxx20_consumer LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 # No unit here uses C++20 modules, and a Clang installed without `clang-scan-deps` would fail under Ninja.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
-find_package(numkong CONFIG REQUIRED)
+find_package(numkong CONFIG REQUIRED COMPONENTS header)
 
 add_library(numkong_cxx20_header OBJECT header.cpp)
 target_link_libraries(numkong_cxx20_header PRIVATE numkong::header)

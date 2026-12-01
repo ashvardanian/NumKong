@@ -93,6 +93,7 @@ Each target names what it reaches:
 `numkong::static` and `numkong::shared` are always declared, except that WASI and Emscripten have no shared library.
 `NUMKONG_BUILD_LIBRARIES`, on by default only for a top-level build, builds them by default and installs them; off, they build only for a target that links them.
 An installed NumKong provides the same targets through `find_package(numkong CONFIG REQUIRED)`.
+The kernels of `include/numkong/<family>/` and `numkong::header` install only with `NUMKONG_INSTALL_HEADER`, and a consumer asks for them with `COMPONENTS header`.
 
 By default the headers declare every public function and the library defines it, each kernel once, in the unit of its capability.
 `numkong::header` sets `NUMKONG_HEADER_ONLY=1` instead: every kernel compiles into your translation unit, and every dispatch point and finder returns `nk_missing_library_k`, so a header-only build calls a capability's kernel, like `nk_dot_f32_haswell`, directly.

@@ -55,6 +55,7 @@ Machine-specific settings, like a compiler path, belong in an untracked `CMakeUs
 | `NUMKONG_BUILD_SWIFT`         | `OFF`               | Package the static library for SwiftPM, as the `swift` preset does            |
 | `NUMKONG_BUILD_LIBRARIES`     | `ON`, if top-level  | Build and install the always-declared static and shared libraries by default  |
 | `NUMKONG_INSTALL`             | `ON`, if top-level  | Install headers, libraries, and the CMake package files                       |
+| `NUMKONG_INSTALL_HEADER`      | `OFF`               | Also install the kernels of `include/numkong/<family>/` and `numkong::header` |
 | `NUMKONG_BUILD_SANITIZERS`    | `off`               | Instrument the build with `address`, plus UBSan, or `thread`                  |
 | `NUMKONG_WERROR`              | `OFF`               | Treat warnings as errors, as the `check` preset does                          |
 | `NUMKONG_CUDA_ARCH`           | empty, for no CUDA  | NVIDIA code: `all` for the release set, `native`, or one like `100f`          |

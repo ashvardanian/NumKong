@@ -66,6 +66,7 @@ jobs:
 
       - name: Check Installed C++ Standard Requirements
         run: |
+          cmake --preset release -D NUMKONG_INSTALL_HEADER=ON
           cmake --install build_release --prefix "$PWD/build_cxx20/install"
           cmake -G Ninja -S test/cxx20 -B build_cxx20 -D CMAKE_PREFIX_PATH="$PWD/build_cxx20/install"
           cmake --build build_cxx20

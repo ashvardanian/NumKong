@@ -234,11 +234,8 @@ target_compile_options(
     numkong_abi INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
 )
 target_sources(numkong_abi INTERFACE "$<BUILD_INTERFACE:${numkong_abi_sources_}>")
-# The C headers include `numkong/metal.h` from `include/` whatever the flavor, so the build tree's path names both roots,
-# as the install prefix merges them into one.
 target_include_directories(
-    numkong_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-                          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    numkong_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_compile_features(numkong_abi INTERFACE c_std_99)
 
@@ -599,9 +596,8 @@ set(numkong_test_precompiled_ <chrono> <complex> <random> <regex> <string> <vect
 if (NUMKONG_BUILD_TEST AND (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     # A build leaving members out runs only the public-ABI check, as the precision suites call left-out kernels.
     add_executable(numkong_family_test test/family_selection.cpp)
-    target_link_libraries(numkong_family_test numkong_static numkong_cpu_capabilities_disabled_ fmt::fmt)
+    target_link_libraries(numkong_family_test numkong_static numkong_types numkong_cpu_capabilities_disabled_ fmt::fmt)
     target_compile_definitions(numkong_family_test PRIVATE ${numkong_selection_definitions_})
-    target_compile_features(numkong_family_test PRIVATE cxx_std_23)
     add_test(NAME numkong_family_test COMMAND numkong_family_test)
 elseif (NUMKONG_BUILD_TEST)
     # C++ precision test (ULP-based error analysis)
@@ -782,18 +778,14 @@ else ()
 endif ()
 
 # Every flavour of the library: C11, as `src/numkong.c` caches detection in <stdatomic.h> atomics, the warnings, the C
-# ABI it answers, and the include paths its consumers and its own units read. A monoversioned build folds each dispatch
-# table to the kernel of the best enabled capability implementing its operation.
+# ABI it answers, and the include paths its own units read. A monoversioned build folds each dispatch table to the
+# kernel of the best enabled capability implementing its operation.
 foreach (library_ ${numkong_libraries_})
     target_compile_features(${library_} PRIVATE c_std_11)
     target_link_libraries(${library_} PRIVATE $<BUILD_INTERFACE:numkong_warnings>)
     target_link_libraries(${library_} PUBLIC numkong_abi)
-    target_include_directories(
-        ${library_} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-                           $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    )
-    # The library's units reach their private `dispatch.h` by name.
-    target_include_directories(${library_} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    # The library's units compile the kernels of `include/` and reach their private `dispatch.h` by name.
+    target_include_directories(${library_} PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
     if (NOT NUMKONG_MULTIVERSIONED)
         target_compile_definitions(${library_} PRIVATE NUMKONG_MULTIVERSIONED=0)
     endif ()
@@ -840,7 +832,7 @@ if (NUMKONG_BUILD_NODE)
     add_library(numkong_node SHARED javascript/numkong.c src/parallel.c ${CMAKE_JS_SRC})
     set_target_properties(numkong_node PROPERTIES PREFIX "" SUFFIX ".node" OUTPUT_NAME "numkong")
     target_compile_features(numkong_node PRIVATE c_std_11)
-    target_include_directories(numkong_node PRIVATE ${CMAKE_JS_INC} src)
+    target_include_directories(numkong_node PRIVATE ${CMAKE_JS_INC} include src)
     target_compile_definitions(numkong_node PRIVATE NAPI_VERSION=8)
     target_compile_options(numkong_node PRIVATE $<$<C_COMPILER_ID:MSVC>:/Zc:preprocessor>)
     target_link_libraries(
