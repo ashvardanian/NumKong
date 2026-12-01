@@ -10,7 +10,6 @@ target_include_directories(
                           $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/numkong-cpp>
 )
 target_link_libraries(numkong_cpp INTERFACE numkong::types numkong::static)
-target_compile_features(numkong_cpp INTERFACE cxx_std_23)
 
 # The smoke test of the SDK, against the compiled kernels a `numkong::cpp` consumer links, never the header-only engine.
 if (NUMKONG_BUILD_TEST)

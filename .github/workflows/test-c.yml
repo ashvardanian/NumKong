@@ -64,12 +64,13 @@ jobs:
           cmake --preset release
           cmake --build --preset release
 
-      - name: Reject C++20 Consumers
+      - name: Check Installed C++ Standard Requirements
         run: |
-          ! "$CXX" -std=c++20 -stdlib=${{ matrix.stdlib }} -fsyntax-only -I c -I include -x c++ include/numkong/types.hpp \
-            2> rejected.log
+          cmake --install build_release --prefix "$PWD/build_cxx20/install"
+          cmake -G Ninja -S test/cxx20 -B build_cxx20 -D CMAKE_PREFIX_PATH="$PWD/build_cxx20/install"
+          cmake --build build_cxx20
+          ! cmake --build build_cxx20 --target numkong_cxx20_rejected > rejected.log 2>&1
           grep -F "NumKong's C++ interface requires C++23" rejected.log
-          "$CXX" -std=c++20 -stdlib=${{ matrix.stdlib }} -fsyntax-only -I c -I include -x c++ c/numkong/numkong.h
 
       # Runs the static and the shared-library suites
       - name: Test
@@ -293,8 +294,7 @@ jobs:
     timeout-minutes: 10
     container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
-      CC: arm-linux-gnueabihf-gcc-16
-      CXX: arm-linux-gnueabihf-g++-16
+      ARMV7_COMPILER_SUFFIX: -16
 
     steps:
       - name: Checkout Repository
@@ -319,9 +319,9 @@ jobs:
 
       - name: Build via Cargo
         env:
-          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc-16
-          CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++-16
-          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc-16
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc${{ env.ARMV7_COMPILER_SUFFIX }}
+          CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++${{ env.ARMV7_COMPILER_SUFFIX }}
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc${{ env.ARMV7_COMPILER_SUFFIX }}
         run: cargo build --target armv7-unknown-linux-gnueabihf --release
 
   test_qemu_riscv:

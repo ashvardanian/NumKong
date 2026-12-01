@@ -100,12 +100,15 @@ Each binding hands CMake its options its own way:
 
 | Binding | Builds                                            | Passing another option                                           |
 | :------ | :------------------------------------------------ | :--------------------------------------------------------------- |
-| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all`            |
+| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_MARCH=native`             |
 | Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` or `metal`              |
 | Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`               |
 | Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static`  |
 | Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                   |
 | WASM    | the `wasm*_emscripten` and `wasm32_wasi*` presets | `cmake --preset wasm32_wasi -D NUMKONG_MARCH=v128relaxed`        |
+
+A Python CUDA build that names its architecture in the environment, as `NUMKONG_CUDA_ARCH=all pip install .`, selects CMake 4.4 by itself.
+Passed as a config setting instead, the architecture needs that floor named beside it: `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all -C 'cmake.version=>=4.4'`.
 
 Rust links an archive CMake already built when `NUMKONG_LIBRARY_DIR` names its directory, and Go always does.
 On WebAssembly, `build.rs` hands CMake the toolchain the Rust target needs and the SIMD capability its target features declare, as [rust/README.md](rust/README.md#webassembly) lists.
@@ -161,7 +164,7 @@ pip install cmake
 
 ### Cross-Compilation
 
-NumKong ships 13 toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
+NumKong ships its toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
 Tests and benchmarks run transparently under QEMU via `CMAKE_CROSSCOMPILING_EMULATOR`.
 Targets with a `qemu-*` emulator additionally require `qemu-user`.
 
@@ -169,6 +172,7 @@ Targets with a `qemu-*` emulator additionally require `qemu-user`.
 | :---------------------- | :-------------------- | :---------------------------- | :------------------------------------------- |
 | ARM64 Linux LLVM        | `aarch64-llvm`        | `qemu-aarch64 -cpu max`       | Clang 22+, `gcc-aarch64-linux-gnu`           |
 | ARM64 Linux GCC         | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
+| ARMv7 Linux GCC         | `armv7-gnu`           | …                             | `gcc-arm-linux-gnueabihf`                    |
 | RISC-V 64 LLVM          | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 21+, `gcc-riscv64-linux-gnu`           |
 | RISC-V 64 GCC           | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
 | ppc64le Linux           | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |

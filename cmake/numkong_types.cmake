@@ -58,7 +58,6 @@ if (NUMKONG_BUILD_TEST)
     # Built by the tests rather than by default, so a failure reads as a failed guard.
     add_library(numkong_types_standalone OBJECT EXCLUDE_FROM_ALL ${numkong_types_units_})
     target_link_libraries(numkong_types_standalone PRIVATE numkong_types numkong_warnings)
-    target_compile_features(numkong_types_standalone PRIVATE cxx_std_23)
     add_test(NAME numkong_types_standalone COMMAND "${CMAKE_COMMAND}" --build "${PROJECT_BINARY_DIR}" --config
                                                    $<CONFIG> --target numkong_types_standalone
     )
@@ -66,7 +65,6 @@ if (NUMKONG_BUILD_TEST)
     # Every inline function is emitted, so the references in its body reach the symbol table.
     add_library(numkong_types_exports STATIC EXCLUDE_FROM_ALL "${PROJECT_BINARY_DIR}/numkong_types/exports.cpp")
     target_link_libraries(numkong_types_exports PRIVATE numkong_types)
-    target_compile_features(numkong_types_exports PRIVATE cxx_std_23)
     target_compile_options(
         numkong_types_exports PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-O0;-femit-all-decls>"
                                       "$<$<CXX_COMPILER_ID:GNU>:-O0;-fkeep-inline-functions>"

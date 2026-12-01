@@ -36,11 +36,16 @@ endif ()
 
 # `qemu-user`'s `-L` is the guest *interpreter* prefix, not a sysroot: it is where
 # `ld-linux-aarch64.so.1` and the guest shared libraries live. On Debian that is
-# `/usr/<triple>` even though the compiler sysroot is `/`, so it is its own input.
-if (DEFINED ENV{QEMU_LD_PREFIX})
-    set(AARCH64_QEMU_LD_PREFIX "$ENV{QEMU_LD_PREFIX}" CACHE PATH "Guest loader prefix for `qemu-aarch64 -L`")
-else ()
-    set(AARCH64_QEMU_LD_PREFIX "/usr/${AARCH64_TRIPLE}" CACHE PATH "Guest loader prefix for `qemu-aarch64 -L`")
+# `/usr/<triple>` even though the compiler sysroot is `/`, so it is its own input, and a
+# self-contained rootfs carries its own loader. Left uncached, the default follows the sysroot.
+if (NOT DEFINED AARCH64_QEMU_LD_PREFIX)
+    if (DEFINED ENV{QEMU_LD_PREFIX})
+        set(AARCH64_QEMU_LD_PREFIX "$ENV{QEMU_LD_PREFIX}")
+    elseif (AARCH64_SYSROOT AND NOT AARCH64_SYSROOT STREQUAL "/")
+        set(AARCH64_QEMU_LD_PREFIX "${AARCH64_SYSROOT}")
+    else ()
+        set(AARCH64_QEMU_LD_PREFIX "/usr/${AARCH64_TRIPLE}")
+    endif ()
 endif ()
 
 # `max` enables every extension QEMU implements for this target.

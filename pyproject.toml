@@ -245,6 +245,11 @@ install.components = ["numkong_python"]
 sdist.exclude = ["bench", "build*", "node_modules", "target", "test"]
 wheel.packages = ["python/numkong"]
 
+# CUDA builds need CMake 4.4, the first to pass CUDA_STANDARD 23 to nvcc
+[[tool.scikit-build.overrides]]
+if.env.NUMKONG_CUDA_ARCH = "^(all|native|[1-9][0-9]*[af]?)$"
+cmake.version = ">=4.4"
+
 [tool.scikit-build.cmake.define]
 NUMKONG_BUILD_PYTHON = "ON"
 NUMKONG_BUILD_LIBRARIES = "OFF"

@@ -248,9 +248,11 @@ target_include_directories(
                             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(numkong_types INTERFACE numkong_abi)
+target_compile_features(numkong_types INTERFACE cxx_std_23)
 
 # The whole library header-only: the C headers of `numkong::abi` include the kernels of `include/` under
-# `NUMKONG_HEADER_ONLY`, beside the containers. The C++ SDK of `cpp/` links the library, so it stays out. The roots are
+# `NUMKONG_HEADER_ONLY`, so C and C++20 consumers keep their standard, and C++ code using the containers links
+# `numkong::types` too for their C++23 floor. The C++ SDK of `cpp/` links the library, so it stays out. The roots are
 # listed here, not only inherited, as `$<TARGET_PROPERTY:numkong::header,INTERFACE_INCLUDE_DIRECTORIES>` does not follow
 # links.
 add_library(numkong_header INTERFACE)
@@ -262,7 +264,7 @@ target_include_directories(
     INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
               $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(numkong_header INTERFACE numkong_types)
+target_link_libraries(numkong_header INTERFACE numkong_abi)
 # Consumers of the header target compile every kernel themselves, and link no dispatch points.
 target_compile_definitions(numkong_header INTERFACE NUMKONG_HEADER_ONLY=1)
 if (APPLE)
@@ -490,7 +492,6 @@ if (NUMKONG_BUILD_BENCH)
         bench/cross_ppc64.cpp bench/cross_wasm.cpp bench/cross_loongarch64.cpp bench/cross_metal.cpp bench/maxsim.cpp
     )
     target_link_libraries(numkong_bench numkong_cpp numkong_warnings fmt::fmt)
-    target_compile_features(numkong_bench PRIVATE cxx_std_23)
 
     # Mirror the shipped Release codegen.
     if (numkong_ipo_supported_ AND NOT NUMKONG_MULTIVERSIONED)
@@ -585,7 +586,6 @@ if (NUMKONG_BUILD_TEST)
     # C++ precision test (ULP-based error analysis)
     add_executable(numkong_cpu_test ${numkong_test_sources_})
     target_link_libraries(numkong_cpu_test numkong_cpp numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.
@@ -612,7 +612,6 @@ if (NUMKONG_BUILD_TEST)
         add_executable(numkong_parallel_test test/parallel.cpp src/parallel.c)
         target_include_directories(numkong_parallel_test PRIVATE src)
         target_link_libraries(numkong_parallel_test numkong_cpp numkong_warnings fmt::fmt Threads::Threads)
-        target_compile_features(numkong_parallel_test PRIVATE cxx_std_23)
         add_test(NAME numkong_parallel_test COMMAND numkong_parallel_test)
     endif ()
 
@@ -633,10 +632,9 @@ if (NUMKONG_BUILD_TEST)
         test/cross_loongarch64.cpp test/cross_wasm.cpp
     )
     target_link_libraries(
-        numkong_cpu_header_test numkong_header numkong_cpu_capabilities_compiled numkong_warnings fmt::fmt
-        ${numkong_cxx_math_library_}
+        numkong_cpu_header_test numkong_header numkong_types numkong_cpu_capabilities_compiled numkong_warnings
+        fmt::fmt ${numkong_cxx_math_library_}
     )
-    target_compile_features(numkong_cpu_header_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_header_test PRIVATE ${numkong_test_precompiled_})
     add_test(NAME numkong_cpu_header_test COMMAND numkong_cpu_header_test)
 endif ()
@@ -831,12 +829,10 @@ endif ()
 # Shared-library test (tests runtime dispatch path)
 if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_LIBRARIES AND TARGET numkong_shared)
     add_executable(numkong_cpu_shared_test ${numkong_test_sources_})
-    target_include_directories(
-        numkong_cpu_shared_test PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include"
-                                        "${PROJECT_SOURCE_DIR}/cpp"
+    target_include_directories(numkong_cpu_shared_test PRIVATE "${PROJECT_SOURCE_DIR}/cpp")
+    target_link_libraries(
+        numkong_cpu_shared_test numkong_shared numkong_types numkong_warnings fmt::fmt ${numkong_cxx_math_library_}
     )
-    target_link_libraries(numkong_cpu_shared_test numkong_shared numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_shared_test PRIVATE cxx_std_23)
     target_precompile_headers(numkong_cpu_shared_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.

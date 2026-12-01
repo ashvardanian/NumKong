@@ -138,12 +138,8 @@
       "name": "linux_armv7",
       "inherits": "cross",
       "displayName": "Linux ARMv7 - compile only",
-      "cacheVariables": {
-        "CMAKE_SYSTEM_NAME": "Linux",
-        "CMAKE_SYSTEM_PROCESSOR": "arm",
-        "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
-        "NUMKONG_BUILD_TEST": "OFF"
-      }
+      "toolchainFile": "${sourceDir}/cmake/toolchain-armv7-gnu.cmake",
+      "cacheVariables": { "NUMKONG_BUILD_TEST": "OFF" }
     },
     {
       "name": "android_arm64",
