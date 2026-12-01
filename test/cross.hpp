@@ -479,10 +479,16 @@ void pack_attention_in_two_windows(backend_type_ &backend, pack_kernel_type_ pac
     std::size_t const stride = attention_row_bytes<scalar_t>(layout.key_value_width());
     std::size_t const tasks = segments.count() * layout.key_value_head_count;
     std::size_t const windows[2][2] = {{1, tasks + 7}, {0, 1}};
+    nk_u32_t const *key_lengths = nullptr;
+    for (std::size_t segment = 0; segment != segments.count(); ++segment)
+        if (segments.key_offsets[segment + 1] - segments.key_offsets[segment] != segments.lengths[segment]) {
+            key_lengths = segments.lengths.values_data();
+            break;
+        }
     for (auto const &window : windows)
         backend.call(pack_fn, layout.key_value_head_count, layout.depth, segments.key_offsets.values_data(),
-                     segments.lengths.values_data(), segments.count(), key_scales.operand(keys.raw_values_data()),
-                     stride, value_scales.operand(values.raw_values_data()), stride, key_value_packed.raw_values_data(),
+                     key_lengths, segments.count(), key_scales.operand(keys.raw_values_data()), stride,
+                     value_scales.operand(values.raw_values_data()), stride, key_value_packed.raw_values_data(),
                      window[0], window[1]);
 }
 

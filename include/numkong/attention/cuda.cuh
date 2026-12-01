@@ -925,7 +925,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
     if (entered != nk_success_k) return entered;
     // Token counts live in device memory, so the keys, values and pack reach by their first bytes
     int const reached = nk_memory_accessible_cuda_(key_offsets, (segment_count + 1) * sizeof(nk_u32_t)) &&
-                        nk_memory_accessible_cuda_(key_lengths, segment_count * sizeof(nk_u32_t)) &&
+                        nk_memory_accessible_cuda_(key_lengths, key_lengths ? segment_count * sizeof(nk_u32_t) : 0) &&
                         nk_memory_accessible_cuda_(keys, segment_count ? 1 : 0) &&
                         nk_memory_accessible_cuda_(values, segment_count ? 1 : 0) &&
                         nk_memory_accessible_cuda_(packed, 1);
