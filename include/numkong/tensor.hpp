@@ -1848,7 +1848,8 @@ struct tensor {
         requires(sizeof...(index_types_) >= 2)
     constexpr value_ref<value_type_> operator[](index_types_... idxs) noexcept {
         span_type const whole = span();
-        return whole[idxs...];
+        // nvcc's host code keeps only the first index of a multi-argument subscript in a template
+        return whole.operator[](idxs...);
     }
 
     /** Const multidimensional lookup. */
@@ -1856,7 +1857,7 @@ struct tensor {
         requires(sizeof...(index_types_) >= 2)
     constexpr value_cref<value_type_> operator[](index_types_... idxs) const noexcept {
         view_type const whole = view();
-        return whole[idxs...];
+        return whole.operator[](idxs...);
     }
 
     /** Trailing @c slice returns the same tensor view/span category. */
@@ -1869,7 +1870,8 @@ struct tensor {
     constexpr tensor_span<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
     operator[](first_type_ first, second_type_ second, rest_types_... rest) noexcept {
         span_type const whole = span();
-        return whole[first, second, rest...];
+        // nvcc's host code keeps only the first index of a multi-argument subscript in a template
+        return whole.operator[](first, second, rest...);
     }
 
     /** Const prefix leading-axis slicing. */
@@ -1878,7 +1880,7 @@ struct tensor {
     constexpr tensor_view<value_type_, sliced_max_rank_<max_rank_, first_type_, second_type_, rest_types_...>()>
     operator[](first_type_ first, second_type_ second, rest_types_... rest) const noexcept {
         view_type const whole = view();
-        return whole[first, second, rest...];
+        return whole.operator[](first, second, rest...);
     }
 
     /** Rank-0 mutable scalar access. */

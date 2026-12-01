@@ -216,9 +216,11 @@ void decode_scaled_rows(codes_vector_type_ const &codes, scales_type_ const &sca
     if constexpr (format.block_size != 0) {
         nk_f64_t tensor_scale = 1;
         if constexpr (format.tensor_scale_dtype == nk_f32_k) tensor_scale = to_double(scales.tensor_scale[0]);
+        // operator[] by name, as nvcc's host code keeps only a templated subscript's first index
         for (std::size_t row = 0; row != decoded.extent(0); ++row)
             for (std::size_t column = 0; column != width; ++column)
-                decoded[row, column] *= tensor_scale * to_double(scales.blocks[row, column / format.block_size]);
+                decoded.operator[](row, column) *= tensor_scale *
+                                                   to_double(scales.blocks.operator[](row, column / format.block_size));
     }
 }
 
@@ -689,8 +691,8 @@ auto random_scales(backend_type_ &backend, split_mix_generator_t &generator, std
         for (std::size_t row = 0; row != rows; ++row)
             for (std::size_t block = 0; block != blocks; ++block) {
                 if constexpr (operand_t::format.scale_dtype == nk_ue4m3_k)
-                    operand.blocks[row, block] = scale_t::from_raw(finite_scales(generator));
-                else operand.blocks[row, block] = narrow<scale_t>(std::ldexp(1.0f, exponents(generator)));
+                    operand.blocks.operator[](row, block) = scale_t::from_raw(finite_scales(generator));
+                else operand.blocks.operator[](row, block) = narrow<scale_t>(std::ldexp(1.0f, exponents(generator)));
             }
         if constexpr (operand_t::format.tensor_scale_dtype == nk_f32_k) {
             operand.tensor_scale = make_vector<f32_t>(backend, 1);
@@ -718,7 +720,7 @@ void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std
         for (std::size_t index = 0; index != half; ++index)
             block[half + index] = cancelling ? -block[index] : block[index];
         encode_values(block.data(), 2 * half, first);
-        if (cancelling) scales.blocks[row, 0] = ue8m0_t::from_raw(127 + 29);
+        if (cancelling) scales.blocks.operator[](row, 0) = ue8m0_t::from_raw(127 + 29);
     }
 }
 
@@ -1371,7 +1373,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                                                         wide ? 0x1.bp-70f : 0.75f, exponent_limit, -exponent_center);
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (wide && depth >= 2 * format.block_size)
-                    a_scales.blocks[0, 0] = ue8m0_t::from_raw(1), a_scales.blocks[0, 1] = ue8m0_t::from_raw(254);
+                    a_scales.blocks.operator[](0, 0) = ue8m0_t::from_raw(1),
+                                                  a_scales.blocks.operator[](0, 1) = ue8m0_t::from_raw(254);
 
             backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, b_stride,
                          b_packed.raw_values_data(), 0, columns);
@@ -2133,7 +2136,7 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
     }
     auto scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f);
     if constexpr (format.block_size != 0)
-        scales.blocks[3, 0] = operand_scales<scalar_type_, backend_type_>::scale_t::from_raw(
+        scales.blocks.operator[](3, 0) = operand_scales<scalar_type_, backend_type_>::scale_t::from_raw(
             format.scale_dtype == nk_ue4m3_k ? 0x7F : 0xFF);
     auto results = make_vector<result_t>(backend, rows * rows);
     if (!stats.expect_status(launch(scales.operand(codes.raw_values_data()), rows, depth, stride,
@@ -2401,7 +2404,7 @@ void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<n
                         magnitude += std::fabs(query[channel] * key_row[channel]);
                     largest = nk::max_of(largest, magnitude);
                 }
-                errors[token, head] = bound * largest;
+                errors.operator[](token, head) = bound * largest;
             }
         }
 }
@@ -2638,8 +2641,8 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size)
                     for (auto *scales : {&key_scales, &value_scales}) {
-                        scales->blocks[0, 0] = ue8m0_t::from_raw(127 - 90);
-                        scales->blocks[0, 1] = ue8m0_t::from_raw(127 + 3);
+                        scales->blocks.operator[](0, 0) = ue8m0_t::from_raw(127 - 90);
+                        scales->blocks.operator[](0, 1) = ue8m0_t::from_raw(127 + 3);
                     }
             nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
                                                                          layout.query_width());

@@ -45,6 +45,14 @@ static bool check_memcpy_2d_padded_rows() {
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t column = 0; column < columns; ++column)
             if (host_source[row, column] != host_destination[row, column]) return false;
+    // Slicing and looking up through owning tensors instantiates their forwarding subscripts
+    nk::tensor<float> const &destination = host_destination;
+    nk::vector_span<float> const source_row = host_source[rows - 1, nk::slice].as_vector();
+    nk::vector_view<float> const destination_row = destination[rows - 1, nk::slice].as_vector();
+    for (std::size_t column = 0; column < columns; ++column)
+        if (source_row[column] != destination[rows - 1, column] ||
+            destination_row[column] != host_source[rows - 1, column])
+            return false;
     return true;
 }
 
@@ -86,6 +94,10 @@ static bool check_memcpy_3d_batched() {
         for (std::size_t row = 0; row < rows; ++row)
             for (std::size_t column = 0; column < columns; ++column)
                 if (host_source[batch, row, column] != host_destination[batch, row, column]) return false;
+    nk::tensor<float> const &destination = host_destination;
+    nk::vector_view<float> const destination_row = destination[batches - 1, rows - 1, nk::slice].as_vector();
+    for (std::size_t column = 0; column < columns; ++column)
+        if (destination_row[column] != host_source[batches - 1, rows - 1, column]) return false;
     return true;
 }
 
