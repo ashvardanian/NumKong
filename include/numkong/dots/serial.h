@@ -267,32 +267,6 @@ NUMKONG_INLINE nk_f32_t nk_relative_ue8m0_to_f32_serial_(nk_u8_t code, nk_i32_t 
     return bits.f;
 }
 
-/** @p value times two to the power of @p exponent, for any exponent, rounding twice only when the
- *  result is subnormal. */
-NUMKONG_INLINE nk_f32_t nk_scale_f32_serial_(nk_f32_t value, nk_i32_t exponent) NUMKONG_STREAMABLE_ {
-    nk_fui32_t step;
-    exponent = exponent < -378 ? -378 : exponent > 381 ? 381 : exponent;
-    for (; exponent > 127; exponent -= 127) step.u = 254u << 23, value *= step.f;
-    for (; exponent < -126; exponent += 126) step.u = 1u << 23, value *= step.f;
-    step.u = (nk_u32_t)(exponent + 127) << 23;
-    return value * step.f;
-}
-
-/** Splits @p value into a mantissa in [1, 2) and a power of two, subnormals included; zeros,
- *  infinities and NaNs return themselves with a zero exponent. */
-NUMKONG_INLINE nk_f32_t nk_split_f32_serial_(nk_f32_t value, nk_i32_t *exponent) NUMKONG_STREAMABLE_ {
-    nk_fui32_t bits;
-    bits.f = value;
-    nk_u32_t const biased = (bits.u >> 23) & 0xFF;
-    *exponent = 0;
-    if (biased == 0xFF || (bits.u & 0x7FFFFFFFu) == 0) return value;
-    nk_i32_t shift = 0;
-    if (biased == 0) bits.f = value * 16777216.0f, shift = 24;
-    *exponent = (nk_i32_t)((bits.u >> 23) & 0xFF) - 127 - shift;
-    bits.u = (bits.u & 0x807FFFFFu) | 0x3F800000u;
-    return bits.f;
-}
-
 /** The product of two F32 tensor scales as a mantissa product and a power of two, so tiny or huge
  *  scales never round through a subnormal or overflow before the result does. */
 typedef struct nk_cross_tensor_factor_t {

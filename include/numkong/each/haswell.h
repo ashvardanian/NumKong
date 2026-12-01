@@ -32,7 +32,7 @@
 #include "numkong/cast/haswell.h"   // `nk_e4m3x8_to_f32x8_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_moments_chunked_f32_haswell_`
 #include "numkong/scalar/haswell.h" // `nk_rsqrt_f32_haswell_`
-#include "numkong/scalar/serial.h"  // `nk_f32_silu_serial_`
+#include "numkong/scalar/serial.h"  // `nk_f32_swiglu_scaled_serial_`
 #include "numkong/each/serial.h"    // `nk_each_prescale_f32_serial_`, `nk_each_inverse_rms_f64_serial_`
 
 #if defined(__cplusplus)
@@ -385,16 +385,14 @@ NUMKONG_INLINE __m128i _mm256_cvtpd_epu32_haswell(__m256d a) {
     return _mm256_castsi256_si128(low_halves_i32x8);
 }
 
-/**
- *  @brief Vectorized <tt>2^x</tt> (Haswell AVX2), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
- *
- *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
- *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
- */
-NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 input_f32x8) {
-    __m256 const x_f32x8 = _mm256_max_ps(_mm256_min_ps(input_f32x8, _mm256_set1_ps(127.0f)), _mm256_set1_ps(-125.0f));
-    __m256 n_f32x8 = _mm256_round_ps(x_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-    __m256 r_f32x8 = _mm256_sub_ps(x_f32x8, n_f32x8);
+/** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p whole_i32x8 = round(x), for
+ *  x clamped to ±100000, as @c nk_f32_exp2_split_serial_: −∞ gives a zero mantissa, and +∞ and NaN
+ *  return themselves, all with a zero exponent. */
+NUMKONG_INLINE __m256 nk_exp2_split_f32x8_haswell_(__m256 input_f32x8, __m256i *whole_i32x8) {
+    __m256 const x_f32x8 = _mm256_max_ps(_mm256_min_ps(input_f32x8, _mm256_set1_ps(100000.0f)),
+                                         _mm256_set1_ps(-100000.0f));
+    __m256 const n_f32x8 = _mm256_round_ps(x_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 const r_f32x8 = _mm256_sub_ps(x_f32x8, n_f32x8);
     __m256 p_f32x8 = _mm256_set1_ps(1.52527338e-5f);
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(1.54035304e-4f));
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(1.33335581e-3f));
@@ -403,13 +401,61 @@ NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 input_f32x8) {
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(2.40226507e-1f));
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(6.93147181e-1f));
     p_f32x8 = _mm256_fmadd_ps(p_f32x8, r_f32x8, _mm256_set1_ps(1.0f));
-    __m256i n_i32x8 = _mm256_cvtps_epi32(n_f32x8);
-    n_i32x8 = _mm256_slli_epi32(_mm256_add_epi32(n_i32x8, _mm256_set1_epi32(127)), 23);
     __m256 const finite_f32x8 = _mm256_cmp_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), input_f32x8),
                                               _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ);
     __m256 const edge_f32x8 = _mm256_andnot_ps(_mm256_cmp_ps(input_f32x8, _mm256_set1_ps(-NUMKONG_F32_INF), _CMP_EQ_OQ),
                                                input_f32x8);
-    return _mm256_blendv_ps(edge_f32x8, _mm256_mul_ps(p_f32x8, _mm256_castsi256_ps(n_i32x8)), finite_f32x8);
+    *whole_i32x8 = _mm256_cvtps_epi32(_mm256_and_ps(n_f32x8, finite_f32x8));
+    return _mm256_blendv_ps(edge_f32x8, p_f32x8, finite_f32x8);
+}
+
+/** @p mantissa_f32x8 times two to the power of @p exponent_i32x8 for any exponent, for normal or
+ *  zero mantissas, as @c nk_scale_f32x4_neon_: ±∞ past F32, ±0 below its subnormals, otherwise two
+ *  normal powers of two rounding once. Zeros, infinities and NaNs pass. */
+NUMKONG_INLINE __m256 nk_scale_f32x8_haswell_(__m256 mantissa_f32x8, __m256i exponent_i32x8) {
+    __m256i const bits_i32x8 = _mm256_castps_si256(mantissa_f32x8);
+    __m256i const own_i32x8 = _mm256_sub_epi32(
+        _mm256_and_si256(_mm256_srli_epi32(bits_i32x8, 23), _mm256_set1_epi32(0xFF)), _mm256_set1_epi32(127));
+    __m256 const unit_f32x8 = _mm256_castsi256_ps(_mm256_sub_epi32(bits_i32x8, _mm256_slli_epi32(own_i32x8, 23)));
+    __m256i const total_i32x8 = _mm256_max_epi32(
+        _mm256_min_epi32(_mm256_add_epi32(exponent_i32x8, own_i32x8), _mm256_set1_epi32(129)), _mm256_set1_epi32(-152));
+    __m256i const half_i32x8 = _mm256_srai_epi32(total_i32x8, 1);
+    __m256 const low_f32x8 = _mm256_castsi256_ps(
+        _mm256_slli_epi32(_mm256_add_epi32(half_i32x8, _mm256_set1_epi32(127)), 23));
+    __m256 const high_f32x8 = _mm256_castsi256_ps(
+        _mm256_slli_epi32(_mm256_add_epi32(_mm256_sub_epi32(total_i32x8, half_i32x8), _mm256_set1_epi32(127)), 23));
+    __m256 const value_f32x8 = _mm256_mul_ps(_mm256_mul_ps(unit_f32x8, low_f32x8), high_f32x8);
+    __m256 const magnitude_f32x8 = _mm256_andnot_ps(_mm256_set1_ps(-0.0f), mantissa_f32x8);
+    __m256 const ordinary_f32x8 = _mm256_and_ps(
+        _mm256_cmp_ps(magnitude_f32x8, _mm256_set1_ps(0x1p-126f), _CMP_GE_OQ),
+        _mm256_cmp_ps(magnitude_f32x8, _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ));
+    return _mm256_blendv_ps(mantissa_f32x8, value_f32x8, ordinary_f32x8);
+}
+
+/** Vectorized 2ˣ (Haswell AVX2), as @c nk_f32_exp2_serial_: NaN stays NaN, 128 and up give +∞, −150
+ *  and down give 0, through the clamp alone, as 2¹²⁸ overflows and 2⁻¹⁵⁰ ties to zero. The first
+ *  power of two joins the polynomial's exponent field, and the second rounds once. */
+NUMKONG_INLINE __m256 nk_exp2_f32x8_haswell_(__m256 input_f32x8) {
+    // MINPS and MAXPS return their second operand beside a NaN, so the input goes second to keep it
+    __m256 const clamped_f32x8 = _mm256_max_ps(_mm256_set1_ps(-150.0f),
+                                               _mm256_min_ps(_mm256_set1_ps(128.0f), input_f32x8));
+    __m256 const rounded_f32x8 = _mm256_round_ps(clamped_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 const reduced_f32x8 = _mm256_sub_ps(clamped_f32x8, rounded_f32x8);
+    __m256 poly_f32x8 = _mm256_set1_ps(1.52527338e-5f);
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(1.54035304e-4f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(1.33335581e-3f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(9.61812910e-3f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(5.55041087e-2f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(2.40226507e-1f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(6.93147181e-1f));
+    poly_f32x8 = _mm256_fmadd_ps(poly_f32x8, reduced_f32x8, _mm256_set1_ps(1.0f));
+    __m256i const whole_i32x8 = _mm256_cvtps_epi32(rounded_f32x8);
+    __m256i const half_i32x8 = _mm256_srai_epi32(whole_i32x8, 1);
+    __m256 const low_f32x8 = _mm256_castsi256_ps(
+        _mm256_add_epi32(_mm256_castps_si256(poly_f32x8), _mm256_slli_epi32(half_i32x8, 23)));
+    __m256 const high_f32x8 = _mm256_castsi256_ps(
+        _mm256_slli_epi32(_mm256_add_epi32(_mm256_sub_epi32(whole_i32x8, half_i32x8), _mm256_set1_epi32(127)), 23));
+    return _mm256_mul_ps(low_f32x8, high_f32x8);
 }
 
 /** I-BERT-style integer 2ᵗ without floats: takes a Q15 exponent in [−10 × 2¹⁵, 0] and returns
@@ -432,19 +478,313 @@ NUMKONG_INLINE __m256i nk_exp2_u8_i32x8_haswell_(__m256i t_q15_i32x8) {
     return _mm256_srav_epi32(_mm256_add_epi32(scaled_i32x8, bias_i32x8), shift_i32x8);
 }
 
-/** Vectorized SiLU on Haswell AVX2, x / (1 + 2⁻ᵗ) for t = x × log₂e, as @c nk_f32_silu_serial_:
- *  x × 2ᵗ⁺⁶⁴ × 2⁻⁶⁴ below t = −125, where 2⁻ᵗ leaves the exponential's range, and −0 below −160. */
-NUMKONG_INLINE __m256 nk_silu_f32x8_haswell_(__m256 x_f32x8) {
-    __m256 const exponent_f32x8 = _mm256_mul_ps(x_f32x8, _mm256_set1_ps(NUMKONG_F32_LOG2E_));
-    __m256 const power_f32x8 = nk_exp2_f32x8_haswell_(_mm256_xor_ps(exponent_f32x8, _mm256_set1_ps(-0.0f)));
-    __m256 const silu_f32x8 = _mm256_div_ps(x_f32x8, _mm256_add_ps(_mm256_set1_ps(1.0f), power_f32x8));
-    __m256 const small_f32x8 = _mm256_cmp_ps(exponent_f32x8, _mm256_set1_ps(-125.0f), _CMP_LT_OQ);
-    if (!_mm256_movemask_ps(small_f32x8)) return silu_f32x8;
-    __m256 const tiny_f32x8 = _mm256_mul_ps(
-        _mm256_mul_ps(x_f32x8, nk_exp2_f32x8_haswell_(_mm256_add_ps(exponent_f32x8, _mm256_set1_ps(64.0f)))),
-        _mm256_set1_ps(0x1p-64f));
-    __m256 const dead_f32x8 = _mm256_cmp_ps(exponent_f32x8, _mm256_set1_ps(-160.0f), _CMP_LT_OQ);
-    return _mm256_blendv_ps(silu_f32x8, _mm256_blendv_ps(tiny_f32x8, _mm256_set1_ps(-0.0f), dead_f32x8), small_f32x8);
+/** Splits @p value_f32x8 into a mantissa in [1, 2) and a power of two, subnormals included, as
+ *  @c nk_split_f32_serial_: zeros, infinities and NaNs return themselves with a zero exponent. */
+NUMKONG_INLINE __m256 nk_split_f32x8_haswell_(__m256 value_f32x8, __m256i *exponent_i32x8) {
+    __m256 const magnitude_f32x8 = _mm256_andnot_ps(_mm256_set1_ps(-0.0f), value_f32x8);
+    __m256 const subnormal_f32x8 = _mm256_cmp_ps(magnitude_f32x8, _mm256_set1_ps(0x1p-126f), _CMP_LT_OQ);
+    __m256 const normalized_f32x8 = _mm256_blendv_ps(value_f32x8, _mm256_mul_ps(value_f32x8, _mm256_set1_ps(0x1p24f)),
+                                                     subnormal_f32x8);
+    __m256i const bits_i32x8 = _mm256_castps_si256(normalized_f32x8);
+    __m256i const bias_i32x8 = _mm256_add_epi32(
+        _mm256_set1_epi32(127), _mm256_and_si256(_mm256_castps_si256(subnormal_f32x8), _mm256_set1_epi32(24)));
+    __m256 const ordinary_f32x8 = _mm256_and_ps(
+        _mm256_cmp_ps(magnitude_f32x8, _mm256_setzero_ps(), _CMP_GT_OQ),
+        _mm256_cmp_ps(magnitude_f32x8, _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ));
+    __m256i const biased_i32x8 = _mm256_and_si256(_mm256_srli_epi32(bits_i32x8, 23), _mm256_set1_epi32(0xFF));
+    *exponent_i32x8 = _mm256_and_si256(_mm256_sub_epi32(biased_i32x8, bias_i32x8), _mm256_castps_si256(ordinary_f32x8));
+    __m256 const mantissa_f32x8 = _mm256_castsi256_ps(_mm256_or_si256(
+        _mm256_and_si256(bits_i32x8, _mm256_set1_epi32((int)0x807FFFFF)), _mm256_set1_epi32(0x3F800000)));
+    return _mm256_blendv_ps(value_f32x8, mantissa_f32x8, ordinary_f32x8);
+}
+
+/** Splits the exponential of @p falling_f32x8, a non-positive argument whose low part is
+ *  @p falling_low_f32x8, as @c nk_exp2_split_f32x8_haswell_ does 2ˣ, carrying the low parts of the
+ *  argument and of log₂e. */
+NUMKONG_INLINE __m256 nk_exp_split_f32x8_haswell_(__m256 falling_f32x8, __m256 falling_low_f32x8,
+                                                  __m256i *whole_i32x8) {
+    __m256 const log2e_f32x8 = _mm256_set1_ps(NUMKONG_F32_LOG2E_);
+    __m256 const power_f32x8 = _mm256_mul_ps(falling_f32x8, log2e_f32x8);
+    __m256 power_low_f32x8 = _mm256_fmsub_ps(falling_f32x8, log2e_f32x8, power_f32x8);
+    power_low_f32x8 = _mm256_fmadd_ps(falling_f32x8, _mm256_set1_ps(1.925963033500011e-8f), // log₂e's low part
+                                      power_low_f32x8);
+    power_low_f32x8 = _mm256_fmadd_ps(falling_low_f32x8, log2e_f32x8, power_low_f32x8);
+    // Below 2⁻¹⁰²⁴ eˣ has left F32, and a correction to a clamped split could flip its sign
+    power_low_f32x8 = _mm256_and_ps(power_low_f32x8, _mm256_cmp_ps(power_f32x8, _mm256_set1_ps(-1024.0f), _CMP_GT_OQ));
+    __m256 const mantissa_f32x8 = nk_exp2_split_f32x8_haswell_(power_f32x8, whole_i32x8);
+    return _mm256_fmadd_ps(mantissa_f32x8, _mm256_mul_ps(power_low_f32x8, _mm256_set1_ps(NUMKONG_F32_LN2_)),
+                           mantissa_f32x8);
+}
+
+/** A negative zero times @p up_f32x8 and @p output_scale from their bits, as
+ *  @c nk_f32_zero_product_serial_ does, so fast-math builds keep the NaNs and signs. */
+NUMKONG_INLINE __m256 nk_zero_product_f32x8_haswell_(__m256 up_f32x8, nk_f32_t output_scale) {
+    nk_fui32_t fallen;
+    fallen.f = nk_f32_zero_product_serial_(-1.0f, output_scale);
+    __m256i const up_i32x8 = _mm256_castps_si256(up_f32x8);
+    __m256i const special_i32x8 = _mm256_cmpeq_epi32(_mm256_and_si256(up_i32x8, _mm256_set1_epi32(0x7F800000)),
+                                                     _mm256_set1_epi32(0x7F800000));
+    __m256i const signed_i32x8 = _mm256_xor_si256(_mm256_and_si256(up_i32x8, _mm256_set1_epi32((int)0x80000000u)),
+                                                  _mm256_set1_epi32((int)fallen.u));
+    return _mm256_castsi256_ps(_mm256_blendv_epi8(signed_i32x8, _mm256_set1_epi32(0x7FC00000), special_i32x8));
+}
+
+/** 2 to the power of @p reduced_f32x8 + @p reduced_low_f32x8, for |reduced| ≤ ½, as a head and a
+ *  tail in @p low_f32x8, as @c nk_f32_exp2_compensated_serial_ does for one value. */
+NUMKONG_INLINE __m256 nk_exp2_compensated_f32x8_haswell_(__m256 reduced_f32x8, __m256 reduced_low_f32x8,
+                                                         __m256 *low_f32x8) {
+    // (ln 2)ᵏ / k! as heads and tails; past k = 6 the tails fall under 2⁻⁴⁴
+    nk_f32_t const heads[12] = {0x1p0f,          0x1.62e43p-1f,   0x1.ebfbep-3f,   0x1.c6b08ep-5f,
+                                0x1.3b2ab6p-7f,  0x1.5d87fep-10f, 0x1.430912p-13f, 0x1.ffcbfcp-17f,
+                                0x1.62c022p-20f, 0x1.b5253ep-24f, 0x1.e4cf52p-28f, 0x1.e8cac8p-32f};
+    nk_f32_t const tails[7] = {
+        0, -0x1.05c61p-29f, -0x1.f4e9c6p-33f, -0x1.1f6be8p-30f, 0x1.f749cep-32f, 0x1.e299ccp-36f, 0x1.f0d8fp-38f};
+    __m256 sum_f32x8 = _mm256_set1_ps(heads[11]), sum_low_f32x8 = _mm256_setzero_ps();
+    for (int degree = 10; degree >= 0; --degree) {
+        __m256 const head_f32x8 = _mm256_set1_ps(heads[degree]);
+        __m256 const product_f32x8 = _mm256_mul_ps(sum_f32x8, reduced_f32x8);
+        __m256 const product_low_f32x8 = _mm256_add_ps(
+            _mm256_fmsub_ps(sum_f32x8, reduced_f32x8, product_f32x8),
+            _mm256_add_ps(_mm256_mul_ps(sum_f32x8, reduced_low_f32x8), _mm256_mul_ps(sum_low_f32x8, reduced_f32x8)));
+        __m256 const next_f32x8 = _mm256_add_ps(head_f32x8, product_f32x8);
+        __m256 const recovered_f32x8 = _mm256_sub_ps(next_f32x8, head_f32x8);
+        sum_low_f32x8 = _mm256_add_ps(
+            _mm256_add_ps(_mm256_sub_ps(head_f32x8, _mm256_sub_ps(next_f32x8, recovered_f32x8)),
+                          _mm256_sub_ps(product_f32x8, recovered_f32x8)),
+            _mm256_add_ps(_mm256_set1_ps(degree < 7 ? tails[degree] : 0), product_low_f32x8));
+        sum_f32x8 = next_f32x8;
+    }
+    __m256 const head_f32x8 = _mm256_add_ps(sum_f32x8, sum_low_f32x8);
+    *low_f32x8 = _mm256_sub_ps(sum_low_f32x8, _mm256_sub_ps(head_f32x8, sum_f32x8));
+    return head_f32x8;
+}
+
+/** @p value_f32x8 behind a register barrier, as @c nk_f32_opaque_serial_ hides a scalar. */
+NUMKONG_INLINE __m256 nk_f32x8_opaque_haswell_(__m256 value_f32x8) {
+    __asm__("" : "+x"(value_f32x8));
+    return value_f32x8;
+}
+
+/** SwiGLU's lanes at F32's edges, as the tail of @c nk_f32_swiglu_scaled_serial_ : eᶻ, the products
+ *  and the quotient run error-free, then classify against FLT_MAX and against half the smallest
+ *  subnormal before one rounding. */
+NUMKONG_INLINE __m256 nk_swiglu_boundary_f32x8_haswell_(__m256 gate_mantissa_f32x8, nk_f32_t scale_mantissa,
+                                                        __m256 up_mantissa_f32x8, nk_f32_t output_mantissa,
+                                                        __m256 falling_f32x8, __m256 falling_low_f32x8,
+                                                        __m256 decay_f32x8, __m256i decay_exponent_i32x8,
+                                                        __m256 negative_f32x8, __m256i exponent_i32x8) {
+    __m256 const log2e_f32x8 = _mm256_set1_ps(NUMKONG_F32_LOG2E_);
+    __m256 const power_f32x8 = _mm256_mul_ps(falling_f32x8, log2e_f32x8);
+    __m256 power_low_f32x8 = _mm256_fmsub_ps(falling_f32x8, log2e_f32x8, power_f32x8);
+    power_low_f32x8 = _mm256_fmadd_ps(falling_f32x8, _mm256_set1_ps(1.925963033500011e-8f), // log₂e's low part
+                                      power_low_f32x8);
+    power_low_f32x8 = _mm256_fmadd_ps(falling_low_f32x8, log2e_f32x8, power_low_f32x8);
+    // Below 2⁻¹⁰²⁴ eᶻ is too small to move a result at either edge
+    __m256 const precise_f32x8 = _mm256_cmp_ps(power_f32x8, _mm256_set1_ps(-1024.0f), _CMP_GT_OQ);
+    __m256 const reduced_f32x8 = _mm256_and_ps(_mm256_sub_ps(power_f32x8, _mm256_cvtepi32_ps(decay_exponent_i32x8)),
+                                               precise_f32x8);
+    __m256 const reduced_low_f32x8 = _mm256_and_ps(power_low_f32x8, precise_f32x8);
+    __m256 decay_low_f32x8;
+    __m256 decay_head_f32x8 = nk_exp2_compensated_f32x8_haswell_(reduced_f32x8, reduced_low_f32x8, &decay_low_f32x8);
+    decay_head_f32x8 = _mm256_blendv_ps(decay_f32x8, decay_head_f32x8, precise_f32x8);
+    decay_low_f32x8 = _mm256_and_ps(decay_low_f32x8, precise_f32x8);
+    __m256 const tail_head_f32x8 = nk_scale_f32x8_haswell_(decay_head_f32x8, decay_exponent_i32x8);
+    __m256 const tail_low_f32x8 = nk_scale_f32x8_haswell_(decay_low_f32x8, decay_exponent_i32x8);
+    __m256 const one_f32x8 = _mm256_set1_ps(1.0f);
+    __m256 const denominator_f32x8 = nk_f32x8_opaque_haswell_(_mm256_add_ps(one_f32x8, tail_head_f32x8));
+    __m256 const denominator_low_f32x8 = _mm256_add_ps(
+        _mm256_add_ps(nk_f32x8_opaque_haswell_(_mm256_sub_ps(one_f32x8, denominator_f32x8)), tail_head_f32x8),
+        tail_low_f32x8);
+    __m256 const scale_mantissa_f32x8 = _mm256_set1_ps(scale_mantissa);
+    __m256 const output_mantissa_f32x8 = _mm256_set1_ps(output_mantissa);
+    __m256 product_f32x8 = _mm256_mul_ps(gate_mantissa_f32x8, scale_mantissa_f32x8);
+    __m256 product_low_f32x8 = _mm256_fmsub_ps(gate_mantissa_f32x8, scale_mantissa_f32x8, product_f32x8);
+    __m256 next_f32x8 = _mm256_mul_ps(product_f32x8, up_mantissa_f32x8);
+    product_low_f32x8 = _mm256_fmadd_ps(product_low_f32x8, up_mantissa_f32x8,
+                                        _mm256_fmsub_ps(product_f32x8, up_mantissa_f32x8, next_f32x8));
+    product_f32x8 = next_f32x8;
+    next_f32x8 = _mm256_mul_ps(product_f32x8, output_mantissa_f32x8);
+    product_low_f32x8 = _mm256_fmadd_ps(product_low_f32x8, output_mantissa_f32x8,
+                                        _mm256_fmsub_ps(product_f32x8, output_mantissa_f32x8, next_f32x8));
+    product_f32x8 = next_f32x8;
+    next_f32x8 = _mm256_mul_ps(product_f32x8, decay_head_f32x8);
+    __m256 const decayed_low_f32x8 = _mm256_add_ps(_mm256_fmsub_ps(product_f32x8, decay_head_f32x8, next_f32x8),
+                                                   _mm256_add_ps(_mm256_mul_ps(product_low_f32x8, decay_head_f32x8),
+                                                                 _mm256_mul_ps(product_f32x8, decay_low_f32x8)));
+    product_f32x8 = _mm256_blendv_ps(product_f32x8, next_f32x8, negative_f32x8);
+    product_low_f32x8 = _mm256_blendv_ps(product_low_f32x8, decayed_low_f32x8, negative_f32x8);
+    __m256 const head_f32x8 = _mm256_div_ps(product_f32x8, denominator_f32x8);
+    __m256 const residual_f32x8 = _mm256_sub_ps(
+        _mm256_add_ps(_mm256_fnmadd_ps(head_f32x8, denominator_f32x8, product_f32x8), product_low_f32x8),
+        _mm256_mul_ps(head_f32x8, denominator_low_f32x8));
+    __m256i head_exponent_i32x8;
+    __m256 mantissa_f32x8 = nk_split_f32x8_haswell_(head_f32x8, &head_exponent_i32x8);
+    __m256 low_f32x8 = nk_scale_f32x8_haswell_(_mm256_div_ps(residual_f32x8, denominator_f32x8),
+                                               _mm256_sub_epi32(_mm256_setzero_si256(), head_exponent_i32x8));
+    __m256i total_i32x8 = _mm256_add_epi32(exponent_i32x8, head_exponent_i32x8);
+    __m256 const doubled_f32x8 = _mm256_castsi256_ps(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(128)));
+    mantissa_f32x8 = _mm256_blendv_ps(mantissa_f32x8, _mm256_add_ps(mantissa_f32x8, mantissa_f32x8), doubled_f32x8);
+    low_f32x8 = _mm256_blendv_ps(low_f32x8, _mm256_add_ps(low_f32x8, low_f32x8), doubled_f32x8);
+    total_i32x8 = _mm256_blendv_epi8(total_i32x8, _mm256_set1_epi32(127), _mm256_castps_si256(doubled_f32x8));
+    __m256 const sign_f32x8 = _mm256_and_ps(mantissa_f32x8, _mm256_set1_ps(-0.0f));
+    __m256 const magnitude_f32x8 = _mm256_andnot_ps(_mm256_set1_ps(-0.0f), mantissa_f32x8);
+    __m256 const magnitude_low_f32x8 = _mm256_xor_ps(low_f32x8, sign_f32x8);
+    // Past half of 2⁻¹⁴⁹ at 2⁻¹⁵¹ and 2⁻¹⁵⁰, which ties down to 0
+    __m256 const top_f32x8 = _mm256_castsi256_ps(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(127)));
+    __m256 const bottom_f32x8 = _mm256_castsi256_ps(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(-151)));
+    __m256 const edge_f32x8 = _mm256_blendv_ps(_mm256_set1_ps(1.0f), _mm256_set1_ps(2.0f), bottom_f32x8);
+    __m256 const excess_f32x8 = _mm256_add_ps(_mm256_sub_ps(magnitude_f32x8, edge_f32x8), magnitude_low_f32x8);
+    __m256 const above_f32x8 = _mm256_cmp_ps(excess_f32x8, _mm256_setzero_ps(), _CMP_GT_OQ);
+    __m256 const lower_f32x8 = _mm256_or_ps(
+        bottom_f32x8, _mm256_castsi256_ps(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(-150))));
+    // At 2¹²⁷ the numerator meets the overflow midpoint times the denominator in its own scale, as
+    // @c nk_f32_swiglu_scaled_serial_ does
+    __m256i const top_exponent_i32x8 = _mm256_blendv_epi8(_mm256_set1_epi32(127), exponent_i32x8,
+                                                          _mm256_castps_si256(top_f32x8));
+    __m256 const midpoint_f32x8 = _mm256_castsi256_ps(
+        _mm256_slli_epi32(_mm256_sub_epi32(_mm256_set1_epi32(255), top_exponent_i32x8), 23));
+    __m256 const midpoint_low_f32x8 = _mm256_castsi256_ps(
+        _mm256_slli_epi32(_mm256_sub_epi32(_mm256_set1_epi32(230), top_exponent_i32x8), 23));
+    __m256 const product_sign_f32x8 = _mm256_and_ps(product_f32x8, _mm256_set1_ps(-0.0f));
+    __m256 const midpoint_excess_f32x8 = _mm256_add_ps(
+        _mm256_fmadd_ps(
+            midpoint_low_f32x8, denominator_f32x8,
+            _mm256_fnmadd_ps(midpoint_f32x8, denominator_f32x8, _mm256_xor_ps(product_f32x8, product_sign_f32x8))),
+        _mm256_xor_ps(product_low_f32x8, product_sign_f32x8));
+    __m256 const midpoint_bound_f32x8 = _mm256_sub_ps(_mm256_mul_ps(midpoint_f32x8, denominator_low_f32x8),
+                                                      _mm256_mul_ps(midpoint_low_f32x8, denominator_low_f32x8));
+    __m256 const overflow_f32x8 = _mm256_or_ps(
+        _mm256_castsi256_ps(_mm256_cmpgt_epi32(total_i32x8, _mm256_set1_epi32(127))),
+        _mm256_and_ps(top_f32x8,
+                      _mm256_or_ps(_mm256_cmp_ps(midpoint_excess_f32x8, midpoint_bound_f32x8, _CMP_GT_OQ),
+                                   _mm256_and_ps(_mm256_cmp_ps(midpoint_excess_f32x8, midpoint_bound_f32x8, _CMP_EQ_OQ),
+                                                 _mm256_or_ps(_mm256_cmp_ps(midpoint_bound_f32x8, _mm256_setzero_ps(),
+                                                                            _CMP_NEQ_OQ),
+                                                              negative_f32x8)))));
+    // Under the midpoint, a quotient that still rounds to 2¹²⁸ is FLT_MAX
+    __m256 const rounded_f32x8 = _mm256_or_ps(
+        sign_f32x8,
+        _mm256_min_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f),
+                                       nk_scale_f32x8_haswell_(_mm256_add_ps(mantissa_f32x8, low_f32x8), total_i32x8)),
+                      _mm256_set1_ps(0x1.fffffep127f)));
+    __m256 const tiny_f32x8 = _mm256_or_ps(sign_f32x8,
+                                           _mm256_and_ps(above_f32x8, _mm256_castsi256_ps(_mm256_set1_epi32(1))));
+    __m256 const infinite_f32x8 = _mm256_or_ps(sign_f32x8, _mm256_set1_ps(NUMKONG_F32_INF));
+    return _mm256_blendv_ps(_mm256_blendv_ps(rounded_f32x8, tiny_f32x8, lower_f32x8), infinite_f32x8, overflow_f32x8);
+}
+
+/** SwiGLU over 8 elements outside the plain formula's limits, as @c nk_swiglu_carried_f32x4_neon_ .
+ *  Outlined, so the plain path keeps its registers. */
+NUMKONG_OUTLINED __m256 nk_swiglu_carried_f32x8_haswell_(__m256 gate_f32x8, nk_f32_t gate_scale, __m256 up_f32x8,
+                                                         nk_f32_t output_scale) {
+    __m256 const gate_scale_f32x8 = _mm256_set1_ps(gate_scale);
+    __m256 const scaled_f32x8 = _mm256_mul_ps(gate_f32x8, gate_scale_f32x8);
+    nk_i32_t scale_exponent, output_exponent;
+    nk_f32_t const scale_mantissa = nk_split_f32_serial_(gate_scale, &scale_exponent);
+    nk_f32_t const output_mantissa = nk_split_f32_serial_(output_scale, &output_exponent);
+    // Non-finite lanes compute on zeros and lanes past 2⁶⁴ on −2¹⁰⁰, whose eᶻ is zero either way,
+    // so no ∞ − ∞ or ∞ × 0 raises FE_INVALID, not even once z × log₂e overflows
+    __m256 const finite_f32x8 = _mm256_cmp_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), scaled_f32x8),
+                                              _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ);
+    __m256 const scaled_low_f32x8 = _mm256_fmsub_ps(_mm256_and_ps(gate_f32x8, finite_f32x8),
+                                                    _mm256_and_ps(gate_scale_f32x8, finite_f32x8),
+                                                    _mm256_and_ps(scaled_f32x8, finite_f32x8));
+    __m256 const negative_f32x8 = _mm256_cmp_ps(scaled_f32x8, _mm256_setzero_ps(), _CMP_LT_OQ);
+    __m256 const sign_f32x8 = _mm256_andnot_ps(negative_f32x8, _mm256_set1_ps(-0.0f));
+    __m256 const moderate_f32x8 = _mm256_cmp_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), scaled_f32x8),
+                                                _mm256_set1_ps(0x1p64f), _CMP_LT_OQ);
+    __m256 const falling_f32x8 = _mm256_blendv_ps(_mm256_set1_ps(-0x1p100f),
+                                                  _mm256_or_ps(scaled_f32x8, _mm256_set1_ps(-0.0f)), moderate_f32x8);
+    __m256i decay_exponent_i32x8;
+    __m256 const falling_low_f32x8 = _mm256_xor_ps(scaled_low_f32x8, sign_f32x8);
+    __m256 const decay_f32x8 = nk_exp_split_f32x8_haswell_(falling_f32x8, falling_low_f32x8, &decay_exponent_i32x8);
+    __m256 const denominator_f32x8 = _mm256_add_ps(_mm256_set1_ps(1.0f),
+                                                   nk_scale_f32x8_haswell_(decay_f32x8, decay_exponent_i32x8));
+    __m256i gate_exponent_i32x8, up_exponent_i32x8;
+    __m256 const falling_mask_f32x8 = _mm256_cmp_ps(scaled_f32x8, _mm256_set1_ps(-NUMKONG_F32_INF), _CMP_EQ_OQ);
+    __m256 const gate_mantissa_f32x8 = _mm256_andnot_ps(falling_mask_f32x8,
+                                                        nk_split_f32x8_haswell_(gate_f32x8, &gate_exponent_i32x8));
+    __m256 const up_mantissa_f32x8 = nk_split_f32x8_haswell_(up_f32x8, &up_exponent_i32x8);
+    __m256 numerator_f32x8 = _mm256_mul_ps(
+        _mm256_mul_ps(gate_mantissa_f32x8, _mm256_set1_ps(scale_mantissa * output_mantissa)), up_mantissa_f32x8);
+    numerator_f32x8 = _mm256_blendv_ps(numerator_f32x8, _mm256_mul_ps(numerator_f32x8, decay_f32x8), negative_f32x8);
+    __m256i const exponent_i32x8 = _mm256_add_epi32(
+        _mm256_add_epi32(gate_exponent_i32x8, up_exponent_i32x8),
+        _mm256_add_epi32(_mm256_set1_epi32(scale_exponent + output_exponent),
+                         _mm256_and_si256(decay_exponent_i32x8, _mm256_castps_si256(negative_f32x8))));
+    __m256 const quotient_f32x8 = _mm256_div_ps(numerator_f32x8, denominator_f32x8);
+    __m256 result_f32x8 = nk_scale_f32x8_haswell_(quotient_f32x8, exponent_i32x8);
+    result_f32x8 = _mm256_blendv_ps(result_f32x8, nk_zero_product_f32x8_haswell_(up_f32x8, output_scale),
+                                    falling_mask_f32x8);
+    __m256i const own_i32x8 = _mm256_sub_epi32(
+        _mm256_and_si256(_mm256_srli_epi32(_mm256_castps_si256(quotient_f32x8), 23), _mm256_set1_epi32(0xFF)),
+        _mm256_set1_epi32(127));
+    __m256i const total_i32x8 = _mm256_add_epi32(exponent_i32x8, own_i32x8);
+    // A rounded quotient can straddle FLT_MAX or the first subnormal's rounding midpoint
+    __m256i const edge_i32x8 = _mm256_or_si256(
+        _mm256_or_si256(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(127)),
+                        _mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(128))),
+        _mm256_or_si256(_mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(-151)),
+                        _mm256_cmpeq_epi32(total_i32x8, _mm256_set1_epi32(-150))));
+    __m256 const quotient_magnitude_f32x8 = _mm256_andnot_ps(_mm256_set1_ps(-0.0f), quotient_f32x8);
+    __m256 const boundary_f32x8 = _mm256_and_ps(
+        _mm256_castsi256_ps(edge_i32x8),
+        _mm256_and_ps(_mm256_cmp_ps(quotient_magnitude_f32x8, _mm256_set1_ps(NUMKONG_F32_INF), _CMP_LT_OQ),
+                      _mm256_cmp_ps(quotient_magnitude_f32x8, _mm256_setzero_ps(), _CMP_GT_OQ)));
+    if (!_mm256_movemask_ps(boundary_f32x8)) return result_f32x8;
+    // Other lanes enter as zeros, so no ∞ − ∞ in the error terms raises FE_INVALID
+    __m256 const boundary_result_f32x8 = nk_swiglu_boundary_f32x8_haswell_(
+        _mm256_and_ps(gate_mantissa_f32x8, boundary_f32x8), scale_mantissa,
+        _mm256_and_ps(up_mantissa_f32x8, boundary_f32x8), output_mantissa,
+        _mm256_blendv_ps(_mm256_set1_ps(-0x1p100f), falling_f32x8, boundary_f32x8),
+        _mm256_and_ps(falling_low_f32x8, boundary_f32x8), decay_f32x8, decay_exponent_i32x8, negative_f32x8,
+        exponent_i32x8);
+    return _mm256_blendv_ps(result_f32x8, boundary_result_f32x8, boundary_f32x8);
+}
+
+/** SwiGLU over 8 elements by the direct formula into @p result_f32x8, as
+ *  @c nk_swiglu_plain_f32x4_neon_ ; returns zero, writing nothing, for vectors that
+ *  need @c nk_swiglu_carried_f32x8_haswell_. */
+NUMKONG_INLINE int nk_swiglu_plain_f32x8_haswell_(__m256 gate_f32x8, nk_f32_t gate_scale, __m256 up_f32x8,
+                                                  nk_f32_t output_scale, __m256 *result_f32x8) {
+    nk_fui32_t gate_scale_bits;
+    gate_scale_bits.f = gate_scale;
+    nk_f32_t const widest = (gate_scale_bits.u & 0x007FFFFFu) == 0 ? 16.0f : 5.75f;
+    nk_f32_t const output_magnitude = output_scale < 0 ? -output_scale : output_scale;
+    if (!(output_magnitude >= 0x1p-26f && output_magnitude <= 0x1p26f)) return 0;
+    __m256 const scaled_f32x8 = _mm256_mul_ps(gate_f32x8, _mm256_set1_ps(gate_scale));
+    __m256 const exponent_f32x8 = _mm256_mul_ps(scaled_f32x8, _mm256_set1_ps(-NUMKONG_F32_LOG2E_));
+    __m256 const sign_f32x8 = _mm256_set1_ps(-0.0f), zero_f32x8 = _mm256_setzero_ps();
+    // Gates past the widest leave before z × up, which could be ∞ × 0
+    if (_mm256_movemask_ps(
+            _mm256_cmp_ps(_mm256_andnot_ps(sign_f32x8, exponent_f32x8), _mm256_set1_ps(widest), _CMP_LE_OQ)) != 0xFF)
+        return 0;
+    __m256 const product_f32x8 = _mm256_mul_ps(scaled_f32x8, up_f32x8);
+    __m256 const product_magnitude_f32x8 = _mm256_andnot_ps(sign_f32x8, product_f32x8);
+    // z normal, and z × up normal and far from F32's edges, or exactly zero from a zero gate or up
+    __m256 const zeros_f32x8 = _mm256_or_ps(_mm256_cmp_ps(gate_f32x8, zero_f32x8, _CMP_EQ_OQ),
+                                            _mm256_cmp_ps(up_f32x8, zero_f32x8, _CMP_EQ_OQ));
+    __m256 const normal_f32x8 = _mm256_and_ps(
+        _mm256_cmp_ps(_mm256_andnot_ps(sign_f32x8, scaled_f32x8), _mm256_set1_ps(0x1p-126f), _CMP_GE_OQ),
+        _mm256_cmp_ps(product_magnitude_f32x8, _mm256_set1_ps(0x1p-90f), _CMP_GE_OQ));
+    __m256 const product_ok_f32x8 = _mm256_or_ps(
+        _mm256_and_ps(normal_f32x8, _mm256_cmp_ps(product_magnitude_f32x8, _mm256_set1_ps(0x1p90f), _CMP_LE_OQ)),
+        zeros_f32x8);
+    if (_mm256_movemask_ps(product_ok_f32x8) != 0xFF) return 0;
+    __m256 const gated_f32x8 = _mm256_div_ps(
+        product_f32x8, _mm256_add_ps(_mm256_set1_ps(1.0f), nk_exp2_f32x8_haswell_(exponent_f32x8)));
+    *result_f32x8 = _mm256_mul_ps(gated_f32x8, _mm256_set1_ps(output_scale));
+    return 1;
+}
+
+/** SwiGLU over 8 elements, the SiLU of @p gate_f32x8 × @p gate_scale, times @p up_f32x8 ×
+ *  @p output_scale, as @c nk_swiglu_scaled_f32x4_neon_. */
+NUMKONG_INLINE __m256 nk_swiglu_scaled_f32x8_haswell_(__m256 gate_f32x8, nk_f32_t gate_scale, __m256 up_f32x8,
+                                                      nk_f32_t output_scale) {
+    __m256 result_f32x8;
+    if (nk_swiglu_plain_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale, &result_f32x8))
+        return result_f32x8;
+    return nk_swiglu_carried_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale);
 }
 
 /** Loads @p count of at most 8 F32 values, zeroing the rest. */
@@ -1124,6 +1464,53 @@ NUMKONG_INLINE void nk_each_rmsnorm_gradients_block_bf16_haswell_(nk_bf16_t cons
         }
         if (gamma_gradient) nk_each_store_f32x8_haswell_(gamma_gradient + column, gamma_gradient_f32x8, tail);
     }
+}
+
+/** One vector of cross-entropy gradients from the weights two to the power @p power_f32x8, as
+ *  @c nk_each_crossentropy_gradient_f32x4_neon_, with the lanes in @p others_f32x8 feeding the
+ *  target's complement. */
+NUMKONG_INLINE __m256 nk_each_crossentropy_gradient_f32x8_haswell_(__m256 power_f32x8, __m256 others_f32x8,
+                                                                   nk_f32_t scale, nk_f32_t lowest,
+                                                                   __m256 scale_mantissa_f32x8,
+                                                                   __m256i scale_exponent_i32x8, __m256 *weights_f32x8,
+                                                                   __m256 *lifted_f32x8) {
+    if (_mm256_movemask_ps(_mm256_cmp_ps(power_f32x8, _mm256_set1_ps(lowest), _CMP_GE_OQ)) == 0xFF) {
+        __m256 const weight_f32x8 = nk_exp2_f32x8_haswell_(power_f32x8);
+        *weights_f32x8 = _mm256_add_ps(*weights_f32x8, _mm256_and_ps(weight_f32x8, others_f32x8));
+        return _mm256_mul_ps(weight_f32x8, _mm256_set1_ps(scale));
+    }
+    __m256i whole_i32x8;
+    __m256 const mantissa_f32x8 = nk_exp2_split_f32x8_haswell_(power_f32x8, &whole_i32x8);
+    __m256i const small_i32x8 = _mm256_cmpgt_epi32(_mm256_set1_epi32(-126), whole_i32x8);
+    __m256 const weight_f32x8 = _mm256_and_ps(
+        nk_scale_f32x8_haswell_(mantissa_f32x8,
+                                _mm256_add_epi32(whole_i32x8, _mm256_and_si256(small_i32x8, _mm256_set1_epi32(149)))),
+        others_f32x8);
+    *weights_f32x8 = _mm256_add_ps(*weights_f32x8, _mm256_andnot_ps(_mm256_castsi256_ps(small_i32x8), weight_f32x8));
+    *lifted_f32x8 = _mm256_add_ps(*lifted_f32x8, _mm256_and_ps(_mm256_castsi256_ps(small_i32x8), weight_f32x8));
+    __m256 const gradient_f32x8 = _mm256_mul_ps(mantissa_f32x8, scale_mantissa_f32x8);
+    __m256i const exponent_i32x8 = _mm256_add_epi32(whole_i32x8, scale_exponent_i32x8);
+    // Exactly half the smallest subnormal keeps it, as @c nk_each_crossentropy_scale_serial_ does
+    __m256i const bits_i32x8 = _mm256_castps_si256(gradient_f32x8);
+    __m256i const biased_i32x8 = _mm256_and_si256(_mm256_srli_epi32(bits_i32x8, 23), _mm256_set1_epi32(0xFF));
+    __m256i const midpoint_i32x8 = _mm256_and_si256(
+        _mm256_cmpeq_epi32(_mm256_and_si256(bits_i32x8, _mm256_set1_epi32(0x007FFFFF)), _mm256_setzero_si256()),
+        _mm256_andnot_si256(
+            _mm256_cmpeq_epi32(biased_i32x8, _mm256_setzero_si256()),
+            _mm256_cmpeq_epi32(_mm256_add_epi32(exponent_i32x8, biased_i32x8), _mm256_set1_epi32(-150 + 127))));
+    __m256 const smallest_f32x8 = _mm256_or_ps(_mm256_and_ps(gradient_f32x8, _mm256_set1_ps(-0.0f)),
+                                               _mm256_castsi256_ps(_mm256_set1_epi32(1)));
+    return _mm256_blendv_ps(nk_scale_f32x8_haswell_(gradient_f32x8, exponent_i32x8), smallest_f32x8,
+                            _mm256_castsi256_ps(midpoint_i32x8));
+}
+
+/** One vector of cross-entropy gradients at an infinite @p gradient_scale, as
+ *  @c nk_each_crossentropy_saturate_f32x4_neon_. */
+NUMKONG_INLINE __m256 nk_each_crossentropy_saturate_f32x8_haswell_(__m256 logits_f32x8, __m256 others_f32x8,
+                                                                   nk_f32_t gradient_scale, __m256 *present_f32x8) {
+    __m256 const finite_f32x8 = _mm256_cmp_ps(logits_f32x8, _mm256_set1_ps(-NUMKONG_F32_INF), _CMP_GT_OQ);
+    *present_f32x8 = _mm256_or_ps(*present_f32x8, _mm256_and_ps(finite_f32x8, others_f32x8));
+    return _mm256_blendv_ps(_mm256_set1_ps(0.0f * gradient_scale), _mm256_set1_ps(gradient_scale), finite_f32x8);
 }
 
 /** Folds @p count of at most 256 F32 logits into 16 lanes of running maxima and of the sums of
@@ -2593,29 +2980,23 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_haswell(nk_f32_t const *gate, nk_f32_
                                                    nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                    nk_f32_t output_scale, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    __m256 gate_scale_f32x8 = _mm256_set1_ps(gate_scale);
-    __m256 output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *gate_row = (nk_f32_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_f32_t const *up_row = up ? (nk_f32_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
         nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + row * y_stride);
         nk_size_t col = 0;
         for (; col + 8 <= columns; col += 8) {
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(
-                _mm256_mul_ps(_mm256_loadu_ps(gate_row + col), gate_scale_f32x8));
-            if (up_row) result_f32x8 = _mm256_mul_ps(result_f32x8, _mm256_loadu_ps(up_row + col));
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
-            _mm256_storeu_ps(y_row + col, result_f32x8);
+            __m256 const up_f32x8 = up_row ? _mm256_loadu_ps(up_row + col) : _mm256_set1_ps(1.0f);
+            _mm256_storeu_ps(y_row + col, nk_swiglu_scaled_f32x8_haswell_(_mm256_loadu_ps(gate_row + col), gate_scale,
+                                                                          up_f32x8, output_scale));
         }
         if (col < columns) {
             nk_b256_vec_t gate_vec, up_vec, result_vec;
             nk_partial_load_b32x8_haswell_(gate_row + col, &gate_vec, columns - col);
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_vec.ymm_ps, gate_scale_f32x8));
-            if (up_row) {
-                nk_partial_load_b32x8_haswell_(up_row + col, &up_vec, columns - col);
-                result_f32x8 = _mm256_mul_ps(result_f32x8, up_vec.ymm_ps);
-            }
-            result_vec.ymm_ps = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            up_vec.ymm_ps = _mm256_set1_ps(1.0f);
+            if (up_row) nk_partial_load_b32x8_haswell_(up_row + col, &up_vec, columns - col);
+            result_vec.ymm_ps = nk_swiglu_scaled_f32x8_haswell_(gate_vec.ymm_ps, gate_scale, up_vec.ymm_ps,
+                                                                output_scale);
             nk_partial_store_b32x8_haswell_(&result_vec, y_row + col, columns - col);
         }
     }
@@ -2627,8 +3008,6 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_haswell(nk_f16_t const *gate, nk_f16_
                                                    nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                    nk_f32_t output_scale, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    __m256 gate_scale_f32x8 = _mm256_set1_ps(gate_scale);
-    __m256 output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f16_t const *gate_row = (nk_f16_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_f16_t const *up_row = up ? (nk_f16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -2636,22 +3015,18 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_haswell(nk_f16_t const *gate, nk_f16_
         nk_size_t col = 0;
         for (; col + 8 <= columns; col += 8) {
             __m256 gate_f32x8 = _mm256_cvtph_ps(_mm_loadu_si128((__m128i const *)(gate_row + col)));
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_f32x8, gate_scale_f32x8));
-            if (up_row)
-                result_f32x8 = _mm256_mul_ps(result_f32x8,
-                                             _mm256_cvtph_ps(_mm_loadu_si128((__m128i const *)(up_row + col))));
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            __m256 const up_f32x8 = up_row ? _mm256_cvtph_ps(_mm_loadu_si128((__m128i const *)(up_row + col)))
+                                           : _mm256_set1_ps(1.0f);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale);
             _mm_storeu_si128((__m128i *)(y_row + col),
                              _mm256_cvtps_ph(result_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
         }
         if (col < columns) {
             nk_size_t const bytes = (columns - col) * sizeof(nk_f16_t);
             __m256 gate_f32x8 = _mm256_cvtph_ps(nk_each_partial_load_b128_haswell_(gate_row + col, bytes));
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_f32x8, gate_scale_f32x8));
-            if (up_row)
-                result_f32x8 = _mm256_mul_ps(result_f32x8,
-                                             _mm256_cvtph_ps(nk_each_partial_load_b128_haswell_(up_row + col, bytes)));
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            __m256 const up_f32x8 = up_row ? _mm256_cvtph_ps(nk_each_partial_load_b128_haswell_(up_row + col, bytes))
+                                           : _mm256_set1_ps(1.0f);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale);
             nk_each_partial_store_b128_haswell_(
                 y_row + col, _mm256_cvtps_ph(result_f32x8, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC), bytes);
         }
@@ -2664,8 +3039,6 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_haswell(nk_bf16_t const *gate, nk_bf
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    __m256 gate_scale_f32x8 = _mm256_set1_ps(gate_scale);
-    __m256 output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *gate_row = (nk_bf16_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -2674,24 +3047,20 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_haswell(nk_bf16_t const *gate, nk_bf
         for (; col + 8 <= columns; col += 8) {
             nk_b256_vec_t gate_vec;
             nk_load_bf16x8_to_f32x8_haswell_(gate_row + col, &gate_vec);
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_vec.ymm_ps, gate_scale_f32x8));
-            if (up_row) {
-                nk_b256_vec_t up_vec;
-                nk_load_bf16x8_to_f32x8_haswell_(up_row + col, &up_vec);
-                result_f32x8 = _mm256_mul_ps(result_f32x8, up_vec.ymm_ps);
-            }
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            nk_b256_vec_t up_vec;
+            up_vec.ymm_ps = _mm256_set1_ps(1.0f);
+            if (up_row) nk_load_bf16x8_to_f32x8_haswell_(up_row + col, &up_vec);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_vec.ymm_ps, gate_scale, up_vec.ymm_ps,
+                                                                  output_scale);
             _mm_storeu_si128((__m128i *)(y_row + col), nk_f32x8_to_bf16x8_haswell_(result_f32x8));
         }
         if (col < columns) {
             nk_size_t const bytes = (columns - col) * sizeof(nk_bf16_t);
             __m256 gate_f32x8 = nk_bf16x8_to_f32x8_haswell_(nk_each_partial_load_b128_haswell_(gate_row + col, bytes));
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_f32x8, gate_scale_f32x8));
-            if (up_row) {
-                __m256 up_f32x8 = nk_bf16x8_to_f32x8_haswell_(nk_each_partial_load_b128_haswell_(up_row + col, bytes));
-                result_f32x8 = _mm256_mul_ps(result_f32x8, up_f32x8);
-            }
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            __m256 const up_f32x8 = up_row ? nk_bf16x8_to_f32x8_haswell_(
+                                                 nk_each_partial_load_b128_haswell_(up_row + col, bytes))
+                                           : _mm256_set1_ps(1.0f);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale);
             nk_each_partial_store_b128_haswell_(y_row + col, nk_f32x8_to_bf16x8_haswell_(result_f32x8), bytes);
         }
     }
@@ -2703,8 +3072,6 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_haswell(nk_e4m3_t const *gate, nk_e4
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    __m256 gate_scale_f32x8 = _mm256_set1_ps(gate_scale);
-    __m256 output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_e4m3_t const *gate_row = (nk_e4m3_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -2713,24 +3080,20 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_haswell(nk_e4m3_t const *gate, nk_e4
         for (; col + 8 <= columns; col += 8) {
             nk_b256_vec_t gate_vec;
             nk_load_e4m3x8_to_f32x8_haswell_(gate_row + col, &gate_vec);
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_vec.ymm_ps, gate_scale_f32x8));
-            if (up_row) {
-                nk_b256_vec_t up_vec;
-                nk_load_e4m3x8_to_f32x8_haswell_(up_row + col, &up_vec);
-                result_f32x8 = _mm256_mul_ps(result_f32x8, up_vec.ymm_ps);
-            }
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            nk_b256_vec_t up_vec;
+            up_vec.ymm_ps = _mm256_set1_ps(1.0f);
+            if (up_row) nk_load_e4m3x8_to_f32x8_haswell_(up_row + col, &up_vec);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_vec.ymm_ps, gate_scale, up_vec.ymm_ps,
+                                                                  output_scale);
             _mm_storel_epi64((__m128i *)(y_row + col), nk_f32x8_to_e4m3x8_haswell_(result_f32x8));
         }
         if (col < columns) {
             nk_size_t const count = columns - col;
             __m256 gate_f32x8 = nk_e4m3x8_to_f32x8_haswell_(nk_each_partial_load_b128_haswell_(gate_row + col, count));
-            __m256 result_f32x8 = nk_silu_f32x8_haswell_(_mm256_mul_ps(gate_f32x8, gate_scale_f32x8));
-            if (up_row) {
-                __m256 up_f32x8 = nk_e4m3x8_to_f32x8_haswell_(nk_each_partial_load_b128_haswell_(up_row + col, count));
-                result_f32x8 = _mm256_mul_ps(result_f32x8, up_f32x8);
-            }
-            result_f32x8 = _mm256_mul_ps(result_f32x8, output_scale_f32x8);
+            __m256 const up_f32x8 = up_row ? nk_e4m3x8_to_f32x8_haswell_(
+                                                 nk_each_partial_load_b128_haswell_(up_row + col, count))
+                                           : _mm256_set1_ps(1.0f);
+            __m256 result_f32x8 = nk_swiglu_scaled_f32x8_haswell_(gate_f32x8, gate_scale, up_f32x8, output_scale);
             nk_each_partial_store_b128_haswell_(y_row + col, nk_f32x8_to_e4m3x8_haswell_(result_f32x8), count);
         }
     }
@@ -3252,38 +3615,81 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_haswell(nk_f32_t const *logits,
                 nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_setzero_ps(), classes - column);
             continue;
         }
-        __m256 const shift_f32x8 = _mm256_set1_ps(shift), scale_f32x8 = _mm256_set1_ps(scale);
         __m256i const lanes_i32x8 = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-        __m256 others_f32x8 = _mm256_setzero_ps();
+        if (nk_f32_is_finite_serial_(maximum) &&
+            (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
+            __m256 present_f32x8 = _mm256_setzero_ps();
+            for (nk_size_t column = 0; column < classes; column += 8) {
+                nk_size_t const count = classes - column;
+                __m256i const others_i32x8 = _mm256_andnot_si256(
+                    _mm256_cmpeq_epi32(lanes_i32x8,
+                                       _mm256_set1_epi32(target - column < 8 ? (int)(target - column) : 8)),
+                    _mm256_cmpgt_epi32(_mm256_set1_epi32(count < 8 ? (int)count : 8), lanes_i32x8));
+                nk_each_store_f32x8_haswell_(gradient_row + column,
+                                             nk_each_crossentropy_saturate_f32x8_haswell_(
+                                                 nk_each_load_f32x8_haswell_(logits_row + column, count),
+                                                 _mm256_castsi256_ps(others_i32x8), gradient_scale, &present_f32x8),
+                                             count);
+            }
+            gradient_row[target] = _mm256_movemask_ps(present_f32x8) ? -gradient_scale : 0.0f * gradient_scale;
+            continue;
+        }
+        __m256 const shift_f32x8 = _mm256_set1_ps(shift);
+        nk_i32_t scale_exponent;
+        nk_f32_t scale_mantissa = nk_split_f32_serial_(scale, &scale_exponent);
+        // A subnormal scale lost digits dividing, so the gradient scale's split divides instead
+        int const subnormal = nk_f32_is_finite_serial_(maximum) && gradient_scale != 0 && scale > -0x1p-126f &&
+                              scale < 0x1p-126f;
+        if (subnormal) scale_mantissa = nk_split_f32_serial_(gradient_scale, &scale_exponent) / sum;
+        nk_f32_t const lowest = subnormal ? NUMKONG_F32_INF : -126.0f;
+        __m256 const scale_mantissa_f32x8 = _mm256_set1_ps(scale_mantissa);
+        __m256i const scale_exponent_i32x8 = _mm256_set1_epi32(scale_exponent);
+        __m256 weights_f32x8 = _mm256_setzero_ps(), lifted_f32x8 = _mm256_setzero_ps();
         nk_size_t column = 0;
         for (; column + 8 <= classes; column += 8) {
-            __m256 const exponential_f32x8 = nk_exp2_f32x8_haswell_(_mm256_mul_ps(
-                _mm256_sub_ps(nk_each_load_f32x8_haswell_(logits_row + column, 8), shift_f32x8), log2e_f32x8));
-            nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_mul_ps(exponential_f32x8, scale_f32x8), 8);
-            __m256 added_f32x8 = exponential_f32x8;
-            if (target - column < 8)
-                added_f32x8 = _mm256_andnot_ps(
-                    _mm256_castsi256_ps(_mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32((int)(target - column)))),
-                    exponential_f32x8);
-            others_f32x8 = _mm256_add_ps(others_f32x8, added_f32x8);
+            __m256 const power_f32x8 = _mm256_mul_ps(
+                _mm256_sub_ps(nk_each_load_f32x8_haswell_(logits_row + column, 8), shift_f32x8), log2e_f32x8);
+            __m256 const others_f32x8 =
+                target - column < 8 ? _mm256_castsi256_ps(_mm256_xor_si256(
+                                          _mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32((int)(target - column))),
+                                          _mm256_set1_epi32(-1)))
+                                    : _mm256_castsi256_ps(_mm256_set1_epi32(-1));
+            nk_each_store_f32x8_haswell_(gradient_row + column,
+                                         nk_each_crossentropy_gradient_f32x8_haswell_(
+                                             power_f32x8, others_f32x8, scale, lowest, scale_mantissa_f32x8,
+                                             scale_exponent_i32x8, &weights_f32x8, &lifted_f32x8),
+                                         8);
         }
         if (column < classes) {
             nk_size_t const tail = classes - column;
-            __m256 const exponential_f32x8 = nk_exp2_f32x8_haswell_(_mm256_mul_ps(
-                _mm256_sub_ps(nk_each_load_f32x8_haswell_(logits_row + column, tail), shift_f32x8), log2e_f32x8));
-            nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_mul_ps(exponential_f32x8, scale_f32x8), tail);
+            // Lanes past the row take zero powers, so no scale meets the ∞ their zeros give
+            __m256 const power_f32x8 = _mm256_and_ps(
+                _mm256_mul_ps(_mm256_sub_ps(nk_each_load_f32x8_haswell_(logits_row + column, tail), shift_f32x8),
+                              log2e_f32x8),
+                _mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_set1_epi32((int)tail), lanes_i32x8)));
             int const target_lane = target - column < 8 ? (int)(target - column) : 8;
             __m256i const others_i32x8 = _mm256_andnot_si256(
                 _mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32(target_lane)),
                 _mm256_cmpgt_epi32(_mm256_set1_epi32((int)tail), lanes_i32x8));
-            others_f32x8 = _mm256_add_ps(others_f32x8,
-                                         _mm256_and_ps(_mm256_castsi256_ps(others_i32x8), exponential_f32x8));
+            nk_each_store_f32x8_haswell_(gradient_row + column,
+                                         nk_each_crossentropy_gradient_f32x8_haswell_(
+                                             power_f32x8, _mm256_castsi256_ps(others_i32x8), scale, lowest,
+                                             scale_mantissa_f32x8, scale_exponent_i32x8, &weights_f32x8, &lifted_f32x8),
+                                         tail);
         }
-        // The target's gradient sums the others' weights, so it never rounds through 1
-        nk_f32_t const others = nk_reduce_add_f32x8_haswell_(others_f32x8);
-        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
-                               : scale != scale            ? scale
-                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+        nk_f32_t const others = nk_reduce_add_f32x8_haswell_(weights_f32x8);
+        // The target's gradient sums the others' weights, so it never rounds through 1, and sums
+        // them 2¹⁴⁹ higher once they fall too far under F32's normals to carry it
+        gradient_row[target] =
+            maximum == -NUMKONG_F32_INF    ? -gradient_scale
+            : nk_f32_is_nan_serial_(scale) ? scale
+            : others >= 0x1p-100f
+                ? subnormal
+                      ? -nk_each_crossentropy_scale_serial_(nk_min_of_two(others, sum) * scale_mantissa, scale_exponent)
+                      : -(nk_min_of_two(others, sum) / sum) * gradient_scale
+                : -nk_each_crossentropy_scale_serial_(
+                      (nk_scale_f32_serial_(others, 149) + nk_reduce_add_f32x8_haswell_(lifted_f32x8)) * scale_mantissa,
+                      scale_exponent - 149);
     }
     return nk_success_k;
 }
@@ -3330,40 +3736,82 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_haswell(nk_bf16_t const *logit
                 nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_setzero_ps(), classes - column);
             continue;
         }
-        __m256 const shift_f32x8 = _mm256_set1_ps(shift), scale_f32x8 = _mm256_set1_ps(scale);
         __m256i const lanes_i32x8 = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-        __m256 others_f32x8 = _mm256_setzero_ps();
+        if (nk_f32_is_finite_serial_(maximum) &&
+            (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
+            __m256 present_f32x8 = _mm256_setzero_ps();
+            for (nk_size_t column = 0; column < classes; column += 8) {
+                nk_size_t const count = classes - column;
+                __m256i const others_i32x8 = _mm256_andnot_si256(
+                    _mm256_cmpeq_epi32(lanes_i32x8,
+                                       _mm256_set1_epi32(target - column < 8 ? (int)(target - column) : 8)),
+                    _mm256_cmpgt_epi32(_mm256_set1_epi32(count < 8 ? (int)count : 8), lanes_i32x8));
+                nk_each_store_f32x8_haswell_(gradient_row + column,
+                                             nk_each_crossentropy_saturate_f32x8_haswell_(
+                                                 nk_each_load_bf16x8_to_f32x8_haswell_(logits_row + column, count),
+                                                 _mm256_castsi256_ps(others_i32x8), gradient_scale, &present_f32x8),
+                                             count);
+            }
+            gradient_row[target] = _mm256_movemask_ps(present_f32x8) ? -gradient_scale : 0.0f * gradient_scale;
+            continue;
+        }
+        __m256 const shift_f32x8 = _mm256_set1_ps(shift);
+        nk_i32_t scale_exponent;
+        nk_f32_t scale_mantissa = nk_split_f32_serial_(scale, &scale_exponent);
+        // A subnormal scale lost digits dividing, so the gradient scale's split divides instead
+        int const subnormal = nk_f32_is_finite_serial_(maximum) && gradient_scale != 0 && scale > -0x1p-126f &&
+                              scale < 0x1p-126f;
+        if (subnormal) scale_mantissa = nk_split_f32_serial_(gradient_scale, &scale_exponent) / sum;
+        nk_f32_t const lowest = subnormal ? NUMKONG_F32_INF : -126.0f;
+        __m256 const scale_mantissa_f32x8 = _mm256_set1_ps(scale_mantissa);
+        __m256i const scale_exponent_i32x8 = _mm256_set1_epi32(scale_exponent);
+        __m256 weights_f32x8 = _mm256_setzero_ps(), lifted_f32x8 = _mm256_setzero_ps();
         nk_size_t column = 0;
         for (; column + 8 <= classes; column += 8) {
-            __m256 const exponential_f32x8 = nk_exp2_f32x8_haswell_(
-                _mm256_mul_ps(_mm256_sub_ps(nk_each_load_bf16x8_to_f32x8_haswell_(logits_row + column, 8), shift_f32x8),
-                              log2e_f32x8));
-            nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_mul_ps(exponential_f32x8, scale_f32x8), 8);
-            __m256 added_f32x8 = exponential_f32x8;
-            if (target - column < 8)
-                added_f32x8 = _mm256_andnot_ps(
-                    _mm256_castsi256_ps(_mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32((int)(target - column)))),
-                    exponential_f32x8);
-            others_f32x8 = _mm256_add_ps(others_f32x8, added_f32x8);
+            __m256 const power_f32x8 = _mm256_mul_ps(
+                _mm256_sub_ps(nk_each_load_bf16x8_to_f32x8_haswell_(logits_row + column, 8), shift_f32x8), log2e_f32x8);
+            __m256 const others_f32x8 =
+                target - column < 8 ? _mm256_castsi256_ps(_mm256_xor_si256(
+                                          _mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32((int)(target - column))),
+                                          _mm256_set1_epi32(-1)))
+                                    : _mm256_castsi256_ps(_mm256_set1_epi32(-1));
+            nk_each_store_f32x8_haswell_(gradient_row + column,
+                                         nk_each_crossentropy_gradient_f32x8_haswell_(
+                                             power_f32x8, others_f32x8, scale, lowest, scale_mantissa_f32x8,
+                                             scale_exponent_i32x8, &weights_f32x8, &lifted_f32x8),
+                                         8);
         }
         if (column < classes) {
             nk_size_t const tail = classes - column;
-            __m256 const exponential_f32x8 = nk_exp2_f32x8_haswell_(_mm256_mul_ps(
-                _mm256_sub_ps(nk_each_load_bf16x8_to_f32x8_haswell_(logits_row + column, tail), shift_f32x8),
-                log2e_f32x8));
-            nk_each_store_f32x8_haswell_(gradient_row + column, _mm256_mul_ps(exponential_f32x8, scale_f32x8), tail);
+            // Lanes past the row take zero powers, so no scale meets the ∞ their zeros give
+            __m256 const power_f32x8 = _mm256_and_ps(
+                _mm256_mul_ps(
+                    _mm256_sub_ps(nk_each_load_bf16x8_to_f32x8_haswell_(logits_row + column, tail), shift_f32x8),
+                    log2e_f32x8),
+                _mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_set1_epi32((int)tail), lanes_i32x8)));
             int const target_lane = target - column < 8 ? (int)(target - column) : 8;
             __m256i const others_i32x8 = _mm256_andnot_si256(
                 _mm256_cmpeq_epi32(lanes_i32x8, _mm256_set1_epi32(target_lane)),
                 _mm256_cmpgt_epi32(_mm256_set1_epi32((int)tail), lanes_i32x8));
-            others_f32x8 = _mm256_add_ps(others_f32x8,
-                                         _mm256_and_ps(_mm256_castsi256_ps(others_i32x8), exponential_f32x8));
+            nk_each_store_f32x8_haswell_(gradient_row + column,
+                                         nk_each_crossentropy_gradient_f32x8_haswell_(
+                                             power_f32x8, _mm256_castsi256_ps(others_i32x8), scale, lowest,
+                                             scale_mantissa_f32x8, scale_exponent_i32x8, &weights_f32x8, &lifted_f32x8),
+                                         tail);
         }
-        // The target's gradient sums the others' weights, so it never rounds through 1
-        nk_f32_t const others = nk_reduce_add_f32x8_haswell_(others_f32x8);
-        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
-                               : scale != scale            ? scale
-                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+        nk_f32_t const others = nk_reduce_add_f32x8_haswell_(weights_f32x8);
+        // The target's gradient sums the others' weights, so it never rounds through 1, and sums
+        // them 2¹⁴⁹ higher once they fall too far under F32's normals to carry it
+        gradient_row[target] =
+            maximum == -NUMKONG_F32_INF    ? -gradient_scale
+            : nk_f32_is_nan_serial_(scale) ? scale
+            : others >= 0x1p-100f
+                ? subnormal
+                      ? -nk_each_crossentropy_scale_serial_(nk_min_of_two(others, sum) * scale_mantissa, scale_exponent)
+                      : -(nk_min_of_two(others, sum) / sum) * gradient_scale
+                : -nk_each_crossentropy_scale_serial_(
+                      (nk_scale_f32_serial_(others, 149) + nk_reduce_add_f32x8_haswell_(lifted_f32x8)) * scale_mantissa,
+                      scale_exponent - 149);
     }
     return nk_success_k;
 }

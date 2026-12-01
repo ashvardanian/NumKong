@@ -1403,28 +1403,6 @@ NUMKONG_DEVICE void nk_cross_store_tile_integer_simt_(
  *  wide sums. The scaling, splitting, wide-sum and metric helpers mirror `dots/serial.h`. */
 #pragma region Block Scales
 
-/** @p value times two to the power of @p exponent, for any exponent, rounding twice only when the
- *  result is subnormal. */
-NUMKONG_DEVICE nk_f32_t nk_f32_scale_simt_(nk_f32_t value, nk_i32_t exponent) {
-    exponent = exponent < -378 ? -378 : exponent > 381 ? 381 : exponent;
-    for (; exponent > 127; exponent -= 127) value = __fmul_rn(value, __uint_as_float(254u << 23));
-    for (; exponent < -126; exponent += 126) value = __fmul_rn(value, __uint_as_float(1u << 23));
-    return __fmul_rn(value, __uint_as_float((nk_u32_t)(exponent + 127) << 23));
-}
-
-/** Splits @p value into a mantissa in [1, 2) and a power of two, subnormals included; zeros,
- *  infinities and NaNs return themselves with a zero exponent. */
-NUMKONG_DEVICE nk_f32_t nk_f32_split_simt_(nk_f32_t value, nk_i32_t *exponent) {
-    nk_u32_t bits = __float_as_uint(value);
-    nk_u32_t const biased = (bits >> 23) & 0xFF;
-    *exponent = 0;
-    if (biased == 0xFF || (bits & 0x7FFFFFFFu) == 0) return value;
-    nk_i32_t shift = 0;
-    if (biased == 0) bits = __float_as_uint(__fmul_rn(value, 16777216.0f)), shift = 24;
-    *exponent = (nk_i32_t)((bits >> 23) & 0xFF) - 127 - shift;
-    return __uint_as_float((bits & 0x807FFFFFu) | 0x3F800000u);
-}
-
 /** The product of two F32 tensor scales as a mantissa product and a power of two. */
 NUMKONG_DEVICE nk_cross_tensor_factor_t nk_cross_tensor_factor_simt_(nk_f32_t first, nk_f32_t second) {
     nk_cross_tensor_factor_t factor;

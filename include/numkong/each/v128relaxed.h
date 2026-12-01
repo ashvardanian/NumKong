@@ -36,16 +36,14 @@ extern "C" {
 
 #pragma region F32 Floats
 
-/**
- *  @brief Vectorized <tt>2^x</tt> (Relaxed SIMD), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
- *
- *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
- *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
- */
-NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t input_f32x4) {
-    v128_t x_f32x4 = wasm_f32x4_max(wasm_f32x4_min(input_f32x4, wasm_f32x4_splat(127.0f)), wasm_f32x4_splat(-125.0f));
-    v128_t whole_f32x4 = wasm_f32x4_nearest(x_f32x4);
-    v128_t reduced_f32x4 = wasm_f32x4_sub(x_f32x4, whole_f32x4);
+/** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p whole_i32x4 = round(x), for
+ *  x clamped to ±100000, as @c nk_f32_exp2_split_serial_: −∞ gives a zero mantissa, and +∞ and NaN
+ *  return themselves, all with a zero exponent. */
+NUMKONG_INLINE v128_t nk_exp2_split_f32x4_v128relaxed_(v128_t input_f32x4, v128_t *whole_i32x4) {
+    v128_t const x_f32x4 = wasm_f32x4_max(wasm_f32x4_min(input_f32x4, wasm_f32x4_splat(100000.0f)),
+                                          wasm_f32x4_splat(-100000.0f));
+    v128_t const whole_f32x4 = wasm_f32x4_nearest(x_f32x4);
+    v128_t const reduced_f32x4 = wasm_f32x4_sub(x_f32x4, whole_f32x4);
     v128_t poly_f32x4 = wasm_f32x4_splat(1.52527338e-5f);
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(1.54035304e-4f));
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(1.33335581e-3f));
@@ -54,12 +52,29 @@ NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t input_f32x4) {
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(2.40226507e-1f));
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(6.93147181e-1f));
     poly_f32x4 = wasm_f32x4_relaxed_madd(poly_f32x4, reduced_f32x4, wasm_f32x4_splat(1.0f));
-    v128_t whole_i32x4 = wasm_i32x4_trunc_sat_f32x4(whole_f32x4); // integral and clamped, so exact
-    v128_t power_f32x4 = wasm_i32x4_shl(wasm_i32x4_add(whole_i32x4, wasm_i32x4_splat(127)), 23);
     v128_t const finite_f32x4 = wasm_f32x4_lt(wasm_f32x4_abs(input_f32x4), wasm_f32x4_splat(NUMKONG_F32_INF));
     v128_t const edge_f32x4 = wasm_v128_andnot(input_f32x4,
                                                wasm_f32x4_eq(input_f32x4, wasm_f32x4_splat(-NUMKONG_F32_INF)));
-    return wasm_v128_bitselect(wasm_f32x4_mul(poly_f32x4, power_f32x4), edge_f32x4, finite_f32x4);
+    *whole_i32x4 = wasm_v128_and(wasm_i32x4_trunc_sat_f32x4(whole_f32x4), finite_f32x4);
+    return wasm_v128_bitselect(poly_f32x4, edge_f32x4, finite_f32x4);
+}
+
+/** Vectorized 2ˣ (Relaxed SIMD), as @c nk_f32_exp2_serial_: NaN stays NaN, 128 and up give +∞, −150
+ *  and down give 0, and the rest reconstruct directly from @c nk_exp2_split_f32x4_v128relaxed_ :
+ *  its first power joins the polynomial's exponent field, and the second rounds once. */
+NUMKONG_INLINE v128_t nk_exp2_f32x4_v128relaxed_(v128_t input_f32x4) {
+    v128_t whole_i32x4;
+    v128_t const poly_f32x4 = nk_exp2_split_f32x4_v128relaxed_(input_f32x4, &whole_i32x4);
+    v128_t const clamped_i32x4 = wasm_i32x4_max(wasm_i32x4_min(whole_i32x4, wasm_i32x4_splat(129)),
+                                                wasm_i32x4_splat(-152));
+    v128_t const half_i32x4 = wasm_i32x4_shr(clamped_i32x4, 1);
+    v128_t const low_f32x4 = wasm_i32x4_add(poly_f32x4, wasm_i32x4_shl(half_i32x4, 23));
+    v128_t const high_f32x4 = wasm_i32x4_shl(
+        wasm_i32x4_add(wasm_i32x4_sub(clamped_i32x4, half_i32x4), wasm_i32x4_splat(127)), 23);
+    v128_t const value_f32x4 = wasm_f32x4_mul(low_f32x4, high_f32x4);
+    v128_t const capped_f32x4 = wasm_v128_bitselect(wasm_f32x4_splat(NUMKONG_F32_INF), value_f32x4,
+                                                    wasm_f32x4_ge(input_f32x4, wasm_f32x4_splat(128.0f)));
+    return wasm_v128_andnot(capped_f32x4, wasm_f32x4_le(input_f32x4, wasm_f32x4_splat(-150.0f)));
 }
 
 /** Maps @p n F32 values of @p a to @p alpha_val × a + @p beta_val in @p result. */

@@ -30,16 +30,14 @@ extern "C" {
 #pragma GCC target("+sme")
 #endif
 
-/**
- *  @brief Vectorized <tt>2^x</tt> (SME), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
- *
- *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
- *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
- */
-NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t input_f32x) NUMKONG_STREAMING_ {
+/** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p whole_i32x = round(x), for x
+ *  clamped to ±100000, as @c nk_f32_exp2_split_serial_: −∞ gives a zero mantissa, and +∞ and NaN
+ *  return themselves, all with a zero exponent. */
+NUMKONG_INLINE svfloat32_t nk_exp2_split_f32x_sme_(svfloat32_t input_f32x, svint32_t *whole_i32x) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
-    svfloat32_t const x_f32x = svmax_f32_x(
-        predicate_all_b32x, svmin_f32_x(predicate_all_b32x, input_f32x, svdup_f32(127.0f)), svdup_f32(-125.0f));
+    svfloat32_t const x_f32x = svmax_f32_x(predicate_all_b32x,
+                                           svmin_f32_x(predicate_all_b32x, input_f32x, svdup_f32(100000.0f)),
+                                           svdup_f32(-100000.0f));
     svfloat32_t const n_f32x = svrintn_f32_x(predicate_all_b32x, x_f32x);
     svfloat32_t const r_f32x = svsub_f32_x(predicate_all_b32x, x_f32x, n_f32x);
     svfloat32_t p_f32x = svdup_f32(1.52527338e-5f);
@@ -50,12 +48,29 @@ NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t input_f32x) NUMKONG_STR
     p_f32x = svmad_f32_x(predicate_all_b32x, p_f32x, r_f32x, svdup_f32(2.40226507e-1f));
     p_f32x = svmad_f32_x(predicate_all_b32x, p_f32x, r_f32x, svdup_f32(6.93147181e-1f));
     p_f32x = svmad_f32_x(predicate_all_b32x, p_f32x, r_f32x, svdup_f32(1.0f));
-    svint32_t n_i32x = svcvt_s32_f32_x(predicate_all_b32x, n_f32x);
-    n_i32x = svlsl_n_s32_x(predicate_all_b32x, svadd_n_s32_x(predicate_all_b32x, n_i32x, 127), 23);
     svbool_t const finite_b32x = svaclt_f32(predicate_all_b32x, input_f32x, svdup_f32(NUMKONG_F32_INF));
     svfloat32_t const edge_f32x = svsel_f32(svcmpeq_f32(predicate_all_b32x, input_f32x, svdup_f32(-NUMKONG_F32_INF)),
                                             svdup_f32(0.0f), input_f32x);
-    return svsel_f32(finite_b32x, svmul_f32_x(predicate_all_b32x, p_f32x, svreinterpret_f32_s32(n_i32x)), edge_f32x);
+    *whole_i32x = svsel_s32(finite_b32x, svcvt_s32_f32_x(predicate_all_b32x, n_f32x), svdup_s32(0));
+    return svsel_f32(finite_b32x, p_f32x, edge_f32x);
+}
+
+/** @p mantissa_f32x times two to the power of @p exponent_i32x through one @c fscale, which rounds
+ *  once, gives ±∞ past F32 and ±0 below its subnormals, and passes zeros, infinities and NaNs. */
+NUMKONG_INLINE svfloat32_t nk_scale_f32x_sme_(svfloat32_t mantissa_f32x, svint32_t exponent_i32x) NUMKONG_STREAMING_ {
+    return svscale_f32_x(svptrue_b32(), mantissa_f32x, exponent_i32x);
+}
+
+/** Vectorized 2ˣ (SME), as @c nk_f32_exp2_serial_: NaN stays NaN, 128 and up give +∞, −150 and down
+ *  give 0, and the rest reconstruct from @c nk_exp2_split_f32x_sme_ and the scale. */
+NUMKONG_INLINE svfloat32_t nk_exp2_f32x_sme_(svfloat32_t input_f32x) NUMKONG_STREAMING_ {
+    svbool_t const predicate_all_b32x = svptrue_b32();
+    svint32_t whole_i32x;
+    svfloat32_t const poly_f32x = nk_exp2_split_f32x_sme_(input_f32x, &whole_i32x);
+    svfloat32_t const value_f32x = nk_scale_f32x_sme_(poly_f32x, whole_i32x);
+    svfloat32_t const capped_f32x = svsel_f32(svcmpge_f32(predicate_all_b32x, input_f32x, svdup_f32(128.0f)),
+                                              svdup_f32(NUMKONG_F32_INF), value_f32x);
+    return svsel_f32(svcmple_f32(predicate_all_b32x, input_f32x, svdup_f32(-150.0f)), svdup_f32(0.0f), capped_f32x);
 }
 
 /** Degree-3 evaluation of <tt>2^r</tt> over the reduced fraction <tt>r ∈ [-0.5, 0.5]</tt>, 32 lanes at a time:

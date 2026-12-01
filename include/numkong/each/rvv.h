@@ -202,20 +202,16 @@ NUMKONG_INLINE void nk_each_affine_u8_rvv_(nk_u8_t const *a, nk_size_t n, nk_f32
     }
 }
 
-/**
- *  @brief Vectorized <tt>2^x</tt> at e32m4 (RVV), as @c nk_f32_exp2_serial_ on [−125, 127], ±∞ and NaN.
- *
- *  Other finite inputs clamp into that range. Infinite and NaN inputs keep IEEE results through one
- *  select at the end: −∞ gives 0, while +∞ and NaN pass through unchanged.
- */
-NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t input_f32m4, nk_size_t vector_length) {
-    // Clamp finite lanes to [-125, 127]: the lower bound keeps the smallest result normal,
-    // so downstream multiplies never hit denormal assists.
-    vfloat32m4_t x_f32m4 = __riscv_vfmin_vf_f32m4(input_f32m4, 127.0f, vector_length);
-    x_f32m4 = __riscv_vfmax_vf_f32m4(x_f32m4, -125.0f, vector_length);
-    vint32m4_t whole_i32m4 = __riscv_vfcvt_x_f_v_i32m4(x_f32m4, vector_length);
-    vfloat32m4_t reduced_f32m4 = __riscv_vfsub_vv_f32m4(x_f32m4, __riscv_vfcvt_f_x_v_f32m4(whole_i32m4, vector_length),
-                                                        vector_length);
+/** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p whole_i32m4 = round(x), for
+ *  x clamped to ±100000, as @c nk_f32_exp2_split_serial_, over every lane of the register: −∞ gives
+ *  a zero mantissa, and +∞ and NaN return themselves, all with a zero exponent. */
+NUMKONG_INLINE vfloat32m4_t nk_exp2_split_f32m4_rvv_(vfloat32m4_t input_f32m4, vint32m4_t *whole_i32m4,
+                                                     nk_size_t vector_length) {
+    vfloat32m4_t x_f32m4 = __riscv_vfmin_vf_f32m4(input_f32m4, 100000.0f, vector_length);
+    x_f32m4 = __riscv_vfmax_vf_f32m4(x_f32m4, -100000.0f, vector_length);
+    vint32m4_t const whole_raw_i32m4 = __riscv_vfcvt_x_f_v_i32m4(x_f32m4, vector_length);
+    vfloat32m4_t reduced_f32m4 = __riscv_vfsub_vv_f32m4(
+        x_f32m4, __riscv_vfcvt_f_x_v_f32m4(whole_raw_i32m4, vector_length), vector_length);
     vfloat32m4_t poly_f32m4 = __riscv_vfmv_v_f_f32m4(1.52527338e-5f, vector_length);
     poly_f32m4 = __riscv_vfmadd_vv_f32m4(poly_f32m4, reduced_f32m4,
                                          __riscv_vfmv_v_f_f32m4(1.54035304e-4f, vector_length), vector_length);
@@ -231,15 +227,35 @@ NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t input_f32m4, nk_size
                                          __riscv_vfmv_v_f_f32m4(6.93147181e-1f, vector_length), vector_length);
     poly_f32m4 = __riscv_vfmadd_vv_f32m4(poly_f32m4, reduced_f32m4, __riscv_vfmv_v_f_f32m4(1.0f, vector_length),
                                          vector_length);
-    vint32m4_t power_i32m4 = __riscv_vsll_vx_i32m4(__riscv_vadd_vx_i32m4(whole_i32m4, 127, vector_length), 23,
-                                                   vector_length);
     vbool8_t const finite_b8 = __riscv_vmflt_vf_f32m4_b8(__riscv_vfabs_v_f32m4(input_f32m4, vector_length),
                                                          NUMKONG_F32_INF, vector_length);
     vfloat32m4_t const edge_f32m4 = __riscv_vfmerge_vfm_f32m4(
         input_f32m4, 0.0f, __riscv_vmfeq_vf_f32m4_b8(input_f32m4, -NUMKONG_F32_INF, vector_length), vector_length);
-    return __riscv_vmerge_vvm_f32m4(
-        edge_f32m4, __riscv_vfmul_vv_f32m4(poly_f32m4, __riscv_vreinterpret_v_i32m4_f32m4(power_i32m4), vector_length),
-        finite_b8, vector_length);
+    *whole_i32m4 = __riscv_vmerge_vvm_i32m4(__riscv_vmv_v_x_i32m4(0, vector_length), whole_raw_i32m4, finite_b8,
+                                            vector_length);
+    return __riscv_vmerge_vvm_f32m4(edge_f32m4, poly_f32m4, finite_b8, vector_length);
+}
+
+/** Vectorized 2ˣ at e32m4 (RVV), as @c nk_f32_exp2_serial_: NaN stays NaN, 128 and up give +∞, −150
+ *  and down give 0, and the rest reconstruct directly from @c nk_exp2_split_f32m4_rvv_ : its first
+ *  power joins the polynomial's exponent field, and the second rounds once. */
+NUMKONG_INLINE vfloat32m4_t nk_exp2_f32m4_rvv_(vfloat32m4_t input_f32m4, nk_size_t vector_length) {
+    vint32m4_t whole_i32m4;
+    vfloat32m4_t const poly_f32m4 = nk_exp2_split_f32m4_rvv_(input_f32m4, &whole_i32m4, vector_length);
+    vint32m4_t const clamped_i32m4 = __riscv_vmax_vx_i32m4(__riscv_vmin_vx_i32m4(whole_i32m4, 129, vector_length), -152,
+                                                           vector_length);
+    vint32m4_t const half_i32m4 = __riscv_vsra_vx_i32m4(clamped_i32m4, 1, vector_length);
+    vfloat32m4_t const low_f32m4 = __riscv_vreinterpret_v_i32m4_f32m4(
+        __riscv_vadd_vv_i32m4(__riscv_vreinterpret_v_f32m4_i32m4(poly_f32m4),
+                              __riscv_vsll_vx_i32m4(half_i32m4, 23, vector_length), vector_length));
+    vfloat32m4_t const high_f32m4 = __riscv_vreinterpret_v_i32m4_f32m4(__riscv_vsll_vx_i32m4(
+        __riscv_vadd_vx_i32m4(__riscv_vsub_vv_i32m4(clamped_i32m4, half_i32m4, vector_length), 127, vector_length), 23,
+        vector_length));
+    vfloat32m4_t const value_f32m4 = __riscv_vfmul_vv_f32m4(low_f32m4, high_f32m4, vector_length);
+    vfloat32m4_t const capped_f32m4 = __riscv_vfmerge_vfm_f32m4(
+        value_f32m4, NUMKONG_F32_INF, __riscv_vmfge_vf_f32m4_b8(input_f32m4, 128.0f, vector_length), vector_length);
+    return __riscv_vfmerge_vfm_f32m4(capped_f32m4, 0.0f, __riscv_vmfle_vf_f32m4_b8(input_f32m4, -150.0f, vector_length),
+                                     vector_length);
 }
 
 #if NUMKONG_TARGET_RVV

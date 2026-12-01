@@ -52,20 +52,129 @@ static_assert(sizeof(nk_each_swiglu_arguments_metal_t) == 64, "mirrors the C rec
 static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 48, "mirrors the C record in each/metal.h");
 static_assert(sizeof(nk_each_sum_arguments_metal_t) == 32, "mirrors the C record in each/metal.h");
 
-/** SiLU of @p value, x / (1 + e^-x), through @c precise::exp, within a few ULP as CUDA's @c expf
- *  is, keeping the subnormal precision of tiny reciprocals: −∞ gives −0, and below −87, where
- *  e^-x leaves F32, the reciprocal is e^x, so x · e^x forms 2¹²⁶ higher and rounds once, at the
- *  subnormal grid where it lands there. */
-inline float nk_each_silu_metal_(float value) {
+/** 2 to the power of @p reduced + @p reduced_low, for |reduced| ≤ ½, as a head and a low tail
+ *  within about 2⁻⁴⁴, as @c nk_f32_exp2_compensated_serial_ . */
+inline float nk_exp2_compensated_metal_(float reduced, float reduced_low, thread float &low) {
 #pragma clang fp contract(off) reassociate(off)
-    if (isinf(value)) return value > 0 ? value : -0.0f;
-    if (value < -87.0f)
-        return ldexp(rint(value * (precise::exp(value + 40.0f) * 0x1.397924p+68f) * 0x1p23f) * 0x1p-23f, -126);
-    float const denominator = 1.0f + precise::exp(-value);
-    // Scale subnormal reciprocals into integers before Metal flushes them
-    return denominator > 0x1p126f
-               ? ldexp(value * (rint(precise::divide(0x1p126f, denominator) * 0x1p23f) * 0x1p-23f), -126)
-               : value * precise::divide(1.0f, denominator);
+    // (ln 2)ᵏ / k! as heads and tails; past k = 6 the tails fall under 2⁻⁴⁴
+    float const heads[12] = {0x1p0f,        0x1.62e43p-1f,  0x1.ebfbep-3f,  0x1.c6b08ep-5f,
+                                0x1.3b2ab6p-7f, 0x1.5d87fep-10f, 0x1.430912p-13f, 0x1.ffcbfcp-17f,
+                                0x1.62c022p-20f, 0x1.b5253ep-24f, 0x1.e4cf52p-28f, 0x1.e8cac8p-32f};
+    float const tails[7] = {0, -0x1.05c61p-29f, -0x1.f4e9c6p-33f, -0x1.1f6be8p-30f,
+                               0x1.f749cep-32f, 0x1.e299ccp-36f, 0x1.f0d8fp-38f};
+    float sum = heads[11], sum_low = 0;
+    for (int degree = 10; degree >= 0; --degree) {
+        float const product = sum * reduced;
+        float const product_low = fma(sum, reduced, -product) + (sum * reduced_low + sum_low * reduced);
+        float const next = heads[degree] + product;
+        float const recovered = next - heads[degree];
+        sum_low = ((heads[degree] - (next - recovered)) + (product - recovered)) +
+                  ((degree < 7 ? tails[degree] : 0) + product_low);
+        sum = next;
+    }
+    float const head = sum + sum_low;
+    low = sum_low - (head - sum);
+    return head;
+}
+
+/** SwiGLU's element, the SiLU of @p gate × @p gate_scale, times @p up × @p output_scale, as
+ *  @c nk_f32_swiglu_scaled_serial_ : the gate, both scales, @p up and eᶻ's split keep their own
+ *  exponents until one reconstruction, results past F32 are ±∞ and those inside it finite, and −∞
+ *  gates give −0 times the rest. */
+inline float nk_swiglu_scaled_metal_(float gate, float gate_scale, float up, float output_scale) {
+#pragma clang fp contract(off) reassociate(off)
+    float const log2e_low = 1.925963033500011e-8f; // log₂e − M_LOG2E_F
+    float const scaled = gate * gate_scale;
+    // Within these limits eᶻ, its argument and every product stay normal and within the error
+    // bound; zeros go by their bits, since a GPU flushing subnormal operands calls those zero too
+    float const scaled_magnitude = fabs(scaled), up_magnitude = fabs(up), output_magnitude = fabs(output_scale);
+    if (scaled_magnitude <= 4.0f && (scaled_magnitude >= 0x1p-40f || (as_type<uint>(gate) << 1) == 0) &&
+        ((up_magnitude >= 0x1p-40f && up_magnitude <= 0x1p40f) || (as_type<uint>(up) << 1) == 0) &&
+        ((output_magnitude >= 0x1p-40f && output_magnitude <= 0x1p40f) || (as_type<uint>(output_scale) << 1) == 0))
+        return precise::divide(scaled, 1.0f + precise::exp(-scaled)) * up * output_scale;
+    int gate_exponent, scale_exponent, up_exponent, output_exponent;
+    float const gate_mantissa = nk_cross_float_mantissa_metal_(gate, gate_exponent),
+                scale_mantissa = nk_cross_float_mantissa_metal_(gate_scale, scale_exponent),
+                up_mantissa = nk_cross_float_mantissa_metal_(up, up_exponent),
+                output_mantissa = nk_cross_float_mantissa_metal_(output_scale, output_exponent);
+    // z rebuilt from its split, as a GPU flushing subnormal operands may have zeroed the product;
+    // low parts matter only while eᶻ does
+    float const gated = gate_mantissa * scale_mantissa;
+    float const carried = nk_f32_scale_metal_(gated, gate_exponent + scale_exponent);
+    if (as_type<uint>(carried) == 0xFF800000u)
+        return isfinite(up) && isfinite(output_scale)
+                   ? as_type<float>((as_type<uint>(up) ^ as_type<uint>(output_scale) ^ 0x80000000u) & 0x80000000u)
+                   : as_type<float>(0x7FC00000u);
+    bool const moderate = fabs(carried) < 0x1p64f;
+    float const scaled_low = moderate ? nk_f32_scale_metal_(fma(gate_mantissa, scale_mantissa, -gated),
+                                                        gate_exponent + scale_exponent)
+                                      : 0.0f;
+    bool const negative = gated < 0;
+    float const falling = negative ? carried : -carried, falling_low = negative ? scaled_low : -scaled_low;
+    float const power = falling * M_LOG2E_F;
+    // Below 2⁻¹⁰²⁴ eˣ has left F32, and a correction to a clamped split could flip its sign
+    float const power_low =
+        moderate && power > -1024.0f ? fma(falling_low, M_LOG2E_F, fma(falling, log2e_low, fma(falling, M_LOG2E_F, -power))) : 0.0f;
+    int decay_exponent;
+    float decay = nk_exp2_split_metal_(power, decay_exponent);
+    decay = fma(decay, power_low * M_LN2_F, decay);
+    float const tail = nk_f32_scale_metal_(decay, decay_exponent);
+    float const denominator = 1.0f + tail;
+    float numerator = gated * up_mantissa * output_mantissa;
+    int exponent = gate_exponent + scale_exponent + up_exponent + output_exponent;
+    if (negative) numerator *= decay, exponent += decay_exponent;
+    float const quotient = precise::divide(numerator, denominator);
+    int quotient_exponent;
+    float quotient_mantissa = nk_cross_float_mantissa_metal_(quotient, quotient_exponent);
+    int total = exponent + quotient_exponent;
+    // A rounded quotient can straddle FLT_MAX or the first subnormal's rounding midpoint
+    bool const upper = total == 127 || total == 128, lower = total == -151 || total == -150;
+    if (!(upper || lower) || quotient == 0 || (as_type<uint>(quotient) & 0x7F800000u) == 0x7F800000u)
+        return nk_f32_scale_metal_(quotient, exponent);
+    // eᶻ, the numerator and the quotient carry their errors into the classification; below
+    // 2⁻¹⁰²⁴, ±∞ included, eᶻ is too small to move a result at either edge
+    float decay_low = 0;
+    float const decay_head =
+        power > -1024.0f ? nk_exp2_compensated_metal_(power - float(decay_exponent), power_low, decay_low) : decay;
+    float const tail_head = nk_f32_scale_metal_(decay_head, decay_exponent), tail_low = nk_f32_scale_metal_(decay_low, decay_exponent);
+    float const compensated_denominator = 1.0f + tail_head;
+    float const denominator_low = ((1.0f - compensated_denominator) + tail_head) + tail_low;
+    float product = gated, product_low = fma(gate_mantissa, scale_mantissa, -gated);
+    float const factors[3] = {up_mantissa, output_mantissa, negative ? decay_head : 1.0f};
+    float const factor_lows[3] = {0, 0, negative ? decay_low : 0};
+    for (int index = 0; index != 3; ++index) {
+        float const next = product * factors[index];
+        product_low = fma(product, factors[index], -next) + (product_low * factors[index] + product * factor_lows[index]);
+        product = next;
+    }
+    float const head = precise::divide(product, compensated_denominator);
+    float const residual = fma(-head, compensated_denominator, product) + product_low - head * denominator_low;
+    int head_exponent;
+    quotient_mantissa = nk_cross_float_mantissa_metal_(head, head_exponent);
+    float quotient_low = precise::divide(residual, compensated_denominator) * as_type<float>(uint(127 - head_exponent) << 23);
+    total = exponent + head_exponent;
+    if (total == 128) total = 127, quotient_mantissa *= 2, quotient_low *= 2;
+    if (total > 127) return quotient_mantissa * INFINITY;
+    float const magnitude = fabs(quotient_mantissa);
+    float const magnitude_low = quotient_mantissa < 0 ? -quotient_low : quotient_low;
+    // Half of 2⁻¹⁴⁹ sits at 2 × 2⁻¹⁵¹ and 1 × 2⁻¹⁵⁰, and its ties go to the even zero
+    if (total == -151 || total == -150)
+        return as_type<float>((as_type<uint>(quotient_mantissa) & 0x80000000u) |
+                              uint((magnitude - (total == -151 ? 2.0f : 1.0f)) + magnitude_low > 0));
+    if (total < 127) return nk_f32_scale_metal_(quotient_mantissa + quotient_low, total);
+    // The numerator meets the overflow midpoint times the denominator in its own scale, as
+    // @c nk_f32_swiglu_scaled_serial_ does
+    float const midpoint = nk_f32_scale_metal_(1.0f, 128 - exponent),
+                midpoint_low = nk_f32_scale_metal_(1.0f, 103 - exponent);
+    float const product_magnitude = fabs(product), product_magnitude_low = product < 0 ? -product_low : product_low;
+    float const excess = (fma(-midpoint, compensated_denominator, product_magnitude) +
+                          midpoint_low * compensated_denominator) +
+                         product_magnitude_low;
+    float const bound = midpoint * denominator_low - midpoint_low * denominator_low;
+    if (excess > bound || (excess == bound && (bound != 0 || negative))) return quotient_mantissa * INFINITY;
+    float const rounded = nk_f32_scale_metal_(quotient_mantissa + quotient_low, 127);
+    return isfinite(rounded) ? rounded
+                             : as_type<float>((as_type<uint>(quotient_mantissa) & 0x80000000u) | 0x7F7FFFFFu);
 }
 
 /** The columns of chunk @p chunk, @p chunk_values wide, of a row of @p columns, or none past it. */
@@ -134,9 +243,9 @@ inline float nk_each_add_metal_(float a, float b) {
     }
 
 /** Stamps the SwiGLU of @p input_type named @p gating on the Metal capability @p isa_suffix, as
- *  @c nk_define_each_swiglu_cuda_ stamps CUDA's: each thread takes one 16-byte chunk of one row
- *  and multiplies SiLU of the scaled gate by @p up_value and the output scale. The host picks the
- *  gated kernel or the ungated one, whose @p up_value is 1, so no thread branches on @c up. */
+ *  @c nk_define_each_swiglu_cuda_ stamps CUDA's: each thread takes one 16-byte chunk of one row and
+ *  takes SwiGLU of the gate, @p up_value and both scales. The host picks the gated kernel or the
+ *  ungated one, whose @p up_value is 1, so no thread branches on @c up. */
 #define nk_define_each_swiglu_metal_(input_type, isa_suffix, gating, up_value)                                     \
     kernel void nk_each_swiglu_##input_type##_##gating##_##isa_suffix##_kernel_(                                   \
         constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                                        \
@@ -148,8 +257,10 @@ inline float nk_each_add_metal_(float a, float b) {
         uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x,                             \
                                                         nk::input_type##_t::chunk_values);                         \
         for (uint column = span.x; column != span.y; ++column) {                                                   \
-            float const silu = nk_each_silu_metal_(nk::input_type##_t::load(gate, column) * arguments.gate_scale); \
-            nk::input_type##_t::store(y, column, silu * (up_value) * arguments.output_scale);                      \
+            nk::input_type##_t::store(y, column,                                                                   \
+                                      nk_swiglu_scaled_metal_(nk::input_type##_t::load(gate, column),              \
+                                                              arguments.gate_scale, (up_value),                    \
+                                                              arguments.output_scale));                            \
         }                                                                                                          \
     }
 

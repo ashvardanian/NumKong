@@ -378,9 +378,10 @@ NUMKONG_DEVICE void nk_f64_non_finite_term_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_
         *sum = nk_f64_add_rn_cuda_(*sum, nk_f64_mul_rn_cuda_(a, b));
 }
 
-/** 2^x to 2⁻²² relative with @c ex2.approx.ftz , flushing results below 2⁻¹²⁶ to zero, and 0
- *  for −∞. */
+/** 2^x to 2⁻²² relative with @c ex2.approx.ftz , and below 2⁻¹²⁶, where that instruction flushes to
+ *  zero, through the subnormal-preserving @c exp2f ; 0 for −∞. */
 NUMKONG_DEVICE nk_f32_t nk_f32_exp2_cuda_(nk_f32_t exponent) {
+    if (exponent < -126.0f) return exp2f(exponent);
     nk_f32_t power;
     asm("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(power) : "f"(exponent));
     return power;

@@ -32,15 +32,17 @@ constexpr number_type_ round_up_to_multiple(number_type_ number, divisor_type_ d
 
 } // namespace nk
 
-/** 2 raised to @p x through a polynomial of its rounded-off fraction, with IEEE's edges: NaN stays
- *  NaN, 128 and up give +∞ and −150 and down 0, and results under 2⁻¹²⁵ form 2⁶⁴ higher and scale
- *  down once, so they keep their subnormal precision. Inputs from −125 to 127 are unchanged. */
-inline float nk_exp2_metal_(float x) {
+/** Splits 2 raised to @p x into a polynomial mantissa in [2^−½, 2^½] and @p whole = round(x), for x
+ *  clamped to ±100000, so 2ˣ = mantissa × 2^whole past F32's range: −∞ gives a zero mantissa, and
+ *  +∞ and NaN return themselves, all with a zero exponent. */
+inline float nk_exp2_split_metal_(float x, thread int &whole) {
 #pragma clang fp contract(off) reassociate(off)
-    float const shifted = isnan(x) ? 0.0f : x < -125.0f ? x + 64.0f : x;
-    float const clamped = shifted > 127.0f ? 127.0f : shifted < -125.0f ? -125.0f : shifted;
-    int const whole = int(clamped >= 0 ? clamped + 0.5f : clamped - 0.5f);
-    float const reduced = clamped - float(whole);
+    uint const bits = as_type<uint>(x);
+    whole = 0;
+    if ((bits & 0x7F800000u) == 0x7F800000u) return bits == 0xFF800000u ? 0.0f : x;
+    float const clamped = clamp(x, -100000.0f, 100000.0f);
+    int const rounded = int(clamped >= 0 ? clamped + 0.5f : clamped - 0.5f);
+    float const reduced = clamped - float(rounded);
     float poly = 1.52527338e-5f;
     poly = poly * reduced + 1.54035304e-4f;
     poly = poly * reduced + 1.33335581e-3f;
@@ -49,8 +51,33 @@ inline float nk_exp2_metal_(float x) {
     poly = poly * reduced + 2.40226507e-1f;
     poly = poly * reduced + 6.93147181e-1f;
     poly = poly * reduced + 1.0f;
-    float const value = poly * as_type<float>(uint(whole + 127) << 23);
-    return isnan(x) ? x : x >= 128.0f ? INFINITY : x <= -150.0f ? 0.0f : x < -125.0f ? ldexp(value, -64) : value;
+    whole = rounded;
+    return poly;
+}
+
+/** @p mantissa times two to the power of @p exponent for a normal or zero mantissa, rounded once:
+ *  its own exponent folds in, results past F32 are ±∞, and subnormal results form their bits as
+ *  integers, as Apple GPUs flush subnormal products. Zeros, infinities and NaNs pass. */
+inline float nk_f32_scale_metal_(float mantissa, int exponent) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const bits = as_type<uint>(mantissa), sign = bits & 0x80000000u, biased = (bits >> 23) & 0xFFu;
+    if (biased == 0 || biased == 0xFFu) return mantissa;
+    int const total = clamp(exponent + int(biased) - 127, -152, 128);
+    float const unit = as_type<float>((bits & 0x007FFFFFu) | 0x3F800000u);
+    if (total > 127) return as_type<float>(sign | 0x7F800000u);
+    if (total >= -126) return as_type<float>(sign | as_type<uint>(unit * as_type<float>(uint(total + 127) << 23)));
+    return as_type<float>(sign | uint(rint(unit * as_type<float>(uint(total + 149 + 127) << 23))));
+}
+
+/** 2 raised to @p x with IEEE's edges: NaN stays NaN, 128 and up give +∞ and −150 and down
+ *  0, and the rest reconstruct from @c nk_exp2_split_metal_ through @c nk_f32_scale_metal_
+ *  and the scale. */
+inline float nk_exp2_metal_(float x) {
+    if (x >= 128.0f) return INFINITY;
+    if (x <= -150.0f) return 0.0f;
+    int whole;
+    float const poly = nk_exp2_split_metal_(x, whole);
+    return nk_f32_scale_metal_(poly, whole);
 }
 
 /** Rounds @p value to an integer from @p low to @p high, ties to even and NaN to zero. */

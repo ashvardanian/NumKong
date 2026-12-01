@@ -12,7 +12,7 @@
 #include "numkong/types.h"
 #include "numkong/cast/serial.h"        // `nk_f16_to_f32_serial_`
 #include "numkong/reduce/serial.h"      // `nk_reduce_moments_strided_f32_serial_`
-#include "numkong/scalar/serial.h"      // `nk_f32_silu_serial_`
+#include "numkong/scalar/serial.h"      // `nk_f32_swiglu_scaled_serial_`
 #include "numkong/probability/serial.h" // `nk_f64_log_serial_`
 
 #if defined(__cplusplus)
@@ -247,6 +247,46 @@ NUMKONG_INLINE void nk_each_crossentropy_finish_serial_(nk_f32_t maximum, nk_f32
     }
     *loss = maximum == -NUMKONG_F32_INF ? NUMKONG_F32_INF : (nk_f32_t)(((nk_f64_t)maximum - target_logit) + log_sum);
     *scale = undefined == 0 ? gradient_scale / sum : maximum == -NUMKONG_F32_INF ? 0.0f * gradient_scale : undefined;
+}
+
+/** @p product times two to the power of @p exponent, rounded once, except that exactly half the
+ *  smallest subnormal keeps it: a cross-entropy gradient lands there when its weight and its
+ *  complement round to shares their rounding cannot order, and flushing it would lose the class. */
+NUMKONG_INLINE nk_f32_t nk_each_crossentropy_scale_serial_(nk_f32_t product, nk_i32_t exponent) {
+    nk_i32_t own;
+    nk_f32_t const unit = nk_split_f32_serial_(product, &own);
+    if ((unit == 1.0f || unit == -1.0f) && exponent + own == -150) return unit * 0x1p-149f;
+    return nk_scale_f32_serial_(product, exponent);
+}
+
+/** Cross-entropy gradients of a row of F32 logits at an infinite @p gradient_scale : every finite
+ *  logit's is infinite even when its weight rounds to zero, so presence comes from the logits. */
+NUMKONG_INLINE void nk_each_crossentropy_saturate_f32_serial_(nk_f32_t const *logits_row, nk_size_t classes,
+                                                              nk_u32_t target, nk_f32_t gradient_scale,
+                                                              nk_f32_t *gradient_row) {
+    int finite_others = 0;
+    for (nk_size_t column = 0; column != classes; ++column) {
+        int const finite = logits_row[column] != -NUMKONG_F32_INF;
+        finite_others |= finite && column != target;
+        gradient_row[column] = finite ? gradient_scale : 0.0f * gradient_scale;
+    }
+    gradient_row[target] = finite_others ? -gradient_scale : 0.0f * gradient_scale;
+}
+
+/** Cross-entropy gradients of a row of BF16 logits at an infinite @p gradient_scale , as
+ *  @c nk_each_crossentropy_saturate_f32_serial_ . */
+NUMKONG_INLINE void nk_each_crossentropy_saturate_bf16_serial_(nk_bf16_t const *logits_row, nk_size_t classes,
+                                                               nk_u32_t target, nk_f32_t gradient_scale,
+                                                               nk_f32_t *gradient_row) {
+    int finite_others = 0;
+    for (nk_size_t column = 0; column != classes; ++column) {
+        nk_f32_t logit;
+        nk_bf16_to_f32_serial_(logits_row + column, &logit);
+        int const finite = logit != -NUMKONG_F32_INF;
+        finite_others |= finite && column != target;
+        gradient_row[column] = finite ? gradient_scale : 0.0f * gradient_scale;
+    }
+    gradient_row[target] = finite_others ? -gradient_scale : 0.0f * gradient_scale;
 }
 
 #if NUMKONG_TARGET_SERIAL
@@ -511,15 +551,10 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
             nk_##input_type##_t *y_row = /**/                                                                   \
                 (nk_##input_type##_t *)((unsigned char *)y + row * y_stride);                                   \
             for (nk_size_t col = 0; col != columns; ++col) {                                                    \
-                nk_f32_t gate_value;                                                                            \
+                nk_f32_t gate_value, up_value = 1;                                                              \
                 load_and_convert(gate_row + col, &gate_value);                                                  \
-                nk_f32_t result = nk_f32_silu_serial_(gate_value * gate_scale);                                 \
-                if (up_row) {                                                                                   \
-                    nk_f32_t up_value;                                                                          \
-                    load_and_convert(up_row + col, &up_value);                                                  \
-                    result *= up_value;                                                                         \
-                }                                                                                               \
-                result *= output_scale;                                                                         \
+                if (up_row) load_and_convert(up_row + col, &up_value);                                          \
+                nk_f32_t result = nk_f32_swiglu_scaled_serial_(gate_value, gate_scale, up_value, output_scale); \
                 convert_and_store(&result, y_row + col);                                                        \
             }                                                                                                   \
         }                                                                                                       \
@@ -875,17 +910,18 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;
-        for (nk_size_t start = 0; start < classes && maximum == maximum; start += 256) {
+        for (nk_size_t start = 0; start < classes && !nk_f32_is_nan_serial_(maximum); start += 256) {
             nk_size_t const end = classes - start < 256 ? classes : start + 256;
             nk_f32_t chunk_maximum = maximum;
             for (nk_size_t column = start; column != end; ++column) {
                 nk_f32_t const logit = logits_row[column];
-                chunk_maximum = logit > chunk_maximum || logit != logit ? logit : chunk_maximum;
+                chunk_maximum = logit > chunk_maximum || nk_f32_is_nan_serial_(logit) ? logit : chunk_maximum;
             }
-            nk_f32_t const shift = chunk_maximum == -NUMKONG_F32_INF || chunk_maximum != chunk_maximum ? 0
-                                                                                                       : chunk_maximum;
+            nk_f32_t const shift = chunk_maximum == -NUMKONG_F32_INF || nk_f32_is_nan_serial_(chunk_maximum)
+                                       ? 0
+                                       : chunk_maximum;
             nk_f32_t chunk_sum = 0;
-            for (nk_size_t column = start; column != end && chunk_maximum == chunk_maximum; ++column) {
+            for (nk_size_t column = start; column != end && !nk_f32_is_nan_serial_(chunk_maximum); ++column) {
                 nk_f32_t const logit = logits_row[column];
                 chunk_sum += nk_f32_exp2_serial_((logit - shift) * NUMKONG_F32_LOG2E_);
             }
@@ -905,28 +941,40 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
             for (nk_size_t column = 0; column != classes; ++column) gradient_row[column] = 0;
             continue;
         }
-        // At an infinite scale each finite logit has an infinite gradient, even with a zero weight
-        if (maximum - maximum == 0 && (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
-            int finite_others = 0;
-            for (nk_size_t column = 0; column != classes; ++column) {
-                int const finite = logits_row[column] != -NUMKONG_F32_INF;
-                finite_others |= finite && column != target;
-                gradient_row[column] = finite ? gradient_scale : 0.0f * gradient_scale;
-            }
-            gradient_row[target] = finite_others ? -gradient_scale : 0.0f * gradient_scale;
+        if (nk_f32_is_finite_serial_(maximum) &&
+            (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
+            nk_each_crossentropy_saturate_f32_serial_(logits_row, classes, target, gradient_scale, gradient_row);
             continue;
         }
-        nk_f32_t others = 0;
+        nk_i32_t scale_exponent;
+        nk_f32_t scale_mantissa = nk_split_f32_serial_(scale, &scale_exponent);
+        // A subnormal scale lost digits dividing, so the gradient scale's split divides instead
+        int const subnormal = nk_f32_is_finite_serial_(maximum) && gradient_scale != 0 && scale > -0x1p-126f &&
+                              scale < 0x1p-126f;
+        if (subnormal) scale_mantissa = nk_split_f32_serial_(gradient_scale, &scale_exponent) / sum;
+        nk_f32_t others = 0, lifted = 0;
         for (nk_size_t column = 0; column != classes; ++column) {
             nk_f32_t const logit = logits_row[column];
-            nk_f32_t const weight = nk_f32_exp2_serial_((logit - shift) * NUMKONG_F32_LOG2E_);
-            if (column != target) others += weight;
-            gradient_row[column] = scale == scale ? weight * scale : scale;
+            nk_i32_t whole;
+            nk_f32_t const mantissa = nk_f32_exp2_split_serial_((logit - shift) * NUMKONG_F32_LOG2E_, &whole);
+            // The weight's exponent meets the scale's before rounding, so a huge scale keeps it
+            nk_f32_t const gradient = nk_each_crossentropy_scale_serial_(mantissa * scale_mantissa,
+                                                                         whole + scale_exponent);
+            if (column != target && whole >= -126) others += nk_scale_f32_serial_(mantissa, whole);
+            else if (column != target) lifted += nk_scale_f32_serial_(mantissa, whole + 149);
+            gradient_row[column] = gradient;
         }
-        // The target's gradient sums the others' weights, so it never rounds through 1
-        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
-                               : scale != scale            ? scale
-                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+        // The target's gradient sums the others' weights, so it never rounds through 1, and sums
+        // them 2¹⁴⁹ higher once they fall too far under F32's normals to carry it
+        gradient_row[target] =
+            maximum == -NUMKONG_F32_INF    ? -gradient_scale
+            : nk_f32_is_nan_serial_(scale) ? scale
+            : others >= 0x1p-100f
+                ? subnormal
+                      ? -nk_each_crossentropy_scale_serial_(nk_min_of_two(others, sum) * scale_mantissa, scale_exponent)
+                      : -(nk_min_of_two(others, sum) / sum) * gradient_scale
+                : -nk_each_crossentropy_scale_serial_((nk_scale_f32_serial_(others, 149) + lifted) * scale_mantissa,
+                                                      scale_exponent - 149);
     }
     return nk_success_k;
 }
@@ -940,18 +988,19 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;
-        for (nk_size_t start = 0; start < classes && maximum == maximum; start += 256) {
+        for (nk_size_t start = 0; start < classes && !nk_f32_is_nan_serial_(maximum); start += 256) {
             nk_size_t const end = classes - start < 256 ? classes : start + 256;
             nk_f32_t chunk_maximum = maximum;
             for (nk_size_t column = start; column != end; ++column) {
                 nk_f32_t logit;
                 nk_bf16_to_f32_serial_(logits_row + column, &logit);
-                chunk_maximum = logit > chunk_maximum || logit != logit ? logit : chunk_maximum;
+                chunk_maximum = logit > chunk_maximum || nk_f32_is_nan_serial_(logit) ? logit : chunk_maximum;
             }
-            nk_f32_t const shift = chunk_maximum == -NUMKONG_F32_INF || chunk_maximum != chunk_maximum ? 0
-                                                                                                       : chunk_maximum;
+            nk_f32_t const shift = chunk_maximum == -NUMKONG_F32_INF || nk_f32_is_nan_serial_(chunk_maximum)
+                                       ? 0
+                                       : chunk_maximum;
             nk_f32_t chunk_sum = 0;
-            for (nk_size_t column = start; column != end && chunk_maximum == chunk_maximum; ++column) {
+            for (nk_size_t column = start; column != end && !nk_f32_is_nan_serial_(chunk_maximum); ++column) {
                 nk_f32_t logit;
                 nk_bf16_to_f32_serial_(logits_row + column, &logit);
                 chunk_sum += nk_f32_exp2_serial_((logit - shift) * NUMKONG_F32_LOG2E_);
@@ -972,31 +1021,41 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
             for (nk_size_t column = 0; column != classes; ++column) gradient_row[column] = 0;
             continue;
         }
-        // At an infinite scale each finite logit has an infinite gradient, even with a zero weight
-        if (maximum - maximum == 0 && (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
-            int finite_others = 0;
-            for (nk_size_t column = 0; column != classes; ++column) {
-                nk_f32_t logit;
-                nk_bf16_to_f32_serial_(logits_row + column, &logit);
-                int const finite = logit != -NUMKONG_F32_INF;
-                finite_others |= finite && column != target;
-                gradient_row[column] = finite ? gradient_scale : 0.0f * gradient_scale;
-            }
-            gradient_row[target] = finite_others ? -gradient_scale : 0.0f * gradient_scale;
+        if (nk_f32_is_finite_serial_(maximum) &&
+            (gradient_scale == NUMKONG_F32_INF || gradient_scale == -NUMKONG_F32_INF)) {
+            nk_each_crossentropy_saturate_bf16_serial_(logits_row, classes, target, gradient_scale, gradient_row);
             continue;
         }
-        nk_f32_t others = 0;
+        nk_i32_t scale_exponent;
+        nk_f32_t scale_mantissa = nk_split_f32_serial_(scale, &scale_exponent);
+        // A subnormal scale lost digits dividing, so the gradient scale's split divides instead
+        int const subnormal = nk_f32_is_finite_serial_(maximum) && gradient_scale != 0 && scale > -0x1p-126f &&
+                              scale < 0x1p-126f;
+        if (subnormal) scale_mantissa = nk_split_f32_serial_(gradient_scale, &scale_exponent) / sum;
+        nk_f32_t others = 0, lifted = 0;
         for (nk_size_t column = 0; column != classes; ++column) {
             nk_f32_t logit;
             nk_bf16_to_f32_serial_(logits_row + column, &logit);
-            nk_f32_t const weight = nk_f32_exp2_serial_((logit - shift) * NUMKONG_F32_LOG2E_);
-            if (column != target) others += weight;
-            gradient_row[column] = scale == scale ? weight * scale : scale;
+            nk_i32_t whole;
+            nk_f32_t const mantissa = nk_f32_exp2_split_serial_((logit - shift) * NUMKONG_F32_LOG2E_, &whole);
+            // The weight's exponent meets the scale's before rounding, so a huge scale keeps it
+            nk_f32_t const gradient = nk_each_crossentropy_scale_serial_(mantissa * scale_mantissa,
+                                                                         whole + scale_exponent);
+            if (column != target && whole >= -126) others += nk_scale_f32_serial_(mantissa, whole);
+            else if (column != target) lifted += nk_scale_f32_serial_(mantissa, whole + 149);
+            gradient_row[column] = gradient;
         }
-        // The target's gradient sums the others' weights, so it never rounds through 1
-        gradient_row[target] = maximum == -NUMKONG_F32_INF ? -gradient_scale
-                               : scale != scale            ? scale
-                                                           : -(nk_min_of_two(others, sum) / sum) * gradient_scale;
+        // The target's gradient sums the others' weights, so it never rounds through 1, and sums
+        // them 2¹⁴⁹ higher once they fall too far under F32's normals to carry it
+        gradient_row[target] =
+            maximum == -NUMKONG_F32_INF    ? -gradient_scale
+            : nk_f32_is_nan_serial_(scale) ? scale
+            : others >= 0x1p-100f
+                ? subnormal
+                      ? -nk_each_crossentropy_scale_serial_(nk_min_of_two(others, sum) * scale_mantissa, scale_exponent)
+                      : -(nk_min_of_two(others, sum) / sum) * gradient_scale
+                : -nk_each_crossentropy_scale_serial_((nk_scale_f32_serial_(others, 149) + lifted) * scale_mantissa,
+                                                      scale_exponent - 149);
     }
     return nk_success_k;
 }

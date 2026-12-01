@@ -120,8 +120,7 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_rocm_(void const *kernel, nk_s
         nk_f32_t gate_value, up_value = 1.0f;                                                                          \
         load_and_convert(gate, &gate_value);                                                                           \
         if (up) load_and_convert(up, &up_value);                                                                       \
-        nk_f32_t const scaled = gate_value * gate_scale;                                                               \
-        nk_f32_t const result = nk_each_silu_simt_(scaled) * up_value * output_scale;                                  \
+        nk_f32_t const result = nk_swiglu_scaled_simt_(gate_value, gate_scale, up_value, output_scale);                \
         convert_and_store(&result, y);                                                                                 \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \

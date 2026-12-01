@@ -11,6 +11,7 @@
 #ifndef NUMKONG_TEST_EACH_HPP
 #define NUMKONG_TEST_EACH_HPP
 
+#include <cfenv>   // `std::fetestexcept`
 #include <cmath>   // `std::sqrt`, `std::exp`, `std::fabs`, `std::isnan`
 #include <cstring> // `std::memcmp`
 
@@ -515,6 +516,83 @@ error_stats_t test_swiglu(swiglu_kernel_type_ swiglu_fn) {
             report_special_failure(gated ? "SwiGLU" : "SiLU", sweep, index, to_double(y[index]), expected);
             break;
         }
+    }
+
+    // SiLU's tail, where eˣ leaves F32 before the product does, and SwiGLU's extreme factors and
+    // its classification at FLT_MAX: a result past F32 is +∞, and one inside it never is; on the
+    // host, finite factors never raise FE_INVALID. A finite @p exact replaces the F64 reference
+    // where F64 itself rounds the deciding term away
+    if constexpr (std::is_same_v<scalar_t, f32_t>) {
+        double const largest = (std::numeric_limits<nk_f32_t>::max)();
+        auto expect_swiglu = [&](double gate_value, double up_value, nk_f32_t case_gate_scale,
+                                 nk_f32_t case_output_scale, std::size_t width,
+                                 double exact = std::numeric_limits<double>::quiet_NaN()) {
+            auto gate = make_vector<scalar_t>(backend, width), up = make_vector<scalar_t>(backend, width),
+                 y = make_vector<scalar_t>(backend, width);
+            for (std::size_t index = 0; index < width; index++)
+                gate[index] = narrow<scalar_t>(gate_value), up[index] = narrow<scalar_t>(up_value);
+            std::feclearexcept(FE_INVALID);
+            backend.call(swiglu_fn, gate.raw_values_data(), up.raw_values_data(), y.raw_values_data(), std::size_t(1),
+                         width, width * sizeof(scalar_t), width * sizeof(scalar_t), width * sizeof(scalar_t),
+                         case_gate_scale, case_output_scale);
+            if (!stats.expect_status(backend.synchronize())) return false;
+            if constexpr (std::is_same_v<backend_type_, host_backend_t>)
+                if (std::isfinite(gate_value * up_value * case_gate_scale * case_output_scale) &&
+                    !stats.expect_true(!std::fetestexcept(FE_INVALID), "SwiGLU raises FE_INVALID on finite factors"))
+                    return false;
+            double const expected = !std::isnan(exact) ? exact
+                                                       : silu_reference(to_double(gate[0]) * case_gate_scale) *
+                                                             to_double(up[0]) * case_output_scale;
+            bool held = true;
+            for (std::size_t index = 0; index < width; index++) {
+                double const result = to_double(y[index]);
+                if (std::isinf(static_cast<nk_f32_t>(expected)))
+                    held = held && result == std::copysign(HUGE_VAL, expected);
+                else
+                    held = held && std::isfinite(result) && (static_cast<nk_f32_t>(expected) == 0 || result != 0) &&
+                           std::signbit(result) == std::signbit(expected) &&
+                           std::fabs(result - expected) <= stats.error_bound.relative * std::fabs(expected) + 0x1p-149;
+            }
+            return stats.expect_true(held, "SwiGLU misses its tail or its F32 boundary");
+        };
+        std::vector<double> tail {-89, -90, -104, -108, -87.33654, -103.97208, -149.999};
+        for (double x = -160; x <= -80; x += 0.75) tail.push_back(x);
+        for (std::size_t width = 1; width <= 67; width++)
+            for (double const up_value : {1.0, 0x1p120})
+                expect_swiglu(tail[width % tail.size()], up_value, 1, 1, width);
+        for (double const x : tail)
+            for (double const up_value : {1.0, 0x1p120}) expect_swiglu(x, up_value, 1, 1, 17);
+        expect_swiglu(-100, largest, 1, 1, 17);
+        expect_swiglu(largest, 0.25, 2, 1, 17);
+        expect_swiglu(largest, 0, 2, 1, 17);
+        expect_swiglu(-largest, 0, 2, 1, 17);
+        expect_swiglu(-0x1p-127, 1, 0x1p127f, 1, 17);
+        // The numerator is the overflow midpoint 2¹²⁸ − 2¹⁰³, which 1 + e⁻⁶⁴ pulls under; F64
+        // rounds that denominator to 1
+        expect_swiglu(64, 0x1.fp52, 1, 0x1.08421p69f, 17, largest);
+        expect_swiglu(128, 0x1.fp51, 1, 0x1.08421p69f, 17, largest);
+        expect_swiglu(-0x1p-127, 1, std::numeric_limits<nk_f32_t>::infinity(), 1, 17);
+        expect_swiglu(0x1.06p127, 0x1.333334p0, 1, 0x1.a0e548p0f, 17);
+        expect_swiglu(0x1.000cp127, 1, 1, 0x1.ffe8p0f, 17);
+        expect_swiglu(2, largest / 2, 1, 0x1.22a556p0f, 17);
+        expect_swiglu(0x1.000002p-126, 1, 1, 0x1p-23f, 17);
+        expect_swiglu(-20, 0x1p125, 1, 194066064.0f, 17);
+        for (double const gate_value : {-0x1p30, -1e8, -0.0}) expect_swiglu(gate_value, 1, 1, 1, 17);
+        expect_swiglu(-0.0, 0x1p127, 1, 1, 17);
+        expect_swiglu(-0.0, 0x1p127, 1, 1.5f, 17);
+        expect_swiglu(0x1p-30, 1, 1, 0x1p-119f, 17);
+        expect_swiglu(1, 1, 1, 0x1p-128f, 17);
+        expect_swiglu(-largest, 1, 2, 1, 17);
+        expect_swiglu(-largest, 1, 1, 1, 17);
+        expect_swiglu(largest, 0.5, 1, 1, 17);
+        expect_swiglu(0x1p-100, 0x1p127, 0x1p-100f, 0x1p127f, 17);
+        for (double const gate_value : {1.0, -1.0})
+            expect_swiglu(gate_value, 1, std::numeric_limits<nk_f32_t>::infinity(), 1, 17);
+        expect_swiglu(-0x1.06p127, 0x1.333334p0, 1, 0x1.a0e548p0f, 17);
+        expect_swiglu(0x1p-149, 0x1p127, 1, 1, 17);
+        expect_swiglu(0x1.8p-148, 0x1p127, 0.5f, 1, 17);
+        expect_swiglu(0x1.1p-100, 0x1p120, 0x1.1p-50f, 1, 17);
+        expect_swiglu(largest, 0x1.6p0, 1, 0x1.745d18p-1f, 17);
     }
     return stats;
 }
@@ -1073,8 +1151,7 @@ error_stats_t test_crossentropy(kernel_type_ kernel) {
                         continue;
                     }
                     double const probability = std::exp(logit - maximum) / sum, hit = col == target;
-                    // The target's gradient is −(1 − p), bounded by that complement, not by 1,
-                    // beside the vanishing weights exp2 floors at 2⁻¹²⁵
+                    // The target's gradient is −(1 − p), bounded by that complement, not by 1
                     double const magnitude = hit ? (sum - std::exp(logit - maximum)) / sum : probability;
                     if (probability < 0x1p-100 && !hit) {
                         stats.expect_true(std::fabs(actual) <= negligible, "a vanishing probability has a gradient");
@@ -1160,6 +1237,77 @@ error_stats_t test_crossentropy(kernel_type_ kernel) {
             report_special_failure("cross-entropy gradient", sweep, row * classes + col,
                                    to_double(gradient[row * classes + col]), expected_gradient[col]);
             break;
+        }
+    }
+
+    // Weights below F32's range still reach their scale and the target's complement, over a width
+    // spanning every tier's main loop and tail, also in place over F32 logits and under a subnormal
+    // scale, and a zero scale raises no FE_INVALID on the host; an infinite scale saturates every
+    // present class, even one whose exponent overflows, and gives NaN for the absent ones
+    {
+        constexpr std::size_t wide = 19;
+        double const infinity = std::numeric_limits<double>::infinity(), largest = to_double(nk::finite_max<scalar_t>());
+        auto logits = make_vector<scalar_t>(backend, wide);
+        auto gradient = make_vector<f32_t>(backend, wide), losses = make_vector<f32_t>(backend, 1);
+        auto targets = make_vector<u32_t>(backend, 1);
+        targets[0] = u32_t(0);
+        auto expect_row = [&](double first, double second, double rest, nk_f32_t row_scale, bool in_place = false) {
+            double inputs[wide];
+            for (std::size_t col = 0; col < wide; col++) {
+                logits[col] = narrow<scalar_t>(col == 0 ? first : col == 1 ? second : rest);
+                inputs[col] = to_double(logits[col]);
+            }
+            auto outputs = gradient.raw_values_data();
+            if constexpr (std::is_same_v<scalar_t, f32_t>)
+                if (in_place) outputs = logits.raw_values_data();
+            std::feclearexcept(FE_INVALID);
+            backend.call(kernel, logits.raw_values_data(), targets.raw_values_data(), losses.raw_values_data(), nullptr,
+                         outputs, std::size_t(1), wide, wide * sizeof(scalar_t), wide * sizeof(nk_f32_t), row_scale);
+            if (!stats.expect_status(backend.synchronize())) return;
+            if constexpr (std::is_same_v<backend_type_, host_backend_t>)
+                if (std::isfinite(row_scale) &&
+                    !stats.expect_true(!std::fetestexcept(FE_INVALID), "cross-entropy raises FE_INVALID"))
+                    return;
+            double maximum = -infinity, sum = 0, others = 0, gap = 0;
+            for (std::size_t col = 0; col < wide; col++) maximum = nk::max_of(maximum, inputs[col]);
+            for (std::size_t col = 0; col < wide; col++) {
+                double const weight = std::exp(inputs[col] - maximum);
+                sum += weight, others += col ? weight : 0;
+                if (std::isfinite(inputs[col])) gap = nk::max_of(gap, maximum - inputs[col]);
+            }
+            bool present = false;
+            for (std::size_t col = 1; col < wide; col++) present = present || inputs[col] != -infinity;
+            // Each argument rounds in proportion to its logit gap, as the main sweep allows
+            double const bound = nk_each_crossentropy_error_bound(wide) * (1 + nk::min_of(gap, 160.0));
+            bool held = true;
+            for (std::size_t col = 0; col < wide; col++) {
+                double const logit = inputs[col];
+                double const result = in_place ? to_double(logits[col]) : to_double(gradient[col]);
+                double const reference =
+                    std::isinf(row_scale) ? (col ? (logit != -infinity ? row_scale : std::nan(""))
+                                                 : (present ? -row_scale : std::nan("")))
+                                          : (col ? std::exp(logit - maximum) / sum : -others / sum) * row_scale;
+                held = held && (std::isnan(reference)               ? std::isnan(result)
+                                : std::isinf(reference)             ? result == reference
+                                : static_cast<nk_f32_t>(reference) == 0 ? std::fabs(result) <= 0x1p-149
+                                                                       : result != 0 && std::fabs(result - reference) <=
+                                                                                            bound * std::fabs(reference) +
+                                                                                                0x1p-149);
+            }
+            stats.expect_true(held, "a weight below F32's range vanished before its scale");
+        };
+        for (nk_f32_t const huge_scale : {0x1p120f, std::numeric_limits<nk_f32_t>::infinity()})
+            expect_row(0, -110, -110, huge_scale);
+        expect_row(0, -largest, -infinity, std::numeric_limits<nk_f32_t>::infinity());
+        expect_row(largest * 0.5, -largest * 0.5, -infinity, std::numeric_limits<nk_f32_t>::infinity());
+        expect_row(0, -104, -104, 1);
+        expect_row(0, -103, -103, 0.5f);
+        expect_row(0, -1, -infinity, 0x1p-148f);
+        expect_row(0, 0x1p-30, -infinity, 0x1p-149f);
+        expect_row(-largest, -largest, -largest, 0);
+        if constexpr (std::is_same_v<scalar_t, f32_t>) {
+            expect_row(0, -100, -infinity, 1, true);
+            expect_row(0, -104, -104, 1, true);
         }
     }
     return stats;
