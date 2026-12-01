@@ -42,530 +42,13 @@
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-#include "numkong/shapes/serial.h" // `nk_shapes_packed_header_f64_t`, `nk_shapes_alignment_k`
-#include "numkong/cast/simt.cuh"   // `nk_f16_to_f32_simt_`
+#include "numkong/shapes/serial.h"     // `nk_shapes_packed_header_f64_t`, `nk_shapes_alignment_k`
+#include "numkong/alignments/simt.cuh" // `nk_svd3x3_f64_simt_`, `nk_sqrt_f64_simt_`
+#include "numkong/cast/simt.cuh"       // `nk_f16_to_f32_simt_`
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
-
-#pragma region Serial Arithmetic
-
-/** Reciprocal square root as @c nk_rsqrt_f64_serial_ seeds and refines it, each Newton step's
- *  products and difference rounding on their own as they do there. */
-NUMKONG_DEVICE nk_f64_t nk_rsqrt_f64_simt_(nk_f64_t number) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_u64_t bits = (nk_u64_t)__double_as_longlong(number);
-    nk_u64_t const result_mask = (nk_u64_t)0 - (bits != 0x7FF0000000000000ULL);
-    int const subnormal = bits - 1 < 0x000FFFFFFFFFFFFFULL;
-    number = (number == NUMKONG_F64_INF ? 1.0 : number) * (subnormal ? 0x1p54 : 1.0);
-    bits = 0x5FE6EB50C7B537A9ULL - ((nk_u64_t)__double_as_longlong(number) >> 1);
-    nk_f64_t y = __longlong_as_double((long long)bits);
-    for (int refinement = 0; refinement != 4; ++refinement) {
-        nk_f64_t const half_number_y_squared = __dmul_rn(__dmul_rn(__dmul_rn(0.5, number), y), y);
-        y = __dmul_rn(y, __dsub_rn(1.5, half_number_y_squared));
-    }
-    bits = (nk_u64_t)__double_as_longlong(subnormal ? 0x1p27 : 1.0) & result_mask;
-    return y * __longlong_as_double((long long)bits);
-}
-
-/** Square root as @c nk_sqrt_f64_serial_ rounds it, mapping NaN to NaN and -0 to +0. */
-NUMKONG_DEVICE nk_f64_t nk_sqrt_f64_simt_(nk_f64_t number) {
-    nk_f64_t const positive = !(number <= 0) ? number : 0;
-    nk_f64_t const finite = number > 0 && number < NUMKONG_F64_INF ? number : 1.0;
-    return positive * nk_rsqrt_f64_simt_(finite);
-}
-
-/** Reciprocal square root as @c nk_rsqrt_f32_serial_ seeds and refines it. */
-NUMKONG_DEVICE nk_f32_t nk_rsqrt_f32_simt_(nk_f32_t number) {
-    nk_u32_t bits = (nk_u32_t)__float_as_uint(number);
-    nk_u32_t const result_mask = (nk_u32_t)0 - (bits != 0x7F800000u);
-    int const subnormal = bits - 1 < 0x007FFFFFu;
-    number = (number == NUMKONG_F32_INF ? 1.0f : number) * (subnormal ? 0x1p24f : 1.0f);
-    bits = 0x5F375A86u - (__float_as_uint(number) >> 1);
-    nk_f32_t y = __uint_as_float(bits), half_number_y_squared;
-    half_number_y_squared = 0.5f * number * y * y;
-    y = y * (1.5f - half_number_y_squared);
-    half_number_y_squared = 0.5f * number * y * y;
-    y = y * (1.5f - half_number_y_squared);
-    half_number_y_squared = 0.5f * number * y * y;
-    y = y * (1.5f - half_number_y_squared);
-    bits = __float_as_uint(subnormal ? 0x1p12f : 1.0f) & result_mask;
-    return y * __uint_as_float(bits);
-}
-
-NUMKONG_DEVICE nk_f32_t nk_sqrt_f32_simt_(nk_f32_t number) {
-    nk_f32_t const positive = number < 0 ? 0 : number;
-    nk_f32_t const finite = number > 0 && number < NUMKONG_F32_INF ? number : 1.0f;
-    return positive * nk_rsqrt_f32_simt_(finite);
-}
-
-/** Adds @p a × @p b into the Dot2 pair, as @c nk_dot2_f64_serial_ does. */
-NUMKONG_DEVICE void nk_dot2_f64_simt_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t a, nk_f64_t b) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` is a plain product, which would fuse with this sum
-    nk_f64_t const product = __dmul_rn(a, b);
-    nk_f64_t const product_error = __fma_rn(a, b, -product);
-    nk_f64_t const running_sum = *sum + product;
-    nk_f64_t const recovered_addend = running_sum - *sum;
-    nk_f64_t const sum_error = (*sum - (running_sum - recovered_addend)) + (product - recovered_addend);
-    *sum = running_sum;
-    *compensation += sum_error + product_error;
-}
-
-NUMKONG_DEVICE nk_f64_t nk_sum_three_products_f64_simt_(nk_f64_t left_0, nk_f64_t right_0, nk_f64_t left_1,
-                                                        nk_f64_t right_1, nk_f64_t left_2, nk_f64_t right_2) {
-    nk_f64_t sum = 0, compensation = 0;
-    nk_dot2_f64_simt_(&sum, &compensation, left_0, right_0);
-    nk_dot2_f64_simt_(&sum, &compensation, left_1, right_1);
-    nk_dot2_f64_simt_(&sum, &compensation, left_2, right_2);
-    return sum + compensation;
-}
-
-NUMKONG_DEVICE nk_f32_t nk_sum_three_products_f32_simt_(nk_f32_t left_0, nk_f32_t right_0, nk_f32_t left_1,
-                                                        nk_f32_t right_1, nk_f32_t left_2, nk_f32_t right_2) {
-    return left_0 * right_0 + left_1 * right_1 + left_2 * right_2;
-}
-
-NUMKONG_DEVICE nk_f64_t nk_sum_two_products_f64_simt_(nk_f64_t left_0, nk_f64_t right_0, nk_f64_t left_1,
-                                                      nk_f64_t right_1) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    return __dmul_rn(left_0, right_0) + __dmul_rn(left_1, right_1);
-}
-
-NUMKONG_DEVICE nk_f32_t nk_sum_two_products_f32_simt_(nk_f32_t left_0, nk_f32_t right_0, nk_f32_t left_1,
-                                                      nk_f32_t right_1) {
-    return __fmul_rn(left_0, right_0) + __fmul_rn(left_1, right_1);
-}
-
-#pragma endregion Serial Arithmetic
-
-#pragma region SVD F64
-
-NUMKONG_DEVICE void nk_approximate_givens_quaternion_f64_simt_(nk_f64_t a11, nk_f64_t a12, nk_f64_t a22,
-                                                               nk_f64_t *cos_half, nk_f64_t *sin_half) {
-    *cos_half = 2 * (a11 - a22), *sin_half = a12;
-    int const use_givens = 5.828427124746190 * (*sin_half) * (*sin_half) < (*cos_half) * (*cos_half);
-    nk_f64_t const w = nk_rsqrt_f64_simt_(nk_sum_two_products_f64_simt_(*cos_half, *cos_half, *sin_half, *sin_half));
-    *cos_half = use_givens ? w * (*cos_half) : 0.9238795325112867;
-    *sin_half = use_givens ? w * (*sin_half) : 0.3826834323650898;
-}
-
-NUMKONG_DEVICE void nk_jacobi_conjugation_f64_simt_(int index_x, int index_y, int index_z, nk_f64_t *s11, nk_f64_t *s21,
-                                                    nk_f64_t *s22, nk_f64_t *s31, nk_f64_t *s32, nk_f64_t *s33,
-                                                    nk_f64_t *quaternion) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t cos_half, sin_half;
-    nk_approximate_givens_quaternion_f64_simt_(*s11, *s21, *s22, &cos_half, &sin_half);
-    nk_f64_t const scale = nk_sum_two_products_f64_simt_(cos_half, cos_half, sin_half, sin_half);
-    nk_f64_t const cos_theta = nk_sum_two_products_f64_simt_(cos_half, cos_half, -sin_half, sin_half) / scale;
-    nk_f64_t const sin_theta = (2 * sin_half * cos_half) / scale;
-    nk_f64_t s11_old = *s11, s21_old = *s21, s22_old = *s22;
-    nk_f64_t s31_old = *s31, s32_old = *s32, s33_old = *s33;
-    nk_f64_t const left_11 = nk_sum_two_products_f64_simt_(cos_theta, s11_old, sin_theta, s21_old);
-    nk_f64_t const left_12 = nk_sum_two_products_f64_simt_(cos_theta, s21_old, sin_theta, s22_old);
-    nk_f64_t const left_21 = nk_sum_two_products_f64_simt_(-sin_theta, s11_old, cos_theta, s21_old);
-    nk_f64_t const left_22 = nk_sum_two_products_f64_simt_(-sin_theta, s21_old, cos_theta, s22_old);
-    *s11 = nk_sum_two_products_f64_simt_(cos_theta, left_11, sin_theta, left_12);
-    *s21 = nk_sum_two_products_f64_simt_(cos_theta, left_21, sin_theta, left_22);
-    *s22 = nk_sum_two_products_f64_simt_(-sin_theta, left_21, cos_theta, left_22);
-    *s31 = nk_sum_two_products_f64_simt_(cos_theta, s31_old, sin_theta, s32_old);
-    *s32 = nk_sum_two_products_f64_simt_(-sin_theta, s31_old, cos_theta, s32_old);
-    *s33 = s33_old;
-    nk_f64_t quaternion_sines[3];
-    quaternion_sines[0] = __dmul_rn(quaternion[0], sin_half);
-    quaternion_sines[1] = __dmul_rn(quaternion[1], sin_half);
-    quaternion_sines[2] = __dmul_rn(quaternion[2], sin_half);
-    sin_half = __dmul_rn(sin_half, quaternion[3]);
-    quaternion[0] = __dmul_rn(quaternion[0], cos_half), quaternion[1] = __dmul_rn(quaternion[1], cos_half);
-    quaternion[2] = __dmul_rn(quaternion[2], cos_half), quaternion[3] = __dmul_rn(quaternion[3], cos_half);
-    quaternion[index_z] += sin_half, quaternion[3] -= quaternion_sines[index_z];
-    quaternion[index_x] += quaternion_sines[index_y], quaternion[index_y] -= quaternion_sines[index_x];
-    s11_old = *s22, s21_old = *s32, s22_old = *s33;
-    s31_old = *s21, s32_old = *s31, s33_old = *s11;
-    *s11 = s11_old, *s21 = s21_old, *s22 = s22_old;
-    *s31 = s31_old, *s32 = s32_old, *s33 = s33_old;
-}
-
-NUMKONG_DEVICE void nk_quaternion_to_mat3x3_f64_simt_(nk_f64_t const *quaternion, nk_f64_t *matrix) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];
-    nk_f64_t const xx = __dmul_rn(x, x), yy = __dmul_rn(y, y), zz = __dmul_rn(z, z);
-    nk_f64_t const xz = __dmul_rn(x, z), xy = __dmul_rn(x, y), yz = __dmul_rn(y, z);
-    nk_f64_t const wx = __dmul_rn(w, x), wy = __dmul_rn(w, y), wz = __dmul_rn(w, z);
-    matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);
-    matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);
-    matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
-}
-
-NUMKONG_DEVICE void nk_jacobi_eigenanalysis_f64_simt_(nk_f64_t *s11, nk_f64_t *s21, nk_f64_t *s22, nk_f64_t *s31,
-                                                      nk_f64_t *s32, nk_f64_t *s33, nk_f64_t *quaternion) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;
-    for (int iteration = 0; iteration < 16; iteration++) {
-        nk_jacobi_conjugation_f64_simt_(0, 1, 2, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_jacobi_conjugation_f64_simt_(1, 2, 0, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_jacobi_conjugation_f64_simt_(2, 0, 1, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_f64_t const off_diagonal = __dadd_rn(__dadd_rn(__dmul_rn(*s21, *s21), __dmul_rn(*s31, *s31)),
-                                                __dmul_rn(*s32, *s32));
-        nk_f64_t const diagonal = __dadd_rn(__dadd_rn(__dmul_rn(*s11, *s11), __dmul_rn(*s22, *s22)),
-                                            __dmul_rn(*s33, *s33));
-        if (off_diagonal <= 0x1p-53 * 0x1p-53 * diagonal) break;
-    }
-    nk_f64_t const norm = nk_rsqrt_f64_simt_(
-        nk_sum_two_products_f64_simt_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +
-        nk_sum_two_products_f64_simt_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));
-    quaternion[0] *= norm, quaternion[1] *= norm, quaternion[2] *= norm, quaternion[3] *= norm;
-}
-
-NUMKONG_DEVICE void nk_qr_givens_quaternion_f64_simt_(nk_f64_t a1, nk_f64_t a2, nk_f64_t *cos_half,
-                                                      nk_f64_t *sin_half) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const epsilon = 1e-12;
-    nk_f64_t const squares = __dadd_rn(__dmul_rn(a1, a1), __dmul_rn(a2, a2));
-    nk_f64_t rho = __dmul_rn(squares, nk_rsqrt_f64_simt_(squares));
-    rho = squares > epsilon ? rho : 0;
-    *sin_half = rho > epsilon ? a2 : 0;
-    nk_f64_t const absolute_a1 = a1 < 0 ? -a1 : a1;
-    *cos_half = absolute_a1 + (rho > epsilon ? rho : epsilon);
-    if (a1 < 0) {
-        nk_f64_t const swapped = *sin_half;
-        *sin_half = *cos_half, *cos_half = swapped;
-    }
-    nk_f64_t const w = nk_rsqrt_f64_simt_(__dadd_rn(__dmul_rn(*cos_half, *cos_half), __dmul_rn(*sin_half, *sin_half)));
-    *cos_half = __dmul_rn(*cos_half, w), *sin_half = __dmul_rn(*sin_half, w);
-}
-
-NUMKONG_DEVICE void nk_negating_swap_f64_simt_(int condition, nk_f64_t *x, nk_f64_t *y) {
-    nk_f64_t const negated = -*x;
-    *x = condition ? *y : *x;
-    *y = condition ? negated : *y;
-}
-
-NUMKONG_DEVICE void nk_sort_singular_values_f64_simt_(nk_f64_t *b, nk_f64_t *v) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t norm_0 = __dadd_rn(__dadd_rn(__dmul_rn(b[0], b[0]), __dmul_rn(b[3], b[3])), __dmul_rn(b[6], b[6]));
-    nk_f64_t norm_1 = __dadd_rn(__dadd_rn(__dmul_rn(b[1], b[1]), __dmul_rn(b[4], b[4])), __dmul_rn(b[7], b[7]));
-    nk_f64_t norm_2 = __dadd_rn(__dadd_rn(__dmul_rn(b[2], b[2]), __dmul_rn(b[5], b[5])), __dmul_rn(b[8], b[8]));
-    int swap = norm_0 < norm_1;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row], &b[row + 1]), nk_negating_swap_f64_simt_(swap, &v[row], &v[row + 1]);
-    if (swap) {
-        nk_f64_t const kept = norm_0;
-        norm_0 = norm_1, norm_1 = kept;
-    }
-    swap = norm_0 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row], &b[row + 2]), nk_negating_swap_f64_simt_(swap, &v[row], &v[row + 2]);
-    if (swap) {
-        nk_f64_t const kept = norm_0;
-        norm_0 = norm_2, norm_2 = kept;
-    }
-    swap = norm_1 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row + 1], &b[row + 2]),
-            nk_negating_swap_f64_simt_(swap, &v[row + 1], &v[row + 2]);
-}
-
-NUMKONG_DEVICE void nk_qr_orthogonal_factor_f64_simt_(nk_f64_t const *input, nk_f64_t *q) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t cos_half_1, sin_half_1, cos_half_2, sin_half_2, cos_half_3, sin_half_3, cos_theta, sin_theta;
-    // Sums and differences of products round on their own, as they do in serial
-    nk_qr_givens_quaternion_f64_simt_(input[0], input[3], &cos_half_1, &sin_half_1);
-    cos_theta = __dsub_rn(1, 2 * sin_half_1 * sin_half_1);
-    sin_theta = 2 * cos_half_1 * sin_half_1;
-    nk_f64_t const rotated_1 = __dadd_rn(cos_theta * input[1], sin_theta * input[4]);
-    nk_f64_t const rotated_4 = __dadd_rn(-sin_theta * input[1], cos_theta * input[4]);
-    nk_f64_t const rotated_7 = input[7];
-    nk_qr_givens_quaternion_f64_simt_(__dadd_rn(input[0] * cos_theta, sin_theta * input[3]), input[6], &cos_half_2,
-                                      &sin_half_2);
-    cos_theta = __dsub_rn(1, 2 * sin_half_2 * sin_half_2);
-    sin_theta = 2 * cos_half_2 * sin_half_2;
-    nk_f64_t const remaining_7 = __dadd_rn(-sin_theta * rotated_1, cos_theta * rotated_7);
-    nk_qr_givens_quaternion_f64_simt_(rotated_4, remaining_7, &cos_half_3, &sin_half_3);
-    nk_f64_t const sin_half_1_squared = sin_half_1 * sin_half_1;
-    nk_f64_t const sin_half_2_squared = sin_half_2 * sin_half_2;
-    nk_f64_t const sin_half_3_squared = sin_half_3 * sin_half_3;
-    q[0] = (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_2_squared);
-    q[1] = __dadd_rn(4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * sin_half_3,
-                     2 * cos_half_1 * sin_half_1 * (-1 + 2 * sin_half_3_squared));
-    q[2] = __dsub_rn(4 * cos_half_1 * cos_half_3 * sin_half_1 * sin_half_3,
-                     2 * cos_half_2 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * (-1 + 2 * sin_half_3_squared));
-    q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_squared);
-    q[4] = __dadd_rn(-8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2 * sin_half_3,
-                     (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_3_squared));
-    q[5] = __dadd_rn(-2 * cos_half_3 * sin_half_3,
-                     4 * sin_half_1 *
-                         __dadd_rn(cos_half_3 * sin_half_1 * sin_half_3,
-                                   cos_half_1 * cos_half_2 * sin_half_2 * (-1 + 2 * sin_half_3_squared)));
-    q[6] = 2 * cos_half_2 * sin_half_2;
-    q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_squared) * sin_half_3;
-    q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);
-}
-
-/** The McAdams SVD of @c nk_svd3x3_f64_serial_ : left factor, singular values on the diagonal
- *  positions, and right factor of the row-major @p a . */
-NUMKONG_DEVICE void nk_svd3x3_f64_simt_(nk_f64_t const *input, nk_f64_t *svd_left, nk_f64_t *svd_diagonal,
-                                        nk_f64_t *svd_right) {
-    // Past 2²⁵³ Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two, as in serial
-    nk_f64_t scaled[9], largest = 0, shrink = 1;
-    for (int cell = 0; cell != 9; ++cell) {
-        nk_f64_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];
-        largest = magnitude > largest ? magnitude : largest;
-    }
-    while (largest * shrink > 0x1p253) shrink *= 0x1p-16;
-    nk_f64_t const *a = input;
-    if (shrink != 1) {
-        for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;
-        a = scaled;
-    }
-    nk_f64_t ata[9], quaternion[4], product[9];
-    for (int row = 0; row != 3; ++row)
-        for (int column = row; column != 3; ++column)
-            ata[row * 3 + column] = nk_sum_three_products_f64_simt_(a[row], a[column], a[3 + row], a[3 + column],
-                                                                    a[6 + row], a[6 + column]);
-    ata[3] = ata[1], ata[6] = ata[2], ata[7] = ata[5];
-    nk_jacobi_eigenanalysis_f64_simt_(&ata[0], &ata[1], &ata[4], &ata[2], &ata[5], &ata[8], quaternion);
-    nk_quaternion_to_mat3x3_f64_simt_(quaternion, svd_right);
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            product[row * 3 + column] = nk_sum_three_products_f64_simt_(a[row * 3], svd_right[column], a[row * 3 + 1],
-                                                                        svd_right[3 + column], a[row * 3 + 2],
-                                                                        svd_right[6 + column]);
-    nk_sort_singular_values_f64_simt_(product, svd_right);
-    nk_f64_t const squared_0 = nk_sum_three_products_f64_simt_(product[0], product[0], product[3], product[3],
-                                                               product[6], product[6]);
-    nk_f64_t const squared_1 = nk_sum_three_products_f64_simt_(product[1], product[1], product[4], product[4],
-                                                               product[7], product[7]);
-    nk_f64_t const squared_2 = nk_sum_three_products_f64_simt_(product[2], product[2], product[5], product[5],
-                                                               product[8], product[8]);
-    nk_qr_orthogonal_factor_f64_simt_(product, svd_left);
-    svd_diagonal[0] = nk_sqrt_f64_simt_(squared_0) / shrink;
-    svd_diagonal[4] = nk_sqrt_f64_simt_(squared_1) / shrink;
-    svd_diagonal[8] = nk_sqrt_f64_simt_(squared_2) / shrink;
-}
-
-NUMKONG_DEVICE nk_f64_t nk_det3x3_f64_simt_(nk_f64_t const *m) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    return __dadd_rn(__dsub_rn(m[0] * __dsub_rn(m[4] * m[8], m[5] * m[7]), m[1] * __dsub_rn(m[3] * m[8], m[5] * m[6])),
-                     m[2] * __dsub_rn(m[3] * m[7], m[4] * m[6]));
-}
-
-/** V × Uᵀ from the SVD factors, as @c nk_rotation_from_svd_f64_serial_ sums it. */
-NUMKONG_DEVICE void nk_rotation_from_svd_f64_simt_(nk_f64_t const *svd_left, nk_f64_t const *svd_right,
-                                                   nk_f64_t *rotation) {
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            rotation[row * 3 + column] = nk_sum_three_products_f64_simt_(
-                svd_right[row * 3], svd_left[column * 3], svd_right[row * 3 + 1], svd_left[column * 3 + 1],
-                svd_right[row * 3 + 2], svd_left[column * 3 + 2]);
-}
-
-#pragma endregion SVD F64
-
-#pragma region SVD F32
-
-NUMKONG_DEVICE void nk_approximate_givens_quaternion_f32_simt_(nk_f32_t a11, nk_f32_t a12, nk_f32_t a22,
-                                                               nk_f32_t *cos_half, nk_f32_t *sin_half) {
-    *cos_half = 2 * (a11 - a22), *sin_half = a12;
-    int const use_givens = 5.828427124f * (*sin_half) * (*sin_half) < (*cos_half) * (*cos_half);
-    nk_f32_t const w = nk_rsqrt_f32_simt_(nk_sum_two_products_f32_simt_(*cos_half, *cos_half, *sin_half, *sin_half));
-    *cos_half = use_givens ? w * (*cos_half) : 0.923879532f;
-    *sin_half = use_givens ? w * (*sin_half) : 0.3826834323f;
-}
-
-NUMKONG_DEVICE void nk_jacobi_conjugation_f32_simt_(int index_x, int index_y, int index_z, nk_f32_t *s11, nk_f32_t *s21,
-                                                    nk_f32_t *s22, nk_f32_t *s31, nk_f32_t *s32, nk_f32_t *s33,
-                                                    nk_f32_t *quaternion) {
-    nk_f32_t cos_half, sin_half;
-    nk_approximate_givens_quaternion_f32_simt_(*s11, *s21, *s22, &cos_half, &sin_half);
-    nk_f32_t const scale = nk_sum_two_products_f32_simt_(cos_half, cos_half, sin_half, sin_half);
-    nk_f32_t const cos_theta = nk_sum_two_products_f32_simt_(cos_half, cos_half, -sin_half, sin_half) / scale;
-    nk_f32_t const sin_theta = (2 * sin_half * cos_half) / scale;
-    nk_f32_t s11_old = *s11, s21_old = *s21, s22_old = *s22;
-    nk_f32_t s31_old = *s31, s32_old = *s32, s33_old = *s33;
-    nk_f32_t const left_11 = nk_sum_two_products_f32_simt_(cos_theta, s11_old, sin_theta, s21_old);
-    nk_f32_t const left_12 = nk_sum_two_products_f32_simt_(cos_theta, s21_old, sin_theta, s22_old);
-    nk_f32_t const left_21 = nk_sum_two_products_f32_simt_(-sin_theta, s11_old, cos_theta, s21_old);
-    nk_f32_t const left_22 = nk_sum_two_products_f32_simt_(-sin_theta, s21_old, cos_theta, s22_old);
-    *s11 = nk_sum_two_products_f32_simt_(cos_theta, left_11, sin_theta, left_12);
-    *s21 = nk_sum_two_products_f32_simt_(cos_theta, left_21, sin_theta, left_22);
-    *s22 = nk_sum_two_products_f32_simt_(-sin_theta, left_21, cos_theta, left_22);
-    *s31 = nk_sum_two_products_f32_simt_(cos_theta, s31_old, sin_theta, s32_old);
-    *s32 = nk_sum_two_products_f32_simt_(-sin_theta, s31_old, cos_theta, s32_old);
-    *s33 = s33_old;
-    nk_f32_t quaternion_sines[3];
-    quaternion_sines[0] = quaternion[0] * sin_half;
-    quaternion_sines[1] = quaternion[1] * sin_half;
-    quaternion_sines[2] = quaternion[2] * sin_half;
-    sin_half *= quaternion[3];
-    quaternion[0] *= cos_half, quaternion[1] *= cos_half;
-    quaternion[2] *= cos_half, quaternion[3] *= cos_half;
-    quaternion[index_z] += sin_half, quaternion[3] -= quaternion_sines[index_z];
-    quaternion[index_x] += quaternion_sines[index_y], quaternion[index_y] -= quaternion_sines[index_x];
-    s11_old = *s22, s21_old = *s32, s22_old = *s33;
-    s31_old = *s21, s32_old = *s31, s33_old = *s11;
-    *s11 = s11_old, *s21 = s21_old, *s22 = s22_old;
-    *s31 = s31_old, *s32 = s32_old, *s33 = s33_old;
-}
-
-NUMKONG_DEVICE void nk_quaternion_to_mat3x3_f32_simt_(nk_f32_t const *quaternion, nk_f32_t *matrix) {
-    nk_f32_t const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];
-    nk_f32_t const xx = x * x, yy = y * y, zz = z * z, xz = x * z, xy = x * y, yz = y * z;
-    nk_f32_t const wx = w * x, wy = w * y, wz = w * z;
-    matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);
-    matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);
-    matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
-}
-
-NUMKONG_DEVICE void nk_jacobi_eigenanalysis_f32_simt_(nk_f32_t *s11, nk_f32_t *s21, nk_f32_t *s22, nk_f32_t *s31,
-                                                      nk_f32_t *s32, nk_f32_t *s33, nk_f32_t *quaternion) {
-    quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;
-    for (int iteration = 0; iteration < 16; iteration++) {
-        nk_jacobi_conjugation_f32_simt_(0, 1, 2, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_jacobi_conjugation_f32_simt_(1, 2, 0, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_jacobi_conjugation_f32_simt_(2, 0, 1, s11, s21, s22, s31, s32, s33, quaternion);
-        nk_f32_t const off_diagonal = *s21 * *s21 + *s31 * *s31 + *s32 * *s32;
-        nk_f32_t const diagonal = *s11 * *s11 + *s22 * *s22 + *s33 * *s33;
-        if (off_diagonal <= 0x1p-24f * 0x1p-24f * diagonal) break;
-    }
-    nk_f32_t const norm = nk_rsqrt_f32_simt_(
-        nk_sum_two_products_f32_simt_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +
-        nk_sum_two_products_f32_simt_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));
-    quaternion[0] *= norm, quaternion[1] *= norm, quaternion[2] *= norm, quaternion[3] *= norm;
-}
-
-NUMKONG_DEVICE void nk_qr_givens_quaternion_f32_simt_(nk_f32_t a1, nk_f32_t a2, nk_f32_t *cos_half,
-                                                      nk_f32_t *sin_half) {
-    nk_f32_t const epsilon = 1e-6f;
-    nk_f32_t const squares = a1 * a1 + a2 * a2;
-    nk_f32_t rho = squares * nk_rsqrt_f32_simt_(squares);
-    rho = squares > epsilon ? rho : 0;
-    *sin_half = rho > epsilon ? a2 : 0;
-    nk_f32_t const absolute_a1 = a1 < 0 ? -a1 : a1;
-    *cos_half = absolute_a1 + (rho > epsilon ? rho : epsilon);
-    if (a1 < 0) {
-        nk_f32_t const swapped = *sin_half;
-        *sin_half = *cos_half, *cos_half = swapped;
-    }
-    nk_f32_t const w = nk_rsqrt_f32_simt_((*cos_half) * (*cos_half) + (*sin_half) * (*sin_half));
-    *cos_half *= w, *sin_half *= w;
-}
-
-NUMKONG_DEVICE void nk_negating_swap_f32_simt_(int condition, nk_f32_t *x, nk_f32_t *y) {
-    nk_f32_t const negated = -*x;
-    *x = condition ? *y : *x;
-    *y = condition ? negated : *y;
-}
-
-NUMKONG_DEVICE void nk_sort_singular_values_f32_simt_(nk_f32_t *b, nk_f32_t *v) {
-    nk_f32_t norm_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];
-    nk_f32_t norm_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];
-    nk_f32_t norm_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];
-    int swap = norm_0 < norm_1;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row], &b[row + 1]), nk_negating_swap_f32_simt_(swap, &v[row], &v[row + 1]);
-    if (swap) {
-        nk_f32_t const kept = norm_0;
-        norm_0 = norm_1, norm_1 = kept;
-    }
-    swap = norm_0 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row], &b[row + 2]), nk_negating_swap_f32_simt_(swap, &v[row], &v[row + 2]);
-    if (swap) {
-        nk_f32_t const kept = norm_0;
-        norm_0 = norm_2, norm_2 = kept;
-    }
-    swap = norm_1 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row + 1], &b[row + 2]),
-            nk_negating_swap_f32_simt_(swap, &v[row + 1], &v[row + 2]);
-}
-
-NUMKONG_DEVICE void nk_qr_orthogonal_factor_f32_simt_(nk_f32_t const *input, nk_f32_t *q) {
-    nk_f32_t cos_half_1, sin_half_1, cos_half_2, sin_half_2, cos_half_3, sin_half_3, cos_theta, sin_theta;
-    nk_qr_givens_quaternion_f32_simt_(input[0], input[3], &cos_half_1, &sin_half_1);
-    cos_theta = 1 - 2 * sin_half_1 * sin_half_1;
-    sin_theta = 2 * cos_half_1 * sin_half_1;
-    nk_f32_t const rotated_1 = cos_theta * input[1] + sin_theta * input[4];
-    nk_f32_t const rotated_4 = -sin_theta * input[1] + cos_theta * input[4];
-    nk_f32_t const rotated_7 = input[7];
-    nk_qr_givens_quaternion_f32_simt_(input[0] * cos_theta + sin_theta * input[3], input[6], &cos_half_2, &sin_half_2);
-    cos_theta = 1 - 2 * sin_half_2 * sin_half_2;
-    sin_theta = 2 * cos_half_2 * sin_half_2;
-    nk_f32_t const remaining_7 = -sin_theta * rotated_1 + cos_theta * rotated_7;
-    nk_qr_givens_quaternion_f32_simt_(rotated_4, remaining_7, &cos_half_3, &sin_half_3);
-    nk_f32_t const sin_half_1_squared = sin_half_1 * sin_half_1;
-    nk_f32_t const sin_half_2_squared = sin_half_2 * sin_half_2;
-    nk_f32_t const sin_half_3_squared = sin_half_3 * sin_half_3;
-    q[0] = (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_2_squared);
-    q[1] = 4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * sin_half_3 +
-           2 * cos_half_1 * sin_half_1 * (-1 + 2 * sin_half_3_squared);
-    q[2] = 4 * cos_half_1 * cos_half_3 * sin_half_1 * sin_half_3 -
-           2 * cos_half_2 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * (-1 + 2 * sin_half_3_squared);
-    q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_squared);
-    q[4] = -8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2 * sin_half_3 +
-           (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_3_squared);
-    q[5] = -2 * cos_half_3 * sin_half_3 + 4 * sin_half_1 *
-                                              (cos_half_3 * sin_half_1 * sin_half_3 +
-                                               cos_half_1 * cos_half_2 * sin_half_2 * (-1 + 2 * sin_half_3_squared));
-    q[6] = 2 * cos_half_2 * sin_half_2;
-    q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_squared) * sin_half_3;
-    q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);
-}
-
-/** The McAdams SVD of @c nk_svd3x3_f32_serial_ : left factor, singular values on the diagonal
- *  positions, and right factor of the row-major @p a . */
-NUMKONG_DEVICE void nk_svd3x3_f32_simt_(nk_f32_t const *input, nk_f32_t *svd_left, nk_f32_t *svd_diagonal,
-                                        nk_f32_t *svd_right) {
-    // Past 2²⁹ Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two, as in serial
-    nk_f32_t scaled[9], largest = 0, shrink = 1;
-    for (int cell = 0; cell != 9; ++cell) {
-        nk_f32_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];
-        largest = magnitude > largest ? magnitude : largest;
-    }
-    while (largest * shrink > 0x1p29f) shrink *= 0x1p-16f;
-    nk_f32_t const *a = input;
-    if (shrink != 1) {
-        for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;
-        a = scaled;
-    }
-    nk_f32_t ata[9], quaternion[4], product[9];
-    for (int row = 0; row != 3; ++row)
-        for (int column = row; column != 3; ++column)
-            ata[row * 3 + column] = nk_sum_three_products_f32_simt_(a[row], a[column], a[3 + row], a[3 + column],
-                                                                    a[6 + row], a[6 + column]);
-    ata[3] = ata[1], ata[6] = ata[2], ata[7] = ata[5];
-    nk_jacobi_eigenanalysis_f32_simt_(&ata[0], &ata[1], &ata[4], &ata[2], &ata[5], &ata[8], quaternion);
-    nk_quaternion_to_mat3x3_f32_simt_(quaternion, svd_right);
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            product[row * 3 + column] = nk_sum_three_products_f32_simt_(a[row * 3], svd_right[column], a[row * 3 + 1],
-                                                                        svd_right[3 + column], a[row * 3 + 2],
-                                                                        svd_right[6 + column]);
-    nk_sort_singular_values_f32_simt_(product, svd_right);
-    nk_f32_t const squared_0 = product[0] * product[0] + product[3] * product[3] + product[6] * product[6];
-    nk_f32_t const squared_1 = product[1] * product[1] + product[4] * product[4] + product[7] * product[7];
-    nk_f32_t const squared_2 = product[2] * product[2] + product[5] * product[5] + product[8] * product[8];
-    nk_qr_orthogonal_factor_f32_simt_(product, svd_left);
-    svd_diagonal[0] = nk_sqrt_f32_simt_(squared_0) / shrink;
-    svd_diagonal[4] = nk_sqrt_f32_simt_(squared_1) / shrink;
-    svd_diagonal[8] = nk_sqrt_f32_simt_(squared_2) / shrink;
-}
-
-NUMKONG_DEVICE nk_f32_t nk_det3x3_f32_simt_(nk_f32_t const *m) {
-    return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-}
-
-NUMKONG_DEVICE void nk_rotation_from_svd_f32_simt_(nk_f32_t const *svd_left, nk_f32_t const *svd_right,
-                                                   nk_f32_t *rotation) {
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            rotation[row * 3 + column] = nk_sum_three_products_f32_simt_(
-                svd_right[row * 3], svd_left[column * 3], svd_right[row * 3 + 1], svd_left[column * 3 + 1],
-                svd_right[row * 3 + 2], svd_left[column * 3 + 2]);
-}
-
-#pragma endregion SVD F32
 
 #pragma region Transport Network
 
@@ -5403,6 +4886,408 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
     }
 
 #pragma endregion Transport Stamp
+
+#pragma region Warping Procrustes
+
+/** The scratch one warp's Warping-Procrustes pair of f32 packs takes between chains of up to
+ *  @p points points: the exchange area and warping grid, both chains as @b [points,3] @c f64, the
+ *  path, and the fit. */
+NUMKONG_CONSTEXPR nk_size_t nk_warpingprocrustes_warp_scratch_bytes_f32_simt_(nk_size_t points) {
+    return nk_alignments_workspace_bytes_simt_(points, points) +
+           2 * nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f64_t), 64) +
+           2 * nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64) + 16 * sizeof(nk_f64_t);
+}
+
+/** The scratch one warp's f16 Warping-Procrustes pair takes between chains of up to @p points
+ *  points, all in @c f32 : the exchange area, two carried rows, the step bytes, both chains, the
+ *  path and the fit. */
+NUMKONG_CONSTEXPR nk_size_t nk_warpingprocrustes_warp_scratch_bytes_f16_simt_(nk_size_t points) {
+    return nk_alignments_exchange_bytes_simt_() +
+           2 * nk_size_round_up_to_multiple_((points + 1) * sizeof(nk_f32_t), 64) +
+           nk_size_round_up_to_multiple_(points * points, 64) +
+           2 * nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f32_t), 64) +
+           2 * nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64) + 16 * sizeof(nk_f32_t);
+}
+
+/** Sums @p count values of every lane in @c f32 through the exchange @p shared , lane after lane,
+ *  handing the totals to every lane in @p sums . */
+NUMKONG_DEVICE void nk_warpingprocrustes_reduce_f32_simt_(nk_f32_t *shared, nk_f32_t const *values, int count,
+                                                          unsigned lane, nk_f32_t *sums) {
+    unsigned const lanes = nk_alignments_lanes_simt_k;
+    for (int entry = 0; entry != count; ++entry) shared[entry * lanes + lane] = values[entry];
+    nk_alignments_warp_sync_simt_();
+    if (lane == 0)
+        for (int entry = 0; entry != count; ++entry) {
+            nk_f32_t sum = 0;
+            for (unsigned other = 0; other != lanes; ++other) sum += shared[entry * lanes + other];
+            shared[entry * lanes] = sum;
+        }
+    nk_alignments_warp_sync_simt_();
+    for (int entry = 0; entry != count; ++entry) sums[entry] = shared[entry * lanes];
+    nk_alignments_warp_sync_simt_();
+}
+
+/** One f16 warping cell: the least of its three neighbours plus its @p cost , ties taken in the
+ *  serial twin's order, recording the step it took in @p step . */
+NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_cell_f16_simt_(nk_f32_t diagonal, nk_f32_t left, nk_f32_t up,
+                                                            nk_f32_t cost, nk_u8_t *step) {
+    nk_f32_t value;
+    if (diagonal <= left && diagonal <= up) value = diagonal, *step = nk_alignments_diagonal_simt_k;
+    else if (left <= up) value = left, *step = nk_alignments_left_simt_k;
+    else value = up, *step = nk_alignments_up_simt_k;
+    return value + cost;
+}
+
+/** One round's f16 warping over chain costs by a wavefront of lanes one column apart, each cost
+ *  the squared distance from a row point to the column point moved by @p fit then @p shift ,
+ *  leaving the step bytes in @p steps . */
+NUMKONG_DEVICE void nk_warpingprocrustes_warping_f16_simt_(nk_f32_t const *row_points, nk_f32_t const *column_points,
+                                                           nk_size_t rows, nk_size_t columns, nk_f32_t const *fit,
+                                                           nk_f32_t const *shift, nk_f32_t *shared, nk_f32_t *carries,
+                                                           nk_size_t carry_stride, nk_u8_t *steps, unsigned lane) {
+    unsigned const lanes = nk_alignments_lanes_simt_k;
+    nk_f32_t const infinity = NUMKONG_F32_INF;
+    for (nk_size_t index = lane; index <= columns; index += lanes) carries[index] = index ? infinity : 0;
+    nk_alignments_warp_sync_simt_();
+    for (nk_size_t band = 0; band * lanes < rows; ++band) {
+        nk_size_t const row = band * lanes + lane, read = band & 1, write = read ^ 1;
+        nk_f32_t x = 0, y = 0, z = 0;
+        if (row < rows) x = row_points[row * 3], y = row_points[row * 3 + 1], z = row_points[row * 3 + 2];
+        nk_f32_t left = infinity, up_before = infinity;
+        for (nk_size_t sweep = 0; sweep != columns + lanes; ++sweep) {
+            long long const column = (long long)sweep - (long long)lane - 1;
+            unsigned const parity = (unsigned)(sweep & 1);
+            // Load neighbours of live columns alone, never an unwritten exchange or a dead carry
+            nk_f32_t up = infinity, diagonal = up_before;
+            if (lane == 0 && column >= 0 && (nk_size_t)column < columns)
+                up = carries[read * carry_stride + (nk_size_t)column + 1],
+                diagonal = carries[read * carry_stride + (nk_size_t)column];
+            else if (lane != 0 && column >= -1 && column < (long long)columns)
+                up = shared[(parity ^ 1) * lanes + lane - 1];
+            nk_f32_t value = infinity;
+            if (row < rows && column >= 0 && (nk_size_t)column < columns) {
+                nk_f32_t const *point = column_points + (nk_size_t)column * 3;
+                nk_f32_t const moved_x = fit[0] * point[0] + fit[1] * point[1] + fit[2] * point[2] + shift[0];
+                nk_f32_t const moved_y = fit[3] * point[0] + fit[4] * point[1] + fit[5] * point[2] + shift[1];
+                nk_f32_t const moved_z = fit[6] * point[0] + fit[7] * point[1] + fit[8] * point[2] + shift[2];
+                nk_f32_t const delta_x = x - moved_x, delta_y = y - moved_y, delta_z = z - moved_z;
+                nk_u8_t step;
+                value = nk_warpingprocrustes_cell_f16_simt_(
+                    diagonal, left, up, delta_x * delta_x + delta_y * delta_y + delta_z * delta_z, &step);
+                steps[row * columns + (nk_size_t)column] = step;
+            }
+            if (lane + 1 == lanes && column >= -1 && column < (long long)columns)
+                carries[write * carry_stride + (nk_size_t)(column + 1)] = value;
+            shared[parity * lanes + lane] = value;
+            if (column >= -1) left = value;
+            up_before = up;
+            nk_alignments_warp_sync_simt_();
+        }
+    }
+}
+
+/** The proper f16 fit of the column chain onto the row chain over the @p count pairs of a path in
+ *  @c f32 , leaving its rotation in @p fit and its shift in @p shift , and returning its squared
+ *  score on every lane. */
+NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_fit_f16_simt_(nk_f32_t const *row_points, nk_f32_t const *column_points,
+                                                           nk_u32_t const *path_rows, nk_u32_t const *path_columns,
+                                                           nk_size_t count, nk_f32_t *shared, unsigned lane,
+                                                           nk_f32_t *fit, nk_f32_t *shift) {
+    unsigned const lanes = nk_alignments_lanes_simt_k;
+    nk_f32_t partial[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, sums[9];
+    for (nk_size_t index = lane; index < count; index += lanes)
+        for (int axis = 0; axis != 3; ++axis)
+            partial[axis] += row_points[path_rows[index] * 3 + axis],
+                partial[3 + axis] += column_points[path_columns[index] * 3 + axis];
+    nk_warpingprocrustes_reduce_f32_simt_(shared, partial, 6, lane, sums);
+    nk_f32_t row_centroid[3], column_centroid[3];
+    for (int axis = 0; axis != 3; ++axis)
+        row_centroid[axis] = sums[axis] / (nk_f32_t)count, column_centroid[axis] = sums[3 + axis] / (nk_f32_t)count;
+    for (int cell = 0; cell != 9; ++cell) fit[cell] = cell % 4 ? 0 : 1, partial[cell] = 0;
+    if (count >= 3) {
+        for (nk_size_t index = lane; index < count; index += lanes) {
+            nk_f32_t row_point[3], column_point[3];
+            for (int axis = 0; axis != 3; ++axis)
+                row_point[axis] = row_points[path_rows[index] * 3 + axis] - row_centroid[axis],
+                column_point[axis] = column_points[path_columns[index] * 3 + axis] - column_centroid[axis];
+            for (int cell = 0; cell != 9; ++cell) partial[cell] += column_point[cell / 3] * row_point[cell % 3];
+        }
+        nk_warpingprocrustes_reduce_f32_simt_(shared, partial, 9, lane, sums);
+        nk_f32_t svd_left[9], svd_diagonal[9], svd_right[9];
+        nk_svd3x3_f32_simt_(sums, svd_left, svd_diagonal, svd_right);
+        nk_rotation_from_svd_f32_simt_(svd_left, svd_right, fit);
+        if (nk_det3x3_f32_simt_(fit) < 0) {
+            svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];
+            nk_rotation_from_svd_f32_simt_(svd_left, svd_right, fit);
+        }
+    }
+    for (int axis = 0; axis != 3; ++axis)
+        shift[axis] = row_centroid[axis] -
+                      (fit[axis * 3] * column_centroid[0] + fit[axis * 3 + 1] * column_centroid[1] +
+                       fit[axis * 3 + 2] * column_centroid[2]);
+    nk_f32_t squares = 0;
+    for (nk_size_t index = lane; index < count; index += lanes) {
+        nk_f32_t const *row_point = row_points + path_rows[index] * 3;
+        nk_f32_t const *column_point = column_points + path_columns[index] * 3;
+        for (int axis = 0; axis != 3; ++axis) {
+            nk_f32_t const delta = row_point[axis] -
+                                   (fit[axis * 3] * column_point[0] + fit[axis * 3 + 1] * column_point[1] +
+                                    fit[axis * 3 + 2] * column_point[2] + shift[axis]);
+            squares += delta * delta;
+        }
+    }
+    nk_warpingprocrustes_reduce_f32_simt_(shared, &squares, 1, lane, sums);
+    return sums[0];
+}
+
+/** One warp's Warping-Procrustes between two chains of f16 points in @c f32 , the reduction type
+ *  of @c f16 , as @c nk_warpingprocrustes_pair_f32_serial_ scores them: a warping wavefront over
+ *  chain costs, then a proper fit over its path, from each of the 4 proper flips for 3 rounds.
+ *  Returns the least squared score on every lane and leaves its rotation of the column chain in
+ *  @p rotation . */
+NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_pair_f16_simt_(nk_f32_t const *row_points, nk_f32_t const *column_points,
+                                                            nk_size_t rows, nk_size_t columns, void *scratch,
+                                                            nk_size_t points, unsigned lane, nk_f32_t *rotation) {
+    nk_f32_t *shared = (nk_f32_t *)scratch;
+    nk_byte_t *cursor = (nk_byte_t *)scratch + nk_alignments_exchange_bytes_simt_();
+    nk_size_t const carry_stride = nk_size_round_up_to_multiple_((points + 1) * sizeof(nk_f32_t), 64) /
+                                   sizeof(nk_f32_t);
+    nk_size_t const path_bytes = nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64);
+    nk_f32_t *carries = (nk_f32_t *)cursor;
+    nk_u8_t *steps = (nk_u8_t *)(carries + 2 * carry_stride);
+    nk_byte_t *paths = cursor + 2 * carry_stride * sizeof(nk_f32_t) +
+                       nk_size_round_up_to_multiple_(points * points, 64) +
+                       2 * nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f32_t), 64);
+    nk_u32_t *path_rows = (nk_u32_t *)paths, *path_columns = (nk_u32_t *)(paths + path_bytes);
+    nk_size_t *path_count = (nk_size_t *)(paths + 2 * path_bytes);
+    int const flips[4] = {0, 3, 5, 6};
+    nk_f32_t best = NUMKONG_F32_INF;
+    for (int cell = 0; cell != 9; ++cell) rotation[cell] = cell % 4 ? 0 : 1;
+    for (int flip = 0; flip != 4; ++flip) {
+        nk_f32_t fit[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, shift[3] = {0, 0, 0};
+        fit[0] = (flips[flip] & 1) ? -1 : 1, fit[4] = (flips[flip] & 2) ? -1 : 1, fit[8] = (flips[flip] & 4) ? -1 : 1;
+        for (int round = 0; round != 3; ++round) {
+            nk_warpingprocrustes_warping_f16_simt_(row_points, column_points, rows, columns, fit, shift, shared,
+                                                   carries, carry_stride, steps, lane);
+            if (lane == 0)
+                *path_count = nk_warping_trace_simt_(steps, columns, rows - 1, columns - 1, path_rows, path_columns);
+            nk_alignments_warp_sync_simt_();
+            nk_f32_t const score = nk_warpingprocrustes_fit_f16_simt_(
+                row_points, column_points, path_rows, path_columns, *path_count, shared, lane, fit, shift);
+            int const improves = score < best;
+            for (int cell = 0; cell != 9; ++cell) rotation[cell] = improves ? fit[cell] : rotation[cell];
+            best = improves ? score : best;
+        }
+    }
+    return best;
+}
+
+/** One warp's Warping-Procrustes between two chains of f32 points in @c f64 , as
+ *  @c nk_warpingprocrustes_pair_f64_serial_ scores them, through the warping program over chain
+ *  costs and the superposition of its path, from each of the 4 proper flips for 3 rounds. Returns
+ *  the least squared score on every lane and leaves its rotation of the column chain in
+ *  @p rotation . */
+NUMKONG_DEVICE nk_f64_t nk_warpingprocrustes_pair_f32_simt_(nk_f64_t const *row_points, nk_f64_t const *column_points,
+                                                            nk_size_t rows, nk_size_t columns, void *scratch,
+                                                            nk_size_t points, unsigned lane, nk_f64_t *rotation) {
+    nk_byte_t *cursor = (nk_byte_t *)scratch + nk_alignments_workspace_bytes_simt_(points, points);
+    nk_size_t const chain_bytes = nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f64_t), 64);
+    nk_size_t const path_bytes = nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64);
+    nk_u32_t *path_rows = (nk_u32_t *)(cursor + 2 * chain_bytes);
+    nk_u32_t *path_columns = (nk_u32_t *)(cursor + 2 * chain_bytes + path_bytes);
+    nk_f64_t *outputs = (nk_f64_t *)(cursor + 2 * chain_bytes + 2 * path_bytes);
+    nk_alignments_problem_simt_t program;
+    program.matrix = NUMKONG_NULL, program.rows = rows, program.columns = columns, program.stride = 0;
+    program.band_begins = program.band_ends = NUMKONG_NULL, program.path_rows = path_rows;
+    program.path_columns = path_columns, program.path_count = (nk_size_t *)(outputs + 13);
+    program.workspace = scratch, program.gap_open = program.gap_extend = 0, program.warping = 1, program.wide = 1;
+    program.row_points = row_points, program.column_points = column_points, program.chains = 1;
+    program.compensated = 0;
+    nk_superposition_problem_simt_t fit;
+    fit.a_points = column_points, fit.b_points = row_points, fit.a_count = columns, fit.b_count = rows;
+    fit.pairs_a = path_columns, fit.pairs_b = path_rows, fit.rotation = outputs, fit.translation = outputs + 9;
+    fit.rmsd = outputs + 12, fit.wide = 1, fit.compensated = 0;
+    int const flips[4] = {0, 3, 5, 6};
+    nk_f64_t best = NUMKONG_F64_INF;
+    for (int cell = 0; cell != 9; ++cell) rotation[cell] = cell % 4 ? 0 : 1;
+    for (int flip = 0; flip != 4; ++flip) {
+        for (int cell = 0; cell != 12; ++cell) program.fit[cell] = 0;
+        program.fit[0] = (flips[flip] & 1) ? -1 : 1, program.fit[4] = (flips[flip] & 2) ? -1 : 1;
+        program.fit[8] = (flips[flip] & 4) ? -1 : 1;
+        for (int round = 0; round != 3; ++round) {
+            nk_alignments_warp_simt_(&program, lane);
+            fit.pairs = *program.path_count;
+            nk_superposition_warp_simt_(&fit, scratch, lane);
+            nk_alignments_warp_sync_simt_();
+            for (int cell = 0; cell != 12; ++cell) program.fit[cell] = outputs[cell];
+            nk_f64_t const score = outputs[12] * outputs[12] * (nk_f64_t)fit.pairs;
+            int const improves = score < best;
+            for (int cell = 0; cell != 9; ++cell) rotation[cell] = improves ? outputs[cell] : rotation[cell];
+            best = improves ? score : best;
+            nk_alignments_warp_sync_simt_();
+        }
+    }
+    return best;
+}
+
+/** The scratch either pair kind takes, the larger of the two. */
+NUMKONG_CONSTEXPR nk_size_t nk_warpingprocrustes_warp_bytes_simt_(nk_size_t points) {
+    return nk_warpingprocrustes_warp_scratch_bytes_f32_simt_(points) >
+                   nk_warpingprocrustes_warp_scratch_bytes_f16_simt_(points)
+               ? nk_warpingprocrustes_warp_scratch_bytes_f32_simt_(points)
+               : nk_warpingprocrustes_warp_scratch_bytes_f16_simt_(points);
+}
+
+/** Widens the @p count f16 points of @p packed into @c f32 rows of @p widened , scaled by
+ *  @p factor , with every lane of the warp. */
+NUMKONG_DEVICE void nk_warpingprocrustes_widen_f16_simt_(void const *packed, nk_size_t count, nk_f32_t factor,
+                                                         nk_f32_t *widened, unsigned lane) {
+    nk_size_t axis_stride;
+    nk_f16_t const *axes = nk_shapes_packed_axes_f16_simt_(packed, &axis_stride);
+    for (nk_size_t index = lane; index < 3 * count; index += nk_alignments_lanes_simt_k) {
+        nk_f32_t value;
+        nk_f16_to_f32_simt_(axes + (index % 3) * axis_stride + index / 3, &value);
+        widened[index] = value * factor;
+    }
+}
+
+/** Widens the @p count f32 points of @p packed into @c f64 rows of @p widened , scaled by
+ *  @p factor , with every lane of the warp. */
+NUMKONG_DEVICE void nk_warpingprocrustes_widen_f32_simt_(void const *packed, nk_size_t count, nk_f64_t factor,
+                                                         nk_f64_t *widened, unsigned lane) {
+    nk_size_t axis_stride;
+    nk_f32_t const *axes = nk_shapes_packed_axes_f32_simt_(packed, &axis_stride);
+    for (nk_size_t index = lane; index < 3 * count; index += nk_alignments_lanes_simt_k)
+        widened[index] = (nk_f64_t)axes[(index % 3) * axis_stride + index / 3] * factor;
+}
+
+/** One warp's Warping-Procrustes between two packs of f16 points in @c f32 , as
+ *  @c nk_warpingprocrustes_packed_serial_ scores a pair, over the scratch of @p points points.
+ *  Returns the distance on every lane, and lane 0 writes the 9 entries of @p rotation unless null.
+ *  A pack above @p points scores NaN, as the host cannot read its size. */
+NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_flips_packed_f16_simt_(void const *a_packed, void const *b_packed,
+                                                                    void *scratch, nk_size_t points, unsigned lane,
+                                                                    nk_f32_t *rotation) {
+    nk_shapes_packed_header_f32_t const *a_header = (nk_shapes_packed_header_f32_t const *)a_packed;
+    nk_shapes_packed_header_f32_t const *b_header = (nk_shapes_packed_header_f32_t const *)b_packed;
+    nk_size_t const a_points = a_header->points, b_points = b_header->points;
+    if (!nk_shapes_packs_finite_f16_simt_(a_packed, b_packed) || a_points > points || b_points > points) {
+        if (lane == 0 && rotation)
+            for (int cell = 0; cell != 9; ++cell) rotation[cell] = nk_f32_nan_();
+        return nk_f32_nan_();
+    }
+    int const swapped = nk_shapes_column_first_f16_simt_(a_packed, b_packed);
+    nk_shapes_packed_header_f32_t const *row_header = swapped ? b_header : a_header;
+    nk_shapes_packed_header_f32_t const *column_header = swapped ? a_header : b_header;
+    nk_size_t const rows = swapped ? b_points : a_points, columns = swapped ? a_points : b_points;
+    nk_f32_t const row_unit = nk_shapes_unit_f16_simt_(row_header);
+    nk_f32_t const column_unit = nk_shapes_unit_f16_simt_(column_header);
+    nk_f32_t const unit = row_unit > column_unit ? row_unit : column_unit;
+    nk_f32_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    nk_f32_t distance = rows == columns ? 0 : NUMKONG_F32_INF;
+    if (rows && columns) {
+        nk_byte_t *cursor = (nk_byte_t *)scratch + nk_alignments_exchange_bytes_simt_() +
+                            2 * nk_size_round_up_to_multiple_((points + 1) * sizeof(nk_f32_t), 64) +
+                            nk_size_round_up_to_multiple_(points * points, 64);
+        nk_f32_t *row_points = (nk_f32_t *)cursor;
+        nk_f32_t *column_points = (nk_f32_t *)(cursor +
+                                               nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f32_t), 64));
+        nk_warpingprocrustes_widen_f16_simt_(row_header, rows, row_unit / unit, row_points, lane);
+        nk_warpingprocrustes_widen_f16_simt_(column_header, columns, column_unit / unit, column_points, lane);
+        nk_alignments_warp_sync_simt_();
+        nk_f32_t const best = nk_warpingprocrustes_pair_f16_simt_(row_points, column_points, rows, columns, scratch,
+                                                                  points, lane, inner);
+        distance = unit * nk_sqrt_f32_simt_(best);
+    }
+    if (lane != 0 || !rotation) return distance;
+    nk_f32_t pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (rows && columns) nk_shapes_rotation_f32_simt_(row_header->frame, inner, column_header->frame, pair_rotation);
+    for (int cell = 0; cell != 9; ++cell) rotation[cell] = pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell];
+    return distance;
+}
+
+/** The same between two packs of f32 points in @c f64 . */
+NUMKONG_DEVICE nk_f64_t nk_warpingprocrustes_flips_packed_f32_simt_(void const *a_packed, void const *b_packed,
+                                                                    void *scratch, nk_size_t points, unsigned lane,
+                                                                    nk_f32_t *rotation) {
+    nk_shapes_packed_header_f64_t const *a_header = (nk_shapes_packed_header_f64_t const *)a_packed;
+    nk_shapes_packed_header_f64_t const *b_header = (nk_shapes_packed_header_f64_t const *)b_packed;
+    nk_size_t const a_points = (nk_size_t)a_header->points, b_points = (nk_size_t)b_header->points;
+    if (!nk_shapes_packs_finite_f32_simt_(a_packed, b_packed) || a_points > points || b_points > points) {
+        if (lane == 0 && rotation)
+            for (int cell = 0; cell != 9; ++cell) rotation[cell] = nk_f32_nan_();
+        return nk_f64_nan_();
+    }
+    int const swapped = nk_shapes_column_first_f32_simt_(a_packed, b_packed);
+    nk_shapes_packed_header_f64_t const *row_header = swapped ? b_header : a_header;
+    nk_shapes_packed_header_f64_t const *column_header = swapped ? a_header : b_header;
+    nk_size_t const rows = swapped ? b_points : a_points, columns = swapped ? a_points : b_points;
+    nk_f64_t const row_unit = nk_shapes_unit_f32_simt_(row_header);
+    nk_f64_t const column_unit = nk_shapes_unit_f32_simt_(column_header);
+    nk_f64_t const unit = row_unit > column_unit ? row_unit : column_unit;
+    nk_f64_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    nk_f64_t distance = rows == columns ? 0 : NUMKONG_F64_INF;
+    if (rows && columns) {
+        nk_byte_t *cursor = (nk_byte_t *)scratch + nk_alignments_workspace_bytes_simt_(points, points);
+        nk_f64_t *row_points = (nk_f64_t *)cursor;
+        nk_f64_t *column_points = (nk_f64_t *)(cursor +
+                                               nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f64_t), 64));
+        nk_warpingprocrustes_widen_f32_simt_(row_header, rows, row_unit / unit, row_points, lane);
+        nk_warpingprocrustes_widen_f32_simt_(column_header, columns, column_unit / unit, column_points, lane);
+        nk_alignments_warp_sync_simt_();
+        nk_f64_t const best = nk_warpingprocrustes_pair_f32_simt_(row_points, column_points, rows, columns, scratch,
+                                                                  points, lane, inner);
+        distance = unit * nk_sqrt_f64_simt_(best);
+    }
+    if (lane != 0 || !rotation) return distance;
+    nk_f64_t pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (rows && columns) nk_shapes_rotation_f64_simt_(row_header->frame, inner, column_header->frame, pair_rotation);
+    for (int cell = 0; cell != 9; ++cell)
+        rotation[cell] = (nk_f32_t)pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell];
+    return distance;
+}
+
+/** One batched Warping-Procrustes launch: every pair of the batches, one warp each over its
+ *  slot. */
+typedef struct nk_warpingprocrustes_schedule_simt_t {
+    void const *const *a_packed, *const *b_packed;
+    nk_size_t rows, columns;
+    void *results, *workspace;
+    nk_f32_t *rotations;
+    nk_size_t results_stride, slot_bytes, points;
+} nk_warpingprocrustes_schedule_simt_t;
+
+/** Scores the f16 pairs of @p schedule that warp @p slot of @p slots reaches, a pair at a time. */
+NUMKONG_DEVICE void nk_warpingprocrustes_slot_f16_simt_(nk_warpingprocrustes_schedule_simt_t const *schedule,
+                                                        nk_size_t slot, nk_size_t slots, unsigned lane) {
+    nk_size_t const pairs = schedule->rows * schedule->columns;
+    void *scratch = (nk_byte_t *)schedule->workspace + slot * schedule->slot_bytes;
+    for (nk_size_t pair = slot; pair < pairs; pair += slots) {
+        nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;
+        nk_f32_t *rotation = schedule->rotations ? schedule->rotations + pair * 9 : NUMKONG_NULL;
+        nk_f32_t const distance = nk_warpingprocrustes_flips_packed_f16_simt_(
+            schedule->a_packed[row], schedule->b_packed[column], scratch, schedule->points, lane, rotation);
+        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride);
+        if (lane == 0) results_row[column] = distance;
+    }
+}
+
+/** Scores the f32 pairs of @p schedule that warp @p slot of @p slots reaches, a pair at a time. */
+NUMKONG_DEVICE void nk_warpingprocrustes_slot_f32_simt_(nk_warpingprocrustes_schedule_simt_t const *schedule,
+                                                        nk_size_t slot, nk_size_t slots, unsigned lane) {
+    nk_size_t const pairs = schedule->rows * schedule->columns;
+    void *scratch = (nk_byte_t *)schedule->workspace + slot * schedule->slot_bytes;
+    for (nk_size_t pair = slot; pair < pairs; pair += slots) {
+        nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;
+        nk_f32_t *rotation = schedule->rotations ? schedule->rotations + pair * 9 : NUMKONG_NULL;
+        nk_f64_t const distance = nk_warpingprocrustes_flips_packed_f32_simt_(
+            schedule->a_packed[row], schedule->b_packed[column], scratch, schedule->points, lane, rotation);
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride);
+        if (lane == 0) results_row[column] = distance;
+    }
+}
+
+#pragma endregion Warping Procrustes
 
 #if defined(__cplusplus)
 } // extern "C"

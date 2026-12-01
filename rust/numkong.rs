@@ -124,6 +124,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 // Domain modules
+pub mod alignments;
 pub mod attention;
 pub mod capabilities;
 pub mod cast;
@@ -185,6 +186,7 @@ pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
 pub use shapes::{Shapes, ShapesPackedMatrix, Workspace};
+pub use alignments::{Alignments, Superposition};
 
 // Re-export geospatial
 pub use geospatial::{HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};

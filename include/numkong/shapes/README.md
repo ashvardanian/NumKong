@@ -156,6 +156,7 @@ for m in 1 … 8, the sum Σwᵐ, then its twin Σh·wᵐ while oriented or m is
 
 Normalized packing also divides the centered cloud by its RMS distance from the centroid, $s = \sqrt{\operatorname{tr} C}$ over its covariance $C$, before rounding, and keeps $s$ as the scale, which stays 1 for an empty cloud, a single point or coincident points.
 `nk_shapes_unpack_*` restores every input point as $x = s \, Q^T x' + \bar{x}$, rounded once into the input type, so an absolute pack returns its inputs within one storage rounding and a normalized pack its cloud at the original scale.
+`nk_shapes_unpack_f16_to_f32_*` restores an `f16` pack in `f32` instead, rounded once from the pack's `f32` arithmetic, so points past the `f16` range come back finite.
 A rotation between normalized packs takes column cloud $b$ onto row cloud $a$ as $a_i \approx (s_a / s_b) \, R \, (b_j - \bar{b}) + \bar{a}$.
 Every kind compares the packed coordinates, so it sees only shape between normalized packs, and mixing absolute and normalized packs in one call is the caller's choice.
 

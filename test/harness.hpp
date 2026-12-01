@@ -2278,6 +2278,7 @@ void run_trigonometry_cases();
 void run_geospatial_cases();
 void run_shapes_cases();
 void run_shapes_fast_math_cases();
+void run_alignments_cases();
 void run_sparse_cases();
 void run_vector_cases();
 void run_tensor_cases();
@@ -2291,7 +2292,10 @@ void run_cast_metal_cases();
 void run_reduce_cuda_cases();
 void run_shapes_cuda_cases();
 void run_shapes_rocm_cases();
+void run_alignments_cuda_cases();
+void run_alignments_rocm_cases();
 void run_shapes_metal_cases();
+void run_alignments_metal_cases();
 void run_tensor_cuda_cases();
 
 /** The cross/batch cases, one ISA-family file each. */

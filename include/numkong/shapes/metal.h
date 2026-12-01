@@ -41,6 +41,7 @@ extern "C" {
 /** The MSL source of every kernel below, compiled once per device. */
 static char const nk_shapes_source_metal_[] = {
 #embed "numkong/types.metal" suffix(, )
+#embed "numkong/alignments/metal.metal" suffix(, )
 #embed "numkong/shapes/metal.metal" suffix(, 0)
 };
 
@@ -268,6 +269,32 @@ NUMKONG_INLINE nk_status_t nk_shapes_launch_metal_(char const *source, nk_size_t
     }
 }
 
+/** The launch record past the shapes one, laid out as the kernels' record of the same name. */
+typedef struct {
+    nk_u64_t points, slot_bytes;
+} nk_warpingprocrustes_arguments_metal_t;
+
+/** Warp slots a Warping-Procrustes workspace record asks for to run at full speed. */
+enum { nk_warpingprocrustes_fast_slots_metal_k = 256 };
+
+/** One simdgroup's slot between chains of up to @p points points: its exchange, two carried rows,
+ *  the step bytes, the path and both chains in @c f32 , on a 256-byte boundary. */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_slot_bytes_metal_(nk_size_t points) {
+    return nk_size_round_up_to_multiple_(2 * nk_shapes_lanes_metal_k * sizeof(nk_f32_t) +
+                                             2 * nk_size_round_up_to_multiple_((points + 1) * sizeof(nk_f32_t), 64) +
+                                             nk_size_round_up_to_multiple_(points * points, 64) +
+                                             2 * nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64) +
+                                             2 * nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f32_t), 64),
+                                         256);
+}
+
+/** Bytes of a Warping-Procrustes simdgroup's scratch for chains of up to @p largest points, laid
+ *  out as a launch's slot, or @c NUMKONG_SIZE_MAX past what a size holds. */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_simdgroup_scratch_bytes_f16_metal_(nk_size_t largest) {
+    if ((nk_u64_t)largest >> 31) return NUMKONG_SIZE_MAX;
+    return nk_warpingprocrustes_slot_bytes_metal_(largest);
+}
+
 #if NUMKONG_TARGET_METAL
 
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
@@ -384,6 +411,81 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const
                                    rows, b_packed, columns, results, results_stride, rotations, NUMKONG_F32_INF,
                                    workspace, workspace_bytes, nk_shapes_head_bytes_metal_(8 * 3 * 2 * largest),
                                    nk_gromovwassersteins_simdgroup_scratch_bytes_f16_metal_(largest), stream);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(stream);
+    nk_size_t const points = row_points > column_points ? row_points : column_points;
+    if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
+    nk_size_t const slot = nk_warpingprocrustes_slot_bytes_metal_(points);
+    nk_size_t fastest_bytes;
+    if (!nk_size_mul_checked_(slot, nk_warpingprocrustes_fast_slots_metal_k, &fastest_bytes))
+        return nk_unexpected_dimensions_k;
+    workspace->fastest_bytes = fastest_bytes, workspace->smallest_bytes = slot;
+    workspace->bytes_per_slot = slot;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_metal(void const *const *a_packed, nk_size_t rows,
+                                                              void const *const *b_packed, nk_size_t columns,
+                                                              nk_size_t row_points, nk_size_t column_points,
+                                                              nk_f32_t *results, nk_size_t results_stride,
+                                                              nk_f32_t *rotations, void *workspace,
+                                                              nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!rows || !columns) return nk_success_k;
+    nk_size_t const points = row_points > column_points ? row_points : column_points;
+    if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
+    if (!nk_shapes_largest_points_metal_(a_packed, rows, b_packed, columns, row_points, column_points))
+        return nk_unexpected_dimensions_k;
+    if (((nk_size_t)results | results_stride | (nk_size_t)rotations) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
+    if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    nk_size_t const slot = nk_warpingprocrustes_slot_bytes_metal_(points), slots = workspace_bytes / slot;
+    if (!slots) return nk_unexpected_dimensions_k;
+    nk_size_t row_bytes, results_bytes, pairs, rotations_bytes;
+    if (!nk_size_mul_checked_(columns, sizeof(nk_f32_t), &row_bytes) ||
+        !nk_size_span_checked_(rows, results_stride, row_bytes, &results_bytes) ||
+        !nk_size_mul_checked_(rows, columns, &pairs) ||
+        !nk_size_mul_checked_(pairs, 9 * sizeof(nk_f32_t), &rotations_bytes))
+        return nk_unexpected_dimensions_k;
+    nk_metal_call_t call;
+    nk_status_t status = nk_enter_metal_(stream, &call);
+    if (status != nk_success_k) return status;
+    nk_shapes_arguments_metal_t arguments;
+    memset(&arguments, 0, sizeof(arguments));
+    arguments.rows = rows, arguments.columns = columns, arguments.results_stride = results_stride;
+    arguments.rotations = rotations != NUMKONG_NULL, arguments.limit = NUMKONG_F32_INF;
+    status = nk_shapes_resolve_packs_metal_(&call, a_packed, rows, NUMKONG_SIZE_MAX, &arguments);
+    if (status == nk_success_k)
+        status = nk_shapes_resolve_packs_metal_(&call, b_packed, columns, NUMKONG_SIZE_MAX, &arguments);
+    if (status != nk_success_k) return nk_abort_metal_(&call, status);
+    nk_size_t a_offset = 0, b_offset = 0, results_offset = 0, rotations_offset = 0, workspace_offset = 0;
+    void *const a_buffer = nk_resolve_metal_(&call, a_packed, rows * sizeof(void const *), &a_offset);
+    void *const b_buffer = nk_resolve_metal_(&call, b_packed, columns * sizeof(void const *), &b_offset);
+    void *const results_buffer = nk_resolve_metal_(&call, results, results_bytes, &results_offset);
+    void *const rotations_buffer = rotations ? nk_resolve_metal_(&call, rotations, rotations_bytes, &rotations_offset)
+                                             : results_buffer;
+    void *const workspace_buffer = nk_resolve_metal_(&call, workspace, workspace_bytes, &workspace_offset);
+    if (!a_buffer || !b_buffer || !results_buffer || !rotations_buffer || !workspace_buffer)
+        return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_shapes_source_metal_,
+                                              "nk_warpingprocrustes_packed_f16_metal_kernel_",
+                                              NUMKONG_METAL_LANGUAGE_4_0_);
+    if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
+    nk_encoder_metal_(&call, pipeline);
+    nk_bind_metal_(call.encoder, a_buffer, a_offset, 0);
+    nk_bind_metal_(call.encoder, b_buffer, b_offset, 1);
+    nk_bind_metal_(call.encoder, results_buffer, results_offset, 2);
+    nk_bind_metal_(call.encoder, rotations_buffer, rotations ? rotations_offset : results_offset, 3);
+    nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 4);
+    nk_bind_metal_(call.encoder, workspace_buffer, workspace_offset, 5);
+    nk_warpingprocrustes_arguments_metal_t warpingprocrustes;
+    warpingprocrustes.points = points, warpingprocrustes.slot_bytes = slot;
+    nk_bind_bytes_metal_(call.encoder, &warpingprocrustes, sizeof(warpingprocrustes), 6);
+    nk_size_t groups = slots < pairs ? slots : pairs;
+    groups = groups < 65535 ? groups : 65535;
+    nk_metal_size_t const grid = {groups, 1, 1}, team = {nk_shapes_lanes_metal_k, 1, 1};
+    return nk_dispatch_metal_(&call, grid, team);
 }
 
 #endif // NUMKONG_TARGET_METAL

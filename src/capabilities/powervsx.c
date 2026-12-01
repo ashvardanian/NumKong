@@ -13,6 +13,7 @@
 #include "numkong/spatial/powervsx.h"
 #include "numkong/geospatial/powervsx.h"
 #include "numkong/shapes/powervsx.h"
+#include "numkong/alignments/powervsx.h"
 #include "numkong/dots/powervsx.h"
 #include "numkong/sets/powervsx.h"
 #include "numkong/spatials/powervsx.h"

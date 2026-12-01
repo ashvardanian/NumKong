@@ -96,6 +96,7 @@
 #include "trigonometry.h"
 #include "geospatial.h"
 #include "shapes.h"
+#include "alignments.h"
 #include "attention.h"
 #include "maxsim.h"
 #include "numpy_interop.h"
@@ -1383,6 +1384,9 @@ static PyMethodDef nk_methods[] = {
     {"rmsds_packed", (PyCFunction)api_rmsds_packed, METH_FASTCALL | METH_KEYWORDS, doc_rmsds_packed},
     {"hausdorffs_packed", (PyCFunction)api_hausdorffs_packed, METH_FASTCALL | METH_KEYWORDS, doc_hausdorffs_packed},
     {"chamfers_packed", (PyCFunction)api_chamfers_packed, METH_FASTCALL | METH_KEYWORDS, doc_chamfers_packed},
+    {"alignment", (PyCFunction)api_alignment, METH_FASTCALL | METH_KEYWORDS, doc_alignment},
+    {"warping", (PyCFunction)api_warping, METH_FASTCALL | METH_KEYWORDS, doc_warping},
+    {"superposition", (PyCFunction)api_superposition, METH_FASTCALL | METH_KEYWORDS, doc_superposition},
     {"wassersteinprocrustes_packed", (PyCFunction)api_wassersteinprocrustes_packed, METH_FASTCALL | METH_KEYWORDS,
      doc_wassersteinprocrustes_packed},
     {"gromovwassersteins_packed", (PyCFunction)api_gromovwassersteins_packed, METH_FASTCALL | METH_KEYWORDS,

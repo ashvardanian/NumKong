@@ -19,6 +19,7 @@
 #include "numkong/probability/serial.h"
 #include "numkong/geospatial/serial.h"
 #include "numkong/shapes/serial.h"
+#include "numkong/alignments/serial.h"
 #include "numkong/sparse/serial.h"
 #include "numkong/each/serial.h"
 #include "numkong/trigonometry/serial.h"

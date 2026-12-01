@@ -272,6 +272,20 @@ NUMKONG_API nk_status_t nk_shapes_unpack_f16_best(void const *packed, nk_f16_t *
                                                   nk_stream_t stream);
 
 /**
+ *  @brief Restores the points of an @c f16 pack in @c f32 , rounded once from the pack's @c f32
+ *      arithmetic, so points past the @c f16 range come back finite.
+ *  @param[in] packed The pack.
+ *  @param[out] points The @b [points,3] restored points.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_best(void const *packed, nk_f32_t *points,
+                                                         nk_capability_t capabilities, nk_stream_t stream);
+
+/**
  *  @brief Superposed RMSD between every row and every column frame, matched point by point.
  *
  *  Each is √(min_R Σ‖aᵢ − R × bᵢ‖² / n) over proper rotations R, and zero between empty frames.
@@ -511,6 +525,76 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_best(
     nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
     nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream);
 
+/**
+ *  @brief Reports the workspace @c nk_warpingprocrustes_packed_f64_best takes between clouds of
+ *      up to @p row_points and @p column_points points.
+ *  @param[in] row_points The most points in any row pack.
+ *  @param[in] column_points The most points in any column pack.
+ *  @param[out] workspace The workspace record.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device.
+ */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream);
+
+/**
+ *  @brief Warping-Procrustes distances between every row chain and every column chain.
+ *
+ *  Each pair, taken in its canonical order, by point count, then pack order, so the result is
+ *  symmetric, starts from the 4 proper axis flips of the packed frames. Each start runs 3 rounds of
+ *  an anchored warping path over squared residuals ‖aᵢ − (R × bⱼ + t)‖² and a proper rigid fit over
+ *  that path, and every fit is scored by its path's squared residuals. The distance is the root of
+ *  the least score, in the packs' units: zero between two empty chains and infinite between an
+ *  empty and a non-empty one. Other parameters match @c nk_wassersteinprocrustes_packed_f64_best .
+ *
+ *  @param[in] a_packed The row chains' packs, @p rows pointers.
+ *  @param[in] rows The number of row chains.
+ *  @param[in] b_packed The column chains' packs, @p columns pointers.
+ *  @param[in] columns The number of column chains.
+ *  @param[in] row_points The most points in any row pack.
+ *  @param[in] column_points The most points in any column pack.
+ *  @param[out] results The @b [rows,columns] distances.
+ *  @param[in] results_stride The bytes between consecutive rows of @p results.
+ *  @param[out] rotations Null, or the @b [rows,columns,3,3] rotations taking each column chain
+ *      onto each row chain.
+ *  @param[in] workspace The scratch memory, aligned to @c nk_default_alignment_k.
+ *  @param[in] workspace_bytes At least the record's bytes for @p row_points and @p column_points .
+ *  @param[in] capabilities One device's capabilities.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c nk_misaligned_k A misaligned @p workspace.
+ *  - @c nk_unexpected_dimensions_k @p workspace_bytes falls short, a pack holds more points than
+ *    its side's size, or a size of 2³² or more.
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream);
+
 /** @copydoc nk_wassersteinprocrustes_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace,
@@ -576,6 +660,8 @@ NUMKONG_API nk_status_t nk_shapes_packed_shape_f32_serial(void const *packed, nk
                                                           nk_f64_t *max_radius, nk_stream_t stream);
 /** @copydoc nk_shapes_unpack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_unpack_f16_serial(void const *packed, nk_f16_t *points, nk_stream_t stream);
+/** @copydoc nk_shapes_unpack_f16_to_f32_best */
+NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_serial(void const *packed, nk_f32_t *points, nk_stream_t stream);
 /** @copydoc nk_shapes_unpack_f64_best */
 NUMKONG_API nk_status_t nk_shapes_unpack_f32_serial(void const *packed, nk_f32_t *points, nk_stream_t stream);
 /** @copydoc nk_shapes_pack_size_f64_best */
@@ -646,6 +732,37 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_serial(void const *const *a_packe
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                       nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f32_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_chamfers_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_serial(nk_size_t row_points, nk_size_t column_points,
                                                                 nk_workspace_t *workspace, nk_stream_t stream);
@@ -834,6 +951,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_haswell(void const *con
                                                                  nk_f64_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_haswell(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_haswell(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_haswell(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f32_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_haswell(nk_size_t row_points,
                                                                            nk_size_t column_points,
@@ -991,6 +1130,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_skylake(void const *con
                                                                  nk_f64_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f32_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_skylake(nk_size_t row_points,
                                                                            nk_size_t column_points,
@@ -1110,6 +1271,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_v128relaxed(void const 
                                                                      nk_f64_t *results, nk_size_t results_stride,
                                                                      nk_f32_t *rotations, void *workspace,
                                                                      nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_v128relaxed(void const *const *a_packed, nk_size_t rows,
+                                                                    void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
+                                                                    nk_f64_t *results, nk_size_t results_stride,
+                                                                    nk_f32_t *rotations, void *workspace,
+                                                                    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_v128relaxed(void const *const *a_packed, nk_size_t rows,
+                                                                    void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
+                                                                    nk_f64_t *results, nk_size_t results_stride,
+                                                                    nk_f32_t *rotations, void *workspace,
+                                                                    nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_v128relaxed(void const *const *a_packed, nk_size_t rows,
+                                                                    void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
+                                                                    nk_f32_t *results, nk_size_t results_stride,
+                                                                    nk_f32_t *rotations, void *workspace,
+                                                                    nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_v128relaxed(nk_size_t row_points,
                                                                                nk_size_t column_points,
@@ -1222,6 +1405,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_neon(void const *const 
                                                               nk_f64_t *results, nk_size_t results_stride,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_neon(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_neon(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_neon(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_neon(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream);
@@ -1353,6 +1558,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rvv(void const *const *
                                                              nk_f64_t *results, nk_size_t results_stride,
                                                              nk_f32_t *rotations, void *workspace,
                                                              nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_rvv(void const *const *a_packed, nk_size_t rows,
+                                                            void const *const *b_packed, nk_size_t columns,
+                                                            nk_size_t row_points, nk_size_t column_points,
+                                                            nk_f64_t *results, nk_size_t results_stride,
+                                                            nk_f32_t *rotations, void *workspace,
+                                                            nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rvv(void const *const *a_packed, nk_size_t rows,
+                                                            void const *const *b_packed, nk_size_t columns,
+                                                            nk_size_t row_points, nk_size_t column_points,
+                                                            nk_f64_t *results, nk_size_t results_stride,
+                                                            nk_f32_t *rotations, void *workspace,
+                                                            nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rvv(void const *const *a_packed, nk_size_t rows,
+                                                            void const *const *b_packed, nk_size_t columns,
+                                                            nk_size_t row_points, nk_size_t column_points,
+                                                            nk_f32_t *results, nk_size_t results_stride,
+                                                            nk_f32_t *rotations, void *workspace,
+                                                            nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rvv(nk_size_t row_points, nk_size_t column_points,
                                                                        nk_workspace_t *workspace, nk_stream_t stream);
@@ -1467,6 +1694,28 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_powervsx(void const *co
                                                                   nk_f64_t *results, nk_size_t results_stride,
                                                                   nk_f32_t *rotations, void *workspace,
                                                                   nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f32_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
+
 /** @copydoc nk_gromovwassersteins_packed_workspace_f64_best */
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_powervsx(nk_size_t row_points,
                                                                             nk_size_t column_points,
@@ -1547,6 +1796,16 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_metal(void const *const
                                                                nk_f32_t *results, nk_size_t results_stride,
                                                                nk_f32_t *rotations, void *workspace,
                                                                nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_metal(void const *const *a_packed, nk_size_t rows,
+                                                              void const *const *b_packed, nk_size_t columns,
+                                                              nk_size_t row_points, nk_size_t column_points,
+                                                              nk_f32_t *results, nk_size_t results_stride,
+                                                              nk_f32_t *rotations, void *workspace,
+                                                              nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_METAL
 
 /*  Apple GPUs of Metal family 10, with F16 products on the Neural Accelerators, under the memory
@@ -1672,6 +1931,26 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_cuda(void const *const 
                                                               nk_f64_t *results, nk_size_t results_stride,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_CUDA
 
 /*  ROCm baseline on every AMD device, the twin of the CUDA baseline over the same SIMT walks. Packs
@@ -1768,6 +2047,26 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *const 
                                                               nk_f64_t *results, nk_size_t results_stride,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_workspace_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_warpingprocrustes_packed_f64_best */
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ROCM
 
 /** Returns the distance dtype of the many-to-many shape kernels, as the C++ @c shapes_distance_t
@@ -1827,6 +2126,16 @@ NUMKONG_INLINE nk_error_bound_t nk_wassersteinprocrustes_error_bound(nk_dtype_t 
                                     points * nk_shapes_sum_error_bound(dtype).magnitude +
                                         40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)) +
                                         nk_shapes_transport_tolerance_(dtype, points),
+                                    0};
+    return bound;
+}
+
+/** Returns the error bound of Warping-Procrustes squared distances relative to (r_a + r_b)², as for
+ *  Wasserstein-Procrustes: a path's cost over up to @p points cells of 3-product costs. */
+NUMKONG_INLINE nk_error_bound_t nk_warpingprocrustes_error_bound(nk_dtype_t dtype, nk_size_t points) {
+    nk_error_bound_t const bound = {0,
+                                    points * nk_shapes_sum_error_bound(dtype).magnitude +
+                                        40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
                                     0};
     return bound;
 }
@@ -1971,6 +2280,12 @@ NUMKONG_API nk_status_t nk_shapes_packed_shape_f32_best(void const *packed, nk_s
 
 NUMKONG_API nk_status_t nk_shapes_unpack_f16_best(void const *packed, nk_f16_t *points, nk_capability_t capabilities,
                                                   nk_stream_t stream) {
+    nk_unused_(packed), nk_unused_(points), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_best(void const *packed, nk_f32_t *points,
+                                                         nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(packed), nk_unused_(points), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }
@@ -2256,6 +2571,63 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_best(void const *const *a_packed, nk
     nk_unused_(a_packed), nk_unused_(rows), nk_unused_(b_packed), nk_unused_(columns), nk_unused_(row_points),
         nk_unused_(column_points), nk_unused_(results), nk_unused_(results_stride), nk_unused_(capabilities),
         nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(workspace), nk_unused_(capabilities),
+        nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a_packed), nk_unused_(rows), nk_unused_(b_packed), nk_unused_(columns), nk_unused_(row_points),
+        nk_unused_(column_points), nk_unused_(results), nk_unused_(results_stride), nk_unused_(rotations),
+        nk_unused_(workspace), nk_unused_(workspace_bytes), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(workspace), nk_unused_(capabilities),
+        nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a_packed), nk_unused_(rows), nk_unused_(b_packed), nk_unused_(columns), nk_unused_(row_points),
+        nk_unused_(column_points), nk_unused_(results), nk_unused_(results_stride), nk_unused_(rotations),
+        nk_unused_(workspace), nk_unused_(workspace_bytes), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(workspace), nk_unused_(capabilities),
+        nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a_packed), nk_unused_(rows), nk_unused_(b_packed), nk_unused_(columns), nk_unused_(row_points),
+        nk_unused_(column_points), nk_unused_(results), nk_unused_(results_stride), nk_unused_(rotations),
+        nk_unused_(workspace), nk_unused_(workspace_bytes), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }
 

@@ -78,6 +78,7 @@
 #include "numkong/sparse.hpp"
 #include "numkong/set.hpp"
 #include "numkong/shapes.hpp"
+#include "numkong/alignments.hpp"
 #include "numkong/trigonometry.hpp"
 #include "numkong/dots.hpp"
 #include "numkong/matrix.hpp"

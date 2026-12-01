@@ -386,6 +386,27 @@ NUMKONG_API nk_status_t nk_shapes_unpack_f16_best(void const *packed, nk_f16_t *
     return kernel ? kernel(packed, points, stream) : nk_missing_kernel_k;
 }
 
+static nk_capability_kernels_t const *nk_shapes_unpack_f16_to_f32_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_shapes_unpack_f16_to_f32_serial,
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_best(void const *packed, nk_f32_t *points,
+                                                         nk_capability_t capabilities, nk_stream_t stream) {
+    nk_shapes_unpack_punned_t const kernel = (nk_shapes_unpack_punned_t)nk_kernel_pick_(
+        capabilities, nk_shapes_unpack_f16_to_f32_capabilities());
+    return kernel ? kernel(packed, points, stream) : nk_missing_kernel_k;
+}
+
 static nk_capability_kernels_t const *nk_shapes_unpack_f32_capabilities(void) {
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
@@ -2090,6 +2111,369 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_best(
                   : nk_missing_kernel_k;
 }
 
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_workspace_f64_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#if NUMKONG_TARGET_NEON
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+#if NUMKONG_TARGET_RVV
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f64_serial,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_warpingprocrustes_packed_workspace_punned_t const kernel = (nk_warpingprocrustes_packed_workspace_punned_t)
+        nk_kernel_pick_(capabilities, nk_warpingprocrustes_packed_workspace_f64_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
+}
+
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_f64_capabilities(void) {
+    enum {
+        best_k = NUMKONG_MULTIVERSIONED ? 0
+        : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
+        : NUMKONG_TARGET_V128RELAXED    ? nk_cap_v128relaxed_index_k
+        : NUMKONG_TARGET_RVV            ? nk_cap_rvv_index_k
+        : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
+        : NUMKONG_TARGET_HASWELL        ? nk_cap_haswell_index_k
+        : NUMKONG_TARGET_NEON           ? nk_cap_neon_index_k
+                                        : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_neon,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_haswell,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_skylake,
+#endif
+#if NUMKONG_TARGET_RVV
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_rvv,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_v128relaxed,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f64_powervsx,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_warpingprocrustes_packed_punned_t const kernel = (nk_warpingprocrustes_packed_punned_t)nk_kernel_pick_(
+        capabilities, nk_warpingprocrustes_packed_f64_capabilities());
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
+                  : nk_missing_kernel_k;
+}
+
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_workspace_f32_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#if NUMKONG_TARGET_NEON
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+#if NUMKONG_TARGET_RVV
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_serial,
+#endif
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f32_rocm,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_warpingprocrustes_packed_workspace_punned_t const kernel = (nk_warpingprocrustes_packed_workspace_punned_t)
+        nk_kernel_pick_(capabilities, nk_warpingprocrustes_packed_workspace_f32_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
+}
+
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_f32_capabilities(void) {
+    enum {
+        best_k = NUMKONG_MULTIVERSIONED ? 0
+        : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
+        : NUMKONG_TARGET_V128RELAXED    ? nk_cap_v128relaxed_index_k
+        : NUMKONG_TARGET_RVV            ? nk_cap_rvv_index_k
+        : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
+        : NUMKONG_TARGET_HASWELL        ? nk_cap_haswell_index_k
+        : NUMKONG_TARGET_NEON           ? nk_cap_neon_index_k
+                                        : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_neon,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_haswell,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_skylake,
+#endif
+#if NUMKONG_TARGET_RVV
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_rvv,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_v128relaxed,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_powervsx,
+#endif
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f32_rocm,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_warpingprocrustes_packed_punned_t const kernel = (nk_warpingprocrustes_packed_punned_t)nk_kernel_pick_(
+        capabilities, nk_warpingprocrustes_packed_f32_capabilities());
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
+                  : nk_missing_kernel_k;
+}
+
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_workspace_f16_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#if NUMKONG_TARGET_NEON
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+#if NUMKONG_TARGET_RVV
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_serial,
+#endif
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_workspace_f16_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_best(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace,
+                                                                       nk_capability_t capabilities,
+                                                                       nk_stream_t stream) {
+    nk_warpingprocrustes_packed_workspace_punned_t const kernel = (nk_warpingprocrustes_packed_workspace_punned_t)
+        nk_kernel_pick_(capabilities, nk_warpingprocrustes_packed_workspace_f16_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
+}
+
+static nk_capability_kernels_t const *nk_warpingprocrustes_packed_f16_capabilities(void) {
+    enum {
+        best_k = NUMKONG_MULTIVERSIONED ? 0
+        : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
+        : NUMKONG_TARGET_V128RELAXED    ? nk_cap_v128relaxed_index_k
+        : NUMKONG_TARGET_RVV            ? nk_cap_rvv_index_k
+        : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
+        : NUMKONG_TARGET_HASWELL        ? nk_cap_haswell_index_k
+        : NUMKONG_TARGET_NEON           ? nk_cap_neon_index_k
+                                        : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_neon,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_haswell,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_skylake,
+#endif
+#if NUMKONG_TARGET_RVV
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_rvv,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_v128relaxed,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_powervsx,
+#endif
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        (nk_kernel_punned_t)&nk_warpingprocrustes_packed_f16_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_haswell_k * NUMKONG_TARGET_HASWELL |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return lists;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_warpingprocrustes_packed_punned_t const kernel = (nk_warpingprocrustes_packed_punned_t)nk_kernel_pick_(
+        capabilities, nk_warpingprocrustes_packed_f16_capabilities());
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
+                  : nk_missing_kernel_k;
+}
+
 NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dtype, nk_capability_t capabilities,
                                               nk_kernel_punned_t *kernel, nk_capability_t *capability) {
     nk_capability_kernels_t const *lists = NUMKONG_NULL;
@@ -2115,6 +2499,10 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
             lists = nk_gromovwassersteins_packed_workspace_f64_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f64_capabilities(); break;
+        case nk_kernel_warpingprocrustes_packed_workspace_k:
+            lists = nk_warpingprocrustes_packed_workspace_f64_capabilities();
+            break;
+        case nk_kernel_warpingprocrustes_packed_k: lists = nk_warpingprocrustes_packed_f64_capabilities(); break;
         default: break;
         }
         break;
@@ -2139,6 +2527,10 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
             lists = nk_gromovwassersteins_packed_workspace_f16_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f16_capabilities(); break;
+        case nk_kernel_warpingprocrustes_packed_workspace_k:
+            lists = nk_warpingprocrustes_packed_workspace_f16_capabilities();
+            break;
+        case nk_kernel_warpingprocrustes_packed_k: lists = nk_warpingprocrustes_packed_f16_capabilities(); break;
         default: break;
         }
         break;
@@ -2163,6 +2555,10 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
             lists = nk_gromovwassersteins_packed_workspace_f32_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f32_capabilities(); break;
+        case nk_kernel_warpingprocrustes_packed_workspace_k:
+            lists = nk_warpingprocrustes_packed_workspace_f32_capabilities();
+            break;
+        case nk_kernel_warpingprocrustes_packed_k: lists = nk_warpingprocrustes_packed_f32_capabilities(); break;
         default: break;
         }
         break;

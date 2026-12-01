@@ -15,6 +15,7 @@
 #include "numkong/spatial/v128relaxed.h"
 #include "numkong/geospatial/v128relaxed.h"
 #include "numkong/shapes/v128relaxed.h"
+#include "numkong/alignments/v128relaxed.h"
 #include "numkong/each/v128relaxed.h"
 #include "numkong/trigonometry/v128relaxed.h"
 #include "numkong/dots/v128relaxed.h"

@@ -33,6 +33,7 @@ extern "C" {
 /** The MSL source of every kernel below, compiled once per device. */
 static char const nk_shapes_source_apple10_[] = {
 #embed "numkong/types.metal" suffix(, )
+#embed "numkong/alignments/metal.metal" suffix(, )
 #embed "numkong/shapes/metal.metal" suffix(, )
 #embed "numkong/shapes/apple10.metal" suffix(, 0)
 };

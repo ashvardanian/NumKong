@@ -44,10 +44,11 @@
 #if NUMKONG_ARCH_PPC64_POWERVSX_
 
 #include "numkong/types.h"
-#include "numkong/cast/powervsx.h"   // `nk_load_f16x4_as_f32_powervsx_`
-#include "numkong/scalar/powervsx.h" // `nk_sqrt_f32_powervsx_`, `nk_sqrt_f64_powervsx_`
-#include "numkong/shapes/serial.h"   // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`
-#include "numkong/dot/powervsx.h"    // `nk_dot2_f64x2_powervsx_`, `nk_hsum_f32x4_powervsx_`
+#include "numkong/cast/powervsx.h"       // `nk_load_f16x4_as_f32_powervsx_`
+#include "numkong/scalar/powervsx.h"     // `nk_sqrt_f32_powervsx_`, `nk_sqrt_f64_powervsx_`
+#include "numkong/shapes/serial.h"       // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`
+#include "numkong/alignments/powervsx.h" // `nk_warping_stage_f64_powervsx_`
+#include "numkong/dot/powervsx.h"        // `nk_dot2_f64x2_powervsx_`, `nk_hsum_f32x4_powervsx_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -2066,6 +2067,167 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_powervsx(nk_s
     nk_unused_(stream);
     workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f32_serial_(row_points, column_points);
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+/** Loads the first @p count of 4 values through a zeroed copy, so the tail stays in lanes. */
+NUMKONG_INLINE __vector float nk_warpingprocrustes_load_f32x4_powervsx_(nk_f32_t const *source, nk_size_t count) {
+    nk_f32_t padded[4] = {0, 0, 0, 0};
+    nk_f32_t const *values = source;
+    if (count < 4) {
+        for (nk_size_t lane = 0; lane != count; ++lane) padded[lane] = source[lane];
+        values = padded;
+    }
+    return vec_xl(0, values);
+}
+
+/** Stores the first @p count of 4 lanes. */
+NUMKONG_INLINE void nk_warpingprocrustes_store_f32x4_powervsx_(nk_f32_t *target, nk_size_t count,
+                                                               __vector float vector_f32x4) {
+    nk_f32_t padded[4];
+    nk_f32_t *values = count < 4 ? padded : target;
+    vec_xst(vector_f32x4, 0, values);
+    if (count < 4)
+        for (nk_size_t lane = 0; lane != count; ++lane) target[lane] = padded[lane];
+}
+
+/** @copydoc nk_warpingprocrustes_stage_f32_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_powervsx_(nk_warpingprocrustes_row_f32_t const *row) {
+    __vector float const x_f32x4 = vec_splats(row->x), y_f32x4 = vec_splats(row->y), z_f32x4 = vec_splats(row->z);
+    for (nk_size_t column = 0; column < row->columns; column += 4) {
+        nk_size_t const count = row->columns - column < 4 ? row->columns - column : 4;
+        __vector float const diagonal_f32x4 = nk_warpingprocrustes_load_f32x4_powervsx_(row->previous + column, count),
+                             up_f32x4 = nk_warpingprocrustes_load_f32x4_powervsx_(row->previous + column + 1, count);
+        __vector __bool int const takes_diagonal_b32x4 = vec_cmple(diagonal_f32x4, up_f32x4);
+        __vector float const delta_x_f32x4 = vec_sub(
+                                 x_f32x4, nk_warpingprocrustes_load_f32x4_powervsx_(row->moved_x + column, count)),
+                             delta_y_f32x4 = vec_sub(
+                                 y_f32x4, nk_warpingprocrustes_load_f32x4_powervsx_(row->moved_y + column, count));
+        __vector float const delta_z_f32x4 = vec_sub(
+            z_f32x4, nk_warpingprocrustes_load_f32x4_powervsx_(row->moved_z + column, count));
+        nk_warpingprocrustes_store_f32x4_powervsx_(row->staged + column, count,
+                                                   vec_sel(up_f32x4, diagonal_f32x4, takes_diagonal_b32x4));
+        nk_warpingprocrustes_store_f32x4_powervsx_(
+            row->costs + column, count,
+            vec_add(vec_add(vec_mul(delta_x_f32x4, delta_x_f32x4), vec_mul(delta_y_f32x4, delta_y_f32x4)),
+                    vec_mul(delta_z_f32x4, delta_z_f32x4)));
+        unsigned const diagonal_bits = (unsigned)(vec_extract(takes_diagonal_b32x4, 0) & 1) |
+                                       (unsigned)(vec_extract(takes_diagonal_b32x4, 1) & 2) |
+                                       (unsigned)(vec_extract(takes_diagonal_b32x4, 2) & 4) |
+                                       (unsigned)(vec_extract(takes_diagonal_b32x4, 3) & 8);
+        for (nk_size_t lane = 0; lane != count; ++lane)
+            row->steps[column + lane] = (diagonal_bits >> lane) & 1 ? nk_alignments_diagonal_k : nk_alignments_up_k;
+    }
+}
+
+/** @copydoc nk_warpingprocrustes_search_f64_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f64_powervsx_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                              nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_alignments_grid_f64_serial_t grid;
+        nk_warpingprocrustes_round_open_f64_serial_(views, pair, round, &grid);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_costs_f64_serial_(views, pair, &grid, row);
+            nk_warping_row_open_f64_serial_(&grid, row, 0, pair->columns);
+            nk_warping_stage_f64_powervsx_(&grid, row, 0, pair->columns);
+            nk_warping_sweep_f64_serial_(&grid, row, 0, pair->columns);
+        }
+        nk_warpingprocrustes_round_close_f64_serial_(views, pair, &grid);
+    }
+}
+
+/** @copydoc nk_warpingprocrustes_search_f32_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f32_powervsx_(nk_warpingprocrustes_views_f32_serial_t *views,
+                                                              nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_warpingprocrustes_round_open_f32_serial_(views, pair, round);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_row_f32_t const staging = nk_warpingprocrustes_row_f32_serial_(views, row);
+            nk_warpingprocrustes_stage_f32_powervsx_(&staging);
+            nk_warping_sweep_f32_serial_(&views->grid, row);
+        }
+        nk_warpingprocrustes_round_close_f32_serial_(views, pair);
+    }
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f64_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_powervsx_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f64_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f32_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_powervsx_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_powervsx(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_f32_t *results, nk_size_t results_stride,
+                                                                 nk_f32_t *rotations, void *workspace,
+                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f32_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f32_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f32_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f16_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f32_powervsx_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+        }
+    }
     return nk_success_k;
 }
 

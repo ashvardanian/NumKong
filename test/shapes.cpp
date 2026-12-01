@@ -107,6 +107,45 @@ void scaled_cloud(nk::vector<scalar_type_> const &cloud, nk_f64_t factor, nk::ve
         scaled[i] = narrow<scalar_type_>(to_double(cloud[i]) * factor);
 }
 
+/** The points of each cloud of special-values case @p sweep: 22, or up to 32 in a tail. */
+inline std::size_t special_cloud_points(special_case_t const &sweep) noexcept {
+    return nk::divide_round_up(special_width(sweep), 3);
+}
+
+/** Fills @p buffers with two random clouds for special-values case @p sweep, each followed by
+ *  one point of padding and a row past it that no call reads, and places the case in the row
+ *  cloud on even cases and the column cloud on odd ones. Returns whether the type holds it. */
+template <typename scalar_type_>
+bool fill_special_clouds(split_mix_generator_t &generator, special_case_t const &sweep,
+                         nk::vector<scalar_type_> (&buffers)[2]) {
+    std::size_t const width = special_cloud_points(sweep) * 3, stride = width + 3;
+    for (nk::vector<scalar_type_> &buffer : buffers) random_cloud<scalar_type_>(generator, 2 * stride / 3, 0, buffer);
+    return place_special(sweep, buffers[sweep.index % 2], 1, width, stride);
+}
+
+/** Copies the clouds a special-values case reads, @p read, into @p clouds for the references, and
+ *  returns the factor they were divided by: 2⁸⁰⁰ for @c f64 past 2⁵⁰⁰, where products of four
+ *  coordinates overflow, otherwise 1, or NaN when a coordinate is NaN or infinite. */
+template <typename scalar_type_>
+nk_f64_t special_reference_clouds(std::span<scalar_type_ const> const (&read)[2],
+                                  nk::vector<scalar_type_> (&clouds)[2]) {
+    nk_f64_t largest = 0;
+    for (std::span<scalar_type_ const> cloud : read)
+        for (scalar_type_ value : cloud) {
+            // `max_of` keeps its first argument past a NaN, so a NaN coordinate must return here
+            nk_f64_t const magnitude = std::fabs(to_double(value));
+            if (!std::isfinite(magnitude)) return std::numeric_limits<nk_f64_t>::quiet_NaN();
+            largest = nk::max_of(largest, magnitude);
+        }
+    nk_f64_t const factor = std::is_same_v<scalar_type_, f64_t> && largest > 0x1p500 ? 0x1p800 : 1;
+    for (std::size_t side = 0; side != 2; ++side) {
+        resize_vector(clouds[side], read[side].size());
+        for (std::size_t i = 0; i != read[side].size(); ++i)
+            clouds[side][i] = narrow<scalar_type_>(to_double(read[side][i]) / factor);
+    }
+    return factor;
+}
+
 /** The power of two that moves @p clouds near their type's range, @c f64 ones near 10²⁰⁰, where
  *  packed points or their squares overflow unless packing divides them by a power of two. */
 template <typename scalar_type_>
@@ -122,9 +161,9 @@ nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clo
 /** Runs @p kind_ over the reference in @p reference_type_ on the raw clouds: the oracle for every
  *  kernel. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename reference_type_>
-nk::status_t shapes_oracle(std::span<std::span<scalar_type_ const> const> rows,
-                           std::span<std::span<scalar_type_ const> const> columns, reference_type_ *results,
-                           reference_type_ *rotations) {
+nk::status_t shapes_kind_reference(std::span<std::span<scalar_type_ const> const> rows,
+                                   std::span<std::span<scalar_type_ const> const> columns, reference_type_ *results,
+                                   reference_type_ *rotations) {
     std::size_t const stride = columns.size() * sizeof(reference_type_);
     if constexpr (kind_ == chamfers_k || kind_ == hausdorffs_k) {
         shapes_nearest_reference<scalar_type_, kind_>(rows, columns, results, stride, rotations);
@@ -328,6 +367,33 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
         }
     }
 
+    // Corners at the top of f16 restore past 65504 through their rounded packed points, where the
+    // f16 unpack may overflow while the f32 one stays finite, one rounding off it where it doesn't
+    if constexpr (kind_ == pack_k && std::is_same_v<scalar_t, f16_t>) {
+        nk_f64_t const corners[8 * 3] = {65504,  65504,  65504, -65504, -65504, -65504, 65504,  -65504,
+                                         65504,  -65504, 65504, -65504, 65504,  65504,  -60000, -65504,
+                                         -65504, 60000,  61000, -65504, 65504,  -61000, 65504,  -65504};
+        nk::vector<scalar_t> cloud = make_vector<scalar_t>(8 * 3), restored = make_vector<scalar_t>(8 * 3);
+        for (std::size_t i = 0; i != 8 * 3; ++i) cloud[i] = narrow<scalar_t>(corners[i]);
+        nk_size_t bytes = 0;
+        stats.expect_status(pack_size(8, &bytes));
+        auto packed = make_vector<std::byte>(bytes);
+        stats.expect_status(pack(cloud.raw_values_data(), 8, packed.raw_values_data(), nullptr));
+        nk_f32_t widened[8 * 3];
+        stats.expect_status(
+            nk_shapes_unpack_f16_to_f32_best(packed.raw_values_data(), widened, nk::default_capabilities(), nullptr));
+        stats.expect_status(nk::shapes_unpack<scalar_t>(packed.raw_values_data(), restored.raw_values_data(),
+                                                        nk::default_capabilities()));
+        bool widened_close = true;
+        for (std::size_t i = 0; i != 8 * 3; ++i) {
+            nk_f64_t const narrowed = to_double(restored[i]);
+            widened_close &= std::isfinite(widened[i]) &&
+                             (!std::isfinite(narrowed) ||
+                              std::fabs(narrowed - widened[i]) <= half_ulp<f16_t>(widened[i]));
+        }
+        stats.expect_true(widened_close, "an f16 pack past 65504 unpacked to f32 off its f16 path or non-finite");
+    }
+
     nk::vector<scalar_t> cloud;
     bool far_from_origin = false;
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -465,6 +531,21 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
                 worst = nk::max_of(worst, std::fabs(dot - (i == j)));
             }
         return worst;
+    };
+    // Wasserstein-Procrustes may settle in another optimum, so it is judged by its own rotation
+    constexpr bool own_rotation_k = kind_ == wassersteinprocrustes_k;
+    nk_f64_t const entry_bound = shapes_rotation_bound<scalar_t, kind_>(0);
+    auto const judged = [&](reference_cloud_t const &row_reference, reference_cloud_t const &column_reference,
+                            std::size_t row_count, std::size_t column_count, nk_f64_t fit, reference_t oracle) {
+        nk_f64_t const column_radius = to_double(column_reference.max_radius);
+        nk_f64_t const displacement = shapes_storage_bound<scalar_t, kind_>(row_reference) +
+                                      shapes_storage_bound<scalar_t, kind_>(column_reference);
+        reference_t const expected = own_rotation_k ? reference_t(fit) : oracle;
+        nk_f64_t const bound = shapes_distance_bound<scalar_t, kind_>(
+                                   row_count, column_count, to_double(row_reference.max_radius), column_radius,
+                                   to_double(expected), displacement) +
+                               (own_rotation_k ? 3 * entry_bound * column_radius : 0);
+        return std::pair {expected, bound};
     };
 
     // Empty clouds: zero against each other, infinite against anything else, with identity
@@ -722,22 +803,38 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
         }
     }
 
-    // A NaN or infinite coordinate makes every distance and rotation it touches NaN, against finite
-    // clouds and against each other
-    {
-        nk::vector<scalar_t> clouds[3];
-        for (nk::vector<scalar_t> &cloud : clouds) random_cloud<scalar_t>(generator, n, 0, cloud);
-        clouds[1][n] = narrow<scalar_t>(std::numeric_limits<nk_f64_t>::quiet_NaN());
-        clouds[2][1] = narrow<scalar_t>(std::numeric_limits<nk_f64_t>::infinity());
-        auto const packs = pack_clouds(clouds, pack_size, pack, stats);
-        if (run(packs, packs, results, rotations))
-            for (std::size_t cell = 1; cell != 9; ++cell) {
-                stats.accumulate_bounded(distance_t::from_raw(results[cell]),
-                                         std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
-                for (std::size_t entry = 0; entry != 9; ++entry)
-                    stats.expect_true(std::isnan(rotations[cell * 9 + entry]),
-                                      "a non-finite cloud's rotation is a number");
-            }
+    // Each special value sits in the row or the column cloud, read up to its count: a NaN or an
+    // infinite coordinate read scores NaN with a NaN rotation, and finite extremes score finite
+    // within the bound, from a stream of their own so the trials below draw the same clouds
+    split_mix_generator_t special_generator(case_stream_key(1));
+    for (special_case_t const &sweep : special_cases()) {
+        nk::vector<scalar_t> buffers[2], clouds[2];
+        if (!fill_special_clouds(special_generator, sweep, buffers)) continue;
+        std::size_t const points = special_cloud_points(sweep);
+        std::span<scalar_t const> const read[2] = {{buffers[0].values_data(), points * 3},
+                                                   {buffers[1].values_data(), points * 3}};
+        auto const rows = nk::shapes_packed<scalar_t>::make(std::span(read, 1), {}, pack_size, pack);
+        auto const columns = nk::shapes_packed<scalar_t>::make(std::span(read + 1, 1), {}, pack_size, pack);
+        if (!stats.expect_status(rows.status) || !stats.expect_status(columns.status) ||
+            !run(rows.value, columns.value, results, rotations))
+            continue;
+        nk_f64_t const reference_scale = special_reference_clouds(read, clouds);
+        nk_f64_t expected = std::numeric_limits<nk_f64_t>::quiet_NaN(), bound = 0;
+        if (!std::isnan(reference_scale)) {
+            std::array<std::span<scalar_t const>, 2> const spans = cloud_spans(clouds);
+            std::vector<reference_cloud_t> const pair = shapes_pack_references_<scalar_t, reference_t, pack_k>(spans);
+            reference_t oracle[1], oracle_rotation[9];
+            stats.expect_status(shapes_kind_reference<scalar_t, kind_>(
+                std::span(spans.data(), 1), std::span(spans.data() + 1, 1), oracle, oracle_rotation));
+            nk_f64_t const fit = rotation_fit<kind_>(pair[0], pair[1], &rotations[0], scalar_t::dtype());
+            auto const [judged_expected, judged_bound] = judged(pair[0], pair[1], points, points, fit, oracle[0]);
+            expected = to_double(judged_expected) * reference_scale, bound = judged_bound * reference_scale;
+        }
+        if (!special_value_holds(distance_t::from_raw(results[0]), expected, bound))
+            report_special_failure("shapes", sweep, 0, to_double(distance_t::from_raw(results[0])), expected);
+        for (std::size_t entry = 0; entry != 9; ++entry)
+            stats.expect_true(std::isnan(reference_scale) == std::isnan(rotations[entry]),
+                              "a rotation is NaN past finite clouds or a number past non-finite ones");
     }
 
     std::size_t const row_points[] = {n, n / 2 + 2, 1};
@@ -785,9 +882,8 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
             column_spans);
         references.assign(rows.size() * columns.size(), reference_t(0.0));
         reference_rotations.assign(rows.size() * columns.size() * 9, reference_t(0.0));
-        stats.expect_status(
-            shapes_oracle<scalar_t, kind_>(row_spans, column_spans, references.data(), reference_rotations.data()));
-        nk_f64_t const entry_bound = shapes_rotation_bound<scalar_t, kind_>(0);
+        stats.expect_status(shapes_kind_reference<scalar_t, kind_>(row_spans, column_spans, references.data(),
+                                                                   reference_rotations.data()));
         for (std::size_t row = 0; row != rows.size(); ++row)
             for (std::size_t column = 0; column != columns.size(); ++column) {
                 std::size_t const cell = row * columns.size() + column;
@@ -795,17 +891,10 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
                                         &column_reference = column_references[column];
                 nk_f64_t const row_radius = to_double(row_reference.max_radius);
                 nk_f64_t const column_radius = to_double(column_reference.max_radius);
-                nk_f64_t const displacement = shapes_storage_bound<scalar_t, kind_>(row_reference) +
-                                              shapes_storage_bound<scalar_t, kind_>(column_reference);
                 nk_f32_t const *rotation = &rotations[cell * 9];
                 nk_f64_t const fit = rotation_fit<kind_>(row_reference, column_reference, rotation, scalar_t::dtype());
-                // Wasserstein-Procrustes may settle in another optimum, so judge it at its rotation
-                constexpr bool own_rotation_k = kind_ == wassersteinprocrustes_k;
-                reference_t const expected = own_rotation_k ? reference_t(fit) : references[cell];
-                nk_f64_t const bound = shapes_distance_bound<scalar_t, kind_>(row_points[row], column_points[column],
-                                                                              row_radius, column_radius,
-                                                                              to_double(expected), displacement) +
-                                       (own_rotation_k ? 3 * entry_bound * column_radius : 0);
+                auto const [expected, bound] = judged(row_reference, column_reference, row_points[row],
+                                                      column_points[column], fit, references[cell]);
                 stats.accumulate_bounded(distance_t::from_raw(results[cell]), expected * reference_t(reference_scale),
                                          bound * reference_scale);
 
@@ -1256,16 +1345,20 @@ error_stats_t test_rmsds_packed(pack_size_type_ pack_size, pack_type_ pack, kern
                       results.data(), columns.size() * sizeof(raw_distance_t), nullptr);
     };
     // A reference reads frames reference_scale times smaller where it would overflow near the range
-    auto const check_pair = [&](nk::vector<scalar_t> const &row_frame, nk::vector<scalar_t> const &column_frame,
-                                raw_distance_t result, nk_f64_t reference_scale = 1) {
+    // The RMSD of two frames by the reference, and its bound
+    auto const judged = [&](nk::vector<scalar_t> const &row_frame, nk::vector<scalar_t> const &column_frame) {
         reference_t rotation[9];
         reference_t const reference = kabsch_reference(row_frame, column_frame, rotation);
         nk_f64_t const spread = centroid_spread(row_frame) + centroid_spread(column_frame);
         nk_f64_t const largest = largest_coordinate(row_frame) + largest_coordinate(column_frame);
         std::size_t const points = row_frame.size_values() / 3;
-        stats.accumulate_bounded(
-            distance_t::from_raw(result), reference * reference_t(reference_scale),
-            reference_scale * rmsd_error_bound<scalar_t>(points, to_double(reference), spread, largest));
+        return std::pair {reference, rmsd_error_bound<scalar_t>(points, to_double(reference), spread, largest)};
+    };
+    auto const check_pair = [&](nk::vector<scalar_t> const &row_frame, nk::vector<scalar_t> const &column_frame,
+                                raw_distance_t result, nk_f64_t reference_scale = 1) {
+        auto const [reference, bound] = judged(row_frame, column_frame);
+        stats.accumulate_bounded(distance_t::from_raw(result), reference * reference_t(reference_scale),
+                                 reference_scale * bound);
     };
     std::vector<raw_distance_t> results;
 
@@ -1310,17 +1403,27 @@ error_stats_t test_rmsds_packed(pack_size_type_ pack_size, pack_type_ pack, kern
                 check_pair(row_lines[0], column_lines[column], results[column]);
     }
 
-    // A NaN or infinite coordinate makes every RMSD it touches NaN
-    {
-        nk::vector<scalar_t> frames[3];
-        for (nk::vector<scalar_t> &frame : frames) random_cloud<scalar_t>(generator, n, 0, frame);
-        frames[1][n] = narrow<scalar_t>(std::numeric_limits<nk_f64_t>::quiet_NaN());
-        frames[2][1] = narrow<scalar_t>(std::numeric_limits<nk_f64_t>::infinity());
-        auto const packs = pack_clouds(frames, pack_size, pack, stats);
-        if (stats.expect_status(run(packs, packs, results)))
-            for (std::size_t cell = 1; cell != 9; ++cell)
-                stats.accumulate_bounded(distance_t::from_raw(results[cell]),
-                                         std::numeric_limits<nk_f64_t>::quiet_NaN(), 0);
+    // Each special value sits in the row or the column frame, read up to its count: a NaN or an
+    // infinite coordinate read scores NaN, and finite extremes score finite within the bound
+    for (special_case_t const &sweep : special_cases()) {
+        nk::vector<scalar_t> buffers[2], frames[2];
+        if (!fill_special_clouds(generator, sweep, buffers)) continue;
+        std::size_t const points = special_cloud_points(sweep);
+        std::span<scalar_t const> const read[2] = {{buffers[0].values_data(), points * 3},
+                                                   {buffers[1].values_data(), points * 3}};
+        auto const rows = nk::shapes_packed<scalar_t>::make(std::span(read, 1), {}, pack_size, pack);
+        auto const columns = nk::shapes_packed<scalar_t>::make(std::span(read + 1, 1), {}, pack_size, pack);
+        if (!stats.expect_status(rows.status) || !stats.expect_status(columns.status) ||
+            !stats.expect_status(run(rows.value, columns.value, results)))
+            continue;
+        nk_f64_t const reference_scale = special_reference_clouds(read, frames);
+        nk_f64_t expected = std::numeric_limits<nk_f64_t>::quiet_NaN(), bound = 0;
+        if (!std::isnan(reference_scale)) {
+            auto const [reference, reference_bound] = judged(frames[0], frames[1]);
+            expected = to_double(reference) * reference_scale, bound = reference_bound * reference_scale;
+        }
+        if (!special_value_holds(distance_t::from_raw(results[0]), expected, bound))
+            report_special_failure("rmsds", sweep, 0, to_double(distance_t::from_raw(results[0])), expected);
     }
 
     // Lines in f64's top binade, symmetric and lopsided, score zero against themselves, with the

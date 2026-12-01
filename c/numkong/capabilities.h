@@ -707,6 +707,24 @@ typedef enum {
 
     /** Type casting from one type to another. */
     nk_kernel_cast_k = '-',
+
+    /** Semiglobal alignment of a similarity matrix, the first kind past printable ASCII. */
+    nk_kernel_alignment_k = 0x80,
+
+    /** Anchored dynamic time warping of a cost matrix. */
+    nk_kernel_warping_k = 0x81,
+
+    /** Proper rigid superposition of matched chain points. */
+    nk_kernel_superposition_k = 0x82,
+
+    /** Workspace record of the alignment and warping kernels. */
+    nk_kernel_alignment_workspace_k = 0x83,
+
+    /** Many-to-many Warping-Procrustes distances between shape packs. */
+    nk_kernel_warpingprocrustes_packed_k = 0x84,
+
+    /** Workspace record of Warping-Procrustes. */
+    nk_kernel_warpingprocrustes_packed_workspace_k = 0x85,
 } nk_kernel_kind_t;
 
 /** Canonical name of a kernel kind - the spelling bindings parse and interchange formats carry;
@@ -804,6 +822,12 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_terrain_heights_packed_k: return "terrain_heights_packed";
     case nk_kernel_clearances_packed_k: return "clearances_packed";
     case nk_kernel_cast_k: return "cast";
+    case nk_kernel_alignment_k: return "alignment";
+    case nk_kernel_warping_k: return "warping";
+    case nk_kernel_superposition_k: return "superposition";
+    case nk_kernel_alignment_workspace_k: return "alignment_workspace";
+    case nk_kernel_warpingprocrustes_packed_k: return "warpingprocrustes_packed";
+    case nk_kernel_warpingprocrustes_packed_workspace_k: return "warpingprocrustes_packed_workspace";
     default: return "unknown";
     }
 }
@@ -905,6 +929,13 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "terrain_heights_packed")) return nk_kernel_terrain_heights_packed_k;
     if (nk_same_literal_(name, length, "clearances_packed")) return nk_kernel_clearances_packed_k;
     if (nk_same_literal_(name, length, "cast")) return nk_kernel_cast_k;
+    if (nk_same_literal_(name, length, "alignment")) return nk_kernel_alignment_k;
+    if (nk_same_literal_(name, length, "warping")) return nk_kernel_warping_k;
+    if (nk_same_literal_(name, length, "superposition")) return nk_kernel_superposition_k;
+    if (nk_same_literal_(name, length, "alignment_workspace")) return nk_kernel_alignment_workspace_k;
+    if (nk_same_literal_(name, length, "warpingprocrustes_packed")) return nk_kernel_warpingprocrustes_packed_k;
+    if (nk_same_literal_(name, length, "warpingprocrustes_packed_workspace"))
+        return nk_kernel_warpingprocrustes_packed_workspace_k;
     return nk_kernel_unknown_k;
 }
 
@@ -1106,6 +1137,38 @@ typedef nk_status_t (*nk_wassersteinprocrustes_packed_punned_t)(void const *cons
                                                                 nk_size_t workspace_bytes, nk_stream_t stream);
 
 typedef nk_wassersteinprocrustes_packed_punned_t nk_gromovwassersteins_packed_punned_t;
+
+typedef nk_status_t (*nk_warpingprocrustes_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
+                                                            void const *const *b_packed, nk_size_t columns,
+                                                            nk_size_t row_points, nk_size_t column_points,
+                                                            void *results, nk_size_t results_stride, void *rotations,
+                                                            void *workspace, nk_size_t workspace_bytes,
+                                                            nk_stream_t stream);
+
+/** The workspace records of alignments and Warping-Procrustes, host arithmetic like pack sizes. */
+typedef nk_status_t (*nk_alignment_workspace_punned_t)(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
+                                                       nk_stream_t stream);
+
+typedef nk_alignment_workspace_punned_t nk_warping_workspace_punned_t;
+typedef nk_alignment_workspace_punned_t nk_warpingprocrustes_packed_workspace_punned_t;
+
+typedef nk_status_t (*nk_alignment_punned_t)(void const *similarities, nk_size_t rows, nk_size_t columns,
+                                             nk_size_t similarities_stride, nk_u32_t const *band_begins,
+                                             nk_u32_t const *band_ends, nk_f64_t gap_open, nk_f64_t gap_extend,
+                                             nk_u32_t *path_rows, nk_u32_t *path_columns, nk_size_t path_capacity,
+                                             nk_size_t *path_count, void *result, void *workspace,
+                                             nk_size_t workspace_bytes, nk_stream_t stream);
+
+typedef nk_status_t (*nk_warping_punned_t)(void const *costs, nk_size_t rows, nk_size_t columns, nk_size_t costs_stride,
+                                           nk_u32_t const *band_begins, nk_u32_t const *band_ends, nk_u32_t *path_rows,
+                                           nk_u32_t *path_columns, nk_size_t path_capacity, nk_size_t *path_count,
+                                           void *result, void *workspace, nk_size_t workspace_bytes,
+                                           nk_stream_t stream);
+
+typedef nk_status_t (*nk_superposition_punned_t)(void const *a_points, nk_size_t a_count, void const *b_points,
+                                                 nk_size_t b_count, nk_u32_t const *pairs_a, nk_u32_t const *pairs_b,
+                                                 nk_size_t pairs, void *rotation, void *translation, void *rmsd,
+                                                 nk_stream_t stream);
 
 typedef nk_status_t (*nk_attention_packed_shape_punned_t)(void const *packed, nk_size_t *key_value_head_count,
                                                           nk_size_t *depth, nk_size_t *segments, nk_stream_t stream);

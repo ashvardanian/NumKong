@@ -34,6 +34,7 @@
 #if NUMKONG_ARCH_CUDA_
 
 #include "numkong/cuda.cuh"
+#include "numkong/alignments/cuda.cuh" // `nk_alignments_warp_sync_simt_`, the device SVD
 
 /*  Warp shims: the transport stamp reads a team of one warp through them, its barrier ordering
  *  the lanes' writes, xor shuffles folding its scans, and lane 0's words for the rest. The block
@@ -77,6 +78,27 @@ NUMKONG_DEVICE nk_size_t nk_shapes_next_item_cuda_(nk_shapes_transport_schedule_
 }
 
 nk_define_shapes_transport_simt_(cuda)
+
+/** Warping-Procrustes between two packs of f16 points on one warp, over its own @p scratch of
+ *  @c nk_warpingprocrustes_warp_scratch_bytes_f16_simt_ bytes for the larger chain, returning the
+ *  distance on every lane, for walks that score a pair at a time. */
+NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_warp_packed_f16_cuda_(void const *a_packed, void const *b_packed,
+                                                                   void *scratch, unsigned lane) {
+    nk_size_t const a_points = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
+    nk_size_t const b_points = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
+    return nk_warpingprocrustes_flips_packed_f16_simt_(a_packed, b_packed, scratch,
+                                                       a_points > b_points ? a_points : b_points, lane, NUMKONG_NULL);
+}
+
+/** The same between two packs of f32 points, over
+ *  @c nk_warpingprocrustes_warp_scratch_bytes_f32_simt_ bytes of @p scratch . */
+NUMKONG_DEVICE nk_f64_t nk_warpingprocrustes_warp_packed_f32_cuda_(void const *a_packed, void const *b_packed,
+                                                                   void *scratch, unsigned lane) {
+    nk_size_t const a_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
+    nk_size_t const b_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
+    return nk_warpingprocrustes_flips_packed_f32_simt_(a_packed, b_packed, scratch,
+                                                       a_points > b_points ? a_points : b_points, lane, NUMKONG_NULL);
+}
 
 #pragma endregion Transport
 
@@ -1256,6 +1278,123 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_cuda(void const *const *a_packed, nk
 }
 
 #pragma endregion RMSD
+#pragma region Warping Procrustes
+
+enum {
+
+    /** Warp slots a Warping-Procrustes workspace record asks for to run at full speed. */
+    nk_warpingprocrustes_fast_slots_cuda_k = 256,
+};
+
+static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
+    nk_warpingprocrustes_packed_f32_cuda_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
+    nk_warpingprocrustes_slot_f32_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
+}
+
+static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
+    nk_warpingprocrustes_packed_f16_cuda_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
+    nk_warpingprocrustes_slot_f16_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
+}
+
+/** The bytes of one warp's slot, on a 256-byte boundary. */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_slot_bytes_cuda_(nk_size_t points) {
+    return nk_size_round_up_to_multiple_(nk_warpingprocrustes_warp_bytes_simt_(points), 256);
+}
+
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_packed_workspace_cuda_(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace) {
+    nk_size_t const points = row_points > column_points ? row_points : column_points;
+    if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
+    nk_size_t const slot = nk_warpingprocrustes_slot_bytes_cuda_(points);
+    nk_size_t fastest_bytes;
+    if (!nk_size_mul_checked_(slot, nk_warpingprocrustes_fast_slots_cuda_k, &fastest_bytes))
+        return nk_unexpected_dimensions_k;
+    workspace->fastest_bytes = fastest_bytes, workspace->smallest_bytes = slot;
+    workspace->bytes_per_slot = slot;
+    return nk_success_k;
+}
+
+/** Checks the host-side contract of a launch and fills its @p schedule , leaving in @p blocks the
+ *  warps to launch, none for an empty batch, else one per slot the workspace holds, each scoring
+ *  pairs in turn. */
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_schedule_cuda_(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, void *results, nk_size_t results_stride, nk_size_t value_bytes, nk_f32_t *rotations,
+    void *workspace, nk_size_t workspace_bytes, nk_stream_t stream, nk_warpingprocrustes_schedule_simt_t *schedule,
+    nk_size_t *blocks) {
+    *blocks = 0;
+    if (!rows || !columns) return nk_success_k;
+    nk_size_t const points = row_points > column_points ? row_points : column_points;
+    if ((nk_u64_t)points >> 32) return nk_unexpected_dimensions_k;
+    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    nk_size_t const slot = nk_warpingprocrustes_slot_bytes_cuda_(points), slots = workspace_bytes / slot;
+    if (!slots) return nk_unexpected_dimensions_k;
+    int caller = 0;
+    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
+    if (entered != nk_success_k) return entered;
+    int const reached = nk_memory_accessible_cuda_(a_packed, rows * sizeof(void const *)) &&
+                        nk_memory_accessible_cuda_(b_packed, columns * sizeof(void const *)) &&
+                        nk_memory_accessible_cuda_(results, (rows - 1) * results_stride + columns * value_bytes) &&
+                        nk_memory_accessible_cuda_(rotations, rotations ? rows * columns * 9 * sizeof(nk_f32_t) : 0) &&
+                        nk_memory_accessible_cuda_(workspace, workspace_bytes);
+    nk_device_leave_cuda_(caller);
+    if (!reached) return nk_device_memory_mismatch_k;
+    schedule->a_packed = a_packed, schedule->rows = rows, schedule->b_packed = b_packed, schedule->columns = columns;
+    schedule->results = results, schedule->workspace = workspace;
+    schedule->rotations = rotations, schedule->results_stride = results_stride, schedule->slot_bytes = slot;
+    schedule->points = points;
+    nk_size_t const pairs = rows * columns, reach = slots < pairs ? slots : pairs;
+    *blocks = reach < 65535 ? reach : 65535;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(stream);
+    return nk_warpingprocrustes_packed_workspace_cuda_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(stream);
+    return nk_warpingprocrustes_packed_workspace_cuda_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f64_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_warpingprocrustes_schedule_simt_t schedule;
+    nk_size_t blocks = 0;
+    nk_status_t const scheduled = nk_warpingprocrustes_schedule_cuda_(
+        a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, sizeof(nk_f64_t),
+        rotations, workspace, workspace_bytes, stream, &schedule, &blocks);
+    if (scheduled != nk_success_k || !blocks) return scheduled;
+    void *arguments[1] = {&schedule};
+    return nk_launch_cuda_((void const *)&nk_warpingprocrustes_packed_f32_cuda_kernel_, blocks,
+                           nk_alignments_lanes_simt_k, arguments, 0, stream);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
+                                                             void const *const *b_packed, nk_size_t columns,
+                                                             nk_size_t row_points, nk_size_t column_points,
+                                                             nk_f32_t *results, nk_size_t results_stride,
+                                                             nk_f32_t *rotations, void *workspace,
+                                                             nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_warpingprocrustes_schedule_simt_t schedule;
+    nk_size_t blocks = 0;
+    nk_status_t const scheduled = nk_warpingprocrustes_schedule_cuda_(
+        a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, sizeof(nk_f32_t),
+        rotations, workspace, workspace_bytes, stream, &schedule, &blocks);
+    if (scheduled != nk_success_k || !blocks) return scheduled;
+    void *arguments[1] = {&schedule};
+    return nk_launch_cuda_((void const *)&nk_warpingprocrustes_packed_f16_cuda_kernel_, blocks,
+                           nk_alignments_lanes_simt_k, arguments, 0, stream);
+}
+
+#pragma endregion Warping Procrustes
 #endif // NUMKONG_TARGET_CUDA
 
 #if defined(__cplusplus)

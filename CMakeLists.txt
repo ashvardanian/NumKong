@@ -520,6 +520,7 @@ set(numkong_dispatch_units_
     src/dispatch/sets.c src/dispatch/maxsim.c src/dispatch/attention.c src/dispatch/sparse.c src/dispatch/reduce.c
     src/dispatch/each.c src/dispatch/cast.c src/dispatch/scalar.c src/dispatch/trigonometry.c src/dispatch/curved.c
     src/dispatch/probability.c src/dispatch/geospatial.c src/dispatch/shapes.c
+    src/dispatch/alignments.c
 )
 set(numkong_library_units_
     ${numkong_dispatch_units_}
@@ -573,7 +574,8 @@ set_source_files_properties(
 # Build tests
 set(numkong_test_sources_
     test/main_cpu.cpp test/dot.cpp test/spatial.cpp test/set.cpp test/curved.cpp test/probability.cpp test/each.cpp
-    test/trigonometry.cpp test/geospatial.cpp test/shapes.cpp test/cast.cpp test/reduce.cpp test/sparse.cpp
+    test/trigonometry.cpp test/geospatial.cpp test/shapes.cpp test/alignments.cpp test/cast.cpp test/reduce.cpp
+    test/sparse.cpp
     # ISA-family cross/batch files for parallel compilation
     test/cross_serial.cpp test/cross_runtime.cpp test/cross_x8664.cpp test/cross_x8664amx.cpp test/cross_arm64.cpp
     test/cross_blas.cpp test/cross_riscv64.cpp test/cross_ppc64.cpp test/cross_loongarch64.cpp test/cross_wasm.cpp
@@ -786,8 +788,8 @@ if (NUMKONG_BUILD_PYTHON)
     find_package(Threads REQUIRED)
     python_add_library(
         numkong_python MODULE WITH_SOABI python/numkong.c python/tensor.c python/matrix.c python/types.c
-        python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c python/attention.c
-        python/maxsim.c python/numpy_interop.c python/dlpack_interop.c src/parallel.c
+        python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c python/alignments.c
+        python/attention.c python/maxsim.c python/numpy_interop.c python/dlpack_interop.c src/parallel.c
     )
     set_target_properties(numkong_python PROPERTIES OUTPUT_NAME "_numkong")
     target_compile_features(numkong_python PRIVATE c_std_11)
@@ -1042,6 +1044,7 @@ if (NUMKONG_BUILD_TEST)
     numkong_add_gpu_leaf(
         numkong_test_cuda "${NUMKONG_CUDA_ARCH}" numkong_cuda_capabilities_compiled_ test/cross_cuda.cu
         test/each_cuda.cu test/cast_cuda.cu test/reduce_cuda.cu test/tensor_cuda.cu test/shapes_cuda.cu
+        test/alignments_cuda.cu
     )
     # CMake keeps one language per source, so HIP reaches the unit it shares with CUDA through an include
     file(CONFIGURE OUTPUT test/shapes_rocm.hip CONTENT "#if defined(__HIP__)
@@ -1052,13 +1055,23 @@ void ashvardanian::numkong::test::run_shapes_rocm_cases() {}
 #endif
 " @ONLY
     )
+    file(CONFIGURE OUTPUT test/alignments_rocm.hip CONTENT "#if defined(__HIP__)
+#include \"@PROJECT_SOURCE_DIR@/test/alignments_cuda.cu\"
+#else
+#include \"@PROJECT_SOURCE_DIR@/test/harness.hpp\"
+void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
+#endif
+" @ONLY
+    )
     numkong_add_gpu_leaf(
         numkong_test_rocm "${NUMKONG_ROCM_ARCH}" numkong_rocm_capabilities_compiled_ test/cross_rocm.hip
         test/each_rocm.hip test/cast_rocm.hip "${CMAKE_CURRENT_BINARY_DIR}/test/shapes_rocm.hip"
+        "${CMAKE_CURRENT_BINARY_DIR}/test/alignments_rocm.hip"
     )
     numkong_add_gpu_leaf(
         numkong_test_metal "${NUMKONG_METAL_ARCH}" numkong_metal_capabilities_compiled_ test/cross_metal.cpp
         test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp
+        test/alignments_metal.cpp
     )
     foreach (test_ numkong_cpu_test numkong_cpu_shared_test)
         if (TARGET ${test_})

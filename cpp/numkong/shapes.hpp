@@ -417,6 +417,66 @@ expected<shapes_packed<value_type_, allocator_type_>> shapes_pack(
     return shapes_packed<value_type_, allocator_type_>::make(clouds, alloc, pack_size, pack);
 }
 
+/**
+ *  @brief The workspace record of @c warpingprocrustes_packed between batches of up to
+ *      @p row_points and @p column_points points.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ */
+template <a_shapes_dtype in_type_>
+expected<nk_workspace_t> warpingprocrustes_packed_workspace(std::size_t row_points, std::size_t column_points,
+                                                            nk_capability_t capabilities = default_capabilities(),
+                                                            nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
+    nk_status_t status;
+    if constexpr (std::is_same_v<in_type_, f64_t>)
+        status = nk_warpingprocrustes_packed_workspace_f64_best(row_points, column_points, &workspace, capabilities,
+                                                                stream);
+    else if constexpr (std::is_same_v<in_type_, f32_t>)
+        status = nk_warpingprocrustes_packed_workspace_f32_best(row_points, column_points, &workspace, capabilities,
+                                                                stream);
+    else
+        status = nk_warpingprocrustes_packed_workspace_f16_best(row_points, column_points, &workspace, capabilities,
+                                                                stream);
+    return {workspace, static_cast<status_t>(status)};
+}
+
+/**
+ *  @brief Warping-Procrustes distances between every chain of @p a and every chain of @p b, the
+ *      best of the 4 proper axis flips, each refit 3 times over its warping path.
+ *  @param[in] a The row packs, one per row chain.
+ *  @param[in] b The column packs, one per column chain.
+ *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
+ *  @param[in] results_stride Bytes between the rows of @p results.
+ *  @param[out] rotations Null, or the @b [rows,columns,3,3] rotations taking each column chain
+ *      onto each row chain.
+ *  @param[in,out] workspace Scratch of the record's bytes for both owners' largest chains, or more.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ */
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t warpingprocrustes_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                                  shapes_packed<in_type_, b_allocator_type_> const &b,
+                                  typename in_type_::shapes_distance_t *results, std::size_t results_stride,
+                                  f32_t *rotations, std::span<std::byte> workspace,
+                                  nk_capability_t capabilities = default_capabilities(),
+                                  nk_stream_t stream = nullptr) noexcept {
+    nk_f32_t *raw_rotations = reinterpret_cast<nk_f32_t *>(rotations);
+    if constexpr (std::is_same_v<in_type_, f64_t>)
+        return static_cast<status_t>(nk_warpingprocrustes_packed_f64_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            raw_rotations, workspace.data(), workspace.size(), capabilities, stream));
+    else if constexpr (std::is_same_v<in_type_, f32_t>)
+        return static_cast<status_t>(nk_warpingprocrustes_packed_f32_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            raw_rotations, workspace.data(), workspace.size(), capabilities, stream));
+    else if constexpr (std::is_same_v<in_type_, f16_t>)
+        return static_cast<status_t>(nk_warpingprocrustes_packed_f16_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            raw_rotations, workspace.data(), workspace.size(), capabilities, stream));
+    else static_assert(false, "nk_warpingprocrustes_packed has no kernel for this dtype");
+}
+
 /** Packs every cloud like @c shapes_pack, each divided by its RMS distance from the centroid. */
 template <a_shapes_dtype value_type_, typename allocator_type_ = aligned_allocator<char>>
 expected<shapes_packed<value_type_, allocator_type_>> shapes_pack_normalized(

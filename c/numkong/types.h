@@ -2976,16 +2976,21 @@ NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return NAN; }
 NUMKONG_CONSTEXPR nk_i64_t nk_i32_abs_(nk_i32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_u32_t nk_u32_abs_(nk_u32_t x) { return x; }
 
-/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN. */
-NUMKONG_CONSTEXPR nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compensation) NUMKONG_STREAMABLE_ {
-    nk_f32_t total = sum + compensation;
-    return total == total ? total : sum;
+/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN,
+ *  read from the total's bits, which fast-math flags can't fold. */
+NUMKONG_INLINE nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compensation) NUMKONG_STREAMABLE_ {
+    nk_f32_t const total = sum + compensation;
+    nk_u32_t bits;
+    nk_copy_bytes_(&bits, &total, sizeof(bits));
+    return (bits & 0x7FFFFFFFu) > 0x7F800000u ? sum : total;
 }
 
-/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN. */
-NUMKONG_CONSTEXPR nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compensation) NUMKONG_STREAMABLE_ {
-    nk_f64_t total = sum + compensation;
-    return total == total ? total : sum;
+/** @copydoc nk_f32_compensated_sum_ */
+NUMKONG_INLINE nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compensation) NUMKONG_STREAMABLE_ {
+    nk_f64_t const total = sum + compensation;
+    nk_u64_t bits;
+    nk_copy_bytes_(&bits, &total, sizeof(bits));
+    return (bits & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull ? sum : total;
 }
 
 /** Adds a × b when either is non-finite, the only terms that decide a dot holding one: their exact

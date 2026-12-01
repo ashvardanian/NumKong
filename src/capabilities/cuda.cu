@@ -14,6 +14,7 @@
 #include "numkong/reduce/cuda.cuh"
 #include "numkong/geospatial/cuda.cuh"
 #include "numkong/shapes/cuda.cuh"
+#include "numkong/alignments/cuda.cuh"
 
 extern "C" NUMKONG_API nk_status_t nk_count_devices_cuda(nk_size_t *count) {
     *count = nk_count_devices_cuda_();

@@ -17,8 +17,9 @@
 #define NUMKONG_SHAPES_SERIAL_H
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"   // `nk_f16_to_f32_serial_`, `nk_f32_to_f16_serial_`
-#include "numkong/scalar/serial.h" // `nk_sqrt_f32_serial_`, `nk_rsqrt_f64_serial_`
+#include "numkong/cast/serial.h"       // `nk_f16_to_f32_serial_`, `nk_f32_to_f16_serial_`
+#include "numkong/scalar/serial.h"     // `nk_sqrt_f32_serial_`, `nk_rsqrt_f64_serial_`
+#include "numkong/alignments/serial.h" // `nk_svd3x3_f64_serial_`, `nk_warping_row_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -107,293 +108,6 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
     return (nk_f64_t const *)((char const *)packed + header_bytes);
 }
 
-/** Constants for the McAdams 3×3 SVD algorithm: γ = (√8 + 3)² / 4 = 5.828427124, with cstar =
- *  cos(π/8) and sstar = sin(π/8). */
-#define NUMKONG_F32_SVD_GAMMA_   5.828427124f
-#define NUMKONG_F32_SVD_CSTAR_   0.923879532f
-#define NUMKONG_F32_SVD_SSTAR_   0.3826834323f
-#define NUMKONG_F32_SVD_EPSILON_ 1e-6f
-
-#define NUMKONG_F64_SVD_GAMMA_   5.828427124746190
-#define NUMKONG_F64_SVD_CSTAR_   0.9238795325112867
-#define NUMKONG_F64_SVD_SSTAR_   0.3826834323650898
-#define NUMKONG_F64_SVD_EPSILON_ 1e-12
-
-/** Type-generic SVD helper macros, starting with this conditional swap, generate f32 and f64
- *  versions of the 3×3 helper functions used by packing and the transport kinds. */
-#define nk_define_cond_swap_(type)                                                                 \
-    NUMKONG_INLINE void nk_cond_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
-        nk_##type##_t temp = *x;                                                                   \
-        *x = c ? *y : *x;                                                                          \
-        *y = c ? temp : *y;                                                                        \
-    }
-
-#define nk_define_conditional_negating_swap_(type)                                                                 \
-    NUMKONG_INLINE void nk_conditional_negating_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
-        nk_##type##_t neg_x = -*x;                                                                                 \
-        *x = c ? *y : *x;                                                                                          \
-        *y = c ? neg_x : *y;                                                                                       \
-    }
-
-/** a × b + c × d with each product in its own statement, which no compiler contracts into an
- *  FMA under this project's flags, so packing rounds alike with and without FMA units. */
-#define nk_define_sum_two_products_(type)                                                                            \
-    NUMKONG_INLINE nk_##type##_t nk_sum_two_products_##type##_serial_(nk_##type##_t left_0, nk_##type##_t right_0,   \
-                                                                      nk_##type##_t left_1, nk_##type##_t right_1) { \
-        nk_##type##_t const product_0 = left_0 * right_0;                                                            \
-        nk_##type##_t const product_1 = left_1 * right_1;                                                            \
-        return product_0 + product_1;                                                                                \
-    }
-
-/** The steps of the Jacobi eigenanalysis of a symmetric 3×3 matrix, the 6 entries of its lower
- *  triangle row by row in @c matrix, which every capability spells around its own reciprocal square
- *  root: a half angle returns the value to root, then the conjugation takes that root's reciprocal,
- *  and the quaternion's length squared goes through the same root to rescale it. */
-#define nk_define_jacobi_(type, gamma, cstar, sstar)                                                              \
-    NUMKONG_INLINE void nk_jacobi_start_##type##_serial_(nk_##type##_t *quaternion) {                             \
-        quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;                               \
-    }                                                                                                             \
-    NUMKONG_INLINE nk_##type##_t nk_jacobi_half_angle_##type##_serial_(nk_##type##_t const *matrix) {             \
-        nk_##type##_t const cos_half = 2 * (matrix[0] - matrix[2]), sin_half = matrix[1];                         \
-        return nk_sum_two_products_##type##_serial_(cos_half, cos_half, sin_half, sin_half);                      \
-    }                                                                                                             \
-    NUMKONG_INLINE void nk_jacobi_conjugate_##type##_serial_(int axis, nk_##type##_t root, nk_##type##_t *matrix, \
-                                                             nk_##type##_t *quaternion) {                         \
-        int const idx_x = axis, idx_y = (axis + 1) % 3, idx_z = (axis + 2) % 3;                                   \
-        nk_##type##_t *s11 = matrix, *s21 = matrix + 1, *s22 = matrix + 2;                                        \
-        nk_##type##_t *s31 = matrix + 3, *s32 = matrix + 4, *s33 = matrix + 5;                                    \
-        nk_##type##_t cos_half = 2 * (*s11 - *s22), sin_half = *s21;                                              \
-        int const use_givens = gamma * sin_half * sin_half < cos_half * cos_half;                                 \
-        cos_half = use_givens ? root * cos_half : cstar;                                                          \
-        sin_half = use_givens ? root * sin_half : sstar;                                                          \
-        nk_##type##_t scale = nk_sum_two_products_##type##_serial_(cos_half, cos_half, sin_half, sin_half);       \
-        nk_##type##_t cos_theta = nk_sum_two_products_##type##_serial_(cos_half, cos_half, -sin_half, sin_half) / \
-                                  scale;                                                                          \
-        nk_##type##_t sin_theta = (2 * sin_half * cos_half) / scale;                                              \
-        nk_##type##_t s11_old = *s11, s21_old = *s21, s22_old = *s22;                                             \
-        nk_##type##_t s31_old = *s31, s32_old = *s32, s33_old = *s33;                                             \
-        /* The rotation applied from the left, before the one from the right */                                   \
-        nk_##type##_t left_11 = nk_sum_two_products_##type##_serial_(cos_theta, s11_old, sin_theta, s21_old);     \
-        nk_##type##_t left_12 = nk_sum_two_products_##type##_serial_(cos_theta, s21_old, sin_theta, s22_old);     \
-        nk_##type##_t left_21 = nk_sum_two_products_##type##_serial_(-sin_theta, s11_old, cos_theta, s21_old);    \
-        nk_##type##_t left_22 = nk_sum_two_products_##type##_serial_(-sin_theta, s21_old, cos_theta, s22_old);    \
-        *s11 = nk_sum_two_products_##type##_serial_(cos_theta, left_11, sin_theta, left_12);                      \
-        *s21 = nk_sum_two_products_##type##_serial_(cos_theta, left_21, sin_theta, left_22);                      \
-        *s22 = nk_sum_two_products_##type##_serial_(-sin_theta, left_21, cos_theta, left_22);                     \
-        *s31 = nk_sum_two_products_##type##_serial_(cos_theta, s31_old, sin_theta, s32_old);                      \
-        *s32 = nk_sum_two_products_##type##_serial_(-sin_theta, s31_old, cos_theta, s32_old);                     \
-        *s33 = s33_old;                                                                                           \
-        /* Update quaternion accumulator */                                                                       \
-        nk_##type##_t quat_temp[3];                                                                               \
-        quat_temp[0] = quaternion[0] * sin_half;                                                                  \
-        quat_temp[1] = quaternion[1] * sin_half;                                                                  \
-        quat_temp[2] = quaternion[2] * sin_half;                                                                  \
-        sin_half *= quaternion[3];                                                                                \
-        quaternion[0] *= cos_half, quaternion[1] *= cos_half;                                                     \
-        quaternion[2] *= cos_half, quaternion[3] *= cos_half;                                                     \
-        quaternion[idx_z] += sin_half, quaternion[3] -= quat_temp[idx_z];                                         \
-        quaternion[idx_x] += quat_temp[idx_y], quaternion[idx_y] -= quat_temp[idx_x];                             \
-        /* Cyclic permutation of matrix elements */                                                               \
-        s11_old = *s22, s21_old = *s32, s22_old = *s33;                                                           \
-        s31_old = *s21, s32_old = *s31, s33_old = *s11;                                                           \
-        *s11 = s11_old, *s21 = s21_old, *s22 = s22_old;                                                           \
-        *s31 = s31_old, *s32 = s32_old, *s33 = s33_old;                                                           \
-    }                                                                                                             \
-    NUMKONG_INLINE int nk_jacobi_converged_##type##_serial_(nk_##type##_t const *matrix, nk_##type##_t epsilon) { \
-        nk_##type##_t const s11 = matrix[0], s21 = matrix[1], s22 = matrix[2];                                    \
-        nk_##type##_t const s31 = matrix[3], s32 = matrix[4], s33 = matrix[5];                                    \
-        nk_##type##_t const off_diagonal = s21 * s21 + s31 * s31 + s32 * s32;                                     \
-        nk_##type##_t const diagonal = s11 * s11 + s22 * s22 + s33 * s33;                                         \
-        return off_diagonal <= epsilon * epsilon * diagonal;                                                      \
-    }                                                                                                             \
-    NUMKONG_INLINE nk_##type##_t nk_jacobi_length_squared_##type##_serial_(nk_##type##_t const *quaternion) {     \
-        return nk_sum_two_products_##type##_serial_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) + \
-               nk_sum_two_products_##type##_serial_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]);  \
-    }                                                                                                             \
-    NUMKONG_INLINE void nk_jacobi_rescale_##type##_serial_(nk_##type##_t root, nk_##type##_t *quaternion) {       \
-        quaternion[0] *= root, quaternion[1] *= root;                                                             \
-        quaternion[2] *= root, quaternion[3] *= root;                                                             \
-    }
-
-#define nk_define_quaternion_to_mat3x3_(type)                                                                        \
-    NUMKONG_INLINE void nk_quaternion_to_mat3x3_##type##_serial_(nk_##type##_t const *quat, nk_##type##_t *matrix) { \
-        nk_##type##_t w = quat[3], x = quat[0], y = quat[1], z = quat[2];                                            \
-        nk_##type##_t q_xx = x * x, q_yy = y * y, q_zz = z * z;                                                      \
-        nk_##type##_t q_xz = x * z, q_xy = x * y, q_yz = y * z;                                                      \
-        nk_##type##_t q_wx = w * x, q_wy = w * y, q_wz = w * z;                                                      \
-        matrix[0] = 1 - 2 * (q_yy + q_zz), matrix[1] = 2 * (q_xy - q_wz);                                            \
-        matrix[2] = 2 * (q_xz + q_wy);                                                                               \
-        matrix[3] = 2 * (q_xy + q_wz), matrix[4] = 1 - 2 * (q_xx + q_zz);                                            \
-        matrix[5] = 2 * (q_yz - q_wx);                                                                               \
-        matrix[6] = 2 * (q_xz - q_wy), matrix[7] = 2 * (q_yz + q_wx);                                                \
-        matrix[8] = 1 - 2 * (q_xx + q_yy);                                                                           \
-    }
-
-#define nk_define_qr_givens_quaternion_(type, epsilon, compute_rsqrt)                                                \
-    NUMKONG_INLINE void nk_qr_givens_quaternion_##type##_serial_(nk_##type##_t a1, nk_##type##_t a2,                 \
-                                                                 nk_##type##_t *cos_half, nk_##type##_t *sin_half) { \
-        nk_##type##_t a1_sq_plus_a2_sq = a1 * a1 + a2 * a2;                                                          \
-        nk_##type##_t rho = a1_sq_plus_a2_sq * compute_rsqrt(a1_sq_plus_a2_sq);                                      \
-        rho = a1_sq_plus_a2_sq > epsilon ? rho : 0;                                                                  \
-        *sin_half = rho > epsilon ? a2 : 0;                                                                          \
-        nk_##type##_t abs_a1 = a1 < 0 ? -a1 : a1;                                                                    \
-        nk_##type##_t max_rho = rho > epsilon ? rho : epsilon;                                                       \
-        *cos_half = abs_a1 + max_rho;                                                                                \
-        int should_swap = a1 < 0;                                                                                    \
-        nk_cond_swap_##type##_serial_(should_swap, sin_half, cos_half);                                              \
-        nk_##type##_t w = compute_rsqrt((*cos_half) * (*cos_half) + (*sin_half) * (*sin_half));                      \
-        *cos_half *= w, *sin_half *= w;                                                                              \
-    }
-
-#define nk_define_sort_singular_values_(type)                                                          \
-    NUMKONG_INLINE void nk_sort_singular_values_##type##_serial_(nk_##type##_t *b, nk_##type##_t *v) { \
-        nk_##type##_t column_norm_squared_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];                 \
-        nk_##type##_t column_norm_squared_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];                 \
-        nk_##type##_t column_norm_squared_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];                 \
-        int should_swap;                                                                               \
-        /* Sort columns by descending singular value magnitude */                                      \
-        should_swap = column_norm_squared_0 < column_norm_squared_1;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[1]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[1]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[4]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[4]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[7]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[7]);                      \
-        nk_cond_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_1);    \
-        should_swap = column_norm_squared_0 < column_norm_squared_2;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[8]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[8]);                      \
-        nk_cond_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_2);    \
-        should_swap = column_norm_squared_1 < column_norm_squared_2;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[1], &b[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[1], &v[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[4], &b[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[4], &v[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[7], &b[8]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[7], &v[8]);                      \
-    }
-
-/** Q-only QR via three Givens rotations. The R upper-triangular factor is unused by the SVD caller,
- *  so we skip computing it (saves the third cos_theta/sin_theta and 9 R stores per call). */
-#define nk_define_qr_orthogonal_factor_(type)                                                                        \
-    NUMKONG_INLINE void nk_qr_orthogonal_factor_##type##_serial_(nk_##type##_t const *input, nk_##type##_t *q) {     \
-        nk_##type##_t cos_half_1, sin_half_1;                                                                        \
-        nk_##type##_t cos_half_2, sin_half_2;                                                                        \
-        nk_##type##_t cos_half_3, sin_half_3;                                                                        \
-        nk_##type##_t cos_theta, sin_theta;                                                                          \
-        nk_##type##_t rotation_temp[9];                                                                              \
-        /* First Givens rotation (zero input[3]) */                                                                  \
-        nk_qr_givens_quaternion_##type##_serial_(input[0], input[3], &cos_half_1, &sin_half_1);                      \
-        cos_theta = 1 - 2 * sin_half_1 * sin_half_1;                                                                 \
-        sin_theta = 2 * cos_half_1 * sin_half_1;                                                                     \
-        rotation_temp[1] = cos_theta * input[1] + sin_theta * input[4];                                              \
-        rotation_temp[4] = -sin_theta * input[1] + cos_theta * input[4];                                             \
-        rotation_temp[7] = input[7];                                                                                 \
-        /* Second Givens rotation (only the [4]/[7] cells flow into the third Givens) */                             \
-        nk_qr_givens_quaternion_##type##_serial_(input[0] * cos_theta + sin_theta * input[3], input[6], &cos_half_2, \
-                                                 &sin_half_2);                                                       \
-        cos_theta = 1 - 2 * sin_half_2 * sin_half_2;                                                                 \
-        sin_theta = 2 * cos_half_2 * sin_half_2;                                                                     \
-        nk_##type##_t matrix_temp_4 = rotation_temp[4];                                                              \
-        nk_##type##_t matrix_temp_7 = -sin_theta * rotation_temp[1] + cos_theta * rotation_temp[7];                  \
-        /* Third Givens rotation zeroes matrix_temp_7; Q needs only sin_half_3 and cos_half_3 */                     \
-        nk_qr_givens_quaternion_##type##_serial_(matrix_temp_4, matrix_temp_7, &cos_half_3, &sin_half_3);            \
-        /* Construct Q = Q1 * Q2 * Q3 (closed-form expressions) */                                                   \
-        nk_##type##_t sin_half_1_sq = sin_half_1 * sin_half_1;                                                       \
-        nk_##type##_t sin_half_2_sq = sin_half_2 * sin_half_2;                                                       \
-        nk_##type##_t sin_half_3_sq = sin_half_3 * sin_half_3;                                                       \
-        q[0] = (-1 + 2 * sin_half_1_sq) * (-1 + 2 * sin_half_2_sq);                                                  \
-        q[1] = 4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_sq) * sin_half_2 * sin_half_3 +                    \
-               2 * cos_half_1 * sin_half_1 * (-1 + 2 * sin_half_3_sq);                                               \
-        q[2] = 4 * cos_half_1 * cos_half_3 * sin_half_1 * sin_half_3 -                                               \
-               2 * cos_half_2 * (-1 + 2 * sin_half_1_sq) * sin_half_2 * (-1 + 2 * sin_half_3_sq);                    \
-        q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_sq);                                                \
-        q[4] = -8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2 * sin_half_3 +                    \
-               (-1 + 2 * sin_half_1_sq) * (-1 + 2 * sin_half_3_sq);                                                  \
-        q[5] = -2 * cos_half_3 * sin_half_3 + 4 * sin_half_1 *                                                       \
-                                                  (cos_half_3 * sin_half_1 * sin_half_3 +                            \
-                                                   cos_half_1 * cos_half_2 * sin_half_2 * (-1 + 2 * sin_half_3_sq)); \
-        q[6] = 2 * cos_half_2 * sin_half_2;                                                                          \
-        q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_sq) * sin_half_3;                                                \
-        q[8] = (-1 + 2 * sin_half_2_sq) * (-1 + 2 * sin_half_3_sq);                                                  \
-    }
-
-#define nk_define_svd3x3_(type, compute_sqrt, limit)                                                           \
-    NUMKONG_INLINE void nk_svd3x3_##type##_serial_(nk_##type##_t const *input, nk_##type##_t *svd_left,        \
-                                                   nk_##type##_t *svd_diagonal, nk_##type##_t *svd_right) {    \
-        /* Past @p limit Jacobi's squares of Aᵀ * A overflow, so A shrinks by a power of two, which          \
-         * keeps both factors and scales the singular values back */                                           \
-        nk_##type##_t scaled[9], largest = 0, shrink = 1;                                                      \
-        for (int cell = 0; cell != 9; ++cell) {                                                                \
-            nk_##type##_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];                      \
-            largest = magnitude > largest ? magnitude : largest;                                               \
-        }                                                                                                      \
-        while (largest * shrink > (limit)) shrink *= (nk_##type##_t)0x1p-16;                                   \
-        nk_##type##_t const *a = input;                                                                        \
-        if (shrink != 1) {                                                                                     \
-            for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;                         \
-            a = scaled;                                                                                        \
-        }                                                                                                      \
-        /* Compute Aᵀ * A (symmetric) */                                                                       \
-        nk_##type##_t ata[6];                                                                                  \
-        ata[0] = nk_sum_three_squares_##type##_serial_(a[0], a[3], a[6]);                                      \
-        ata[1] = nk_sum_three_products_##type##_serial_(a[0], a[1], a[3], a[4], a[6], a[7]);                   \
-        ata[2] = nk_sum_three_squares_##type##_serial_(a[1], a[4], a[7]);                                      \
-        ata[3] = nk_sum_three_products_##type##_serial_(a[0], a[2], a[3], a[5], a[6], a[8]);                   \
-        ata[4] = nk_sum_three_products_##type##_serial_(a[1], a[2], a[4], a[5], a[7], a[8]);                   \
-        ata[5] = nk_sum_three_squares_##type##_serial_(a[2], a[5], a[8]);                                      \
-        /* Jacobi eigenanalysis of Aᵀ * A */                                                                   \
-        nk_##type##_t quaternion[4];                                                                           \
-        nk_jacobi_eigenanalysis_##type##_serial_(ata, quaternion);                                             \
-        nk_quaternion_to_mat3x3_##type##_serial_(quaternion, svd_right);                                       \
-        /* B = A * V */                                                                                        \
-        nk_##type##_t product[9];                                                                              \
-        product[0] = nk_sum_three_products_##type##_serial_(a[0], svd_right[0], a[1], svd_right[3], a[2],      \
-                                                            svd_right[6]);                                     \
-        product[1] = nk_sum_three_products_##type##_serial_(a[0], svd_right[1], a[1], svd_right[4], a[2],      \
-                                                            svd_right[7]);                                     \
-        product[2] = nk_sum_three_products_##type##_serial_(a[0], svd_right[2], a[1], svd_right[5], a[2],      \
-                                                            svd_right[8]);                                     \
-        product[3] = nk_sum_three_products_##type##_serial_(a[3], svd_right[0], a[4], svd_right[3], a[5],      \
-                                                            svd_right[6]);                                     \
-        product[4] = nk_sum_three_products_##type##_serial_(a[3], svd_right[1], a[4], svd_right[4], a[5],      \
-                                                            svd_right[7]);                                     \
-        product[5] = nk_sum_three_products_##type##_serial_(a[3], svd_right[2], a[4], svd_right[5], a[5],      \
-                                                            svd_right[8]);                                     \
-        product[6] = nk_sum_three_products_##type##_serial_(a[6], svd_right[0], a[7], svd_right[3], a[8],      \
-                                                            svd_right[6]);                                     \
-        product[7] = nk_sum_three_products_##type##_serial_(a[6], svd_right[1], a[7], svd_right[4], a[8],      \
-                                                            svd_right[7]);                                     \
-        product[8] = nk_sum_three_products_##type##_serial_(a[6], svd_right[2], a[7], svd_right[5], a[8],      \
-                                                            svd_right[8]);                                     \
-        /* Sort singular values and update V */                                                                \
-        nk_sort_singular_values_##type##_serial_(product, svd_right);                                          \
-        /* Compute singular values from column norms of sorted B (before QR orthogonalizes them) */            \
-        /* These are the true singular values: √(‖colᵢ‖²) */                                                   \
-        nk_##type##_t singular_value_squared_0 = nk_sum_three_squares_##type##_serial_(product[0], product[3], \
-                                                                                       product[6]);            \
-        nk_##type##_t singular_value_squared_1 = nk_sum_three_squares_##type##_serial_(product[1], product[4], \
-                                                                                       product[7]);            \
-        nk_##type##_t singular_value_squared_2 = nk_sum_three_squares_##type##_serial_(product[2], product[5], \
-                                                                                       product[8]);            \
-        /* Q-only QR: extract U (the orthogonal factor); R is unused by SVD */                                 \
-        nk_qr_orthogonal_factor_##type##_serial_(product, svd_left);                                           \
-        /* Singular values go on diagonal positions [0], [4], [8]; callers never read the rest */              \
-        svd_diagonal[0] = compute_sqrt(singular_value_squared_0) / shrink;                                     \
-        svd_diagonal[4] = compute_sqrt(singular_value_squared_1) / shrink;                                     \
-        svd_diagonal[8] = compute_sqrt(singular_value_squared_2) / shrink;                                     \
-    }
-
-#define nk_define_det3x3_(type)                                                          \
-    NUMKONG_INLINE nk_##type##_t nk_det3x3_##type##_serial_(nk_##type##_t const *m) {    \
-        return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + \
-               m[2] * (m[3] * m[7] - m[4] * m[6]);                                       \
-    }
-
 /*  GCC inlines a helper only into callers whose targets include its own, so serial code builds at
  *  the Armv8-A floor. */
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
@@ -423,123 +137,6 @@ NUMKONG_INLINE nk_f64_t const *nk_shapes_packed_axes_f64_serial_(void const *pac
 #pragma GCC optimize("Os")
 #endif
 #endif
-
-NUMKONG_INLINE nk_f32_t nk_sum_three_products_f32_serial_(nk_f32_t left_0, nk_f32_t right_0, nk_f32_t left_1,
-                                                          nk_f32_t right_1, nk_f32_t left_2, nk_f32_t right_2) {
-    return left_0 * right_0 + left_1 * right_1 + left_2 * right_2;
-}
-NUMKONG_INLINE nk_f64_t nk_sum_three_products_f64_serial_(nk_f64_t left_0, nk_f64_t right_0, nk_f64_t left_1,
-                                                          nk_f64_t right_1, nk_f64_t left_2, nk_f64_t right_2) {
-    nk_f64_t sum = 0.0, compensation = 0.0;
-    nk_dot2_f64_serial_(&sum, &compensation, left_0, right_0);
-    nk_dot2_f64_serial_(&sum, &compensation, left_1, right_1);
-    nk_dot2_f64_serial_(&sum, &compensation, left_2, right_2);
-    return nk_f64_compensated_sum_(sum, compensation);
-}
-
-NUMKONG_INLINE nk_f32_t nk_sum_three_squares_f32_serial_(nk_f32_t value_0, nk_f32_t value_1, nk_f32_t value_2) {
-    return value_0 * value_0 + value_1 * value_1 + value_2 * value_2;
-}
-NUMKONG_INLINE nk_f64_t nk_sum_three_squares_f64_serial_(nk_f64_t value_0, nk_f64_t value_1, nk_f64_t value_2) {
-    nk_f64_t sum = 0.0, compensation = 0.0;
-    nk_dot2_f64_serial_(&sum, &compensation, value_0, value_0);
-    nk_dot2_f64_serial_(&sum, &compensation, value_1, value_1);
-    nk_dot2_f64_serial_(&sum, &compensation, value_2, value_2);
-    return nk_f64_compensated_sum_(sum, compensation);
-}
-
-NUMKONG_INLINE void nk_rotation_from_svd_f32_serial_(nk_f32_t const *svd_left, nk_f32_t const *svd_right,
-                                                     nk_f32_t *rotation) {
-    rotation[0] = nk_sum_three_products_f32_serial_( //
-        svd_right[0], svd_left[0], svd_right[1], svd_left[1], svd_right[2], svd_left[2]);
-    rotation[1] = nk_sum_three_products_f32_serial_( //
-        svd_right[0], svd_left[3], svd_right[1], svd_left[4], svd_right[2], svd_left[5]);
-    rotation[2] = nk_sum_three_products_f32_serial_( //
-        svd_right[0], svd_left[6], svd_right[1], svd_left[7], svd_right[2], svd_left[8]);
-    rotation[3] = nk_sum_three_products_f32_serial_( //
-        svd_right[3], svd_left[0], svd_right[4], svd_left[1], svd_right[5], svd_left[2]);
-    rotation[4] = nk_sum_three_products_f32_serial_( //
-        svd_right[3], svd_left[3], svd_right[4], svd_left[4], svd_right[5], svd_left[5]);
-    rotation[5] = nk_sum_three_products_f32_serial_( //
-        svd_right[3], svd_left[6], svd_right[4], svd_left[7], svd_right[5], svd_left[8]);
-    rotation[6] = nk_sum_three_products_f32_serial_( //
-        svd_right[6], svd_left[0], svd_right[7], svd_left[1], svd_right[8], svd_left[2]);
-    rotation[7] = nk_sum_three_products_f32_serial_( //
-        svd_right[6], svd_left[3], svd_right[7], svd_left[4], svd_right[8], svd_left[5]);
-    rotation[8] = nk_sum_three_products_f32_serial_( //
-        svd_right[6], svd_left[6], svd_right[7], svd_left[7], svd_right[8], svd_left[8]);
-}
-NUMKONG_INLINE void nk_rotation_from_svd_f64_serial_(nk_f64_t const *svd_left, nk_f64_t const *svd_right,
-                                                     nk_f64_t *rotation) {
-    rotation[0] = nk_sum_three_products_f64_serial_( //
-        svd_right[0], svd_left[0], svd_right[1], svd_left[1], svd_right[2], svd_left[2]);
-    rotation[1] = nk_sum_three_products_f64_serial_( //
-        svd_right[0], svd_left[3], svd_right[1], svd_left[4], svd_right[2], svd_left[5]);
-    rotation[2] = nk_sum_three_products_f64_serial_( //
-        svd_right[0], svd_left[6], svd_right[1], svd_left[7], svd_right[2], svd_left[8]);
-    rotation[3] = nk_sum_three_products_f64_serial_( //
-        svd_right[3], svd_left[0], svd_right[4], svd_left[1], svd_right[5], svd_left[2]);
-    rotation[4] = nk_sum_three_products_f64_serial_( //
-        svd_right[3], svd_left[3], svd_right[4], svd_left[4], svd_right[5], svd_left[5]);
-    rotation[5] = nk_sum_three_products_f64_serial_( //
-        svd_right[3], svd_left[6], svd_right[4], svd_left[7], svd_right[5], svd_left[8]);
-    rotation[6] = nk_sum_three_products_f64_serial_( //
-        svd_right[6], svd_left[0], svd_right[7], svd_left[1], svd_right[8], svd_left[2]);
-    rotation[7] = nk_sum_three_products_f64_serial_( //
-        svd_right[6], svd_left[3], svd_right[7], svd_left[4], svd_right[8], svd_left[5]);
-    rotation[8] = nk_sum_three_products_f64_serial_( //
-        svd_right[6], svd_left[6], svd_right[7], svd_left[7], svd_right[8], svd_left[8]);
-}
-
-nk_define_cond_swap_(f32)
-nk_define_conditional_negating_swap_(f32)
-nk_define_sum_two_products_(f32)
-nk_define_jacobi_(f32, NUMKONG_F32_SVD_GAMMA_, NUMKONG_F32_SVD_CSTAR_, NUMKONG_F32_SVD_SSTAR_)
-nk_define_quaternion_to_mat3x3_(f32)
-nk_define_qr_givens_quaternion_(f32, NUMKONG_F32_SVD_EPSILON_, nk_rsqrt_f32_serial_)
-nk_define_sort_singular_values_(f32)
-nk_define_qr_orthogonal_factor_(f32)
-
-NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32_t *quaternion) {
-    nk_jacobi_start_f32_serial_(quaternion);
-    for (int sweep = 0; sweep != 16; ++sweep) {
-        for (int axis = 0; axis != 3; ++axis) {
-            nk_f32_t const norm = nk_jacobi_half_angle_f32_serial_(matrix);
-            nk_jacobi_conjugate_f32_serial_(axis, nk_rsqrt_f32_serial_(norm), matrix, quaternion);
-        }
-        if (nk_jacobi_converged_f32_serial_(matrix, 0x1p-24f)) break;
-    }
-    nk_f32_t const length_squared = nk_jacobi_length_squared_f32_serial_(quaternion);
-    nk_jacobi_rescale_f32_serial_(nk_rsqrt_f32_serial_(length_squared), quaternion);
-}
-
-nk_define_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
-nk_define_det3x3_(f32)
-
-nk_define_cond_swap_(f64)
-nk_define_conditional_negating_swap_(f64)
-nk_define_sum_two_products_(f64)
-nk_define_jacobi_(f64, NUMKONG_F64_SVD_GAMMA_, NUMKONG_F64_SVD_CSTAR_, NUMKONG_F64_SVD_SSTAR_)
-nk_define_quaternion_to_mat3x3_(f64)
-nk_define_qr_givens_quaternion_(f64, NUMKONG_F64_SVD_EPSILON_, nk_rsqrt_f64_serial_)
-nk_define_sort_singular_values_(f64)
-nk_define_qr_orthogonal_factor_(f64)
-
-NUMKONG_INLINE void nk_jacobi_eigenanalysis_f64_serial_(nk_f64_t *matrix, nk_f64_t *quaternion) {
-    nk_jacobi_start_f64_serial_(quaternion);
-    for (int sweep = 0; sweep != 16; ++sweep) {
-        for (int axis = 0; axis != 3; ++axis) {
-            nk_f64_t const norm = nk_jacobi_half_angle_f64_serial_(matrix);
-            nk_jacobi_conjugate_f64_serial_(axis, nk_rsqrt_f64_serial_(norm), matrix, quaternion);
-        }
-        if (nk_jacobi_converged_f64_serial_(matrix, 0x1p-53)) break;
-    }
-    nk_f64_t const length_squared = nk_jacobi_length_squared_f64_serial_(quaternion);
-    nk_jacobi_rescale_f64_serial_(nk_rsqrt_f64_serial_(length_squared), quaternion);
-}
-
-nk_define_svd3x3_(f64, nk_sqrt_f64_serial_, 0x1p253)
-nk_define_det3x3_(f64)
 
 /** A cloud's centroid and the 6 unique entries of its covariance in the order Jacobi takes them,
  *  xx, yx, yy, zx, zy and zz, returning the RMS distance from the centroid, or 0 when every point
@@ -1248,9 +845,9 @@ NUMKONG_INLINE nk_f64_t nk_shapes_safe_scale_f64_serial_(nk_f64_t const *points,
     }
 
 /** The pack of one cloud from its moments: the header, then the x, y and z arrays of its points
- *  centered, rotated onto the principal axes and divided by @p scale. Then its inverse, which
- *  restores every packed point as scale × 𝑄ᵀ × x′ + centroid. Every product sits in a statement of
- *  its own, as the moments' do. Tied eigenvalues settle through @c nk_define_shapes_settle_ . */
+ *  centered, rotated onto the principal axes and divided by @p scale. Every product sits in a
+ *  statement of its own, as the moments' do. Tied eigenvalues settle through
+ *  @c nk_define_shapes_settle_ . */
 #define nk_define_shapes_pack_(input_type, math_type, points_type, load_and_convert, convert_and_store, compute_sqrt, \
                                compute_rsqrt, tie_tolerance)                                                          \
     nk_define_shapes_settle_(input_type, math_type, load_and_convert, compute_sqrt, compute_rsqrt, tie_tolerance,     \
@@ -1370,6 +967,43 @@ nk_define_shapes_pack_(f32, f64, u64, nk_assign_from_to_, nk_assign_from_to_, nk
                        0x1p-16)
 nk_define_shapes_pack_(f64, f64, u64, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_serial_, nk_rsqrt_f64_serial_,
                        0x1p-16)
+
+/** Restores an @c f16 pack's points in @c f32 , as @c nk_shapes_unpack_f16_serial_ computes them
+ *  and with no second rounding, so points past the @c f16 range come back finite. */
+NUMKONG_INLINE void nk_shapes_unpack_f16_to_f32_serial_(void const *packed, nk_f32_t *points) {
+    nk_shapes_packed_header_f32_t const *header = (nk_shapes_packed_header_f32_t const *)packed;
+    nk_size_t axis_stride;
+    nk_f16_t const *packed_x = nk_shapes_packed_axes_f16_serial_(packed, &axis_stride);
+    nk_size_t const count = (nk_size_t)header->points;
+    nk_f32_t axes[9], packed_point[3], restored, product;
+    nk_quaternion_to_mat3x3_f32_serial_(header->frame, axes);
+    nk_f32_t const largest = 0x1.fffffep125f;
+    nk_f32_t reach = header->max_radius * header->scale;
+    for (int axis = 0; axis != 3; ++axis)
+        reach += header->centroid[axis] < 0 ? -header->centroid[axis] : header->centroid[axis];
+    // Points that may restore past a quarter of the range restore in clamped quarters
+    int const infinite_scale = !nk_shapes_finite_f32_serial_(header->scale);
+    int const quartered = infinite_scale || reach > largest;
+    nk_f32_t const unit = quartered ? 0.25f : 1;
+    nk_f32_t const axes_scale = infinite_scale ? header->quarter_scale : header->scale * unit;
+    // Scaling 𝑄 scales every restored offset, and scaling by 1 changes no bit
+    for (int cell = 0; cell != 9; ++cell) axes[cell] *= axes_scale;
+    for (nk_size_t index = 0; index != count; ++index) {
+        for (int axis = 0; axis != 3; ++axis)
+            nk_f16_to_f32_serial_(packed_x + axis * axis_stride + index, &packed_point[axis]);
+        for (int axis = 0; axis != 3; ++axis) {
+            restored = axes[axis] * packed_point[0];
+            product = axes[3 + axis] * packed_point[1], restored += product;
+            product = axes[6 + axis] * packed_point[2], restored += product;
+            restored += header->centroid[axis] * unit;
+            // A NaN fails both comparisons, so the clamp keeps it
+            if (quartered && restored < -largest) restored = -largest;
+            if (quartered && restored > largest) restored = largest;
+            if (quartered) restored *= 4;
+            points[index * 3 + axis] = restored;
+        }
+    }
+}
 
 /** What every kind reads from the pack headers: the rotation 𝑄ₐᵀ × inner × 𝑄ᵦ taking the column
  *  cloud onto the row cloud, the best of 8 per-flip distances with its rotation, and the largest
@@ -4751,6 +4385,12 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_serial(void const *const *a_pac
 nk_define_shapes_(f64, f64)
 nk_define_shapes_(f32, f64)
 nk_define_shapes_(f16, f32)
+
+NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_serial(void const *packed, nk_f32_t *points, nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_shapes_unpack_f16_to_f32_serial_(packed, points);
+    return nk_success_k;
+}
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_serial(void const *const *a_packed, nk_size_t rows,
                                                                    void const *const *b_packed, nk_size_t columns,
                                                                    nk_size_t row_points, nk_size_t column_points,
@@ -5042,30 +4682,626 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_serial(void const *const *a_packed, 
 #endif
 #endif // NUMKONG_TARGET_SERIAL
 
-#undef NUMKONG_F32_SVD_GAMMA_
-#undef NUMKONG_F32_SVD_CSTAR_
-#undef NUMKONG_F32_SVD_SSTAR_
-#undef NUMKONG_F32_SVD_EPSILON_
-#undef NUMKONG_F64_SVD_GAMMA_
-#undef NUMKONG_F64_SVD_CSTAR_
-#undef NUMKONG_F64_SVD_SSTAR_
-#undef NUMKONG_F64_SVD_EPSILON_
-#undef nk_define_cond_swap_
-#undef nk_define_conditional_negating_swap_
-#undef nk_define_sum_two_products_
-#undef nk_define_jacobi_
-#undef nk_define_quaternion_to_mat3x3_
-#undef nk_define_qr_givens_quaternion_
-#undef nk_define_sort_singular_values_
-#undef nk_define_qr_orthogonal_factor_
-#undef nk_define_svd3x3_
-#undef nk_define_det3x3_
 #undef nk_define_shapes_pack_
 #undef nk_define_shapes_headers_
 #undef nk_define_shapes_nearest_
 #undef nk_define_shapes_workspace_
 #undef nk_define_shapes_transport_
 #undef nk_define_shapes_
+
+/** The rounds Warping-Procrustes searches a pair over: 3 from each of the 4 proper axis flips. */
+enum { nk_warpingprocrustes_rounds_k = 12 };
+
+/** The axis signs of each proper flip a search starts from, one bit per axis. */
+static int const nk_warpingprocrustes_flips_k[4] = {0, 3, 5, 6};
+
+/** The @c f64 scratch of Warping-Procrustes between clouds of up to @c points points on either
+ *  side: both chains and the moved column chain, axis after axis, the path, and the grid. */
+typedef struct nk_warpingprocrustes_views_f64_serial_t {
+    nk_f64_t *row_points, *column_points, *moved_points;
+    nk_u32_t *path_rows, *path_columns;
+    void *grid;
+    nk_size_t points_stride;
+} nk_warpingprocrustes_views_f64_serial_t;
+
+/** Carves the views out of @p workspace when given one, and returns their bytes either way. */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_views_f64_serial_(nk_size_t points, void *workspace,
+                                                                nk_warpingprocrustes_views_f64_serial_t *views) {
+    nk_size_t const points_bytes = nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f64_t), 64);
+    nk_size_t const path_bytes = nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64);
+    views->points_stride = points;
+    if (workspace) {
+        nk_byte_t *cursor = (nk_byte_t *)workspace;
+        views->row_points = (nk_f64_t *)cursor, views->column_points = (nk_f64_t *)(cursor + points_bytes);
+        views->moved_points = (nk_f64_t *)(cursor + 2 * points_bytes);
+        views->path_rows = (nk_u32_t *)(cursor + 3 * points_bytes);
+        views->path_columns = (nk_u32_t *)(cursor + 3 * points_bytes + path_bytes);
+        views->grid = cursor + 3 * points_bytes + 2 * path_bytes;
+    }
+    return 3 * points_bytes + 2 * path_bytes + nk_alignments_grid_bytes_f64_serial_(points, points);
+}
+
+/** The @c f32 scratch of Warping-Procrustes between @c f16 clouds, laid out as
+ *  @c nk_warpingprocrustes_views_f64_serial_t with an @c f32 warping grid. */
+typedef struct nk_warpingprocrustes_views_f32_serial_t {
+    nk_f32_t *row_points, *column_points, *moved_points;
+    nk_u32_t *path_rows, *path_columns;
+    nk_warping_grid_f32_serial_t grid;
+    nk_size_t points_stride;
+} nk_warpingprocrustes_views_f32_serial_t;
+
+/** @copydoc nk_warpingprocrustes_views_f64_serial_ */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_views_f32_serial_(nk_size_t points, void *workspace,
+                                                                nk_warpingprocrustes_views_f32_serial_t *views) {
+    nk_size_t const points_bytes = nk_size_round_up_to_multiple_(3 * points * sizeof(nk_f32_t), 64);
+    nk_size_t const path_bytes = nk_size_round_up_to_multiple_(2 * points * sizeof(nk_u32_t), 64);
+    views->points_stride = points;
+    if (workspace) {
+        nk_byte_t *cursor = (nk_byte_t *)workspace;
+        views->row_points = (nk_f32_t *)cursor, views->column_points = (nk_f32_t *)(cursor + points_bytes);
+        views->moved_points = (nk_f32_t *)(cursor + 2 * points_bytes);
+        views->path_rows = (nk_u32_t *)(cursor + 3 * points_bytes);
+        views->path_columns = (nk_u32_t *)(cursor + 3 * points_bytes + path_bytes);
+        nk_warping_grid_carve_f32_serial_(&views->grid, points, cursor + 3 * points_bytes + 2 * path_bytes);
+    }
+    return 3 * points_bytes + 2 * path_bytes + nk_warping_grid_bytes_f32_serial_(points);
+}
+
+/** The largest side of a pair of clouds of up to @p row_points and @p column_points points, or 0
+ *  when its sizes or its grid's cells pass the size type. */
+NUMKONG_INLINE nk_size_t nk_warpingprocrustes_points_serial_(nk_size_t row_points, nk_size_t column_points) {
+    nk_size_t const points = row_points > column_points ? row_points : column_points;
+    nk_size_t cells;
+    if (((nk_u64_t)points >> 32) || !nk_size_mul_checked_(points, points, &cells)) return 0;
+    return points;
+}
+
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_workspace_f64_serial_(nk_size_t row_points, nk_size_t column_points,
+                                                                      nk_workspace_t *workspace) {
+    nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
+    if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_size_t const bytes = nk_warpingprocrustes_views_f64_serial_(points, NUMKONG_NULL, &views);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_workspace_f32_serial_(nk_size_t row_points, nk_size_t column_points,
+                                                                      nk_workspace_t *workspace) {
+    nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
+    if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
+    nk_warpingprocrustes_views_f32_serial_t views;
+    nk_size_t const bytes = nk_warpingprocrustes_views_f32_serial_(points, NUMKONG_NULL, &views);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+/** Checks a call over @c f32 or @c f64 packs, whose headers match, against its contract, and carves
+ *  its views out of @p workspace . */
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f64_serial_(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 void *workspace, nk_size_t workspace_bytes,
+                                                                 nk_warpingprocrustes_views_f64_serial_t *views) {
+    nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
+    if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
+    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes < nk_warpingprocrustes_views_f64_serial_(points, NUMKONG_NULL, views))
+        return nk_unexpected_dimensions_k;
+    if (nk_shapes_largest_cloud_f64_serial_(a_packed, rows) > row_points ||
+        nk_shapes_largest_cloud_f64_serial_(b_packed, columns) > column_points)
+        return nk_unexpected_dimensions_k;
+    nk_warpingprocrustes_views_f64_serial_(points, workspace, views);
+    return nk_success_k;
+}
+
+/** Checks a call over @c f16 packs against its contract, and carves its views out of
+ *  @p workspace . */
+NUMKONG_INLINE nk_status_t nk_warpingprocrustes_open_f32_serial_(void const *const *a_packed, nk_size_t rows,
+                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
+                                                                 void *workspace, nk_size_t workspace_bytes,
+                                                                 nk_warpingprocrustes_views_f32_serial_t *views) {
+    nk_size_t const points = nk_warpingprocrustes_points_serial_(row_points, column_points);
+    if (!points && (row_points || column_points)) return nk_unexpected_dimensions_k;
+    if ((uintptr_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
+    if (workspace_bytes < nk_warpingprocrustes_views_f32_serial_(points, NUMKONG_NULL, views))
+        return nk_unexpected_dimensions_k;
+    if (nk_shapes_largest_cloud_f32_serial_(a_packed, rows) > row_points ||
+        nk_shapes_largest_cloud_f32_serial_(b_packed, columns) > column_points)
+        return nk_unexpected_dimensions_k;
+    nk_warpingprocrustes_views_f32_serial_(points, workspace, views);
+    return nk_success_k;
+}
+
+/** One pair of @c f32 or @c f64 packs in canonical order, and its search: the fit and shift of the
+ *  current round, and the least score with its fit, the inner rotation. */
+typedef struct nk_warpingprocrustes_pair_f64_serial_t {
+    void const *row_packed, *column_packed;
+    nk_size_t rows, columns;
+    nk_f64_t unit, factors[2], fit[9], shift[3], best, inner[9];
+    int swapped, compensated;
+} nk_warpingprocrustes_pair_f64_serial_t;
+
+/** One pair of @c f16 packs, searched in @c f32 as @c nk_warpingprocrustes_pair_f64_serial_ is. */
+typedef struct nk_warpingprocrustes_pair_f32_serial_t {
+    void const *row_packed, *column_packed;
+    nk_size_t rows, columns;
+    nk_f32_t unit, factors[2], fit[9], shift[3], best, inner[9];
+    int swapped;
+} nk_warpingprocrustes_pair_f32_serial_t;
+
+/** Orders a pair of finite @c f32 or @c f64 packs, the column pack first when @p swapped , and
+ *  starts its search. An empty side scores 0 against an empty side and +∞ otherwise, with the
+ *  identity, both final. Returns whether the search runs. */
+NUMKONG_INLINE int nk_warpingprocrustes_pair_order_f64_serial_(void const *a_pack, void const *b_pack, int swapped,
+                                                               nk_f64_t *result, nk_f32_t *rotation,
+                                                               nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    pair->swapped = swapped;
+    pair->row_packed = swapped ? b_pack : a_pack, pair->column_packed = swapped ? a_pack : b_pack;
+    pair->unit = nk_shapes_pair_unit_f64_serial_(pair->row_packed, pair->column_packed, pair->factors);
+    pair->rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)pair->row_packed)->points;
+    pair->columns = (nk_size_t)((nk_shapes_packed_header_f64_t const *)pair->column_packed)->points;
+    pair->best = NUMKONG_F64_INF;
+    for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = cell % 4 ? 0 : 1;
+    if (pair->rows && pair->columns) return 1;
+    *result = pair->rows == pair->columns ? 0 : NUMKONG_F64_INF;
+    for (int cell = 0; rotation && cell != 9; ++cell) rotation[cell] = cell % 4 ? 0 : 1;
+    return 0;
+}
+
+/** @copydoc nk_warpingprocrustes_pair_order_f64_serial_ */
+NUMKONG_INLINE int nk_warpingprocrustes_pair_order_f32_serial_(void const *a_pack, void const *b_pack, int swapped,
+                                                               nk_f32_t *result, nk_f32_t *rotation,
+                                                               nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    pair->swapped = swapped;
+    pair->row_packed = swapped ? b_pack : a_pack, pair->column_packed = swapped ? a_pack : b_pack;
+    pair->unit = nk_shapes_pair_unit_f32_serial_(pair->row_packed, pair->column_packed, pair->factors);
+    pair->rows = ((nk_shapes_packed_header_f32_t const *)pair->row_packed)->points;
+    pair->columns = ((nk_shapes_packed_header_f32_t const *)pair->column_packed)->points;
+    pair->best = NUMKONG_F32_INF;
+    for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = cell % 4 ? 0 : 1;
+    if (pair->rows && pair->columns) return 1;
+    *result = pair->rows == pair->columns ? 0 : NUMKONG_F32_INF;
+    for (int cell = 0; rotation && cell != 9; ++cell) rotation[cell] = cell % 4 ? 0 : 1;
+    return 0;
+}
+
+/** Opens the pair of @c f64 packs @p a_pack and @p b_pack : NaN with a NaN rotation when either
+ *  holds a non-finite point, or an empty side as @c nk_warpingprocrustes_pair_order_f64_serial_
+ *  scores it, are final; otherwise both chains widen into @p views , axis after axis, onto their
+ *  shared unit. Returns whether the search runs. */
+NUMKONG_INLINE int nk_warpingprocrustes_pair_open_f64_serial_(void const *a_pack, void const *b_pack,
+                                                              nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                              nk_f64_t *result, nk_f32_t *rotation,
+                                                              nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    if (!nk_shapes_packs_finite_f64_serial_(a_pack, b_pack, result, rotation)) return 0;
+    int const swapped = nk_shapes_column_first_f64_serial_(a_pack, b_pack);
+    if (!nk_warpingprocrustes_pair_order_f64_serial_(a_pack, b_pack, swapped, result, rotation, pair)) return 0;
+    pair->compensated = 1;
+    nk_size_t axis_stride;
+    nk_size_t const stride = views->points_stride;
+    for (int side = 0; side != 2; ++side) {
+        nk_f64_t const *axes = nk_shapes_packed_axes_f64_serial_(side ? pair->column_packed : pair->row_packed,
+                                                                 &axis_stride);
+        nk_f64_t *points = side ? views->column_points : views->row_points;
+        nk_size_t const count = side ? pair->columns : pair->rows;
+        for (nk_size_t axis = 0; axis != 3; ++axis)
+            for (nk_size_t index = 0; index != count; ++index)
+                points[axis * stride + index] = axes[axis * axis_stride + index] * pair->factors[side];
+    }
+    return 1;
+}
+
+/** Opens the pair of @c f32 packs @p a_pack and @p b_pack , widened to @c f64 and summed plainly,
+ *  as @c nk_warpingprocrustes_pair_open_f64_serial_ does. */
+NUMKONG_INLINE int nk_warpingprocrustes_pair_open_f32_serial_(void const *a_pack, void const *b_pack,
+                                                              nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                              nk_f64_t *result, nk_f32_t *rotation,
+                                                              nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    if (!nk_shapes_packs_finite_f64_serial_(a_pack, b_pack, result, rotation)) return 0;
+    int const swapped = nk_shapes_column_first_f32_serial_(a_pack, b_pack);
+    if (!nk_warpingprocrustes_pair_order_f64_serial_(a_pack, b_pack, swapped, result, rotation, pair)) return 0;
+    pair->compensated = 0;
+    nk_size_t axis_stride;
+    nk_size_t const stride = views->points_stride;
+    for (int side = 0; side != 2; ++side) {
+        nk_f32_t const *axes = nk_shapes_packed_axes_f32_serial_(side ? pair->column_packed : pair->row_packed,
+                                                                 &axis_stride);
+        nk_f64_t *points = side ? views->column_points : views->row_points;
+        nk_size_t const count = side ? pair->columns : pair->rows;
+        for (nk_size_t axis = 0; axis != 3; ++axis)
+            for (nk_size_t index = 0; index != count; ++index)
+                points[axis * stride + index] = (nk_f64_t)axes[axis * axis_stride + index] * pair->factors[side];
+    }
+    return 1;
+}
+
+/** Opens the pair of @c f16 packs @p a_pack and @p b_pack , widened to @c f32 , as
+ *  @c nk_warpingprocrustes_pair_open_f64_serial_ does. */
+NUMKONG_INLINE int nk_warpingprocrustes_pair_open_f16_serial_(void const *a_pack, void const *b_pack,
+                                                              nk_warpingprocrustes_views_f32_serial_t const *views,
+                                                              nk_f32_t *result, nk_f32_t *rotation,
+                                                              nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    if (!nk_shapes_packs_finite_f32_serial_(a_pack, b_pack, result, rotation)) return 0;
+    int const swapped = nk_shapes_column_first_f16_serial_(a_pack, b_pack);
+    if (!nk_warpingprocrustes_pair_order_f32_serial_(a_pack, b_pack, swapped, result, rotation, pair)) return 0;
+    nk_size_t axis_stride;
+    nk_size_t const stride = views->points_stride;
+    for (int side = 0; side != 2; ++side) {
+        nk_f16_t const *axes = nk_shapes_packed_axes_f16_serial_(side ? pair->column_packed : pair->row_packed,
+                                                                 &axis_stride);
+        nk_f32_t *points = side ? views->column_points : views->row_points;
+        nk_size_t const count = side ? pair->columns : pair->rows;
+        for (nk_size_t axis = 0; axis != 3; ++axis)
+            for (nk_size_t index = 0; index != count; ++index) {
+                nk_f32_t value;
+                nk_f16_to_f32_serial_(axes + axis * axis_stride + index, &value);
+                points[axis * stride + index] = value * pair->factors[side];
+            }
+    }
+    return 1;
+}
+
+/** Opens round @p round of a pair's search: every third round restarts from the next proper flip,
+ *  then the column chain moves by the current fit and the grid opens on its anchor. */
+NUMKONG_INLINE void nk_warpingprocrustes_round_open_f64_serial_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                                nk_warpingprocrustes_pair_f64_serial_t *pair, int round,
+                                                                nk_alignments_grid_f64_serial_t *grid) {
+    nk_size_t const stride = views->points_stride;
+    nk_f64_t const *points = views->column_points;
+    nk_f64_t const *fit = pair->fit, *shift = pair->shift;
+    if (round % 3 == 0) {
+        int const flip = nk_warpingprocrustes_flips_k[round / 3];
+        for (int cell = 0; cell != 9; ++cell) pair->fit[cell] = 0;
+        pair->fit[0] = (flip & 1) ? -1 : 1, pair->fit[4] = (flip & 2) ? -1 : 1, pair->fit[8] = (flip & 4) ? -1 : 1;
+        pair->shift[0] = pair->shift[1] = pair->shift[2] = 0;
+    }
+    for (nk_size_t column = 0; column != pair->columns; ++column)
+        for (int axis = 0; axis != 3; ++axis)
+            views->moved_points[axis * stride + column] = fit[axis * 3] * points[column] +
+                                                          fit[axis * 3 + 1] * points[stride + column] +
+                                                          fit[axis * 3 + 2] * points[2 * stride + column] + shift[axis];
+    nk_warping_open_f64_serial_(grid, pair->columns, views->grid, pair->compensated);
+}
+
+/** Fills the grid's scores with the squared distances of row point @p row to every moved point. */
+NUMKONG_INLINE void nk_warpingprocrustes_costs_f64_serial_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                           nk_warpingprocrustes_pair_f64_serial_t const *pair,
+                                                           nk_alignments_grid_f64_serial_t *grid, nk_size_t row) {
+    nk_size_t const stride = views->points_stride;
+    nk_f64_t const *moved = views->moved_points;
+    nk_f64_t const x = views->row_points[row], y = views->row_points[stride + row];
+    nk_f64_t const z = views->row_points[2 * stride + row];
+    for (nk_size_t column = 0; column != pair->columns; ++column) {
+        nk_f64_t const delta_x = x - moved[column], delta_y = y - moved[stride + column];
+        nk_f64_t const delta_z = z - moved[2 * stride + column];
+        grid->scores[column] = delta_x * delta_x + delta_y * delta_y + delta_z * delta_z;
+    }
+}
+
+/** Closes a round once its warping rows ran: fits the column chain onto the row chain over the
+ *  path, scores the fit by the path's squared residuals, and keeps it when it scores least. */
+NUMKONG_INLINE void nk_warpingprocrustes_round_close_f64_serial_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                                 nk_warpingprocrustes_pair_f64_serial_t *pair,
+                                                                 nk_alignments_grid_f64_serial_t const *grid) {
+    nk_size_t const stride = views->points_stride;
+    nk_alignments_chain_serial_t const row_chain = {views->row_points, 1, stride, 1};
+    nk_alignments_chain_serial_t const column_chain = {views->column_points, 1, stride, 1};
+    nk_f64_t const *points = views->column_points, *fit = pair->fit, *shift = pair->shift;
+    nk_size_t count;
+    nk_f64_t rmsd, squares = 0, squares_error = 0;
+    nk_warping_finish_f64_serial_(grid, pair->rows, pair->columns, views->path_rows, views->path_columns, &count);
+    nk_superposition_chains_serial_(&column_chain, &row_chain, views->path_columns, views->path_rows, count,
+                                    pair->compensated, pair->fit, pair->shift, &rmsd);
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_size_t const row = views->path_rows[index], column = views->path_columns[index];
+        for (int axis = 0; axis != 3; ++axis) {
+            nk_f64_t const delta = views->row_points[axis * stride + row] -
+                                   (fit[axis * 3] * points[column] + fit[axis * 3 + 1] * points[stride + column] +
+                                    fit[axis * 3 + 2] * points[2 * stride + column] + shift[axis]);
+            squares = nk_alignments_add_f64_serial_(squares, &squares_error, delta * delta, pair->compensated);
+        }
+    }
+    nk_f64_t const score = nk_f64_compensated_sum_(squares, squares_error);
+    if (!(score < pair->best)) return;
+    pair->best = score;
+    for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = fit[cell];
+}
+
+/** Writes a pair's distance from its least score, and unless null its rotation taking the column
+ *  cloud onto the row cloud, transposed back when the pair was swapped. */
+NUMKONG_INLINE void nk_warpingprocrustes_pair_close_f64_serial_(nk_warpingprocrustes_pair_f64_serial_t const *pair,
+                                                                nk_f64_t *result, nk_f32_t *rotation) {
+    *result = pair->unit * nk_sqrt_f64_serial_(pair->best);
+    if (!rotation) return;
+    nk_f64_t pair_rotation[9];
+    nk_shapes_rotation_f64_serial_(((nk_shapes_packed_header_f64_t const *)pair->row_packed)->frame, pair->inner,
+                                   ((nk_shapes_packed_header_f64_t const *)pair->column_packed)->frame, pair_rotation);
+    for (int cell = 0; cell != 9; ++cell)
+        rotation[cell] = (nk_f32_t)pair_rotation[pair->swapped ? cell % 3 * 3 + cell / 3 : cell];
+}
+
+/** The searched rounds of a pair of @c f32 or @c f64 packs, each warping row staged and swept in
+ *  serial's order. */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f64_serial_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                            nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_alignments_grid_f64_serial_t grid;
+        nk_warpingprocrustes_round_open_f64_serial_(views, pair, round, &grid);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_costs_f64_serial_(views, pair, &grid, row);
+            nk_warping_row_open_f64_serial_(&grid, row, 0, pair->columns);
+            nk_warping_stage_f64_serial_(&grid, row, 0, pair->columns);
+            nk_warping_sweep_f64_serial_(&grid, row, 0, pair->columns);
+        }
+        nk_warpingprocrustes_round_close_f64_serial_(views, pair, &grid);
+    }
+}
+
+/** One warping row of an @c f16 pair in @c f32 : the previous row, the moved column chain axis
+ *  after axis, the row point, and where its stage leaves the lesser neighbours, costs and steps. */
+typedef struct nk_warpingprocrustes_row_f32_t {
+    nk_f32_t const *previous, *moved_x, *moved_y, *moved_z;
+    nk_f32_t *staged, *costs;
+    nk_u8_t *steps;
+    nk_f32_t x, y, z;
+    nk_size_t columns;
+} nk_warpingprocrustes_row_f32_t;
+
+/** Opens round @p round of an @c f16 pair's search in @c f32 , as
+ *  @c nk_warpingprocrustes_round_open_f64_serial_ does. */
+NUMKONG_INLINE void nk_warpingprocrustes_round_open_f32_serial_(nk_warpingprocrustes_views_f32_serial_t *views,
+                                                                nk_warpingprocrustes_pair_f32_serial_t *pair,
+                                                                int round) {
+    nk_size_t const stride = views->points_stride;
+    nk_f32_t const *points = views->column_points;
+    nk_f32_t const *fit = pair->fit, *shift = pair->shift;
+    if (round % 3 == 0) {
+        int const flip = nk_warpingprocrustes_flips_k[round / 3];
+        for (int cell = 0; cell != 9; ++cell) pair->fit[cell] = 0;
+        pair->fit[0] = (flip & 1) ? -1 : 1, pair->fit[4] = (flip & 2) ? -1 : 1, pair->fit[8] = (flip & 4) ? -1 : 1;
+        pair->shift[0] = pair->shift[1] = pair->shift[2] = 0;
+    }
+    for (nk_size_t column = 0; column != pair->columns; ++column)
+        for (int axis = 0; axis != 3; ++axis)
+            views->moved_points[axis * stride + column] = fit[axis * 3] * points[column] +
+                                                          fit[axis * 3 + 1] * points[stride + column] +
+                                                          fit[axis * 3 + 2] * points[2 * stride + column] + shift[axis];
+    nk_warping_open_f32_serial_(&views->grid, pair->columns);
+}
+
+/** The data of warping row @p row of an @c f16 pair for its stage. */
+NUMKONG_INLINE nk_warpingprocrustes_row_f32_t
+nk_warpingprocrustes_row_f32_serial_(nk_warpingprocrustes_views_f32_serial_t const *views, nk_size_t row) {
+    nk_size_t const stride = views->points_stride, columns = views->grid.columns;
+    nk_warpingprocrustes_row_f32_t staging;
+    staging.previous = views->grid.values[(row & 1) ^ 1];
+    staging.moved_x = views->moved_points, staging.moved_y = views->moved_points + stride;
+    staging.moved_z = views->moved_points + 2 * stride;
+    staging.staged = views->grid.staged, staging.costs = views->grid.costs;
+    staging.steps = views->grid.steps + row * columns;
+    staging.x = views->row_points[row], staging.y = views->row_points[stride + row];
+    staging.z = views->row_points[2 * stride + row];
+    staging.columns = columns;
+    return staging;
+}
+
+/** Stages one row: each column's squared distance to the row point and the lesser of its diagonal
+ *  and upper neighbours, the diagonal on ties, with its step. */
+NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_serial_(nk_warpingprocrustes_row_f32_t const *row) {
+    for (nk_size_t column = 0; column != row->columns; ++column) {
+        nk_f32_t const diagonal = row->previous[column], up = row->previous[column + 1];
+        int const takes_diagonal = diagonal <= up;
+        nk_f32_t const delta_x = row->x - row->moved_x[column], delta_y = row->y - row->moved_y[column];
+        nk_f32_t const delta_z = row->z - row->moved_z[column];
+        row->staged[column] = takes_diagonal ? diagonal : up;
+        row->steps[column] = takes_diagonal ? nk_alignments_diagonal_k : nk_alignments_up_k;
+        row->costs[column] = delta_x * delta_x + delta_y * delta_y + delta_z * delta_z;
+    }
+}
+
+/** The proper rotation in @c f32 of the column chain onto the row chain over the first @p count
+ *  cells of the path, at least 3, around their centroids: chains keep their handedness, so a
+ *  reflection flips the last singular vector. */
+NUMKONG_INLINE void nk_warpingprocrustes_rotation_f32_serial_(nk_warpingprocrustes_views_f32_serial_t const *views,
+                                                              nk_size_t count, nk_f32_t const *row_centroid,
+                                                              nk_f32_t const *column_centroid, nk_f32_t *rotation) {
+    nk_size_t const stride = views->points_stride;
+    nk_f32_t products[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, svd_left[9], svd_diagonal[9], svd_right[9];
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_f32_t row_point[3], column_point[3];
+        for (int axis = 0; axis != 3; ++axis)
+            row_point[axis] = views->row_points[axis * stride + views->path_rows[index]] - row_centroid[axis],
+            column_point[axis] = views->column_points[axis * stride + views->path_columns[index]] -
+                                 column_centroid[axis];
+        for (int cell = 0; cell != 9; ++cell) products[cell] += column_point[cell / 3] * row_point[cell % 3];
+    }
+    nk_svd3x3_f32_serial_(products, svd_left, svd_diagonal, svd_right);
+    nk_rotation_from_svd_f32_serial_(svd_left, svd_right, rotation);
+    if (nk_det3x3_f32_serial_(rotation) >= 0) return;
+    svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];
+    nk_rotation_from_svd_f32_serial_(svd_left, svd_right, rotation);
+}
+
+/** The proper fit in @c f32 of the column chain onto the row chain over the first @p count cells of
+ *  the path, left in the pair's fit and shift: the identity below 3 cells. */
+NUMKONG_INLINE void nk_warpingprocrustes_fit_f32_serial_(nk_warpingprocrustes_views_f32_serial_t const *views,
+                                                         nk_warpingprocrustes_pair_f32_serial_t *pair,
+                                                         nk_size_t count) {
+    nk_size_t const stride = views->points_stride;
+    nk_f32_t row_centroid[3] = {0, 0, 0}, column_centroid[3] = {0, 0, 0};
+    for (nk_size_t index = 0; index != count; ++index)
+        for (int axis = 0; axis != 3; ++axis)
+            row_centroid[axis] += views->row_points[axis * stride + views->path_rows[index]],
+                column_centroid[axis] += views->column_points[axis * stride + views->path_columns[index]];
+    for (int axis = 0; axis != 3; ++axis)
+        row_centroid[axis] /= (nk_f32_t)count, column_centroid[axis] /= (nk_f32_t)count;
+    for (int cell = 0; cell != 9; ++cell) pair->fit[cell] = cell % 4 ? 0 : 1;
+    if (count >= 3) nk_warpingprocrustes_rotation_f32_serial_(views, count, row_centroid, column_centroid, pair->fit);
+    for (int axis = 0; axis != 3; ++axis)
+        pair->shift[axis] = row_centroid[axis] -
+                            (pair->fit[axis * 3] * column_centroid[0] + pair->fit[axis * 3 + 1] * column_centroid[1] +
+                             pair->fit[axis * 3 + 2] * column_centroid[2]);
+}
+
+/** Closes a round of an @c f16 pair's search in @c f32 , as
+ *  @c nk_warpingprocrustes_round_close_f64_serial_ does. */
+NUMKONG_INLINE void nk_warpingprocrustes_round_close_f32_serial_(nk_warpingprocrustes_views_f32_serial_t const *views,
+                                                                 nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    nk_size_t const stride = views->points_stride;
+    nk_f32_t const *points = views->column_points, *fit = pair->fit, *shift = pair->shift;
+    nk_size_t const count = nk_warping_trace_serial_(views->grid.steps, pair->columns, pair->rows - 1,
+                                                     pair->columns - 1, views->path_rows, views->path_columns);
+    nk_warpingprocrustes_fit_f32_serial_(views, pair, count);
+    nk_f32_t squares = 0;
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_size_t const row = views->path_rows[index], column = views->path_columns[index];
+        for (int axis = 0; axis != 3; ++axis) {
+            nk_f32_t const delta = views->row_points[axis * stride + row] -
+                                   (fit[axis * 3] * points[column] + fit[axis * 3 + 1] * points[stride + column] +
+                                    fit[axis * 3 + 2] * points[2 * stride + column] + shift[axis]);
+            squares += delta * delta;
+        }
+    }
+    if (!(squares < pair->best)) return;
+    pair->best = squares;
+    for (int cell = 0; cell != 9; ++cell) pair->inner[cell] = fit[cell];
+}
+
+/** Writes an @c f16 pair's distance and rotation, as @c nk_warpingprocrustes_pair_close_f64_serial_
+ *  does in @c f32 . */
+NUMKONG_INLINE void nk_warpingprocrustes_pair_close_f32_serial_(nk_warpingprocrustes_pair_f32_serial_t const *pair,
+                                                                nk_f32_t *result, nk_f32_t *rotation) {
+    *result = pair->unit * nk_sqrt_f32_serial_(pair->best);
+    if (!rotation) return;
+    nk_f32_t pair_rotation[9];
+    nk_shapes_rotation_f32_serial_(((nk_shapes_packed_header_f32_t const *)pair->row_packed)->frame, pair->inner,
+                                   ((nk_shapes_packed_header_f32_t const *)pair->column_packed)->frame, pair_rotation);
+    for (int cell = 0; cell != 9; ++cell)
+        rotation[cell] = pair_rotation[pair->swapped ? cell % 3 * 3 + cell / 3 : cell];
+}
+
+/** The searched rounds of a pair of @c f16 packs in @c f32 , each warping row staged and swept in
+ *  serial's order. */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f32_serial_(nk_warpingprocrustes_views_f32_serial_t *views,
+                                                            nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_warpingprocrustes_round_open_f32_serial_(views, pair, round);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_row_f32_t const staging = nk_warpingprocrustes_row_f32_serial_(views, row);
+            nk_warpingprocrustes_stage_f32_serial_(&staging);
+            nk_warping_sweep_f32_serial_(&views->grid, row);
+        }
+        nk_warpingprocrustes_round_close_f32_serial_(views, pair);
+    }
+}
+
+#if NUMKONG_TARGET_SERIAL
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace,
+                                                                         nk_stream_t stream) {
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace,
+                                                                         nk_stream_t stream) {
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_serial(nk_size_t row_points, nk_size_t column_points,
+                                                                         nk_workspace_t *workspace,
+                                                                         nk_stream_t stream) {
+    nk_unused_(stream);
+    return nk_warpingprocrustes_workspace_f32_serial_(row_points, column_points, workspace);
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f64_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_serial_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f64_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f32_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_serial_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_serial(void const *const *a_packed, nk_size_t rows,
+                                                               void const *const *b_packed, nk_size_t columns,
+                                                               nk_size_t row_points, nk_size_t column_points,
+                                                               nk_f32_t *results, nk_size_t results_stride,
+                                                               nk_f32_t *rotations, void *workspace,
+                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f32_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f32_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f32_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f16_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f32_serial_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+#endif // NUMKONG_TARGET_SERIAL
 
 #if defined(NDEBUG)
 #if defined(_MSC_VER)

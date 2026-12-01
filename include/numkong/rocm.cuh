@@ -343,7 +343,8 @@ NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_rocm_(nk_f64_t a, nk_f64_t b) {
 /** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
 NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_rocm_(nk_f64_t sum, nk_f64_t compensation) {
     nk_f64_t const total = nk_f64_add_rn_rocm_(sum, compensation);
-    return total == total ? total : sum;
+    nk_u64_t const magnitude = (nk_u64_t)__double_as_longlong(total) & 0x7FFFFFFFFFFFFFFFull;
+    return magnitude > 0x7FF0000000000000ull ? sum : total;
 }
 
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_rocm_(nk_f64_t a, nk_f64_t b) {

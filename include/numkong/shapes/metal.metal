@@ -449,212 +449,6 @@ kernel void nk_hausdorffs_packed_f16_metal_kernel_(
 
 #pragma endregion Chamfer and Hausdorff
 
-/*  The McAdams SVD of @c nk_svd3x3_f32_serial_ , step for step, with the square roots of this
- *  GPU's own instructions. */
-#pragma region SVD F32
-
-inline float nk_sum_two_products_f32_metal_(float left_0, float right_0, float left_1, float right_1) {
-#pragma clang fp contract(off) reassociate(off)
-    return left_0 * right_0 + left_1 * right_1;
-}
-
-inline float nk_sum_three_products_f32_metal_(float left_0, float right_0, float left_1, float right_1, float left_2,
-                                              float right_2) {
-#pragma clang fp contract(off) reassociate(off)
-    return left_0 * right_0 + left_1 * right_1 + left_2 * right_2;
-}
-
-inline void nk_approximate_givens_quaternion_f32_metal_(float a11, float a12, float a22, thread float &cos_half,
-                                                        thread float &sin_half) {
-#pragma clang fp contract(off) reassociate(off)
-    cos_half = 2 * (a11 - a22), sin_half = a12;
-    bool const use_givens = 5.828427124f * sin_half * sin_half < cos_half * cos_half;
-    float const w = rsqrt(nk_sum_two_products_f32_metal_(cos_half, cos_half, sin_half, sin_half));
-    cos_half = use_givens ? w * cos_half : 0.923879532f;
-    sin_half = use_givens ? w * sin_half : 0.3826834323f;
-}
-
-inline void nk_jacobi_conjugation_f32_metal_(uint index_x, uint index_y, uint index_z, thread float *s,
-                                             thread float *quaternion) {
-#pragma clang fp contract(off) reassociate(off)
-    // `s` holds s11, s21, s22, s31, s32, s33 in that order
-    float cos_half, sin_half;
-    nk_approximate_givens_quaternion_f32_metal_(s[0], s[1], s[2], cos_half, sin_half);
-    float const scale = nk_sum_two_products_f32_metal_(cos_half, cos_half, sin_half, sin_half);
-    float const cos_theta = nk_sum_two_products_f32_metal_(cos_half, cos_half, -sin_half, sin_half) / scale;
-    float const sin_theta = (2 * sin_half * cos_half) / scale;
-    float const s11 = s[0], s21 = s[1], s22 = s[2], s31 = s[3], s32 = s[4], s33 = s[5];
-    float const left_11 = nk_sum_two_products_f32_metal_(cos_theta, s11, sin_theta, s21);
-    float const left_12 = nk_sum_two_products_f32_metal_(cos_theta, s21, sin_theta, s22);
-    float const left_21 = nk_sum_two_products_f32_metal_(-sin_theta, s11, cos_theta, s21);
-    float const left_22 = nk_sum_two_products_f32_metal_(-sin_theta, s21, cos_theta, s22);
-    float const new_11 = nk_sum_two_products_f32_metal_(cos_theta, left_11, sin_theta, left_12);
-    float const new_21 = nk_sum_two_products_f32_metal_(cos_theta, left_21, sin_theta, left_22);
-    float const new_22 = nk_sum_two_products_f32_metal_(-sin_theta, left_21, cos_theta, left_22);
-    float const new_31 = nk_sum_two_products_f32_metal_(cos_theta, s31, sin_theta, s32);
-    float const new_32 = nk_sum_two_products_f32_metal_(-sin_theta, s31, cos_theta, s32);
-    float quaternion_sines[3];
-    quaternion_sines[0] = quaternion[0] * sin_half;
-    quaternion_sines[1] = quaternion[1] * sin_half;
-    quaternion_sines[2] = quaternion[2] * sin_half;
-    sin_half *= quaternion[3];
-    quaternion[0] *= cos_half, quaternion[1] *= cos_half;
-    quaternion[2] *= cos_half, quaternion[3] *= cos_half;
-    quaternion[index_z] += sin_half, quaternion[3] -= quaternion_sines[index_z];
-    quaternion[index_x] += quaternion_sines[index_y], quaternion[index_y] -= quaternion_sines[index_x];
-    // The next sweep pivots on the following pair, so the matrix cycles its axes
-    s[0] = new_22, s[1] = new_32, s[2] = s33, s[3] = new_21, s[4] = new_31, s[5] = new_11;
-}
-
-inline void nk_quaternion_to_mat3x3_f32_metal_(thread float const *quaternion, thread float *matrix) {
-#pragma clang fp contract(off) reassociate(off)
-    float const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];
-    float const xx = x * x, yy = y * y, zz = z * z, xz = x * z, xy = x * y, yz = y * z;
-    float const wx = w * x, wy = w * y, wz = w * z;
-    matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);
-    matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);
-    matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
-}
-
-inline void nk_qr_givens_quaternion_f32_metal_(float a1, float a2, thread float &cos_half, thread float &sin_half) {
-#pragma clang fp contract(off) reassociate(off)
-    float const epsilon = 1e-6f;
-    float const squares = a1 * a1 + a2 * a2;
-    float rho = squares * rsqrt(squares);
-    rho = squares > epsilon ? rho : 0;
-    sin_half = rho > epsilon ? a2 : 0;
-    cos_half = fabs(a1) + (rho > epsilon ? rho : epsilon);
-    if (a1 < 0) {
-        float const swapped = sin_half;
-        sin_half = cos_half, cos_half = swapped;
-    }
-    float const w = rsqrt(cos_half * cos_half + sin_half * sin_half);
-    cos_half *= w, sin_half *= w;
-}
-
-/** Swaps columns @p first and @p second of both 3 × 3 matrices, negating the column moved to
- *  @p second . */
-inline void nk_negating_swap_columns_f32_metal_(thread float *b, thread float *v, uint first, uint second) {
-    for (uint row = 0; row != 9; row += 3) {
-        float const b_first = b[row + first], v_first = v[row + first];
-        b[row + first] = b[row + second], b[row + second] = -b_first;
-        v[row + first] = v[row + second], v[row + second] = -v_first;
-    }
-}
-
-inline void nk_sort_singular_values_f32_metal_(thread float *b, thread float *v) {
-#pragma clang fp contract(off) reassociate(off)
-    float norm_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];
-    float norm_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];
-    float norm_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];
-    if (norm_0 < norm_1) {
-        nk_negating_swap_columns_f32_metal_(b, v, 0, 1);
-        float const kept = norm_0;
-        norm_0 = norm_1, norm_1 = kept;
-    }
-    if (norm_0 < norm_2) {
-        nk_negating_swap_columns_f32_metal_(b, v, 0, 2);
-        float const kept = norm_0;
-        norm_0 = norm_2, norm_2 = kept;
-    }
-    if (norm_1 < norm_2) nk_negating_swap_columns_f32_metal_(b, v, 1, 2);
-}
-
-inline void nk_qr_orthogonal_factor_f32_metal_(thread float const *input, thread float *q) {
-#pragma clang fp contract(off) reassociate(off)
-    float cos_half_1, sin_half_1, cos_half_2, sin_half_2, cos_half_3, sin_half_3;
-    nk_qr_givens_quaternion_f32_metal_(input[0], input[3], cos_half_1, sin_half_1);
-    float cos_theta = 1 - 2 * sin_half_1 * sin_half_1;
-    float sin_theta = 2 * cos_half_1 * sin_half_1;
-    float const rotated_1 = cos_theta * input[1] + sin_theta * input[4];
-    float const rotated_4 = -sin_theta * input[1] + cos_theta * input[4];
-    float const rotated_7 = input[7];
-    nk_qr_givens_quaternion_f32_metal_(input[0] * cos_theta + sin_theta * input[3], input[6], cos_half_2, sin_half_2);
-    cos_theta = 1 - 2 * sin_half_2 * sin_half_2;
-    sin_theta = 2 * cos_half_2 * sin_half_2;
-    float const remaining_7 = -sin_theta * rotated_1 + cos_theta * rotated_7;
-    nk_qr_givens_quaternion_f32_metal_(rotated_4, remaining_7, cos_half_3, sin_half_3);
-    float const sin_half_1_squared = sin_half_1 * sin_half_1;
-    float const sin_half_2_squared = sin_half_2 * sin_half_2;
-    float const sin_half_3_squared = sin_half_3 * sin_half_3;
-    q[0] = (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_2_squared);
-    q[1] = 4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * sin_half_3 +
-           2 * cos_half_1 * sin_half_1 * (-1 + 2 * sin_half_3_squared);
-    q[2] = 4 * cos_half_1 * cos_half_3 * sin_half_1 * sin_half_3 -
-           2 * cos_half_2 * (-1 + 2 * sin_half_1_squared) * sin_half_2 * (-1 + 2 * sin_half_3_squared);
-    q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_squared);
-    q[4] = -8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2 * sin_half_3 +
-           (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_3_squared);
-    q[5] = -2 * cos_half_3 * sin_half_3 + 4 * sin_half_1 *
-                                              (cos_half_3 * sin_half_1 * sin_half_3 +
-                                               cos_half_1 * cos_half_2 * sin_half_2 * (-1 + 2 * sin_half_3_squared));
-    q[6] = 2 * cos_half_2 * sin_half_2;
-    q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_squared) * sin_half_3;
-    q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);
-}
-
-/** The left factor, the singular values on the diagonal positions, and the right factor of the
- *  row-major @p a . */
-inline void nk_svd3x3_f32_metal_(thread float const *input, thread float *svd_left, thread float *svd_diagonal,
-                                 thread float *svd_right) {
-#pragma clang fp contract(off) reassociate(off)
-    // Past 2²⁹ Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two, as in serial
-    float scaled[9], largest = 0, shrink = 1;
-    for (uint cell = 0; cell != 9; ++cell) largest = fmax(largest, fabs(input[cell]));
-    while (largest * shrink > 0x1p29f) shrink *= 0x1p-16f;
-    thread float const *a = input;
-    if (shrink != 1) {
-        for (uint cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;
-        a = scaled;
-    }
-    float ata[9], quaternion[4] = {0, 0, 0, 1}, product[9];
-    for (uint row = 0; row != 3; ++row)
-        for (uint column = row; column != 3; ++column)
-            ata[row * 3 + column] = nk_sum_three_products_f32_metal_(a[row], a[column], a[3 + row], a[3 + column],
-                                                                     a[6 + row], a[6 + column]);
-    float s[6] = {ata[0], ata[1], ata[4], ata[2], ata[5], ata[8]};
-    for (uint iteration = 0; iteration != 16; ++iteration) {
-        nk_jacobi_conjugation_f32_metal_(0, 1, 2, s, quaternion);
-        nk_jacobi_conjugation_f32_metal_(1, 2, 0, s, quaternion);
-        nk_jacobi_conjugation_f32_metal_(2, 0, 1, s, quaternion);
-        float const off_diagonal = s[1] * s[1] + s[3] * s[3] + s[4] * s[4];
-        float const diagonal = s[0] * s[0] + s[2] * s[2] + s[5] * s[5];
-        if (off_diagonal <= 0x1p-24f * 0x1p-24f * diagonal) break;
-    }
-    float const norm = rsqrt(
-        nk_sum_two_products_f32_metal_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +
-        nk_sum_two_products_f32_metal_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));
-    quaternion[0] *= norm, quaternion[1] *= norm, quaternion[2] *= norm, quaternion[3] *= norm;
-    nk_quaternion_to_mat3x3_f32_metal_(quaternion, svd_right);
-    for (uint row = 0; row != 3; ++row)
-        for (uint column = 0; column != 3; ++column)
-            product[row * 3 + column] = nk_sum_three_products_f32_metal_(a[row * 3], svd_right[column], a[row * 3 + 1],
-                                                                         svd_right[3 + column], a[row * 3 + 2],
-                                                                         svd_right[6 + column]);
-    nk_sort_singular_values_f32_metal_(product, svd_right);
-    float const squared_0 = product[0] * product[0] + product[3] * product[3] + product[6] * product[6];
-    float const squared_1 = product[1] * product[1] + product[4] * product[4] + product[7] * product[7];
-    float const squared_2 = product[2] * product[2] + product[5] * product[5] + product[8] * product[8];
-    nk_qr_orthogonal_factor_f32_metal_(product, svd_left);
-    svd_diagonal[0] = sqrt(squared_0) / shrink, svd_diagonal[4] = sqrt(squared_1) / shrink;
-    svd_diagonal[8] = sqrt(squared_2) / shrink;
-}
-
-inline float nk_det3x3_f32_metal_(thread float const *m) {
-    return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-}
-
-inline void nk_rotation_from_svd_f32_metal_(thread float const *svd_left, thread float const *svd_right,
-                                            thread float *rotation) {
-    for (uint row = 0; row != 3; ++row)
-        for (uint column = 0; column != 3; ++column)
-            rotation[row * 3 + column] = nk_sum_three_products_f32_metal_(
-                svd_right[row * 3], svd_left[column * 3], svd_right[row * 3 + 1], svd_left[column * 3 + 1],
-                svd_right[row * 3 + 2], svd_left[column * 3 + 2]);
-}
-
-#pragma endregion SVD F32
-
 #pragma region RMSD
 
 /** Σ‖aᵢ − R × bᵢ‖² at the best rotation, folded into Ga + Gb − 2λ and clamped at zero, as
@@ -1966,3 +1760,237 @@ kernel void nk_gromovwassersteins_packed_f16_metal_kernel_(
 }
 
 #pragma endregion Gromov Wasserstein
+
+#pragma region Warping Procrustes
+
+/** The launch record past the shapes one: the most points of any pack, which sizes each slot. */
+struct nk_warpingprocrustes_arguments_metal_t {
+    ulong points, slot_bytes;
+};
+
+/** One warping wavefront between a row chain and the column chain under @p fit and @p shift , as
+ *  @c nk_warpingprocrustes_search_f32_serial_ sweeps it, leaving each cell's step in @p steps . */
+inline void nk_warpingprocrustes_wavefront_f16_metal_(device float const *row_points, device float const *column_points,
+                                                      ulong rows, ulong columns, thread float const *fit,
+                                                      thread float const *shift, device float *shared,
+                                                      ulong carry_stride, device uchar *steps, uint lane) {
+    uint const lanes = nk_alignments_lanes_metal_k;
+    device float *carries = shared + 2 * lanes;
+    for (ulong index = lane; index <= columns; index += lanes) carries[index] = index ? INFINITY : 0.0f;
+    nk_alignments_sync_metal_();
+    for (ulong band = 0; band * lanes < rows; ++band) {
+        ulong const row = band * lanes + lane, read = band & 1, write = read ^ 1;
+        float x = 0, y = 0, z = 0;
+        if (row < rows) x = row_points[row * 3], y = row_points[row * 3 + 1], z = row_points[row * 3 + 2];
+        float left = INFINITY, up_before = INFINITY;
+        for (ulong sweep = 0; sweep != columns + lanes; ++sweep) {
+            long const column = long(sweep) - long(lane) - 1;
+            uint const parity = uint(sweep & 1);
+            // Load neighbours of live columns alone, never an unwritten exchange or a dead carry
+            float up = INFINITY, diagonal = up_before;
+            if (lane == 0 && column >= 0 && ulong(column) < columns)
+                up = carries[read * carry_stride + ulong(column) + 1],
+                diagonal = carries[read * carry_stride + ulong(column)];
+            else if (lane != 0 && column >= -1 && column < long(columns)) up = shared[(parity ^ 1) * lanes + lane - 1];
+            float value = INFINITY;
+            if (row < rows && column >= 0 && ulong(column) < columns) {
+                device float const *point = column_points + ulong(column) * 3;
+                float const moved_x = fit[0] * point[0] + fit[1] * point[1] + fit[2] * point[2] + shift[0];
+                float const moved_y = fit[3] * point[0] + fit[4] * point[1] + fit[5] * point[2] + shift[1];
+                float const moved_z = fit[6] * point[0] + fit[7] * point[1] + fit[8] * point[2] + shift[2];
+                float const delta_x = x - moved_x, delta_y = y - moved_y, delta_z = z - moved_z;
+                value = nk_warping_cell_metal_(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z, diagonal,
+                                               left, up, steps[row * columns + ulong(column)]);
+            }
+            if (lane + 1 == lanes && column >= -1 && column < long(columns))
+                carries[write * carry_stride + ulong(column + 1)] = value;
+            shared[parity * lanes + lane] = value;
+            if (column >= -1) left = value;
+            up_before = up;
+            nk_alignments_sync_metal_();
+        }
+    }
+}
+
+/** Fits the column chain onto the row chain over the @p count pairs of a warping path into @p fit
+ *  and @p shift , properly or as the identity under 3 pairs. Every lane returns the squares. */
+inline float nk_warpingprocrustes_fit_f16_metal_(device float const *row_points, device float const *column_points,
+                                                 device uint const *path_rows, device uint const *path_columns,
+                                                 uint count, thread float *fit, thread float *shift, uint lane) {
+    uint const lanes = nk_alignments_lanes_metal_k;
+    float sums[6] = {0, 0, 0, 0, 0, 0};
+    for (ulong index = lane; index < count; index += lanes)
+        for (uint axis = 0; axis != 3; ++axis)
+            sums[axis] += row_points[path_rows[index] * 3 + axis],
+                sums[3 + axis] += column_points[path_columns[index] * 3 + axis];
+    float row_centroid[3], column_centroid[3];
+    for (uint axis = 0; axis != 3; ++axis)
+        row_centroid[axis] = simd_sum(sums[axis]) / float(count),
+        column_centroid[axis] = simd_sum(sums[3 + axis]) / float(count);
+    for (uint cell = 0; cell != 9; ++cell) fit[cell] = cell % 4 ? 0.0f : 1.0f;
+    if (count >= 3) {
+        float products[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+        for (ulong index = lane; index < count; index += lanes) {
+            float row_point[3], column_point[3];
+            for (uint axis = 0; axis != 3; ++axis)
+                row_point[axis] = row_points[path_rows[index] * 3 + axis] - row_centroid[axis],
+                column_point[axis] = column_points[path_columns[index] * 3 + axis] - column_centroid[axis];
+            for (uint cell = 0; cell != 9; ++cell) products[cell] += column_point[cell / 3] * row_point[cell % 3];
+        }
+        for (uint cell = 0; cell != 9; ++cell) products[cell] = simd_sum(products[cell]);
+        float svd_left[9], svd_diagonal[9], svd_right[9];
+        nk_svd3x3_f32_metal_(products, svd_left, svd_diagonal, svd_right);
+        nk_rotation_from_svd_f32_metal_(svd_left, svd_right, fit);
+        if (nk_det3x3_f32_metal_(fit) < 0) {
+            svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];
+            nk_rotation_from_svd_f32_metal_(svd_left, svd_right, fit);
+        }
+    }
+    for (uint axis = 0; axis != 3; ++axis)
+        shift[axis] = row_centroid[axis] -
+                      (fit[axis * 3] * column_centroid[0] + fit[axis * 3 + 1] * column_centroid[1] +
+                       fit[axis * 3 + 2] * column_centroid[2]);
+    float squares = 0;
+    for (ulong index = lane; index < count; index += lanes) {
+        device float const *row_point = row_points + path_rows[index] * 3;
+        device float const *column_point = column_points + path_columns[index] * 3;
+        for (uint axis = 0; axis != 3; ++axis) {
+            float const delta = row_point[axis] -
+                                (fit[axis * 3] * column_point[0] + fit[axis * 3 + 1] * column_point[1] +
+                                 fit[axis * 3 + 2] * column_point[2] + shift[axis]);
+            squares += delta * delta;
+        }
+    }
+    return simd_sum(squares);
+}
+
+/** One simdgroup's Warping-Procrustes between two chains of @c f32 , the reduction type of f16
+ *  packs, as @c nk_warpingprocrustes_search_f32_serial_ scores them and the CUDA warp entry sweeps
+ *  them: from each of the 4 proper flips, 3 rounds of a warping wavefront over chain costs and a
+ *  proper fit over its path. Every lane returns the least squared score and its column rotation. */
+inline float nk_warpingprocrustes_pair_f16_metal_(device float const *row_points, device float const *column_points,
+                                                  ulong rows, ulong columns, device uchar *scratch, ulong points,
+                                                  uint lane, thread float *rotation) {
+    device float *shared = (device float *)scratch;
+    ulong const carry_stride = nk::round_up_to_multiple((points + 1) * 4, 64ul) / 4;
+    device uchar *steps = (device uchar *)(shared + 2 * nk_alignments_lanes_metal_k + 2 * carry_stride);
+    device uint *path_rows = (device uint *)(steps + nk::round_up_to_multiple(points * points, 64ul));
+    device uint *path_columns = path_rows + nk::round_up_to_multiple(2 * points * 4, 64ul) / 4;
+    uint const flips[4] = {0, 3, 5, 6};
+    float best = INFINITY;
+    for (uint cell = 0; cell != 9; ++cell) rotation[cell] = cell % 4 ? 0.0f : 1.0f;
+    for (uint flip = 0; flip != 4; ++flip) {
+        float fit[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, shift[3] = {0, 0, 0};
+        fit[0] = (flips[flip] & 1) ? -1.0f : 1.0f, fit[4] = (flips[flip] & 2) ? -1.0f : 1.0f;
+        fit[8] = (flips[flip] & 4) ? -1.0f : 1.0f;
+        for (uint round = 0; round != 3; ++round) {
+            nk_warpingprocrustes_wavefront_f16_metal_(row_points, column_points, rows, columns, fit, shift, shared,
+                                                      carry_stride, steps, lane);
+            uint count = 0;
+            if (lane == 0)
+                count = uint(nk_warping_trace_metal_(steps, columns, rows - 1, columns - 1, path_rows, path_columns));
+            count = simd_broadcast(count, 0);
+            nk_alignments_sync_metal_();
+            float const squares = nk_warpingprocrustes_fit_f16_metal_(row_points, column_points, path_rows,
+                                                                      path_columns, count, fit, shift, lane);
+            if (!(squares < best)) continue;
+            best = squares;
+            for (uint cell = 0; cell != 9; ++cell) rotation[cell] = fit[cell];
+        }
+    }
+    return best;
+}
+
+/** Widens a canonical pair's f16 chains to f32 past the working arrays of a slot laid out for
+ *  @p points points, and scores them. Returns the distance on every lane and its rotation. */
+inline float nk_warpingprocrustes_chains_f16_metal_(device uchar const *row_packed, device uchar const *column_packed,
+                                                    ulong rows, ulong columns, device uchar *scratch, ulong points,
+                                                    uint lane, thread float *rotation) {
+    device float *row_points = (device float *)(scratch + 2 * nk_alignments_lanes_metal_k * 4 +
+                                                2 * nk::round_up_to_multiple((points + 1) * 4, 64ul) +
+                                                nk::round_up_to_multiple(points * points, 64ul) +
+                                                2 * nk::round_up_to_multiple(2 * points * 4, 64ul));
+    device float *column_points = row_points + nk::round_up_to_multiple(3 * points * 4, 64ul) / 4;
+    float const row_unit = nk_shapes_unit_f16_metal_(row_packed),
+                column_unit = nk_shapes_unit_f16_metal_(column_packed);
+    float const unit = max(row_unit, column_unit);
+    for (uint side = 0; side != 2; ++side) {
+        device uchar const *packed = side ? column_packed : row_packed;
+        ulong const count = side ? columns : rows;
+        float const factor = (side ? column_unit : row_unit) / unit;
+        device float *widened = side ? column_points : row_points;
+        uint axis_stride;
+        device half const *axes = nk_shapes_packed_axes_f16_metal_(packed, axis_stride);
+        for (ulong index = lane; index < 3 * count; index += nk_alignments_lanes_metal_k)
+            widened[index] = float(axes[(index % 3) * axis_stride + index / 3]) * factor;
+    }
+    nk_alignments_sync_metal_();
+    float const best = nk_warpingprocrustes_pair_f16_metal_(row_points, column_points, rows, columns, scratch, points,
+                                                            lane, rotation);
+    return unit * precise::sqrt(best);
+}
+
+/** The Warping-Procrustes distance between two packs of F16 points on a whole simdgroup, as
+ *  @c nk_warpingprocrustes_packed_f16_metal_kernel_ scores a pair, for walkers along chains. Every
+ *  lane calls with the same packs and its own @p lane , over its own @p scratch of
+ *  @c nk_warpingprocrustes_simdgroup_scratch_bytes_f16_metal_ bytes for the longer chain, and
+ *  returns the distance, or NaN for a non-finite pack. */
+inline float nk_warpingprocrustes_simdgroup_packed_f16_metal_(device uchar const *a_packed,
+                                                              device uchar const *b_packed, device void *scratch,
+                                                              uint lane) {
+    if (!nk_shapes_packs_finite_f16_metal_(a_packed, b_packed)) return NAN;
+    bool const swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
+    device uchar const *row_packed = swapped ? b_packed : a_packed, *column_packed = swapped ? a_packed : b_packed;
+    ulong const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
+    ulong const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
+    if (!rows || !columns) return rows == columns ? 0.0f : INFINITY;
+    float rotation[9];
+    return nk_warpingprocrustes_chains_f16_metal_(row_packed, column_packed, rows, columns, (device uchar *)scratch,
+                                                  max(rows, columns), lane, rotation);
+}
+
+/** Each simdgroup scores the pairs of its slot, a pair at a time: canonical order, f16 points
+ *  widened to f32 in the slot, and the pair above, with NaN for a non-finite pack or one past the
+ *  launch's most points, which the host cannot read to refuse. */
+kernel void nk_warpingprocrustes_packed_f16_metal_kernel_(
+    device ulong const *a_table [[buffer(0)]], device ulong const *b_table [[buffer(1)]],
+    device uchar *results [[buffer(2)]], device float *rotations [[buffer(3)]],
+    constant nk_shapes_arguments_metal_t &arguments [[buffer(4)]], device uchar *workspace [[buffer(5)]],
+    constant nk_warpingprocrustes_arguments_metal_t &warpingprocrustes [[buffer(6)]],
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    ulong const points = warpingprocrustes.points, pairs = arguments.rows * arguments.columns;
+    device uchar *scratch = workspace + ulong(group) * warpingprocrustes.slot_bytes;
+    for (ulong pair = group; pair < pairs; pair += groups) {
+        ulong const row = pair / arguments.columns, column = pair % arguments.columns;
+        device uchar const *a_packed = nk_shapes_pack_metal_(a_table[row], arguments);
+        device uchar const *b_packed = nk_shapes_pack_metal_(b_table[column], arguments);
+        bool const swapped = nk_shapes_column_first_f16_metal_(a_packed, b_packed);
+        device uchar const *row_packed = swapped ? b_packed : a_packed, *column_packed = swapped ? a_packed : b_packed;
+        ulong const rows = nk_shapes_packed_header_f16_metal_(row_packed)->points;
+        ulong const columns = nk_shapes_packed_header_f16_metal_(column_packed)->points;
+        bool const finite = nk_shapes_packs_finite_f16_metal_(a_packed, b_packed) && rows <= points &&
+                            columns <= points;
+        float inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        float distance = rows == columns ? 0.0f : INFINITY;
+        if (finite && rows && columns)
+            distance = nk_warpingprocrustes_chains_f16_metal_(row_packed, column_packed, rows, columns, scratch, points,
+                                                              lane, inner);
+        if (lane == 0) {
+            device float *results_row = (device float *)(results + row * arguments.results_stride);
+            results_row[column] = finite ? distance : NAN;
+        }
+        if (lane == 0 && arguments.rotations) {
+            float pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+            if (finite && rows && columns)
+                nk_shapes_rotation_f16_metal_(nk_shapes_packed_header_f16_metal_(row_packed)->frame, inner,
+                                              nk_shapes_packed_header_f16_metal_(column_packed)->frame, pair_rotation);
+            device float *pair_output = rotations + pair * 9;
+            for (uint cell = 0; cell != 9; ++cell)
+                pair_output[cell] = finite ? pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : NAN;
+        }
+        nk_alignments_sync_metal_();
+    }
+}
+
+#pragma endregion Warping Procrustes

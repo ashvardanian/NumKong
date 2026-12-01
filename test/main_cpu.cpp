@@ -217,6 +217,12 @@ static error_stats_t test_find_kernel() {
         nk_kernel_gromovwassersteins_packed_workspace_k,
         nk_kernel_gromovwassersteins_packed_k,
         nk_kernel_rmsds_packed_k,
+        nk_kernel_warpingprocrustes_packed_workspace_k,
+        nk_kernel_warpingprocrustes_packed_k,
+        nk_kernel_alignment_workspace_k,
+        nk_kernel_alignment_k,
+        nk_kernel_warping_k,
+        nk_kernel_superposition_k,
         nk_kernel_attention_pack_size_k,
         nk_kernel_attention_pack_k,
         nk_kernel_attention_packed_k,
@@ -437,18 +443,21 @@ static nk::status_t run_device_cases(nk::device_t device) {
         run_each_cuda_cases();
         run_reduce_cuda_cases();
         run_shapes_cuda_cases();
+        run_alignments_cuda_cases();
         run_cross_cuda_cases();
         break;
     case nk::device_kind_t::rocm_k:
         run_cast_rocm_cases();
         run_each_rocm_cases();
         run_shapes_rocm_cases();
+        run_alignments_rocm_cases();
         run_cross_rocm_cases();
         break;
     case nk::device_kind_t::metal_k:
         run_cast_metal_cases();
         run_each_metal_cases();
         run_shapes_metal_cases();
+        run_alignments_metal_cases();
         run_cross_metal_cases();
         break;
     default: return nk::status_t::missing_gpu_k;
@@ -484,6 +493,7 @@ int main(int argc, char **argv) {
     run_reduce_cases();
     run_geospatial_cases();
     run_shapes_cases();
+    run_alignments_cases();
     run_sparse_cases();
     run_maxsim_cases();
 

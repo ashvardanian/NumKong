@@ -367,7 +367,8 @@ NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __f
 /** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
 NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t compensation) {
     nk_f64_t const total = nk_f64_add_rn_cuda_(sum, compensation);
-    return total == total ? total : sum;
+    nk_u64_t const magnitude = (nk_u64_t)__double_as_longlong(total) & 0x7FFFFFFFFFFFFFFFull;
+    return magnitude > 0x7FF0000000000000ull ? sum : total;
 }
 
 /** The device twin of @c nk_f64_non_finite_term_ . */
