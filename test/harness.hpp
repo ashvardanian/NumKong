@@ -1632,10 +1632,11 @@ struct error_stats_t {
     }
 
     /** Records one result against its reference, failing on NaN or when the error exceeds @p bound
-     *  plus the rounding into @p actual_type_. The value the reference rounds to is exact, as is a
-     *  finite result clamped to that type's range when the reference lies past it. Non-finite
-     *  references hold to IEEE: a NaN reference demands a NaN result, and an infinite one an
-     *  infinity of its sign. */
+     *  plus the rounding into @p actual_type_. The value the reference rounds to is exact, and a
+     *  finite result clamped to that type's range stands for a reference past the overflow midpoint
+     *  only while the reference less @p bound stays under it; any other result across the midpoint
+     *  from its reference fails. Non-finite references hold to IEEE: a NaN reference demands a NaN
+     *  result, and an infinite one an infinity of its sign. */
     template <typename actual_type_, typename expected_type_>
     void accumulate_bounded(actual_type_ actual, expected_type_ expected, nk_f64_t bound,
                             std::source_location where = std::source_location::current()) noexcept {
@@ -1644,10 +1645,17 @@ struct error_stats_t {
         if (std::isinf(reference)) expect_true(result == reference, "an infinite reference gave another", where);
         if (!std::isfinite(reference)) return accumulate_scalar(actual, reference);
         nk_f64_t const limit = to_double(actual_type_::finite_max());
-        bool const saturated = std::fabs(reference) > limit && std::isfinite(result) && std::fabs(result) >= limit &&
-                               std::signbit(result) == std::signbit(reference);
-        bool const rounded = result == to_double(narrow<actual_type_>(expected));
-        nk_f64_t const error = saturated || rounded ? 0 : std::fabs(result - reference);
+        nk_f64_t const midpoint = limit + half_ulp<actual_type_>(limit);
+        nk_f64_t const rounded_reference = to_double(narrow<actual_type_>(expected));
+        // Past the midpoint, a finite result stands only while the bound reaches back across it
+        bool const saturated = std::isinf(rounded_reference) && std::isfinite(result) && std::fabs(result) >= limit &&
+                               std::signbit(result) == std::signbit(reference) && std::isfinite(bound) &&
+                               std::fabs(reference) - bound < midpoint;
+        bool const rounded = result == rounded_reference;
+        bool const crossed = std::isinf(result) != std::isinf(rounded_reference);
+        nk_f64_t const error = saturated || rounded ? 0
+                               : crossed            ? std::numeric_limits<nk_f64_t>::infinity()
+                                                    : std::fabs(result - reference);
         nk_f64_t const tolerance = bound + half_ulp<actual_type_>(reference);
         // An infinite tolerance holds nothing, so it fails any result that differs at all
         nk_f64_t const ratio = error == 0                 ? 0
@@ -2140,8 +2148,9 @@ inline std::size_t special_width(special_case_t const &sweep) noexcept {
 
 /** Whether @p result keeps the special-values contract of its F64 @p reference: NaN exactly where
  *  the reference is NaN, or what the cast gives in a type without one; past @p result_type_'s
- *  finite range, the cast's infinity or saturation, or the finite extreme of the reference's sign,
- *  as @c error_stats_t::accumulate_bounded takes it; and otherwise a finite value within @p bound
+ *  finite range, the cast's infinity or saturation, or the finite extreme of the reference's sign
+ *  while the reference less @p bound stays under the overflow midpoint, as
+ *  @c error_stats_t::accumulate_bounded takes it; and otherwise a finite value within @p bound
  *  plus the rounding into @p result_type_ and one step of its subnormals. */
 template <typename result_type_>
 bool special_value_holds(result_type_ result, double reference, double bound) noexcept {
@@ -2149,8 +2158,13 @@ bool special_value_holds(result_type_ result, double reference, double bound) no
     if (std::isnan(reference)) return std::isnan(observed) || (!result_type_::has_nan() && observed == rounded);
     double const largest = to_double(nk::finite_max<result_type_>()),
                  smallest = to_double(nk::finite_min<result_type_>());
-    if (reference > largest || reference < smallest)
-        return observed == rounded || observed == (reference > 0 ? largest : smallest);
+    if (reference > largest || reference < smallest) {
+        double const midpoint = largest + half_ulp<result_type_>(largest);
+        // Past the midpoint, the finite extreme stands only while the bound reaches back across it
+        return observed == rounded ||
+               (observed == (reference > 0 ? largest : smallest) &&
+                (std::isfinite(rounded) || (std::isfinite(bound) && std::fabs(reference) - bound < midpoint)));
+    }
     // A result below the normals rounds there once more for each intermediate that does
     double const subnormal_step = 2 * half_ulp<result_type_>(0);
     return std::isfinite(observed) &&

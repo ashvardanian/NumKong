@@ -74,15 +74,25 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
         // Past any bound, or the F32 range, only the value the reference rounds to passes
         nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity(), past_range = 0x1.fffffep127 + 0x1p102;
         error_stats_t rounded(nk_error_bound_t {0, 1, 0}), misrounded(nk_error_bound_t {0, 1, 0}),
-            clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0});
+            clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0}),
+            saturated(nk_error_bound_t {0, 1, 0}), infinite(nk_error_bound_t {0, 1, 0}),
+            straddling(nk_error_bound_t {0, 1, 0}), unbounded(nk_error_bound_t {0, 1, 0});
         rounded.accumulate_bounded(result_t(0x1p24f), 0x1p24 + 1.0, infinity);
         misrounded.accumulate_bounded(result_t(0x1p24f + 2.0f), 0x1p24 + 1.0, infinity);
         clamped.accumulate_bounded(result_t(0x1.fffffep127f), past_range, 0.0);
         overflowed.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), past_range, 0.0);
+        // 2^128 lies 2^103 past the overflow midpoint, so IEEE rounds it to +Inf
+        saturated.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0.0);
+        infinite.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), 0x1p128, 0.0);
+        straddling.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0x1p104);
+        unbounded.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, infinity);
         stats.expect_true(!should_fail(rounded) && should_fail(misrounded),
                           "an infinite bound judged a result by more than its rounding");
         stats.expect_true(!should_fail(clamped) && should_fail(overflowed),
                           "a reference rounding to F32_MAX took an overflowed result or refused it");
+        stats.expect_true(
+            should_fail(saturated) && should_fail(unbounded) && !should_fail(infinite) && !should_fail(straddling),
+            "a reference past the overflow midpoint took a saturated result or refused +Inf");
     }
     return stats;
 }
