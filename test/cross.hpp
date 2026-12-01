@@ -2501,11 +2501,13 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                           query_scales.blocks.data() + (query_tokens - 1) * query_scales.scale_stride})
                         blocks[0] = ue8m0_t::from_raw(127 - 90), blocks[1] = ue8m0_t::from_raw(127 + 3);
             // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
+            using crossed_case_t =
+                std::tuple<operand_scales<scalar_type_, backend_type_> *, nk_u32_t const *, std::size_t>;
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
                     for (auto [scales, offsets, high] :
-                         {std::tuple {&query_scales, segments.query_offsets.values_data(), 0},
-                          std::tuple {&key_scales, segments.key_offsets.values_data(), 1}})
+                         {crossed_case_t {&query_scales, segments.query_offsets.values_data(), 0},
+                          crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
                         for (std::size_t row = offsets[3]; row != offsets[4]; row++) {
                             auto *blocks = scales->blocks.data() + row * scales->scale_stride;
                             std::fill_n(blocks, scales->scale_stride, ue8m0_t::from_raw(127 + 8));
