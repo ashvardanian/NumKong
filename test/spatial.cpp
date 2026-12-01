@@ -114,6 +114,26 @@ error_stats_t test_angular(typename scalar_type_::angular_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
         stats.expect_true(std::isnan(result.raw_), "a NaN input gives NaN");
     }
+    if constexpr (std::is_same_v<scalar_t, bf16_t>)
+        if (n >= 4) {
+            raw_t *const a_values = a.raw_values_data(), *const b_values = b.raw_values_data();
+            raw_t const zero = narrow<scalar_t>(0.0).raw_;
+            result_t result;
+            std::fill_n(a_values, n, zero), std::fill_n(b_values, n, zero);
+            a_values[0] = narrow<scalar_t>(0x1p64).raw_, b_values[0] = narrow<scalar_t>(0x1p65).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(0.0), 2.0});
+            for (std::size_t i = 0; i != 4; ++i)
+                a_values[i] = narrow<scalar_t>(0x1p-75).raw_, b_values[i] = narrow<scalar_t>(-0x1p-75).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(2.0), 2.0});
+            // Both norms subnormal, where the product of their reciprocal roots overflows
+            for (std::size_t i = 0; i != 4; ++i)
+                a_values[i] = i == 0 ? narrow<scalar_t>(-0x1p-70).raw_ : zero,
+                b_values[i] = narrow<scalar_t>(0x1p-70).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(1.5), 1.5});
+        }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         fill_random(generator, a);

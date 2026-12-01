@@ -719,7 +719,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_loongsonasx(nk_bf16_t const *a, nk_bf16_
         a_sq += a_val * a_val;
         b_sq += b_val * b_val;
     }
-    *result = nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq);
+    *result = nk_angular_rescan_bf16_serial_(a, b, n, a_sq, b_sq,
+                                             nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL

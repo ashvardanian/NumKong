@@ -377,6 +377,95 @@ static __device__ __noinline__ nk_f32_t nk_bf16_sumsq_fixed_simt_(nk_byte_t cons
     return sumsq;
 }
 
+/** Angular distance between the @p depth BF16 values of @p a and @p b, as
+ *  @c nk_angular_rescaled_bf16_serial_ recounts it: each row divided by its largest value's power
+ *  of two before the dot and norms, 0 for two zero rows, 1 for one, and NaN for a row holding a NaN
+ *  or an infinity. */
+static __device__ __noinline__ nk_f32_t nk_angular_rescaled_bf16_simt_(nk_byte_t const *a, nk_byte_t const *b,
+                                                                       nk_size_t depth) {
+    nk_f32_t a_largest = 0, b_largest = 0;
+    int infinite = 0;
+    for (nk_size_t i = 0; i != depth; ++i) {
+        nk_f32_t const a_magnitude = fabsf(nk_bf16_load_f32_simt_(a, i));
+        nk_f32_t const b_magnitude = fabsf(nk_bf16_load_f32_simt_(b, i));
+        if (a_magnitude != a_magnitude) return a_magnitude;
+        if (b_magnitude != b_magnitude) return b_magnitude;
+        if (isinf(a_magnitude) || isinf(b_magnitude)) infinite = 1;
+        a_largest = fmaxf(a_largest, a_magnitude), b_largest = fmaxf(b_largest, b_magnitude);
+    }
+    if (infinite) return __uint_as_float(0x7FC00000u);
+    if (a_largest == 0 && b_largest == 0) return 0;
+    if (a_largest == 0 || b_largest == 0) return 1;
+    nk_u32_t a_unit = __float_as_uint(a_largest) & 0x7F800000u, b_unit = __float_as_uint(b_largest) & 0x7F800000u;
+    // Clamped to normal powers of two, so each inverse stays normal under flush-to-zero too
+    a_unit = a_unit == 0 ? 0x00800000u : a_unit == 0x7F000000u ? 0x7E800000u : a_unit;
+    b_unit = b_unit == 0 ? 0x00800000u : b_unit == 0x7F000000u ? 0x7E800000u : b_unit;
+    nk_f32_t const a_inverse = 1.0f / __uint_as_float(a_unit), b_inverse = 1.0f / __uint_as_float(b_unit);
+    nk_f32_t dot = 0, a_sumsq = 0, b_sumsq = 0;
+    for (nk_size_t i = 0; i != depth; ++i) {
+        nk_f32_t const a_scaled = __fmul_rn(nk_bf16_load_f32_simt_(a, i), a_inverse);
+        nk_f32_t const b_scaled = __fmul_rn(nk_bf16_load_f32_simt_(b, i), b_inverse);
+        dot = __fmaf_rn(a_scaled, b_scaled, dot);
+        a_sumsq = __fmaf_rn(a_scaled, a_scaled, a_sumsq), b_sumsq = __fmaf_rn(b_scaled, b_scaled, b_sumsq);
+    }
+    if (dot == 0) return 1;
+    nk_f32_t const angular = 1.0f - dot * rsqrtf(a_sumsq) * rsqrtf(b_sumsq);
+    return angular < 0 ? 0.0f : angular;
+}
+
+/** Euclidean distance between the @p depth BF16 values of @p a and @p b, as
+ *  @c nk_euclidean_rescaled_bf16_serial_ recounts it: each difference and the residual its rounding
+ *  drops divided by the largest difference's power of two, their squares and cross term added
+ *  through Dot2, and +Inf only past the overflow midpoint by the sum's error bound. */
+static __device__ __noinline__ nk_f32_t nk_euclidean_rescaled_bf16_simt_(nk_byte_t const *a, nk_byte_t const *b,
+                                                                         nk_size_t depth) {
+#pragma clang fp contract(off) // HIP's `__fmul_rn` is a plain product, which would fuse with a following sum
+    nk_f32_t largest = 0;
+    int infinite = 0;
+    for (nk_size_t i = 0; i != depth; ++i) {
+        nk_f32_t const magnitude = fabsf(nk_bf16_load_f32_simt_(a, i) - nk_bf16_load_f32_simt_(b, i));
+        if (magnitude != magnitude) return magnitude;
+        // A difference of finite values past the range bounds the distance past it too
+        if (isinf(magnitude)) infinite = 1;
+        else largest = fmaxf(largest, magnitude);
+    }
+    if (infinite) return __uint_as_float(0x7F800000u);
+    if (largest == 0) return 0;
+    nk_u32_t unit = __float_as_uint(largest) & 0x7F800000u;
+    // Clamped to normal powers of two, so the inverse stays normal under flush-to-zero too
+    unit = unit == 0 ? 0x00800000u : unit == 0x7F000000u ? 0x7E800000u : unit;
+    nk_f32_t const scale = __uint_as_float(unit), inverse = 1.0f / scale;
+    nk_f32_t sum = 0, compensation = 0;
+    for (nk_size_t i = 0; i != depth; ++i) {
+        nk_f32_t const a_value = nk_bf16_load_f32_simt_(a, i), b_value = nk_bf16_load_f32_simt_(b, i);
+        // Fast2Sum, larger operand first, recovers the residual a rounded difference drops
+        nk_f32_t const difference = a_value - b_value;
+        nk_f32_t const residual = fabsf(a_value) >= fabsf(b_value) ? (a_value - difference) - b_value
+                                                                   : a_value - (difference + b_value);
+        nk_f32_t const rescaled = __fmul_rn(difference, inverse), rescaled_residual = __fmul_rn(residual, inverse);
+        nk_f32_t const multiplicands[3] = {rescaled, 2 * rescaled, rescaled_residual};
+        nk_f32_t const multipliers[3] = {rescaled, rescaled_residual, rescaled_residual};
+        for (unsigned term = 0; term != 3; ++term) {
+            nk_f32_t const product = __fmul_rn(multiplicands[term], multipliers[term]);
+            nk_f32_t const product_error = __fmaf_rn(multiplicands[term], multipliers[term], -product);
+            nk_f32_t const running_sum = sum + product, recovered_product = running_sum - sum;
+            compensation += (sum - (running_sum - recovered_product)) + (product - recovered_product) + product_error;
+            sum = running_sum;
+        }
+        // Fast2Sum folds the compensation back, so its own rounding grows with n rather than n²
+        nk_f32_t const renormalized = sum + compensation;
+        compensation -= renormalized - sum, sum = renormalized;
+    }
+    nk_f32_t const distance = __fmul_rn(__fsqrt_rn(sum), scale);
+    if (distance < 0x1p127f) return distance;
+    // The sum strays at most 16n × 2^-48 of itself, so only an excess past twice that overflows
+    nk_f32_t const grow = 0x1p127f / scale, factor = __fmul_rn(grow, grow);
+    nk_f32_t const excess = (sum - __fmul_rn(0x1.fffffep1f, factor)) + compensation;
+    if (excess >= __fmul_rn(0x1p-48f, factor) + __fmul_rn((nk_f32_t)depth * 0x1p-43f, sum))
+        return __uint_as_float(0x7F800000u);
+    return isinf(distance) ? 0x1.fffffep127f : distance;
+}
+
 /** Rescans in fixed point the norms of a BF16 pack's columns @p columns_begin to @p columns_end,
  *  one thread a column, whose F32 sums of squares near F32's range, as the CPU packs rescan theirs.
  *  The norms follow the @p column_count packed rows of @p depth_values_padded values. */
@@ -1361,6 +1450,48 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
             else output[column].f = nk_f32_euclidean_simt_(sum.f, row_norm.f, column_norm.f);
         }
     }
+}
+
+/** Recounts from their rows the cells of a BF16 tile's @p side × @p side outputs at @p first_row,
+ *  @p first_column whose row or column norm leaves @c nk_cross_norms_in_range_bf16_serial_, once a
+ *  barrier ordered the store's writes before them. */
+NUMKONG_DEVICE void nk_cross_recount_cells_bf16_simt_(nk_diagonal_band_t band, nk_cross_metric_t metric,
+                                                      nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                      nk_size_t first_column, unsigned side,
+                                                      nk_fui32_t const *row_norms, nk_fui32_t const *column_norms) {
+    for (unsigned cell = threadIdx.x; cell < side * side; cell += blockDim.x) {
+        unsigned const tile_row = cell / side, tile_column = cell % side;
+        nk_size_t const row = first_row + tile_row, column = first_column + tile_column;
+        if (row >= arguments->rows_end ||
+            nk_cross_norms_in_range_bf16_serial_(row_norms[tile_row].f, column_norms[tile_column].f, arguments->depth))
+            continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        if (column < column_begin || column >= column_end || (nk_cross_symmetric_simt_(band) && column == row))
+            continue;
+        nk_byte_t const *a_row = arguments->a + row * arguments->a_stride;
+        nk_byte_t const *b_row = arguments->b + column * arguments->b_stride;
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+        output[column] = metric == nk_cross_metric_angular_k
+                             ? nk_angular_rescaled_bf16_simt_(a_row, b_row, arguments->depth)
+                             : nk_euclidean_rescaled_bf16_simt_(a_row, b_row, arguments->depth);
+    }
+}
+
+/** Recounts, as @c nk_cross_recount_cells_bf16_simt_ does, a BF16 tile's cells once its store
+ *  wrote them, when any of its @p side rows or columns has a norm outside the window. Every thread
+ *  must reach it, as its barrier decides for the block. */
+NUMKONG_DEVICE void nk_cross_rescan_cells_bf16_simt_(nk_diagonal_band_t band, nk_cross_metric_t metric,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, unsigned side, nk_fui32_t const *row_norms,
+                                                     nk_fui32_t const *column_norms) {
+    int outside = 0;
+    for (unsigned line = threadIdx.x; line < side; line += blockDim.x)
+        outside |= !nk_cross_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f, arguments->depth);
+    // The barrier also orders the store's writes before any recount overwrites them
+    if (__syncthreads_or(outside))
+        nk_cross_recount_cells_bf16_simt_(band, metric, arguments, first_row, first_column, side, row_norms,
+                                          column_norms);
 }
 
 /** Writes this thread's outputs of a tile of wrapping integer sums, signed or unsigned as @p norm

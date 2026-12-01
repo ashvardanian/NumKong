@@ -984,6 +984,9 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_ampere_(nk_cross_metric_t metric, nk_diag
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, row_real_norm, 1.0f),
             nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 1.0f), arguments);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_rescan_cells_bf16_simt_(band, metric, arguments, first_row, first_column, nk_cross_tile_ampere_k,
+                                             shared.norms, shared.norms + nk_cross_tile_ampere_k);
     }
 }
 

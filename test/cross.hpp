@@ -1171,7 +1171,8 @@ inline constexpr std::array<double, 17> bf16_terms_near_max_k = {
  *  turn, and expects the angular of the other against it within the published bound of 0, as only
  *  finite packed and query norms let it. Four 2^-75, whose squares flush in F32 although their norm
  *  2^-148 does not, against 1, 0, 0, 0 must give 0.5 either way round, and 1 had that norm flushed.
- *  A query of +Inf and 0 against a packed -Inf and 0 must give NaN, as only infinite norms do. */
+ *  A query of -2^-70, 0, 0, 0 against four 2^-70, both norms subnormal, must give 1.5. A query of
+ *  +Inf and 0 against a packed -Inf and 0 must give NaN, as only infinite norms do. */
 template <typename backend_type_, typename pack_type_, typename angulars_kernel_type_>
 void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backend, pack_type_ pack,
                                       angulars_kernel_type_ angulars_fn) {
@@ -1205,6 +1206,16 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
         if (!stats.expect_status(backend.synchronize())) return;
         accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.5, 0.0, 4);
     }
+    // Both norms subnormal, where the product of their reciprocal roots overflows
+    backend_vector<bf16_t, backend_type_> query = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)),
+                                          column = make_vector<bf16_t>(backend, 4);
+    for (std::size_t index = 0; index < 4; ++index)
+        query[index] = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0), column[index] = narrow<bf16_t>(0x1p-70);
+    backend_vector<std::byte, backend_type_> const column_packed = pack(column, 4);
+    backend.call(kernel_of(angulars_fn), query.raw_values_data(), column_packed.raw_values_data(),
+                 angular.raw_values_data(), 1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+    if (!stats.expect_status(backend.synchronize())) return;
+    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 1.5, 0.0, 4);
     double const infinity = std::numeric_limits<double>::infinity();
     std::size_t const infinite_stride = backend.row_stride(2 * sizeof(bf16_t));
     backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, infinite_stride / sizeof(bf16_t)),
@@ -1219,7 +1230,8 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
 
 /** Two BF16 rows of a Gram matrix, of @c bf16_terms_near_max_k and the same scaled by 2^-63, and
  *  expects their angular within the published bound of 0, as only finite in-tile norms let it.
- *  Rows of 1, 0, 0, 0 and four 2^-75 must give 0.5, and 1 had the tiny norm 2^-148 flushed. */
+ *  Rows of 1, 0, 0, 0 and four 2^-75 must give 0.5, and 1 had the tiny norm 2^-148 flushed. Rows
+ *  of -2^-70, 0, 0, 0 and four 2^-70, both norms subnormal, must give 1.5. */
 template <typename backend_type_, typename launch_type_>
 void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
     std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
@@ -1243,6 +1255,51 @@ void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &b
                                     2 * sizeof(bf16_t::angular_result_t))))
         return;
     accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.5, 0.0, 4);
+    // Both norms subnormal, where the product of their reciprocal roots overflows
+    for (std::size_t index = 0; index < 4; ++index)
+        tiny[index] = narrow<bf16_t>(index == 0 ? -0x1p-70 : 0.0), tiny[tiny_values + index] = narrow<bf16_t>(0x1p-70);
+    if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
+                                    2 * sizeof(bf16_t::angular_result_t))))
+        return;
+    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 1.5, 0.0, 4);
+}
+
+/** Two BF16 rows through @p launch, a @p kind_ kernel, where their F32 dot or norms leave the
+ *  range: finite rows give their finite distance within the published bound, an infinite
+ *  difference +Inf, and a NaN or an angle against an infinity NaN. */
+template <nk_kernel_kind_t kind_, typename backend_type_, typename launch_type_>
+void expect_spatials_past_range_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
+    constexpr bool angular = kind_ == nk_kernel_angular_k;
+    using result_t = std::conditional_t<angular, bf16_t::angular_result_t, bf16_t::euclidean_result_t>;
+    struct range_case_t {
+        double first[4], second[4];
+        double angular, euclidean;
+    };
+    double const infinity = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+    range_case_t const cases[] = {
+        {{0x1p80, 0x1p80, 0, 0}, {0x1p80, -0x1p80, 0, 0}, 1, 0x1p81},
+        {{0x1p64, 0, 0, 0}, {0x1p65, 0, 0, 0}, 0, 0x1p64},
+        {{0x1p63, 0, 0, 0}, {-0x1p63, 0, 0, 0}, 2, 0x1p64},
+        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {-0x1p-75, -0x1p-75, -0x1p-75, -0x1p-75}, 2, 0x1p-73},
+        {{0x1p-75, 0x1p-75, 0x1p-75, 0x1p-75}, {0x1p-76, 0x1p-76, 0x1p-76, 0x1p-76}, 0, 0x1p-75},
+        {{infinity, 0, 0, 0}, {0x1p80, 0, 0, 0}, nan, infinity},
+        {{nan, 0x1p80, 0, 0}, {0x1p80, 0, 0, 0}, nan, nan}};
+    std::size_t const stride = backend.row_stride(4 * sizeof(bf16_t)), stride_values = stride / sizeof(bf16_t);
+    backend_vector<bf16_t, backend_type_> rows = make_vector<bf16_t>(backend, 2 * stride_values);
+    backend_vector<result_t, backend_type_> results = make_vector<result_t>(backend, 4);
+    for (range_case_t const &range : cases) {
+        double squared_norms = 0;
+        for (std::size_t index = 0; index < 4; ++index) {
+            rows[index] = narrow<bf16_t>(range.first[index]);
+            rows[stride_values + index] = narrow<bf16_t>(range.second[index]);
+            squared_norms += range.first[index] * range.first[index] + range.second[index] * range.second[index];
+        }
+        if (!stats.expect_status(
+                launch(rows.raw_values_data(), 2, 4, stride, results.raw_values_data(), 2 * sizeof(result_t))))
+            return;
+        accumulate_spatial<bf16_t, kind_>(stats, results[1], angular ? range.angular : range.euclidean, squared_norms,
+                                          4);
+    }
 }
 
 /** @c expect_packed_norm_near_max_bf16 over the plain pack and the pack from the transpose. */
@@ -1769,6 +1826,8 @@ error_stats_t test_dots_packed_gradients(gradients_kernel_type_ gradients_fn) {
                     expected += term, magnitude += std::fabs(term);
                 }
                 f32_t const result = b_gradient[column * b_values + depth_index];
+                // A finite true gradient saturates at F32's largest value, as the kernels document
+                if (std::isfinite(expected)) expected = nk::min_of(nk::max_of(expected, -largest), largest);
                 if (special_value_holds(result, expected, bound * magnitude + (rows + 1) * 0x1p-150)) continue;
                 report_special_failure("packed dots gradients", sweep, column * depth + depth_index, to_double(result),
                                        expected);
@@ -2349,6 +2408,7 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
         };
         expect_packed_norm_near_max_bf16(stats, backend, pack_row, spatials_fn);
     }
+    if constexpr (scalar_type_::dtype() == nk_bf16_k) expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, packed_kind>(stats, backend, launch);
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
@@ -2446,6 +2506,7 @@ error_stats_t test_spatials_symmetric(symmetric_kernel_type_ symmetric_fn) {
     if constexpr (angular) expect_angular_edges<scalar_type_, symmetric_kind>(stats, backend, generator, launch);
     if constexpr (angular && scalar_type_::dtype() == nk_bf16_k)
         expect_symmetric_norms_near_max_bf16(stats, backend, launch);
+    if constexpr (scalar_type_::dtype() == nk_bf16_k) expect_spatials_past_range_bf16<kind_>(stats, backend, launch);
     if constexpr (nk::is_integral_dtype<scalar_type_>())
         expect_near_parallel_integers<scalar_type_, symmetric_kind>(stats, backend, launch);
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
@@ -2655,17 +2716,20 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                           query_scales.blocks.data() + (query_tokens - 1) * query_scales.scale_stride})
                         blocks[0] = ue8m0_t::from_raw(127 - 90), blocks[1] = ue8m0_t::from_raw(127 + 3);
             // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
-            using crossed_case_t =
-                std::tuple<operand_scales<scalar_type_, backend_type_> *, nk_u32_t const *, std::size_t>;
+            struct crossed_case_t {
+                operand_scales<scalar_type_, backend_type_> *scales;
+                nk_u32_t const *offsets;
+                std::size_t high;
+            };
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size && segments.count() >= 4)
-                    for (auto [scales, offsets, high] :
+                    for (crossed_case_t const crossed :
                          {crossed_case_t {&query_scales, segments.query_offsets.values_data(), 0},
                           crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
-                        for (std::size_t row = offsets[3]; row != offsets[4]; row++) {
-                            auto *blocks = scales->blocks.data() + row * scales->scale_stride;
-                            std::fill_n(blocks, scales->scale_stride, ue8m0_t::from_raw(127 + 8));
-                            blocks[high] = ue8m0_t::from_raw(127 + 97);
+                        for (std::size_t row = crossed.offsets[3]; row != crossed.offsets[4]; row++) {
+                            auto *blocks = crossed.scales->blocks.data() + row * crossed.scales->scale_stride;
+                            std::fill_n(blocks, crossed.scales->scale_stride, ue8m0_t::from_raw(127 + 8));
+                            blocks[crossed.high] = ue8m0_t::from_raw(127 + 97);
                         }
             auto key_value_packed = make_vector<std::byte>(
                 backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,

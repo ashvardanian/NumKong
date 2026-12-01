@@ -509,6 +509,8 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna5_(nk_cross_metric_t metric, nk_diago
         nk_cross_finish_tile_cdna5_(nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, 1.0f, metric, band, arguments,
                                     &shared, first_row, first_column, slabs, accumulators, integer_norms, real_norms,
                                     sums);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_rescan_cells_bf16_cdna3_(band, metric, arguments, &shared, first_row, first_column);
     }
 }
 

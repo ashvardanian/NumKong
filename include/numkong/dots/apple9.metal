@@ -357,6 +357,9 @@ void nk_cross_tile_bf16_apple9_(nk_cross_metric_metal_t metric, constant nk_cros
                                               thread_index % side, norm);
     nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane, sums,
                                 norm);
+    if (metric != nk_cross_dot_metal_k)
+        nk_cross_rescan_cells_bf16_metal_(metric, arguments, shared.norms[0], shared.norms[1], side, first_row,
+                                          first_column, thread_index, lane, nk_cross_threads_apple9_k);
 }
 
 using nk_cross_shared_e4m3_apple9_t = nk_cross_shared_apple9_t;

@@ -759,6 +759,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_rvv(nk_bf16_t const *a_scalars, nk_bf16_
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    nk_bf16_t const *const a_row = a_scalars, *const b_row = b_scalars;
+    nk_size_t const depth = count_scalars;
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
     vfloat32m2_t dot_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     vfloat32m2_t a_norm_sq_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
@@ -789,12 +791,14 @@ NUMKONG_API nk_status_t nk_angular_bf16_rvv(nk_bf16_t const *a_scalars, nk_bf16_
     nk_f32_t b_norm_sq_f32 = __riscv_vfmv_f_s_f32m1_f32(
         __riscv_vfredusum_vs_f32m2_f32m1(b_norm_sq_f32m2, zero_f32m1, max_vector_length));
 
-    if (a_norm_sq_f32 == 0.0f && b_norm_sq_f32 == 0.0f) { *result = 0.0f; }
-    else if (dot_f32 == 0.0f) { *result = 1.0f; }
+    nk_f32_t distance;
+    if (a_norm_sq_f32 == 0.0f && b_norm_sq_f32 == 0.0f) { distance = 0.0f; }
+    else if (dot_f32 == 0.0f) { distance = 1.0f; }
     else {
         nk_f32_t unclipped = 1.0f - dot_f32 * nk_rsqrt_f32_rvv_(a_norm_sq_f32) * nk_rsqrt_f32_rvv_(b_norm_sq_f32);
-        *result = unclipped < 0.0f ? 0.0f : unclipped;
+        distance = unclipped < 0.0f ? 0.0f : unclipped;
     }
+    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32, distance);
     return nk_success_k;
 }
 

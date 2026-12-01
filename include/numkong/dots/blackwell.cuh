@@ -141,6 +141,9 @@ typedef enum {
 typedef struct {
     nk_cross_staging_t staging;
 
+    /** The operands' dtype where the epilogue depends on it, as BF16's does, else unknown. */
+    nk_dtype_t input_dtype;
+
     /** What the tile computes, and over which band of the output. */
     nk_cross_metric_t metric;
     nk_diagonal_band_t band;
@@ -1263,7 +1266,7 @@ NUMKONG_DEVICE nk_cross_schedule_blackwell_t nk_cross_schedule_blackwell_(
     nk_cross_staging_t staging, unsigned raw_bytes, nk_size_t exact_slabs, nk_size_t block_size, unsigned scale_bytes,
     int offsets, unsigned pair_columns, nk_f32_t output_scale, nk_cross_norm_t norm, nk_f32_t norm_scale) {
     nk_cross_schedule_blackwell_t schedule;
-    schedule.staging = staging;
+    schedule.staging = staging, schedule.input_dtype = nk_dtype_unknown_k;
     schedule.metric = metric, schedule.band = band;
     schedule.output_scale = output_scale, schedule.norm = norm, schedule.norm_scale = norm_scale;
     schedule.visits_stages = staging != nk_cross_staging_none_k || metric != nk_cross_metric_dot_k;
@@ -2324,12 +2327,18 @@ NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_
 
 /** Turns 32 drained sums of @p row from @p first_column into output bits: F32 dots times
  *  @p dot_scale, integer dots with B's U8 offset restored as a · b = a · (b − 128) + 128 · a, or
- *  the metric of either from the bits of both norms, F32 for floats and exact U32 for integers. */
+ *  the metric of either from the bits of both norms, F32 for floats and exact U32 for integers. A
+ *  BF16 metric recounts from the rows of @p shape each stored cell whose norms leave
+ *  @c nk_cross_norms_in_range_bf16_serial_, as @c nk_cross_rescan_cells_bf16_simt_ does. */
 NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t const *control, nk_u32_t bits[32],
+                                                    nk_cross_control_blackwell_t const *control,
+                                                    nk_cross_tile_arguments_t const *shape, nk_u32_t bits[32],
                                                     nk_size_t row, nk_size_t first_column, unsigned tile_column,
                                                     nk_f32_t dot_scale, nk_u32_t row_norm, nk_u32_t row_byte_sum) {
     int const integer = schedule->staging == nk_cross_staging_expand_k;
+    // Warp roles share no block-wide barrier, so each drain thread recounts its own row's cells
+    int const recounts = schedule->input_dtype == nk_bf16_k && schedule->metric != nk_cross_metric_dot_k &&
+                         row < shape->rows_end;
 #pragma unroll
     for (unsigned offset = 0; offset < 32; ++offset) {
         if (schedule->offsets) bits[offset] += 128u * row_byte_sum;
@@ -2348,6 +2357,14 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
         else
             bits[offset] = __float_as_uint(
                 nk_f32_euclidean_simt_(dot, __uint_as_float(row_norm), __uint_as_float(column_norm)));
+        nk_size_t const column = first_column + offset;
+        if (!recounts || column >= shape->column_count || (nk_cross_symmetric_simt_(schedule->band) && column <= row) ||
+            nk_cross_norms_in_range_bf16_serial_(__uint_as_float(row_norm), __uint_as_float(column_norm), shape->depth))
+            continue;
+        nk_byte_t const *a_row = shape->a + row * shape->a_stride, *b_row = shape->b + column * shape->b_stride;
+        bits[offset] = __float_as_uint(schedule->metric == nk_cross_metric_angular_k
+                                           ? nk_angular_rescaled_bf16_simt_(a_row, b_row, shape->depth)
+                                           : nk_euclidean_rescaled_bf16_simt_(a_row, b_row, shape->depth));
     }
 }
 
@@ -2430,8 +2447,8 @@ NUMKONG_DEVICE void nk_cross_drain_accumulator_blackwell_(nk_cross_schedule_blac
                                                   last);
         if (!last) continue;
         nk_size_t const chunk_column = first_column + tile_column;
-        nk_cross_finish_sums_blackwell_(schedule, control, bits, row, chunk_column, tile_column, dot_scale, row_norm,
-                                        row_byte_sum);
+        nk_cross_finish_sums_blackwell_(schedule, control, shape, bits, row, chunk_column, tile_column, dot_scale,
+                                        row_norm, row_byte_sum);
         // Bulk stores clip a row's end only to 16 bytes, so a chunk crossing it goes out by rows.
         if (arguments->c_mapped && chunk_column + 32 <= shape->column_count && tile_column + 32 <= columns &&
             (!nk_cross_symmetric_simt_(schedule->band) || chunk_column >= warp_first_row + 31)) {
@@ -3183,8 +3200,10 @@ NUMKONG_DEVICE nk_cross_control_blackwell_t *nk_cross_control_blackwell_(unsigne
  */
 NUMKONG_DEVICE void nk_cross_tile_bf16_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
+    nk_cross_schedule_blackwell_t schedule = nk_cross_schedule_blackwell_(
         &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    // BF16 squares share F32's range, so the epilogue recounts the cells whose norms leave it
+    schedule.input_dtype = nk_bf16_k;
     unsigned char *const stages = nk_cross_stages_blackwell_();
     nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
     nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);

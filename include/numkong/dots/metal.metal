@@ -110,6 +110,14 @@ inline bool nk_bf16_sumsq_in_range_metal_(float sumsq, uint depth) {
     return (bits >= 0x0D800000u && as_type<uint>(sumsq * padding) < 0x7E800000u) || bits > 0x7F800000u;
 }
 
+/** Whether a cross distance of @p depth BF16 values can stand on its F32 squared norms @p a_sumsq
+ *  and @p b_sumsq, as @c nk_cross_norms_in_range_bf16_serial_ decides: each zero, NaN, or in the
+ *  window of @c nk_bf16_sumsq_in_range_metal_. */
+inline bool nk_cross_norms_in_range_bf16_metal_(float a_sumsq, float b_sumsq, uint depth) {
+    return ((as_type<uint>(a_sumsq) & 0x7FFFFFFFu) == 0 || nk_bf16_sumsq_in_range_metal_(a_sumsq, depth)) &&
+           ((as_type<uint>(b_sumsq) & 0x7FFFFFFFu) == 0 || nk_bf16_sumsq_in_range_metal_(b_sumsq, depth));
+}
+
 /** The squares of the @p depth BF16 values at GPU address @p row_address in 32-bit digits of
  *  2^-266, each exact, rounded once to F32 on one thread. Outlined, so packs whose norms stay clear
  *  of F32's range never carry its digits. */
@@ -155,13 +163,16 @@ __attribute__((noinline)) float nk_bf16_sumsq_fixed_metal_(ulong row_address, ui
     return as_type<float>(min(result, 0x7F800000u));
 }
 
-/** A BF16 row's F32 squared norm in every lane: the @c simd_sum of the lanes' shares, as
+/** A BF16 row's F32 squared norm in lane zero: the @c simd_sum of the lanes' shares, as
  *  @c nk_bf16_lane_sumsq_metal_ gives them, or the row's fixed-point sum when that sum nears either
- *  end of F32's range. Callers publish it as is, as another float sum may flush a subnormal. */
+ *  end of F32's range; other lanes get the @c simd_sum. Callers publish lane zero's as is, as
+ *  another float sum may flush a subnormal. */
 float nk_bf16_sumsq_rescanned_metal_(ulong row_address, uint depth, uint lane, device uchar const *scales,
                                      float tensor_scale) {
     float const norm = simd_sum(nk_bf16_lane_sumsq_metal_(row_address, depth, lane, scales, tensor_scale));
-    return nk_bf16_sumsq_in_range_metal_(norm, depth) ? norm : nk_bf16_sumsq_fixed_metal_(row_address, depth);
+    // Only lane zero's norm is stored, so the others skip the thread-private digit scan
+    return lane != 0 || nk_bf16_sumsq_in_range_metal_(norm, depth) ? norm
+                                                                   : nk_bf16_sumsq_fixed_metal_(row_address, depth);
 }
 
 /** The launch record of a pack, laid out as the C launcher's record of the same name. It opens
@@ -287,6 +298,8 @@ enum nk_cross_metric_metal_t { nk_cross_dot_metal_k, nk_cross_angular_metal_k, n
 
 float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm);
 float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm);
+float nk_angular_rescaled_bf16_metal_(ulong a, ulong b, uint depth);
+float nk_euclidean_rescaled_bf16_metal_(ulong a, ulong b, uint depth);
 
 /** Whether a dot or either norm is subnormal, which the plain formulas would flush. */
 inline bool nk_f32_any_subnormal_metal_(uint dot_bits, uint a_bits, uint b_bits) {
@@ -450,6 +463,36 @@ void nk_cross_store_tile_f32_metal_(nk_cross_metric_metal_t metric, constant nk_
                 metric, nk_cross_cell_metal_(arguments, row, column), sums[row_step][column_step],
                 norms[0][row - first_row], norms[1][column - first_column]);
         }
+    }
+}
+
+/** Recounts from their rows the cells of a BF16 tile's @p side × @p side outputs at @p first_row,
+ *  @p first_column whose row or column norm leaves @c nk_cross_norms_in_range_bf16_metal_, after
+ *  the tile's store wrote them, as @c nk_cross_rescan_cells_bf16_simt_ does. Every thread of the
+ *  @p threads must reach it, as each simdgroup decides for the threadgroup. */
+void nk_cross_rescan_cells_bf16_metal_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
+                                       threadgroup float const *row_norms, threadgroup float const *column_norms,
+                                       uint side, uint first_row, uint first_column, uint thread_index, uint lane,
+                                       uint threads) {
+    // Every simdgroup reads every norm, so all reach the same verdict with no barrier
+    bool outside = false;
+    for (uint line = lane; line < side; line += 32)
+        outside = outside || !nk_cross_norms_in_range_bf16_metal_(row_norms[line], column_norms[line], arguments.depth);
+    if (!simd_any(outside)) return;
+    // The barrier orders the store's writes before any recount overwrites them
+    threadgroup_barrier(mem_flags::mem_device);
+    device uint *c = (device uint *)arguments.c;
+    for (uint cell = thread_index; cell < side * side; cell += threads) {
+        uint const tile_row = cell / side, tile_column = cell % side;
+        uint const row = first_row + tile_row, column = first_column + tile_column;
+        if (row >= arguments.rows_end || column >= arguments.column_count ||
+            (arguments.upper_triangle && column <= row) ||
+            nk_cross_norms_in_range_bf16_metal_(row_norms[tile_row], column_norms[tile_column], arguments.depth))
+            continue;
+        ulong const a_row = arguments.a + row * arguments.a_stride, b_row = arguments.b + column * arguments.b_stride;
+        c[row * arguments.c_stride + column] = as_type<uint>(
+            metric == nk_cross_angular_metal_k ? nk_angular_rescaled_bf16_metal_(a_row, b_row, arguments.depth)
+                                               : nk_euclidean_rescaled_bf16_metal_(a_row, b_row, arguments.depth));
     }
 }
 
@@ -773,6 +816,10 @@ void nk_cross_tile_bf16_metal_(nk_cross_metric_metal_t metric, constant nk_cross
         nk_cross_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     }
     nk_cross_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, sums);
+    if (metric != nk_cross_dot_metal_k)
+        nk_cross_rescan_cells_bf16_metal_(metric, arguments, (threadgroup float const *)shared.norms[0],
+                                          (threadgroup float const *)shared.norms[1], side, first_row, first_column,
+                                          thread_index, lane, nk_cross_threads_metal_k);
 }
 
 using nk_cross_shared_e4m3_metal_t = nk_cross_shared_metal_t;
@@ -1023,6 +1070,94 @@ float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
     int exponent;
     float const mantissa = nk_cross_float_mantissa_metal_(squared, exponent);
     return ldexp(sqrt(ldexp(mantissa, exponent & 1)), exponent >> 1);
+}
+
+/** Angular distance between the @p depth BF16 values at GPU addresses @p a and @p b, as
+ *  @c nk_angular_rescaled_bf16_simt_ recounts it: each row divided by its largest value's power of
+ *  two before the dot and norms, 0 for two zero rows, 1 for one, and NaN for a NaN or an infinity.
+ *  Bit tests stand in for the comparisons fast math drops. */
+__attribute__((noinline)) float nk_angular_rescaled_bf16_metal_(ulong a, ulong b, uint depth) {
+    device uchar const *a_values = (device uchar const *)a, *b_values = (device uchar const *)b;
+    uint a_largest = 0, b_largest = 0;
+    bool infinite = false;
+    for (uint i = 0; i != depth; ++i) {
+        uint const a_bits = as_type<uint>(nk_bf16_load_f32_metal_(a_values, i)) & 0x7FFFFFFFu;
+        uint const b_bits = as_type<uint>(nk_bf16_load_f32_metal_(b_values, i)) & 0x7FFFFFFFu;
+        if (a_bits > 0x7F800000u || b_bits > 0x7F800000u) return as_type<float>(0x7FC00000u);
+        infinite = infinite || a_bits == 0x7F800000u || b_bits == 0x7F800000u;
+        a_largest = max(a_largest, a_bits), b_largest = max(b_largest, b_bits);
+    }
+    if (infinite) return as_type<float>(0x7FC00000u);
+    if (a_largest == 0 && b_largest == 0) return 0;
+    if (a_largest == 0 || b_largest == 0) return 1;
+    uint a_unit = a_largest & 0x7F800000u, b_unit = b_largest & 0x7F800000u;
+    // Clamped to normal powers of two, whose exact inverses come from the bits and stay normal
+    a_unit = a_unit == 0 ? 0x00800000u : a_unit == 0x7F000000u ? 0x7E800000u : a_unit;
+    b_unit = b_unit == 0 ? 0x00800000u : b_unit == 0x7F000000u ? 0x7E800000u : b_unit;
+    float const a_inverse = as_type<float>(0x7F000000u - a_unit), b_inverse = as_type<float>(0x7F000000u - b_unit);
+    float dot = 0, a_sumsq = 0, b_sumsq = 0;
+    for (uint i = 0; i != depth; ++i) {
+        float const a_scaled = nk_bf16_load_f32_metal_(a_values, i) * a_inverse;
+        float const b_scaled = nk_bf16_load_f32_metal_(b_values, i) * b_inverse;
+        dot = fma(a_scaled, b_scaled, dot);
+        a_sumsq = fma(a_scaled, a_scaled, a_sumsq), b_sumsq = fma(b_scaled, b_scaled, b_sumsq);
+    }
+    if (dot == 0) return 1;
+    float const angular = 1 - dot * rsqrt(a_sumsq) * rsqrt(b_sumsq);
+    return angular < 0 ? 0.0f : angular;
+}
+
+/** Euclidean distance between the @p depth BF16 values at GPU addresses @p a and @p b, as
+ *  @c nk_euclidean_rescaled_bf16_simt_ recounts it: each difference and the residual its rounding
+ *  drops divided by the largest difference's power of two, their squares and cross term added
+ *  through Dot2, and +Inf only past the overflow midpoint by the sum's error bound. Bit tests stand
+ *  in for the comparisons fast math drops. */
+__attribute__((noinline)) float nk_euclidean_rescaled_bf16_metal_(ulong a, ulong b, uint depth) {
+    device uchar const *a_values = (device uchar const *)a, *b_values = (device uchar const *)b;
+    uint largest = 0;
+    bool infinite = false;
+    for (uint i = 0; i != depth; ++i) {
+        float const difference = nk_bf16_load_f32_metal_(a_values, i) - nk_bf16_load_f32_metal_(b_values, i);
+        uint const bits = as_type<uint>(difference) & 0x7FFFFFFFu;
+        if (bits > 0x7F800000u) return as_type<float>(0x7FC00000u);
+        // A difference of finite values past the range bounds the distance past it too
+        if (bits == 0x7F800000u) infinite = true;
+        else largest = max(largest, bits);
+    }
+    if (infinite) return as_type<float>(0x7F800000u);
+    if (largest == 0) return 0;
+    uint unit = largest & 0x7F800000u;
+    // Clamped to normal powers of two, whose exact inverses come from the bits and stay normal
+    unit = unit == 0 ? 0x00800000u : unit == 0x7F000000u ? 0x7E800000u : unit;
+    float const scale = as_type<float>(unit), inverse = as_type<float>(0x7F000000u - unit);
+    float sum = 0, compensation = 0;
+    for (uint i = 0; i != depth; ++i) {
+        float const a_value = nk_bf16_load_f32_metal_(a_values, i), b_value = nk_bf16_load_f32_metal_(b_values, i);
+        // Fast2Sum, larger operand first, recovers the residual a rounded difference drops
+        float const difference = a_value - b_value;
+        float const residual = fabs(a_value) >= fabs(b_value) ? (a_value - difference) - b_value
+                                                              : a_value - (difference + b_value);
+        float const rescaled = difference * inverse, rescaled_residual = residual * inverse;
+        float const multiplicands[3] = {rescaled, 2 * rescaled, rescaled_residual};
+        float const multipliers[3] = {rescaled, rescaled_residual, rescaled_residual};
+        for (uint term = 0; term != 3; ++term) {
+            float const product = multiplicands[term] * multipliers[term];
+            float const product_error = fma(multiplicands[term], multipliers[term], -product);
+            float const running_sum = sum + product, recovered_product = running_sum - sum;
+            compensation += (sum - (running_sum - recovered_product)) + (product - recovered_product) + product_error;
+            sum = running_sum;
+        }
+        // Fast2Sum folds the compensation back, so its own rounding grows with n rather than n²
+        float const renormalized = sum + compensation;
+        compensation -= renormalized - sum, sum = renormalized;
+    }
+    float const distance = sqrt(sum) * scale;
+    if (as_type<uint>(distance) < 0x7F000000u) return distance;
+    // The sum strays at most 16n × 2^-48 of itself, so only an excess past twice that overflows
+    float const grow = 0x1p127f * inverse, factor = grow * grow;
+    float const excess = (sum - 0x1.fffffep1f * factor) + compensation;
+    if (excess >= 0x1p-48f * factor + float(depth) * 0x1p-43f * sum) return as_type<float>(0x7F800000u);
+    return as_type<uint>(distance) < 0x7F800000u ? distance : 0x1.fffffep127f;
 }
 
 /** The compensated F32 pair @p squares plus the square of @p value. */

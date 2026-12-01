@@ -306,6 +306,28 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_cross_wide_times_serial_(nk_cross_wide_sum
     return value;
 }
 
+/** Whether a cross distance of @p depth BF16 values can stand on its F32 squared norms @p a_sumsq
+ *  and @p b_sumsq: each zero, NaN, or in the window @c nk_reduce_moments_in_range_bf16_serial_
+ *  keeps, where no product flushed past the norms and no sum overflows. */
+NUMKONG_CONSTEXPR int nk_cross_norms_in_range_bf16_serial_(nk_f32_t a_sumsq, nk_f32_t b_sumsq,
+                                                           nk_size_t depth) NUMKONG_STREAMABLE_ {
+    return (a_sumsq == 0 || nk_reduce_moments_in_range_bf16_serial_(a_sumsq, depth)) &&
+           (b_sumsq == 0 || nk_reduce_moments_in_range_bf16_serial_(b_sumsq, depth));
+}
+
+/** Whether each of the @p count F32 squared norms @p norms of BF16 rows @p depth deep stands, as
+ *  @c nk_cross_norms_in_range_bf16_serial_ decides, without branches, so the scan vectorizes. */
+NUMKONG_INLINE int nk_cross_all_in_range_bf16_serial_(nk_f32_t const *norms, nk_size_t count, nk_size_t depth) {
+    nk_f32_t const padding = 1 + (4.0f * (nk_f32_t)depth + 256) * 0x1p-24f;
+    int outside = 0;
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_f32_t norm;
+        nk_copy_bytes_(&norm, (nk_byte_t const *)norms + index * sizeof(norm), sizeof(norm));
+        outside |= (norm != 0) & (norm == norm) & ((norm < 0x1p-100f) | (norm * padding >= 0x1p126f));
+    }
+    return !outside;
+}
+
 /*  Metrics of one pair from its wide dot and wide squared norms, tensor scales applied, rounding
  *  once: the exact paths of block-scaled kernels finish through them. */
 
@@ -360,6 +382,38 @@ NUMKONG_INLINE nk_u8_t const *nk_cross_packed_scales_serial_(void const *b_packe
     return (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
            (nk_size_t)header->column_count * header->depth_padded_values * packed_value_bytes +
            column * header->scales_stride;
+}
+
+/** The BF16 values of packed column @p column: row-major in every pack the generic packer writes,
+ *  and in Power MMA's 8-column panels, whose 16-byte depth chunks hold columns 0-3, then 4-7, as
+ *  32-bit pairs, as @c nk_dots_pack_panels_b32_powermma_ writes them. */
+NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_serial_(void const *b_packed, nk_size_t column) {
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_byte_t const *values = (nk_byte_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_size_t const share = (nk_size_t)header->depth_padded_values * sizeof(nk_bf16_t);
+    nk_bf16_strided_t column_values = {values + column * share, 2 * sizeof(nk_bf16_t), sizeof(nk_bf16_t)};
+    if (header->capability == nk_cap_powermma_k)
+        column_values.first = values + column / 8 * 8 * share + column % 8 / 4 * 16 + column % 4 * 4,
+        column_values.pair_stride = 32;
+    return column_values;
+}
+
+/** Recounts from their rows the @p metric distances @p results of BF16 row @p row, of squared norm
+ *  @p row_sumsq, against @p columns rows from @p columns_first, @p stride bytes apart, of squared
+ *  norms @p column_norms, where @c nk_cross_norms_in_range_bf16_serial_ refuses the pair. */
+NUMKONG_OUTLINED void nk_cross_rescan_symmetric_bf16_serial_(nk_kernel_kind_t metric, nk_bf16_t const *row,
+                                                             nk_f32_t row_sumsq, nk_bf16_t const *columns_first,
+                                                             nk_size_t stride, nk_f32_t const *column_norms,
+                                                             nk_size_t columns, nk_size_t depth, nk_f32_t *results) {
+    for (nk_size_t column = 0; column < columns; ++column) {
+        if (nk_cross_norms_in_range_bf16_serial_(row_sumsq, column_norms[column], depth)) continue;
+        nk_bf16_strided_t const column_values = {(nk_byte_t const *)columns_first + column * stride,
+                                                 2 * sizeof(nk_bf16_t), sizeof(nk_bf16_t)};
+        nk_f32_t const distance = metric == nk_kernel_angular_k
+                                      ? nk_angular_rescaled_bf16_serial_(row, column_values, depth)
+                                      : nk_euclidean_rescaled_bf16_serial_(row, column_values, depth);
+        nk_copy_bytes_((nk_byte_t *)results + column * sizeof(distance), &distance, sizeof(distance));
+    }
 }
 
 /** Copies @p blocks raw scale bytes into a packed row of @p stride bytes, zeroing the rest; raw
@@ -4098,6 +4152,10 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;   \
         nk_##norm_value_type##_t const *b_norms = (nk_##norm_value_type##_t const *)((char const *)header +         \
                                                                                      header->norms_offset);         \
+        /* Only BF16 sums leave F32's range, so only its cells past the norm window recount */                      \
+        int const columns_in_range = nk_##input_type_name##_k != nk_bf16_k ||                                       \
+                                     nk_cross_all_in_range_bf16_serial_((nk_f32_t const *)b_norms, column_count,    \
+                                                                        depth);                                     \
                                                                                                                     \
         for (nk_size_t row_index = 0; row_index < rows; ++row_index) {                                              \
             nk_##input_value_type##_t const *a_row = (nk_##input_value_type##_t const *)((char const *)a.elements + \
@@ -4124,6 +4182,23 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                 partial_load_fn(b_norms + column_index, &norms_vec, column_count - column_index);                   \
                 from_dot_fn(&dots_vec, query_norm, &norms_vec, &results_vec);                                       \
                 partial_store_fn(&results_vec, r_row_out + column_index, column_count - column_index);              \
+            }                                                                                                       \
+            nk_f32_t const row_norm = (nk_f32_t)query_norm;                                                         \
+            int const row_in_range = nk_##input_type_name##_k != nk_bf16_k ||                                       \
+                                     (columns_in_range &&                                                           \
+                                      nk_cross_norms_in_range_bf16_serial_(row_norm, row_norm, depth));             \
+            nk_bf16_t const *a_values = (nk_bf16_t const *)a_row;                                                   \
+            for (nk_size_t column = 0; !row_in_range && column < column_count; ++column) {                          \
+                nk_##norm_value_type##_t column_norm;                                                               \
+                nk_copy_bytes_(&column_norm, (nk_byte_t const *)b_norms + column * sizeof(column_norm),             \
+                               sizeof(column_norm));                                                                \
+                if (nk_cross_norms_in_range_bf16_serial_(row_norm, (nk_f32_t)column_norm, depth)) continue;         \
+                nk_bf16_strided_t const b_values = nk_cross_packed_column_bf16_serial_(b_packed_buffer, column);    \
+                nk_##final_result_type##_t const distance = (nk_##final_result_type##_t)(                           \
+                    nk_kernel_##metric_name##_k == nk_kernel_angular_k                                              \
+                        ? nk_angular_rescaled_bf16_serial_(a_values, b_values, depth)                               \
+                        : nk_euclidean_rescaled_bf16_serial_(a_values, b_values, depth));                           \
+                nk_copy_bytes_((nk_byte_t *)r_row_out + column * sizeof(distance), &distance, sizeof(distance));    \
             }                                                                                                       \
         }                                                                                                           \
         return nk_success_k;                                                                                        \
@@ -4176,6 +4251,11 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                 nk_cross_row_norm_(column_norms[col - column_chunk_start], norm_value_type, compute_norm_fn,           \
                                    input_type_name, column_vector, depth, dimensions_per_value, vectors, col);         \
             }                                                                                                          \
+            /* Only BF16 sums leave F32's range, so only its cells past the norm window recount */                     \
+            int const chunk_in_range = nk_##input_type_name##_k != nk_bf16_k ||                                        \
+                                       nk_cross_all_in_range_bf16_serial_((nk_f32_t const *)column_norms,              \
+                                                                          column_chunk_end - column_chunk_start,       \
+                                                                          depth);                                      \
                                                                                                                        \
             /* Sweep assigned rows against this column chunk */                                                        \
             for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {                                \
@@ -4204,6 +4284,17 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                     from_dot_fn(&dots_vec, sumsq_i, &norms_vec, &results_vec);                                         \
                     partial_store_fn(&results_vec, r_out + j, column_chunk_end - j);                                   \
                 }                                                                                                      \
+                int const row_in_range = nk_##input_type_name##_k != nk_bf16_k ||                                      \
+                                         (chunk_in_range && nk_cross_norms_in_range_bf16_serial_(                      \
+                                                                (nk_f32_t)sumsq_i, (nk_f32_t)sumsq_i, depth));         \
+                if (!row_in_range)                                                                                     \
+                    nk_cross_rescan_symmetric_bf16_serial_(                                                            \
+                        nk_kernel_##metric_name##_k,                                                                   \
+                        (nk_bf16_t const *)((nk_byte_t const *)vectors.elements + row_index * stride),                 \
+                        (nk_f32_t)sumsq_i,                                                                             \
+                        (nk_bf16_t const *)((nk_byte_t const *)vectors.elements + j_start * stride), stride,           \
+                        (nk_f32_t const *)&column_norms[j_start - column_chunk_start], column_chunk_end - j_start,     \
+                        depth, (nk_f32_t *)(r_out + j_start));                                                         \
             }                                                                                                          \
         }                                                                                                              \
                                                                                                                        \

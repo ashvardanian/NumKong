@@ -128,7 +128,7 @@ NUMKONG_API nk_status_t nk_angular_bf16_svebfdot(nk_bf16_t const *a_enum, nk_bf1
     nk_f32_t ab = nk_svaddv_f32_(svptrue_b32(), ab_f32x);
     nk_f32_t a2 = nk_svaddv_f32_(svptrue_b32(), a2_f32x);
     nk_f32_t b2 = nk_svaddv_f32_(svptrue_b32(), b2_f32x);
-    *result = nk_angular_normalize_f32_neon_(ab, a2, b2);
+    *result = nk_angular_rescan_bf16_serial_(a_enum, b_enum, n, a2, b2, nk_angular_normalize_f32_neon_(ab, a2, b2));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL

@@ -465,8 +465,11 @@ void nk_cross_tile_bf16_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
         if (tile.is_valid_element(index)) tile[index] = 0;
     multiply.run(a_tile, b_tile, tile);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
-    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
-                                (threadgroup float const *)&shared.norms[0][0]);
+    threadgroup float const *norms = (threadgroup float const *)&shared.norms[0][0];
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
+    if (metric != nk_cross_dot_metal_k)
+        nk_cross_rescan_cells_bf16_metal_(metric, arguments, norms, norms + side, side, first_row, first_column,
+                                          thread_index, lane, nk_cross_simdgroups_apple10_k * 32);
 }
 
 /*  The 8-, 6- and 4-bit float tiles are @b [64,64] tiles over formats @c matmul2d cannot read,

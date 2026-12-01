@@ -86,6 +86,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_genoa(nk_bf16_t const *a, nk_bf16_t cons
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    nk_bf16_t const *const a_row = a, *const b_row = b;
+    nk_size_t const depth = n;
     __m512 dot_product_f32x16 = _mm512_setzero_ps();
     __m512 a_norm_sq_f32x16 = _mm512_setzero_ps();
     __m512 b_norm_sq_f32x16 = _mm512_setzero_ps();
@@ -114,7 +116,9 @@ nk_angular_bf16_genoa_cycle:
     nk_f32_t dot_product_f32 = nk_reduce_add_f32x16_skylake_(dot_product_f32x16);
     nk_f32_t a_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(a_norm_sq_f32x16);
     nk_f32_t b_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(b_norm_sq_f32x16);
-    *result = nk_angular_normalize_f32_haswell_(dot_product_f32, a_norm_sq_f32, b_norm_sq_f32);
+    *result = nk_angular_rescan_bf16_serial_(
+        a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32,
+        nk_angular_normalize_f32_haswell_(dot_product_f32, a_norm_sq_f32, b_norm_sq_f32));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL

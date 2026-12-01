@@ -609,6 +609,7 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_bf16_rvv_(nk_bf16_t const *a, vo
     nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
                                                       header->column_count * header->depth_padded_values *
                                                           sizeof(nk_f32_t));
+    int const columns_in_range = nk_cross_all_in_range_bf16_serial_(target_norms, columns, depth);
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_bf16_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -627,6 +628,12 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_bf16_rvv_(nk_bf16_t const *a, vo
             norms_ptr += vector_length;
             count_columns -= vector_length;
         }
+        int const row_in_range = columns_in_range &&
+                                 nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, query_norm_sq_f32, depth);
+        for (nk_size_t column = 0; !row_in_range && column < columns; ++column)
+            if (!nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, target_norms[column], depth))
+                result_row[column] = nk_angular_rescaled_bf16_serial_(
+                    a_row, nk_cross_packed_column_bf16_rvv_(b_packed, column), depth);
     }
 }
 
@@ -637,6 +644,7 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_bf16_rvv_(nk_bf16_t const *a, 
     nk_f32_t const *target_norms = (nk_f32_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
                                                       header->column_count * header->depth_padded_values *
                                                           sizeof(nk_f32_t));
+    int const columns_in_range = nk_cross_all_in_range_bf16_serial_(target_norms, columns, depth);
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_bf16_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
@@ -658,6 +666,12 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_bf16_rvv_(nk_bf16_t const *a, 
             norms_ptr += vector_length;
             count_columns -= vector_length;
         }
+        int const row_in_range = columns_in_range &&
+                                 nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, query_norm_sq_f32, depth);
+        for (nk_size_t column = 0; !row_in_range && column < columns; ++column)
+            if (!nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, target_norms[column], depth))
+                result_row[column] = nk_euclidean_rescaled_bf16_serial_(
+                    a_row, nk_cross_packed_column_bf16_rvv_(b_packed, column), depth);
     }
 }
 
@@ -677,6 +691,7 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_bf16_rvv_(nk_bf16_t const *ve
         for (nk_size_t col = chunk_start; col < chunk_end; ++col)
             norms_cache[col - chunk_start] = nk_dots_reduce_sumsq_bf16_rvv_(vectors + col * stride_elements, depth,
                                                                             sizeof(nk_bf16_t));
+        int const chunk_in_range = nk_cross_all_in_range_bf16_serial_(norms_cache, chunk_end - chunk_start, depth);
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
@@ -696,6 +711,11 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_bf16_rvv_(nk_bf16_t const *ve
                 norms_ptr += vector_length;
                 count_remaining -= vector_length;
             }
+            if (!chunk_in_range || !nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, query_norm_sq_f32, depth))
+                nk_cross_rescan_symmetric_bf16_serial_(
+                    nk_kernel_angular_k, vectors + row_index * stride_elements, query_norm_sq_f32,
+                    vectors + col_start * stride_elements, stride_elements * sizeof(nk_bf16_t),
+                    norms_cache + (col_start - chunk_start), chunk_end - col_start, depth, result_row + col_start);
         }
     }
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index)
@@ -718,6 +738,7 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_bf16_rvv_(nk_bf16_t const *
         for (nk_size_t col = chunk_start; col < chunk_end; ++col)
             norms_cache[col - chunk_start] = nk_dots_reduce_sumsq_bf16_rvv_(vectors + col * stride_elements, depth,
                                                                             sizeof(nk_bf16_t));
+        int const chunk_in_range = nk_cross_all_in_range_bf16_serial_(norms_cache, chunk_end - chunk_start, depth);
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
@@ -741,6 +762,11 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_bf16_rvv_(nk_bf16_t const *
                 norms_ptr += vector_length;
                 count_remaining -= vector_length;
             }
+            if (!chunk_in_range || !nk_cross_norms_in_range_bf16_serial_(query_norm_sq_f32, query_norm_sq_f32, depth))
+                nk_cross_rescan_symmetric_bf16_serial_(
+                    nk_kernel_euclidean_k, vectors + row_index * stride_elements, query_norm_sq_f32,
+                    vectors + col_start * stride_elements, stride_elements * sizeof(nk_bf16_t),
+                    norms_cache + (col_start - chunk_start), chunk_end - col_start, depth, result_row + col_start);
         }
     }
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index)

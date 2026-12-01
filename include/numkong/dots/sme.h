@@ -265,6 +265,18 @@ typedef struct {
     nk_capability_t capability;
 } nk_dots_sme_packed_header_t;
 
+/** The BF16 values of packed column @p column: in its column tile, one pair per depth step of
+ *  @c svl_bytes each, at the vector length the pack recorded rather than the one running now. */
+NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_sme_(void const *b_packed, nk_size_t column) {
+    nk_dots_sme_packed_header_t const *header = (nk_dots_sme_packed_header_t const *)b_packed;
+    nk_size_t const vector_bytes = header->svl_bytes, lanes = vector_bytes / sizeof(nk_f32_t);
+    nk_bf16_strided_t const column_values = {(nk_byte_t const *)b_packed + sizeof(nk_dots_sme_packed_header_t) +
+                                                 column / lanes * header->depth_tile_count * vector_bytes +
+                                                 column % lanes * 2 * sizeof(nk_bf16_t),
+                                             vector_bytes, sizeof(nk_bf16_t)};
+    return column_values;
+}
+
 /*  Selective ZA tile zeroing masks for `svzero_mask_za(mask)`, which zero individual tiles without
  *  destroying other accumulators. ZA.S tile t is bits t and t + 4; ZA.D tile t is bit t. */
 enum {

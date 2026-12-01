@@ -152,6 +152,23 @@ typedef struct {
     nk_align_(64) nk_bf16_t data[16][16][2];
 } nk_dots_bf16_b32x16_sapphireamx_t;
 
+/** The BF16 values of packed column @p column: in a full column tile, pair-interleaved B tiles one
+ *  after another along the depth, and past the full tiles, a plain row of the edge region. */
+NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_sapphireamx_(void const *b_packed, nk_size_t column) {
+    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
+    nk_size_t const tiled_columns = (nk_size_t)header->full_column_tiles * 16;
+    nk_bf16_strided_t column_values = {
+        (nk_byte_t const *)b_packed + sizeof(nk_dots_amx_packed_header_t) +
+            column / 16 * header->full_depth_tiles * sizeof(nk_dots_bf16_b32x16_sapphireamx_t) +
+            column % 16 * 2 * sizeof(nk_bf16_t),
+        16 * 2 * sizeof(nk_bf16_t), sizeof(nk_bf16_t)};
+    if (column >= tiled_columns)
+        column_values.first = (nk_byte_t const *)b_packed + header->column_edge_offset +
+                              (column - tiled_columns) * header->depth * sizeof(nk_bf16_t),
+        column_values.pair_stride = 2 * sizeof(nk_bf16_t);
+    return column_values;
+}
+
 /*  BF16 output state: 16 × 16 F32 accumulator tile.
  *  Holds partial sums during depth-dimension accumulation. */
 typedef struct {

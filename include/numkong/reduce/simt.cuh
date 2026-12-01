@@ -348,11 +348,13 @@ NUMKONG_DEVICE void nk_reduce_compensated_moments_merge_simt_(nk_reduce_compensa
     state->sum_compensation += other->sum_compensation, state->sumsq_compensation += other->sumsq_compensation;
 }
 
-/** Adds the block's compensated sums in @p state to the outputs. */
+/** Adds the block's compensated sums in @p state to the outputs, each without its compensation
+ *  where an overflow left the two summing to NaN, as the serial F64 moments keep them. */
 NUMKONG_DEVICE void nk_reduce_compensated_moments_store_simt_(nk_reduce_compensated_moments_t const *state,
                                                               nk_reduce_arguments_t const *arguments) {
-    atomicAdd((nk_f64_t *)arguments->first, state->sum + state->sum_compensation);
-    atomicAdd((nk_f64_t *)arguments->second, state->sumsq + state->sumsq_compensation);
+    nk_f64_t const sum = state->sum + state->sum_compensation, sumsq = state->sumsq + state->sumsq_compensation;
+    atomicAdd((nk_f64_t *)arguments->first, nk_f64_is_nan_simt_(sum) ? state->sum : sum);
+    atomicAdd((nk_f64_t *)arguments->second, nk_f64_is_nan_simt_(sumsq) ? state->sumsq : sumsq);
 }
 
 /** One thread's or one block's signed sums: a 128-bit sum and a saturating sum of squares. */

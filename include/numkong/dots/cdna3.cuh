@@ -505,6 +505,25 @@ NUMKONG_DEVICE void nk_cross_finish_tile_cdna3_(
         }
 }
 
+/** @c nk_cross_rescan_cells_bf16_simt_ for a BF16 tile of @p shared statistics, whose stages fill
+ *  the 64 KiB of LDS that @c __syncthreads_or would take more of: every wavefront votes on every
+ *  norm, so all reach one verdict before the barrier. Every thread must reach it. */
+NUMKONG_DEVICE void nk_cross_rescan_cells_bf16_cdna3_(nk_diagonal_band_t band, nk_cross_metric_t metric,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_shared_cdna3_t const *shared, nk_size_t first_row,
+                                                      nk_size_t first_column) {
+    nk_fui32_t const *row_norms = shared->statistics, *column_norms = shared->statistics + nk_cross_tile_cdna3_k;
+    int outside = 0;
+    for (unsigned line = threadIdx.x % nk_warp_lanes_rocm_(); line < nk_cross_tile_cdna3_k;
+         line += nk_warp_lanes_rocm_())
+        outside |= !nk_cross_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f, arguments->depth);
+    if (!__any(outside)) return;
+    // The barrier orders the store's writes before any recount overwrites them
+    __syncthreads();
+    nk_cross_recount_cells_bf16_simt_(band, metric, arguments, first_row, first_column, nk_cross_tile_cdna3_k,
+                                      row_norms, column_norms);
+}
+
 #pragma endregion Tile
 
 /*  The @c rocm B32 tile over the F16 pairs that the Float8, Float6 and Float4 codes widen into. */
@@ -850,6 +869,8 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna3_(nk_cross_metric_t metric, nk_diago
         nk_cross_finish_tile_cdna3_(nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, 1.0f, metric, band, arguments,
                                     &shared, first_row, first_column, slabs, accumulators, integer_norms, real_norms,
                                     sums);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_rescan_cells_bf16_cdna3_(band, metric, arguments, &shared, first_row, first_column);
     }
 }
 

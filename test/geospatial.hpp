@@ -635,13 +635,18 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
         return stats.expect_status(backend.synchronize());
     };
     pack_sea();
-    using mast_case_t = std::tuple<float, double, bool>;
-    for (auto const [column, refraction, visible] :
+    struct mast_case_t {
+        float column;
+        double refraction;
+        bool visible;
+    };
+    for (mast_case_t const mast :
          {mast_case_t {224.0f, 0.0, true}, mast_case_t {228.0f, 0.0, false}, mast_case_t {228.0f, 1.0 / 7, true}}) {
-        raw_t const masts[6] = {0.0f, 0.0f, 10.0f, column, 0.0f, 10.0f};
+        raw_t const masts[6] = {0.0f, 0.0f, 10.0f, mast.column, 0.0f, 10.0f};
         std::memcpy(sea_values, masts, sizeof(masts));
-        if (clear(1, nullptr, refraction))
-            stats.expect_true((seen[0] > 0) == visible, "masts over a flat sea break the horizon at their distance");
+        if (clear(1, nullptr, mast.refraction))
+            stats.expect_true((seen[0] > 0) == mast.visible,
+                              "masts over a flat sea break the horizon at their distance");
     }
     sea_values[3] = 490.0f;
     if (clear(1, nullptr, 1.0))

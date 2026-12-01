@@ -584,6 +584,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t c
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    nk_bf16_t const *const a_row = a, *const b_row = b;
+    nk_size_t const depth = n;
     nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
     nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
     nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
@@ -617,7 +619,8 @@ nk_angular_bf16_powervsx_cycle:
     nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
     nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
     nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
-    *result = nk_angular_normalize_f32_powervsx_(ab, a2, b2);
+    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2,
+                                             nk_angular_normalize_f32_powervsx_(ab, a2, b2));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL

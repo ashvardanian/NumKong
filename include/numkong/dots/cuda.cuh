@@ -453,6 +453,9 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cuda_(nk_cross_metric_t metric, nk_diagon
             nk_cross_publish_norms_b32_simt_(band, arguments, first_column, a_norms, b_norms, norms);
         }
         nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, sums, norms);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_rescan_cells_bf16_simt_(band, metric, arguments, first_row, first_column, nk_cross_tile_simt_k,
+                                             norms[0], norms[1]);
     }
 }
 

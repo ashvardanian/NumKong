@@ -417,7 +417,7 @@ nk_angular_bf16_v128relaxed_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
-    *result = nk_angular_normalize_f32_v128_(ab, a2, b2);
+    *result = nk_angular_rescan_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL
