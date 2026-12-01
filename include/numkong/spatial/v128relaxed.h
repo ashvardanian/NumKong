@@ -136,7 +136,8 @@ NUMKONG_API nk_status_t nk_euclidean_f64_v128relaxed(nk_f64_t const *a, nk_f64_t
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t l2sq;
     nk_squared_distance_f64_v128relaxed_(a, b, n, &l2sq);
-    *result = wasm_f64x2_extract_lane(wasm_f64x2_sqrt(wasm_f64x2_splat(l2sq)), 0);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n,
+                                              wasm_f64x2_extract_lane(wasm_f64x2_sqrt(wasm_f64x2_splat(l2sq)), 0));
     return nk_success_k;
 }
 
@@ -355,7 +356,8 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_v128relaxed(nk_bf16_t const *a, nk_bf1
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t l2sq;
     nk_squared_distance_bf16_v128relaxed_(a, b, n, &l2sq);
-    *result = wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n,
+                                               wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
     return nk_success_k;
 }
 

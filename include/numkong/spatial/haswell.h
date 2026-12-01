@@ -34,6 +34,7 @@
 #include "numkong/cast/haswell.h"   // `nk_partial_load_f16x8_to_f32x8_haswell_`
 #include "numkong/dot/haswell.h"    // `nk_dot_f32x4_state_haswell_t`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_f32x8_haswell_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -692,8 +693,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_haswell(nk_bf16_t const *a, nk_bf16_
 NUMKONG_API nk_status_t nk_euclidean_bf16_haswell(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_haswell_(a, b, n, result);
-    *result = _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(*result)));
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_haswell_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
     return nk_success_k;
 }
 
@@ -987,8 +989,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_haswell(nk_f64_t const *a, nk_f64_t c
 NUMKONG_API nk_status_t nk_euclidean_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                  nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_f64_haswell_(a, b, n, result);
-    *result = _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(*result)));
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_haswell_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(distance_sq))));
     return nk_success_k;
 }
 

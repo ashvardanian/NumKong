@@ -6,8 +6,9 @@
  *
  *  @sa c/numkong/spatial.h
  *
- *  Zvfbfwma adds @c vfwmaccbf16, a widening fused multiply-accumulate of bf16 × bf16 into f32, and
- *  L2 distances expand (a − b)² = a² + b² − 2 × a × b so that every accumulation goes through it.
+ *  Zvfbfwma adds @c vfwmaccbf16, a widening fused multiply-accumulate of bf16 × bf16 into f32,
+ *  which angular distances accumulate through. L2 distances widen with @c vfwcvtbf16 and square F32
+ *  differences instead, as a² + b² − 2 × a × b cancels for close vectors.
  *
  *  Requires RVV 1.0 with Zvfbfwma, from GCC 14 or Clang 18.
  */
@@ -33,11 +34,8 @@ extern "C" {
 
 NUMKONG_INLINE void nk_squared_distance_bf16_rvvbf16_(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                                       nk_size_t count_scalars, nk_f32_t *result) {
-    // Per-lane accumulators — deferred horizontal reduction
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
-    vfloat32m2_t sq_sum_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length); // a² + b²
-    vfloat32m2_t ab_sum_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length); // a × b
-
+    vfloat32m2_t sum_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);
     for (nk_size_t vector_length; count_scalars > 0;
          count_scalars -= vector_length, a_scalars += vector_length, b_scalars += vector_length) {
         vector_length = __riscv_vsetvl_e16m1(count_scalars);
@@ -45,20 +43,13 @@ NUMKONG_INLINE void nk_squared_distance_bf16_rvvbf16_(nk_bf16_t const *a_scalars
         vuint16m1_t b_u16m1 = __riscv_vle16_v_u16m1((unsigned short const *)b_scalars, vector_length);
         vbfloat16m1_t a_bf16m1 = __riscv_vreinterpret_v_u16m1_bf16m1(a_u16m1);
         vbfloat16m1_t b_bf16m1 = __riscv_vreinterpret_v_u16m1_bf16m1(b_u16m1);
-
-        // Accumulate a², b², and a × b per-lane (no per-iteration reduction)
-        sq_sum_f32m2 = __riscv_vfwmaccbf16_vv_f32m2_tu(sq_sum_f32m2, a_bf16m1, a_bf16m1, vector_length);
-        sq_sum_f32m2 = __riscv_vfwmaccbf16_vv_f32m2_tu(sq_sum_f32m2, b_bf16m1, b_bf16m1, vector_length);
-        ab_sum_f32m2 = __riscv_vfwmaccbf16_vv_f32m2_tu(ab_sum_f32m2, a_bf16m1, b_bf16m1, vector_length);
+        vfloat32m2_t a_f32m2 = __riscv_vfwcvtbf16_f_f_v_f32m2(a_bf16m1, vector_length);
+        vfloat32m2_t b_f32m2 = __riscv_vfwcvtbf16_f_f_v_f32m2(b_bf16m1, vector_length);
+        vfloat32m2_t diff_f32m2 = __riscv_vfsub_vv_f32m2(a_f32m2, b_f32m2, vector_length);
+        sum_f32m2 = __riscv_vfmacc_vv_f32m2_tu(sum_f32m2, diff_f32m2, diff_f32m2, vector_length);
     }
-
-    // Single horizontal reduction after the loop
     vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
-    nk_f32_t sq_sum = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(sq_sum_f32m2, zero_f32m1, max_vector_length));
-    nk_f32_t ab_sum = __riscv_vfmv_f_s_f32m1_f32(
-        __riscv_vfredusum_vs_f32m2_f32m1(ab_sum_f32m2, zero_f32m1, max_vector_length));
-    *result = sq_sum - 2.0f * ab_sum;
+    *result = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m2_f32m1(sum_f32m2, zero_f32m1, max_vector_length));
 }
 
 #if NUMKONG_TARGET_RVVBF16
@@ -72,11 +63,11 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_rvvbf16(nk_bf16_t const *a_scalars, 
 NUMKONG_API nk_status_t nk_euclidean_bf16_rvvbf16(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                                   nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_rvvbf16_(a_scalars, b_scalars, count_scalars, result);
-    // Handle potential negative values from floating point errors
-    *result = *result < 0.0f
-                  ? 0.0f
-                  : __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(*result, 1), 1));
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_rvvbf16_(a_scalars, b_scalars, count_scalars, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(
+        a_scalars, b_scalars, count_scalars,
+        __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(distance_sq, 1), 1)));
     return nk_success_k;
 }
 

@@ -108,6 +108,114 @@ NUMKONG_INLINE void nk_sqeuclidean_f64_serial_(nk_f64_t const *a, nk_f64_t const
     *result = nk_f64_compensated_sum_(sum, compensation);
 }
 
+/** Euclidean distance between @p n F64 values, each difference divided by the largest one's power
+ *  of two before squaring, so the largest square stays in range, and IEEE NaN or +Inf when a
+ *  difference is not finite. */
+NUMKONG_OUTLINED nk_f64_t nk_euclidean_rescaled_f64_serial_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n) {
+    nk_f64_t largest = 0;
+    int infinite = 0;
+    for (nk_size_t i = 0; i != n; ++i) {
+        nk_f64_t const magnitude = nk_f64_abs_(a[i] - b[i]);
+        if (magnitude != magnitude) return magnitude;
+        // A difference of finite values past the range bounds the distance past it too
+        if (magnitude == NUMKONG_F64_INF) infinite = 1;
+        else largest = magnitude > largest ? magnitude : largest;
+    }
+    if (infinite) return NUMKONG_F64_INF;
+    if (largest == 0) return 0;
+    nk_fui64_t unit;
+    unit.f = largest, unit.u &= 0x7FF0000000000000ull;
+    // Clamped to normal powers of two, so the inverse stays normal under flush-to-zero too
+    unit.u = unit.u == 0 ? 0x0010000000000000ull : unit.u == 0x7FE0000000000000ull ? 0x7FD0000000000000ull : unit.u;
+    nk_f64_t const inverse = 1 / unit.f;
+    nk_f64_t sum = 0, compensation = 0;
+    for (nk_size_t i = 0; i != n; ++i) {
+        // Fast2Sum, larger operand first, recovers the residual a rounded difference drops
+        nk_f64_t const difference = a[i] - b[i];
+        nk_f64_t const residual = nk_f64_abs_(a[i]) >= nk_f64_abs_(b[i]) ? (a[i] - difference) - b[i]
+                                                                         : a[i] - (difference + b[i]);
+        nk_f64_t const rescaled = difference * inverse, rescaled_residual = residual * inverse;
+        nk_dot2_f64_serial_(&sum, &compensation, rescaled, rescaled);
+        nk_dot2_f64_serial_(&sum, &compensation, 2 * rescaled, rescaled_residual);
+        nk_dot2_f64_serial_(&sum, &compensation, rescaled_residual, rescaled_residual);
+        // Fast2Sum folds the compensation back, so its own rounding grows with n rather than n²
+        nk_f64_t const renormalized = sum + compensation;
+        compensation -= renormalized - sum, sum = renormalized;
+    }
+    nk_f64_t const distance = nk_sqrt_f64_serial_(sum) * unit.f;
+    if (distance < 0x1p1023) return distance;
+    // The sum strays at most 16n × 2^-106 of itself, so only an excess past twice that overflows
+    nk_f64_t const grow = 0x1p1023 / unit.f, factor = grow * grow;
+    nk_f64_t const excess = (sum - 0x1.fffffffffffffp1 * factor) + compensation;
+    if (excess >= 0x1p-106 * factor + (nk_f64_t)n * 0x1p-101 * sum) return NUMKONG_F64_INF;
+    return distance < NUMKONG_F64_INF ? distance : 0x1.fffffffffffffp1023;
+}
+
+/** Euclidean distance @p distance between @p n F64 values, recomputed when its squares left the
+ *  range: overflowed, or fell into subnormals or to zero. */
+NUMKONG_INLINE nk_f64_t nk_euclidean_rescan_f64_serial_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
+                                                        nk_f64_t distance) {
+    return distance >= 0x1p-484 && distance < NUMKONG_F64_INF ? distance : nk_euclidean_rescaled_f64_serial_(a, b, n);
+}
+
+/** Euclidean distance between @p n BF16 values in F32, each difference divided by the largest one's
+ *  power of two before squaring, so the largest square stays in range, and IEEE NaN or +Inf when a
+ *  difference is not finite. */
+NUMKONG_OUTLINED nk_f32_t nk_euclidean_rescaled_bf16_serial_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n) {
+    nk_f32_t largest = 0, a_value, b_value;
+    int infinite = 0;
+    for (nk_size_t i = 0; i != n; ++i) {
+        nk_bf16_to_f32_serial_(a + i, &a_value), nk_bf16_to_f32_serial_(b + i, &b_value);
+        nk_f32_t const magnitude = nk_f32_abs_(a_value - b_value);
+        if (magnitude != magnitude) return magnitude;
+        // A difference of finite values past the range bounds the distance past it too
+        if (magnitude == NUMKONG_F32_INF) infinite = 1;
+        else largest = magnitude > largest ? magnitude : largest;
+    }
+    if (infinite) return NUMKONG_F32_INF;
+    if (largest == 0) return 0;
+    nk_fui32_t unit;
+    unit.f = largest, unit.u &= 0x7F800000u;
+    // Clamped to normal powers of two, so the inverse stays normal under flush-to-zero too
+    unit.u = unit.u == 0 ? 0x00800000u : unit.u == 0x7F000000u ? 0x7E800000u : unit.u;
+    nk_f32_t const inverse = 1 / unit.f;
+    nk_f32_t sum = 0, compensation = 0;
+    for (nk_size_t i = 0; i != n; ++i) {
+        nk_bf16_to_f32_serial_(a + i, &a_value), nk_bf16_to_f32_serial_(b + i, &b_value);
+        // Fast2Sum, larger operand first, recovers the residual a rounded difference drops
+        nk_f32_t const difference = a_value - b_value;
+        nk_f32_t const residual = nk_f32_abs_(a_value) >= nk_f32_abs_(b_value) ? (a_value - difference) - b_value
+                                                                               : a_value - (difference + b_value);
+        nk_f32_t const rescaled = difference * inverse, rescaled_residual = residual * inverse;
+        nk_f32_t const multiplicands[3] = {rescaled, 2 * rescaled, rescaled_residual};
+        nk_f32_t const multipliers[3] = {rescaled, rescaled_residual, rescaled_residual};
+        for (nk_size_t term = 0; term != 3; ++term) {
+            nk_f32_t const product = multiplicands[term] * multipliers[term];
+            nk_f32_t const product_error = nk_fma_f32_serial_(multiplicands[term], multipliers[term], -product);
+            nk_f32_t const running_sum = sum + product, recovered_product = running_sum - sum;
+            compensation += (sum - (running_sum - recovered_product)) + (product - recovered_product) + product_error;
+            sum = running_sum;
+        }
+        // Fast2Sum folds the compensation back, so its own rounding grows with n rather than n²
+        nk_f32_t const renormalized = sum + compensation;
+        compensation -= renormalized - sum, sum = renormalized;
+    }
+    nk_f32_t const distance = nk_sqrt_f32_serial_(sum) * unit.f;
+    if (distance < 0x1p127f) return distance;
+    // The sum strays at most 16n × 2^-48 of itself, so only an excess past twice that overflows
+    nk_f32_t const grow = 0x1p127f / unit.f, factor = grow * grow;
+    nk_f32_t const excess = (sum - 0x1.fffffep1f * factor) + compensation;
+    if (excess >= 0x1p-48f * factor + (nk_f32_t)n * 0x1p-43f * sum) return NUMKONG_F32_INF;
+    return distance < NUMKONG_F32_INF ? distance : 0x1.fffffep127f;
+}
+
+/** Euclidean distance @p distance between @p n BF16 values, recomputed when its F32 squares left
+ *  the range: overflowed, or fell into subnormals or to zero. */
+NUMKONG_INLINE nk_f32_t nk_euclidean_rescan_bf16_serial_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                         nk_f32_t distance) {
+    return distance >= 0x1p-50f && distance < NUMKONG_F32_INF ? distance : nk_euclidean_rescaled_bf16_serial_(a, b, n);
+}
+
 /** Squared Euclidean distance between @p n packed I4 values, exact in I32. */
 NUMKONG_INLINE void nk_sqeuclidean_i4_serial_(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_u32_t *result) {
     nk_assert_dims_(n, nk_i4_k);
@@ -178,7 +286,14 @@ NUMKONG_API nk_status_t nk_angular_f64_serial(nk_f64_t const *a, nk_f64_t const 
     return nk_success_k;
 }
 nk_define_sqeuclidean_serial_(f64, f64)                                    // nk_sqeuclidean_f64_serial
-nk_define_euclidean_(f64, f64, f64, f64, nk_assign_from_to_, nk_sqrt_f64_serial_) // nk_euclidean_f64_serial
+NUMKONG_API nk_status_t nk_euclidean_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+                                                nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f64_t distance_sq;
+    nk_sqeuclidean_f64_serial_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, nk_sqrt_f64_serial_(distance_sq));
+    return nk_success_k;
+}
 
 nk_define_angular_(f32, f64, f64, nk_assign_from_to_, nk_rsqrt_f64_serial_) // nk_angular_f32_serial
 nk_define_sqeuclidean_serial_(f32, f64)                                    // nk_sqeuclidean_f32_serial
@@ -190,7 +305,14 @@ nk_define_euclidean_(f16, f32, f32, f32, nk_f16_to_f32_serial_, nk_sqrt_f32_seri
 
 nk_define_angular_(bf16, f32, f32, nk_bf16_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_bf16_serial
 nk_define_sqeuclidean_serial_(bf16, f32)                                 // nk_sqeuclidean_bf16_serial
-nk_define_euclidean_(bf16, f32, f32, f32, nk_bf16_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_bf16_serial
+NUMKONG_API nk_status_t nk_euclidean_bf16_serial(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
+                                                 nk_stream_t stream) {
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_f32_t distance_sq;
+    nk_sqeuclidean_bf16_serial_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, nk_sqrt_f32_serial_(distance_sq));
+    return nk_success_k;
+}
 
 nk_define_angular_(e4m3, f32, f32, nk_e4m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e4m3_serial
 nk_define_sqeuclidean_serial_(e4m3, f32)                                 // nk_sqeuclidean_e4m3_serial

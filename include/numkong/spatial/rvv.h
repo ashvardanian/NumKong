@@ -30,6 +30,7 @@
 #include "numkong/scalar/rvv.h" // `nk_rsqrt_f32_rvv_`
 #include "numkong/cast/rvv.h"   // `nk_e4m3m1_to_f32m4_rvv_`
 #include "numkong/dot/rvv.h"    // `nk_dot_stable_sum_f64m1_rvv_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -475,8 +476,11 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_rvv(nk_f64_t const *a_scalars, nk_f64
 NUMKONG_API nk_status_t nk_euclidean_f64_rvv(nk_f64_t const *a_scalars, nk_f64_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_f64_rvv_(a_scalars, b_scalars, count_scalars, result);
-    *result = __riscv_vfmv_f_s_f64m1_f64(__riscv_vfsqrt_v_f64m1(__riscv_vfmv_s_f_f64m1(*result, 1), 1));
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_rvv_(a_scalars, b_scalars, count_scalars, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(
+        a_scalars, b_scalars, count_scalars,
+        __riscv_vfmv_f_s_f64m1_f64(__riscv_vfsqrt_v_f64m1(__riscv_vfmv_s_f_f64m1(distance_sq, 1), 1)));
     return nk_success_k;
 }
 
@@ -725,8 +729,11 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_rvv(nk_bf16_t const *a_scalars, nk_b
 NUMKONG_API nk_status_t nk_euclidean_bf16_rvv(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                               nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_rvv_(a_scalars, b_scalars, count_scalars, result);
-    *result = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(*result, 1), 1));
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_rvv_(a_scalars, b_scalars, count_scalars, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(
+        a_scalars, b_scalars, count_scalars,
+        __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(distance_sq, 1), 1)));
     return nk_success_k;
 }
 

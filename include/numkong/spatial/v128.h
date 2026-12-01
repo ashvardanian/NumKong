@@ -28,7 +28,8 @@
 #include "numkong/types.h"
 #include "numkong/reduce/v128.h" // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_to_i64_v128_`
 #include "numkong/cast/serial.h"
-#include "numkong/cast/v128.h" // `nk_load_b128_v128_`
+#include "numkong/cast/v128.h"      // `nk_load_b128_v128_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -265,7 +266,8 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_v128(nk_bf16_t const *a, nk_bf16_t con
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t l2sq;
     nk_squared_distance_bf16_v128_(a, b, n, &l2sq);
-    *result = wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n,
+                                               wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
     return nk_success_k;
 }
 

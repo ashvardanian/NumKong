@@ -173,8 +173,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_sve(nk_f64_t const *a, nk_f64_t const
 NUMKONG_API nk_status_t nk_euclidean_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                              nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_f64_sve_(a, b, n, result);
-    *result = vget_lane_f64(vsqrt_f64(vdup_n_f64(*result)), 0);
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_sve_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
     return nk_success_k;
 }
 

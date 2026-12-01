@@ -30,12 +30,13 @@ extern "C" {
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512bf16", "f16c", "fma", "bmi", "bmi2")
 #endif
 
-/** Squared Euclidean distance between two bf16 vectors. */
+/** Squared Euclidean distance between two bf16 vectors, squaring F32 differences, as a² + b² − 2ab
+ *  cancels for close vectors. */
 NUMKONG_INLINE void nk_squared_distance_bf16_genoa_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                     nk_f32_t *result) {
-    __m512 a_sq_f32x16 = _mm512_setzero_ps();
-    __m512 b_sq_f32x16 = _mm512_setzero_ps();
-    __m512 ab_f32x16 = _mm512_setzero_ps();
+    __m512 distance_sq_even_f32x16 = _mm512_setzero_ps();
+    __m512 distance_sq_odd_f32x16 = _mm512_setzero_ps();
+    __m512i const mask_high_u32x16 = _mm512_set1_epi32((int)0xFFFF0000);
     __m512i a_bf16x32, b_bf16x32;
 
 nk_sqeuclidean_bf16_genoa_cycle:
@@ -50,14 +51,15 @@ nk_sqeuclidean_bf16_genoa_cycle:
         b_bf16x32 = _mm512_loadu_epi16(b);
         a += 32, b += 32, n -= 32;
     }
-    a_sq_f32x16 = _mm512_dpbf16_ps(a_sq_f32x16, nk_m512bh_from_m512i_(a_bf16x32), nk_m512bh_from_m512i_(a_bf16x32));
-    b_sq_f32x16 = _mm512_dpbf16_ps(b_sq_f32x16, nk_m512bh_from_m512i_(b_bf16x32), nk_m512bh_from_m512i_(b_bf16x32));
-    ab_f32x16 = _mm512_dpbf16_ps(ab_f32x16, nk_m512bh_from_m512i_(a_bf16x32), nk_m512bh_from_m512i_(b_bf16x32));
+    __m512 const diff_even_f32x16 = _mm512_sub_ps(_mm512_castsi512_ps(_mm512_slli_epi32(a_bf16x32, 16)),
+                                                  _mm512_castsi512_ps(_mm512_slli_epi32(b_bf16x32, 16)));
+    distance_sq_even_f32x16 = _mm512_fmadd_ps(diff_even_f32x16, diff_even_f32x16, distance_sq_even_f32x16);
+    __m512 const diff_odd_f32x16 = _mm512_sub_ps(_mm512_castsi512_ps(_mm512_and_si512(a_bf16x32, mask_high_u32x16)),
+                                                 _mm512_castsi512_ps(_mm512_and_si512(b_bf16x32, mask_high_u32x16)));
+    distance_sq_odd_f32x16 = _mm512_fmadd_ps(diff_odd_f32x16, diff_odd_f32x16, distance_sq_odd_f32x16);
     if (n) goto nk_sqeuclidean_bf16_genoa_cycle;
 
-    // (a-b)² = a² + b² - 2ab
-    __m512 sum_sq_f32x16 = _mm512_add_ps(a_sq_f32x16, b_sq_f32x16);
-    *result = nk_reduce_add_f32x16_skylake_(_mm512_fnmadd_ps(_mm512_set1_ps(2.0f), ab_f32x16, sum_sq_f32x16));
+    *result = nk_reduce_add_f32x16_skylake_(_mm512_add_ps(distance_sq_even_f32x16, distance_sq_odd_f32x16));
 }
 
 #if NUMKONG_TARGET_GENOA
@@ -71,8 +73,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_genoa(nk_bf16_t const *a, nk_bf16_t 
 NUMKONG_API nk_status_t nk_euclidean_bf16_genoa(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_genoa_(a, b, n, result);
-    *result = _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(*result)));
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_genoa_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
     return nk_success_k;
 }
 
