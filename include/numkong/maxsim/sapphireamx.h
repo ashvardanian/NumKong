@@ -698,7 +698,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
     nk_maxsim_zero_sapphireamx_(packed, nk_maxsim_packed_bytes_bf16_sapphireamx_(vector_count, depth));
 
     nk_size_t const tile_bytes = 1024;
-    nk_size_t const stride_elements = stride / sizeof(nk_bf16_t);
     nk_size_t column_tile_count = nk_size_divide_round_up_(vector_count, 16);
     nk_size_t depth_tile_count = nk_size_divide_round_up_(depth, 32);
 
@@ -739,8 +738,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
 
             // Load source vectors into A-side tile (row-major, zero-padded)
             nk_dots_bf16_a16x32_sapphireamx_t a_tile;
-            nk_dots_bf16_load_a_sapphireamx_(&a_tile, vectors + row_start * stride_elements + depth_start,
-                                             stride_elements, valid_rows, valid_columns);
+            nk_dots_bf16_load_a_sapphireamx_(
+                &a_tile, (nk_bf16_t const *)((nk_byte_t const *)vectors + row_start * stride) + depth_start, stride,
+                valid_rows, valid_columns);
 
             // Transpose to the pair-interleaved B-side tile, then store both 64-byte aligned tiles
             nk_dots_bf16_b32x16_sapphireamx_t b_tile;

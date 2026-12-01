@@ -111,16 +111,18 @@ NUMKONG_INLINE void nk_partial_store_b32x8_haswell_(nk_b256_vec_t const *source,
  *  alone. */
 NUMKONG_INLINE void nk_partial_load_b16x8_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
     nk_partial_load_b32x4_haswell_(source, destination, count / 2);
-    nk_u16_t const *source_words = (nk_u16_t const *)source;
-    if (count & 1) destination->u16s[count - 1] = source_words[count - 1];
+    if (count & 1)
+        nk_copy_bytes_(destination->u16s + count - 1, (nk_byte_t const *)source + (count - 1) * sizeof(nk_u16_t),
+                       sizeof(nk_u16_t));
 }
 
 /** Loads @p count of at most 16 16-bit values: whole dwords with AVX2 maskload, an odd last one
  *  alone. */
 NUMKONG_INLINE void nk_partial_load_b16x16_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
     nk_partial_load_b32x8_haswell_(source, destination, count / 2);
-    nk_u16_t const *source_words = (nk_u16_t const *)source;
-    if (count & 1) destination->u16s[count - 1] = source_words[count - 1];
+    if (count & 1)
+        nk_copy_bytes_(destination->u16s + count - 1, (nk_byte_t const *)source + (count - 1) * sizeof(nk_u16_t),
+                       sizeof(nk_u16_t));
 }
 
 /** Stores @p count of at most 16 16-bit values: whole dwords with AVX2 maskstore, an odd last one

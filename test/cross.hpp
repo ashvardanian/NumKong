@@ -1294,6 +1294,7 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::dot_result_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
+    constexpr bool host = std::is_same_v<backend_type_, host_backend_t>;
 
     error_stats_t stats(nk::is_integral_dtype<result_t>() ? comparison_family_t::exact_k
                                                           : comparison_family_t::bounded_k);
@@ -1347,19 +1348,70 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         if constexpr (sizeof...(transposed_kernel_types_) != 0)
             expect_dots_pack_norms_near_max(stats, backend, packed_size_fn, pack_fn, transposed_kernels...);
     }
+    split_mix_generator_t generator(case_stream_key());
+    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
+    std::size_t const depth_multiple = nk::max_of<std::size_t>(format.block_size, dimensions_per_value);
+    if constexpr (host) {
+        // Output rows one byte past their 51 values, through a full and a partial 32-row block, a
+        // column pair, a lone column tile and a column edge: an empty depth stores zeros there and a
+        // nonempty one the dots of the tight pitch, with the padding untouched
+        constexpr std::size_t rows = 49, columns = 51, row_bytes = columns * sizeof(result_t), c_pitch = row_bytes + 1;
+        std::size_t const depth = nk::divide_round_up(std::size_t {64}, depth_multiple) * depth_multiple;
+        std::size_t const stride = depth / dimensions_per_value * sizeof(scalar_t);
+        auto a = make_vector<scalar_t>(backend, rows * depth), b = make_vector<scalar_t>(backend, columns * depth);
+        fill_random(generator, a), fill_random(generator, b);
+        auto a_scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.5f),
+             b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, stride, 0.75f);
+        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
+        backend_vector<std::byte, backend_type_> c = make_vector<std::byte>(backend, rows * c_pitch);
+        std::vector<reference_t> c_reference(rows * columns);
+        dots_reference<scalar_type_, reference_t>(a_scales.operand(a.values_data()), b_scales.operand(b.values_data()),
+                                                  c_reference.data(), rows, columns, depth, stride, stride,
+                                                  columns * sizeof(reference_t));
+        stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
+        for (std::size_t const run_depth : {std::size_t {0}, depth}) {
+            fill_canary(c);
+            backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, run_depth, stride,
+                         packed.raw_values_data(), 0, columns);
+            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), packed.raw_values_data(),
+                         reinterpret_cast<typename result_t::raw_t *>(c.raw_values_data()), rows, columns, run_depth,
+                         stride, c_pitch, nullptr, 0);
+            if (!stats.expect_status(backend.synchronize())) return stats;
+            std::size_t nonzero_empty_dots = 0;
+            for (std::size_t row = 0; row < rows; ++row)
+                for (std::size_t column = 0; column < columns; ++column) {
+                    result_t actual;
+                    std::memcpy(&actual, c.raw_values_data() + row * c_pitch + column * sizeof(actual), sizeof(actual));
+                    if (run_depth == 0) nonzero_empty_dots += to_double(actual) != 0;
+                    else stats.accumulate(actual, c_reference[row * columns + column]);
+                }
+            stats.expect_true(nonzero_empty_dots == 0, "a dot over no depth is not zero");
+            expect_padding_untouched(stats, c, rows, row_bytes, c_pitch);
+        }
+    }
     if constexpr (scalar_type_::dtype() == nk_nvfp4_k) {
         auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
         auto tensor = make_vector<f32_t>(backend, 1);
         tensor[0] = f32_t(std::numeric_limits<float>::infinity());
         nk_nvfp4_cref_t const operand {codes.raw_values_data(), nullptr, tensor.raw_values_data()};
-        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, 65, 0));
-        auto result = make_vector<result_t>(backend, 33 * 65);
-        backend.call(pack_fn, &operand, 65, 0, 0, packed.raw_values_data(), 0, 65);
-        backend.call(kernel_of(dots_fn), &operand, packed.raw_values_data(), result.raw_values_data(), 33, 65, 0, 0,
-                     65 * sizeof(result_t), nullptr, 0);
+        // An odd output pitch on the host, so the padding check has bytes to watch
+        constexpr std::size_t rows = 33, columns = 65, row_bytes = columns * sizeof(result_t);
+        constexpr std::size_t pitch = row_bytes + (host ? 1 : 0);
+        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, 0));
+        backend_vector<std::byte, backend_type_> result = make_vector<std::byte>(backend, rows * pitch);
+        fill_padding_canary(result, rows, row_bytes, pitch);
+        backend.call(pack_fn, &operand, columns, 0, 0, packed.raw_values_data(), 0, columns);
+        backend.call(kernel_of(dots_fn), &operand, packed.raw_values_data(),
+                     reinterpret_cast<typename result_t::raw_t *>(result.raw_values_data()), rows, columns, 0, 0, pitch,
+                     nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return stats;
-        for (std::size_t i = 0; i < result.size(); ++i)
-            stats.expect_true(std::isnan(static_cast<float>(result[i])), "empty NVFP4 dot loses infinite tensor scale");
+        for (std::size_t row = 0; row < rows; ++row)
+            for (std::size_t column = 0; column < columns; ++column) {
+                result_t value;
+                std::memcpy(&value, result.raw_values_data() + row * pitch + column * sizeof(value), sizeof(value));
+                stats.expect_true(std::isnan(to_double(value)), "empty NVFP4 dot loses infinite tensor scale");
+            }
+        expect_padding_untouched(stats, result, rows, row_bytes, pitch);
     }
     if constexpr (scalar_type_::dtype() == nk_mxfp4_k) {
         auto codes = make_vector<scalar_t>(backend, format.block_size);
@@ -1407,9 +1459,6 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             stats.expect_true(std::isnan(static_cast<float>(result[column])),
                               "a NaN block scale does not reach the dot");
     }
-    split_mix_generator_t generator(case_stream_key());
-    std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
-    std::size_t const depth_multiple = nk::max_of<std::size_t>(format.block_size, dimensions_per_value);
     std::vector<dots_packed_case_t> cases = dots_packed_cases<scalar_type_>();
     if constexpr (dots_sweep_holds_plain_packs_k || sizeof...(transposed_kernel_types_) != 0)
         for (dots_packed_case_t const &test_case : dots_special_cases<scalar_type_>()) cases.push_back(test_case);
@@ -1424,13 +1473,17 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             std::size_t const a_stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
             std::size_t b_stride = row_bytes + (padded ? stride_step_v<scalar_type_> : 0);
             if (padded && b_stride % 16 == 0) b_stride += stride_step_v<scalar_type_>;
-            std::size_t const c_stride = (columns + (padded ? 3 : 0)) * sizeof(result_t);
+            // The host writes non-finite and wide-scale dots one byte past each row
+            bool const odd_pitch = host && (test_case.operands == dots_operands_t::non_finite_k ||
+                                            test_case.operands == dots_operands_t::wide_scales_k);
+            std::size_t const c_stride = odd_pitch ? columns * sizeof(result_t) + 1
+                                                   : (columns + (padded ? 3 : 0)) * sizeof(result_t);
             std::size_t const a_stride_values = a_stride / sizeof(scalar_t),
                               b_stride_values = b_stride / sizeof(scalar_t);
 
             auto a = make_vector<scalar_t>(backend, rows * a_stride_values * dimensions_per_value),
                  b = make_vector<scalar_t>(backend, columns * b_stride_values * dimensions_per_value);
-            auto c = make_vector<result_t>(backend, rows * c_stride / sizeof(result_t));
+            auto c = make_vector<result_t>(backend, nk::divide_round_up(rows * c_stride, sizeof(result_t)));
             auto b_packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
             nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth);
             auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + (workspace.fastest_bytes != 0));
@@ -1502,9 +1555,12 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                 else
                     for (std::size_t row = 0; row < rows; row++)
                         for (std::size_t column = 0; column < columns; column++) {
-                            result_t const actual = c[row * c_stride / sizeof(result_t) + column];
-                            reference_t const &expected = c_reference[row * columns + column];
-                            stats.accumulate(actual, expected);
+                            result_t actual;
+                            std::memcpy(&actual,
+                                        reinterpret_cast<std::byte const *>(c.raw_values_data()) + row * c_stride +
+                                            column * sizeof(actual),
+                                        sizeof(actual));
+                            stats.accumulate(actual, c_reference[row * columns + column]);
                         }
                 expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
             };
@@ -1814,6 +1870,7 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::dot_result_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
+    constexpr bool host = std::is_same_v<backend_type_, host_backend_t>;
 
     error_stats_t stats(nk::is_integral_dtype<result_t>() ? comparison_family_t::exact_k
                                                           : comparison_family_t::bounded_k);
@@ -1832,11 +1889,12 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
             bool const padded = test_case.strides == dots_strides_t::padded_k;
             std::size_t const stride = backend.row_stride(row_bytes) + (padded ? stride_padding_v<scalar_type_> : 0);
-            std::size_t const c_stride = (count + (padded ? 3 : 0)) * sizeof(result_t);
+            // Padded output rows lie an odd number of bytes apart on the host
+            std::size_t const c_stride = count * sizeof(result_t) + (!padded ? 0 : host ? 1 : 3 * sizeof(result_t));
             std::size_t const stride_values = stride / sizeof(scalar_t);
 
             auto a = make_vector<scalar_t>(backend, count * stride_values * dimensions_per_value);
-            auto c = make_vector<result_t>(backend, count * c_stride / sizeof(result_t));
+            backend_vector<std::byte, backend_type_> c = make_vector<std::byte>(backend, count * c_stride);
             fill_random(generator, a);
             // A NaN in a vector past an interior row window still reaches the window's last column
             bool const non_finite = std::is_same_v<scalar_t, f64_t> && rows_begin != 0 && rows_end < count;
@@ -1863,14 +1921,18 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             auto const launch = [&](void *scratch_data, std::size_t bytes) {
                 fill_canary(c);
                 backend.call(kernel_of(symmetric_fn), scales.operand(a.raw_values_data()), count, depth, stride,
-                             c.raw_values_data(), c_stride, rows_begin, test_case.rows_end, scratch_data, bytes);
+                             reinterpret_cast<typename result_t::raw_t *>(c.raw_values_data()), c_stride, rows_begin,
+                             test_case.rows_end, scratch_data, bytes);
                 return backend.synchronize();
             };
             auto const check = [&] {
                 for (std::size_t row = rows_begin; row < rows_end; row++)
-                    for (std::size_t column = row; column < count; column++)
-                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
-                                         c_reference[row * count + column]);
+                    for (std::size_t column = row; column < count; column++) {
+                        result_t actual;
+                        std::memcpy(&actual, c.raw_values_data() + row * c_stride + column * sizeof(actual),
+                                    sizeof(actual));
+                        stats.accumulate(actual, c_reference[row * count + column]);
+                    }
                 expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;

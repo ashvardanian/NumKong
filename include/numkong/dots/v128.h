@@ -75,7 +75,7 @@ NUMKONG_INLINE void nk_dots_transpose_b16x8x8_v128_(v128_t *rows_u16x8) {
 }
 
 /** Loads @p count of at most 8 16-bit values, zeroing the rest. */
-NUMKONG_INLINE v128_t nk_dots_load_b16x8_v128_(nk_u16_t const *source, nk_size_t count) {
+NUMKONG_INLINE v128_t nk_dots_load_b16x8_v128_(nk_byte_t const *source, nk_size_t count) {
     if (count >= 8) return wasm_v128_load(source);
     nk_b128_vec_t partial_vec;
     nk_partial_load_b16x8_serial_(source, &partial_vec, count);
@@ -105,9 +105,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b16_v128_(nk_u16_t const *source, nk_
             v128_t block_u16x8[8];
             for (nk_size_t offset = 0; offset != 8; ++offset)
                 block_u16x8[offset] = nk_dots_load_b16x8_v128_(
-                    (nk_u16_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u16_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b16x8x8_v128_(block_u16x8);
             for (nk_size_t offset = 0; offset != block_columns; ++offset)

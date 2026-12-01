@@ -2056,7 +2056,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##input_value_type##_t const **vector_base_ptrs, nk_size_t i_macro, nk_size_t macro_size,                   \
         nk_size_t aligned_depth, nk_size_t remainder_depth, nk_size_t remainder_dimensions,                            \
         nk_size_t depth_step_values, nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result,       \
-        nk_size_t result_stride_values, nk_size_t finalizer_batch_size, nk_size_t depth) {                             \
+        nk_size_t result_stride, nk_size_t finalizer_batch_size, nk_size_t depth) {                                    \
         nk_unused_(finalizer_batch_size);                                                                              \
         nk_unused_(dimensions_per_value_runtime);                                                                      \
         /* Compute sums via stateful helpers — a separate loop is fine,                                              \
@@ -2301,7 +2301,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                     nk_size_t global_row = i_macro + tile_row_start + row;                                             \
                     nk_size_t global_col_start = i_macro + tile_col_start + (is_diag ? row : 0);                       \
                     nk_size_t store_count = is_diag ? (tile_columns - row) : tile_columns;                             \
-                    nk_##result_value_type##_t *dest = result + global_row * result_stride_values + global_col_start;  \
+                    nk_##result_value_type##_t *dest = (nk_##result_value_type##_t *)((nk_byte_t *)result +            \
+                                                                                      global_row * result_stride) +    \
+                                                       global_col_start;                                               \
                     partial_store_fn(&rv, dest, store_count);                                                          \
                 }                                                                                                      \
             }                                                                                                          \
@@ -2312,7 +2314,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##input_value_type##_t const **row_ptrs_macro, nk_##input_value_type##_t const **col_ptrs_macro,            \
         nk_size_t i_macro, nk_size_t j_macro, nk_size_t macro_i_size, nk_size_t macro_j_size, nk_size_t aligned_depth, \
         nk_size_t remainder_depth, nk_size_t remainder_dimensions, nk_size_t depth_step_values,                        \
-        nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result, nk_size_t result_stride_values,    \
+        nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result, nk_size_t result_stride,           \
         nk_size_t finalizer_batch_size, nk_size_t depth) {                                                             \
         nk_unused_(finalizer_batch_size);                                                                              \
         nk_unused_(dimensions_per_value_runtime);                                                                      \
@@ -2460,9 +2462,10 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                     compensated_finalize_fn(&accumulators[row][0], &accumulators[row][1], &accumulators[row][2],       \
                                             &accumulators[row][3], depth, row_sums[tile_row_start + row], &cs_vec,     \
                                             &rv);                                                                      \
-                    nk_##result_value_type##_t *dest = result +                                                        \
-                                                       (i_macro + tile_row_start + row) * result_stride_values +       \
-                                                       (j_macro + tile_col_start);                                     \
+                    nk_##result_value_type##_t *dest =                                                                 \
+                        (nk_##result_value_type##_t *)((nk_byte_t *)result +                                           \
+                                                       (i_macro + tile_row_start + row) * result_stride) +             \
+                        (j_macro + tile_col_start);                                                                    \
                     partial_store_fn(&rv, dest, tile_columns);                                                         \
                 }                                                                                                      \
             }                                                                                                          \
@@ -2493,7 +2496,6 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_size_t const remainder_depth = depth_in_values - aligned_depth;                                             \
         nk_size_t const remainder_dimensions = depth - depth_dimensions_aligned;                                       \
         nk_size_t const depth_step = depth_simd_dimensions / dimensions_per_value;                                     \
-        nk_size_t const result_stride_values = result_stride / sizeof(nk_##result_value_type##_t);                     \
         rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
                                                                                                                        \
         /* Process the upper triangle with L3/L2/L1 blocking: column                                                   \
@@ -2534,14 +2536,14 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                         if (i_macro == j_macro)                                                                        \
                             nk_##api_name##_symmetric_diagonal_##input_type_name##_##isa_suffix##_(                    \
                                 vec_ptrs_i, i_macro, macro_i_size, aligned_depth, remainder_depth,                     \
-                                remainder_dimensions, depth_step, dimensions_per_value, result, result_stride_values,  \
-                                4, depth);                                                                             \
+                                remainder_dimensions, depth_step, dimensions_per_value, result, result_stride, 4,      \
+                                depth);                                                                                \
                         if (skipped_columns < macro_j_size)                                                            \
                             nk_##api_name##_symmetric_offdiagonal_##input_type_name##_##isa_suffix##_(                 \
                                 vec_ptrs_i, vec_ptrs_j + skipped_columns, i_macro, j_macro + skipped_columns,          \
                                 macro_i_size, macro_j_size - skipped_columns, aligned_depth, remainder_depth,          \
-                                remainder_dimensions, depth_step, dimensions_per_value, result, result_stride_values,  \
-                                4, depth);                                                                             \
+                                remainder_dimensions, depth_step, dimensions_per_value, result, result_stride, 4,      \
+                                depth);                                                                                \
                     }                                                                                                  \
                 }                                                                                                      \
             }                                                                                                          \
@@ -2643,7 +2645,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##input_value_type##_t const **vector_base_ptrs, nk_size_t i_macro, nk_size_t macro_size,                   \
         nk_size_t aligned_depth, nk_size_t remainder_depth, nk_size_t remainder_dimensions,                            \
         nk_size_t depth_step_values, nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result,       \
-        nk_size_t result_stride_values, nk_size_t finalizer_batch_size, nk_size_t depth) {                             \
+        nk_size_t result_stride, nk_size_t finalizer_batch_size, nk_size_t depth) {                                    \
                                                                                                                        \
         nk_unused_(dimensions_per_value_runtime);                                                                      \
         nk_unused_(finalizer_batch_size);                                                                              \
@@ -2814,8 +2816,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                                            depth, &result_vec);                                                        \
                                                                                                                        \
                     nk_##result_value_type##_t *output_ptr =                                                           \
-                        &result[(i_macro + tile_row_start + row) * result_stride_values +                              \
-                                (i_macro + tile_column_start + column_start)];                                         \
+                        (nk_##result_value_type##_t *)((nk_byte_t *)result +                                           \
+                                                       (i_macro + tile_row_start + row) * result_stride) +             \
+                        (i_macro + tile_column_start + column_start);                                                  \
                     partial_store_fn(&result_vec, output_ptr, columns_remaining);                                      \
                 }                                                                                                      \
             }                                                                                                          \
@@ -2825,7 +2828,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##input_value_type##_t const **vector_base_ptrs_i, nk_##input_value_type##_t const **vector_base_ptrs_j,    \
         nk_size_t i_macro, nk_size_t j_macro, nk_size_t macro_i_size, nk_size_t macro_j_size, nk_size_t aligned_depth, \
         nk_size_t remainder_depth, nk_size_t remainder_dimensions, nk_size_t depth_step_values,                        \
-        nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result, nk_size_t result_stride_values,    \
+        nk_size_t dimensions_per_value_runtime, nk_##result_value_type##_t *result, nk_size_t result_stride,           \
         nk_size_t finalizer_batch_size, nk_size_t depth) {                                                             \
                                                                                                                        \
         nk_unused_(dimensions_per_value_runtime);                                                                      \
@@ -2953,8 +2956,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                                            &accumulators[row][3], depth, &result_vec);                                 \
                                                                                                                        \
                     nk_##result_value_type##_t *output_ptr =                                                           \
-                        &result[(i_macro + tile_row_start + row) * result_stride_values +                              \
-                                (j_macro + tile_column_start)];                                                        \
+                        (nk_##result_value_type##_t *)((nk_byte_t *)result +                                           \
+                                                       (i_macro + tile_row_start + row) * result_stride) +             \
+                        (j_macro + tile_column_start);                                                                 \
                     partial_store_fn(&result_vec, output_ptr, tile_columns);                                           \
                 }                                                                                                      \
             }                                                                                                          \
@@ -2975,7 +2979,6 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                                                                                                                        \
         /* Stride and depth calculations */                                                                            \
         nk_size_t const vectors_stride_values = stride / sizeof(nk_##input_value_type##_t);                            \
-        nk_size_t const result_stride_values = result_stride / sizeof(nk_##result_value_type##_t);                     \
         nk_size_t const depth_dimensions_aligned = (depth / depth_simd_dimensions) * depth_simd_dimensions;            \
         nk_size_t const aligned_depth = depth_dimensions_aligned / dimensions_per_value;                               \
         nk_size_t const depth_in_values = depth / dimensions_per_value;                                                \
@@ -3021,14 +3024,14 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                         if (i_macro == j_macro)                                                                        \
                             nk_##api_name##_symmetric_diagonal_##input_type_name##_##isa_suffix##_(                    \
                                 vector_base_ptrs_i, i_macro, macro_i_size, aligned_depth, remainder_depth,             \
-                                remainder_dimensions, depth_step_values, dimensions_per_value, result,                 \
-                                result_stride_values, finalizer_batch_size, depth);                                    \
+                                remainder_dimensions, depth_step_values, dimensions_per_value, result, result_stride,  \
+                                finalizer_batch_size, depth);                                                          \
                         if (skipped_columns < macro_j_size)                                                            \
                             nk_##api_name##_symmetric_##input_type_name##_##isa_suffix##_offdiagonal##_(               \
                                 vector_base_ptrs_i, vector_base_ptrs_j + skipped_columns, i_macro,                     \
                                 j_macro + skipped_columns, macro_i_size, macro_j_size - skipped_columns,               \
                                 aligned_depth, remainder_depth, remainder_dimensions, depth_step_values,               \
-                                dimensions_per_value, result, result_stride_values, finalizer_batch_size, depth);      \
+                                dimensions_per_value, result, result_stride, finalizer_batch_size, depth);             \
                     }                                                                                                  \
                 }                                                                                                      \
             }                                                                                                          \
@@ -3862,7 +3865,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_serial(nk_bf16_t const *b, 
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
         nk_bf16_t *row = packed + column * values_stride;
         for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
-            row[depth_index] = *(nk_bf16_t const *)(source + depth_index * b_stride);
+            nk_copy_bytes_(row + depth_index, source + depth_index * b_stride, sizeof(nk_bf16_t));
         for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
         norms[column] = nk_dots_reduce_sumsq_bf16_serial_(row, depth, sizeof(nk_bf16_t));
     }
@@ -3881,10 +3884,15 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_serial(nk_f16_t const *b, nk
     for (nk_size_t column = columns_begin; column < columns_end; ++column) {
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
         nk_f32_t *row = packed + column * values_stride;
-        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
-            nk_f16_to_f32_serial_((nk_f16_t const *)(source + depth_index * b_stride), row + depth_index);
+        nk_f32_t sumsq = 0;
+        for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index) {
+            nk_f16_t value;
+            nk_copy_bytes_(&value, source + depth_index * b_stride, sizeof(value));
+            nk_f16_to_f32_serial_(&value, row + depth_index);
+            sumsq += row[depth_index] * row[depth_index];
+        }
         for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
-        norms[column] = nk_dots_reduce_sumsq_f16_serial_((nk_f16_t const *)source, depth, b_stride);
+        norms[column] = sumsq;
     }
     return nk_success_k;
 }
@@ -3902,7 +3910,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_serial(nk_f32_t const *b, nk
         nk_byte_t const *source = (nk_byte_t const *)(b + column);
         nk_f32_t *row = packed + column * values_stride;
         for (nk_size_t depth_index = 0; depth_index < depth; ++depth_index)
-            row[depth_index] = *(nk_f32_t const *)(source + depth_index * b_stride);
+            nk_copy_bytes_(row + depth_index, source + depth_index * b_stride, sizeof(nk_f32_t));
         for (nk_size_t pad = depth; pad < values_stride; ++pad) row[pad] = 0;
         norms[column] = nk_dots_reduce_sumsq_f32_serial_(row, depth, sizeof(nk_f32_t));
     }

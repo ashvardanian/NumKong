@@ -66,9 +66,12 @@ void reduce_minmax_reference(in_type_ const *data, std::size_t count, std::size_
     minmax_type_ best_min = nk::finite_max<minmax_type_>(), best_max = nk::finite_min<minmax_type_>();
     if constexpr (nk::an_infinity_capable_dtype<minmax_type_>)
         best_min = minmax_type_::positive_infinity(), best_max = minmax_type_::negative_infinity();
-    nk::vector_view<in_type_> values(reinterpret_cast<char const *>(data), count, stride);
+    constexpr std::size_t dims_per_value = nk::dimensions_per_value<in_type_>();
+    auto const *bytes = reinterpret_cast<nk_byte_t const *>(data);
     for (std::size_t i = 0; i < count; ++i) {
-        minmax_type_ value = minmax_type_(values[i]);
+        in_type_ encoded;
+        std::memcpy(&encoded, bytes + (i / dims_per_value) * stride, sizeof(encoded));
+        minmax_type_ value = minmax_type_(nk::dimension_at_<in_type_>(&encoded, i % dims_per_value));
         if (nk::is_nan(value)) continue;
         if (min_offset == NUMKONG_SIZE_MAX || sorts_before_reference(value, best_min)) best_min = value, min_offset = i;
         if (max_offset == NUMKONG_SIZE_MAX || sorts_before_reference(best_max, value)) best_max = value, max_offset = i;
@@ -229,12 +232,17 @@ error_stats_t test_reduce_minmax(typename input_type_::reduce_minmax_kernel_t ke
         stats.accumulate(extrema[1], reference_max);
         return true;
     };
-    // Uniform inputs never win a strict comparison, yet only an all-NaN one lacks an index
-    std::fill_n(buffer.values_data(), buffer.size_values(), nk::finite_max<input_type_>());
-    if (!compare(sizeof(input_type_))) return stats;
-    if constexpr (nk::a_nan_capable_dtype<input_type_>) {
-        std::fill_n(buffer.values_data(), buffer.size_values(), input_type_::quiet_nan());
-        if (!compare(sizeof(input_type_))) return stats;
+    // Uniform inputs never win a strict comparison, yet only an all-NaN one lacks an index, both
+    // read packed and an odd number of bytes apart
+    auto compare_uniform = [&](input_type_ value, std::size_t stride) {
+        auto *bytes = reinterpret_cast<nk_byte_t *>(buffer.raw_values_data());
+        for (std::size_t i = 0; i < n / dims_per_value; ++i) std::memcpy(bytes + i * stride, &value, sizeof(value));
+        return compare(stride);
+    };
+    for (std::size_t const stride : {sizeof(input_type_), 2 * sizeof(input_type_) + 1}) {
+        if (!compare_uniform(nk::finite_max<input_type_>(), stride)) return stats;
+        if constexpr (nk::a_nan_capable_dtype<input_type_>)
+            if (!compare_uniform(input_type_::quiet_nan(), stride)) return stats;
     }
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         std::size_t stride = stride_distribution(generator);

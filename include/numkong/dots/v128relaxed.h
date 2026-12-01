@@ -122,7 +122,7 @@ NUMKONG_INLINE void nk_dots_transpose_b32x4x4_v128relaxed_(v128_t *rows_u32x4) {
 }
 
 /** Loads @p count of at most 4 32-bit values, zeroing the rest. */
-NUMKONG_INLINE v128_t nk_dots_load_b32x4_v128relaxed_(nk_u32_t const *source, nk_size_t count) {
+NUMKONG_INLINE v128_t nk_dots_load_b32x4_v128relaxed_(nk_byte_t const *source, nk_size_t count) {
     if (count >= 4) return wasm_v128_load(source);
     nk_b128_vec_t partial_vec;
     nk_partial_load_b32x4_serial_(source, &partial_vec, count);
@@ -130,7 +130,7 @@ NUMKONG_INLINE v128_t nk_dots_load_b32x4_v128relaxed_(nk_u32_t const *source, nk
 }
 
 /** Loads @p count of at most 4 F16 values widened to F32, zeroing the rest. */
-NUMKONG_INLINE v128_t nk_dots_load_f16x4_to_f32x4_v128relaxed_(nk_f16_t const *source, nk_size_t count) {
+NUMKONG_INLINE v128_t nk_dots_load_f16x4_to_f32x4_v128relaxed_(nk_byte_t const *source, nk_size_t count) {
     nk_b128_vec_t values_vec;
     if (count >= 4) nk_load_f16x4_to_f32x4_v128relaxed_(source, &values_vec);
     else nk_partial_load_f16x4_to_f32x4_v128relaxed_(source, &values_vec, count);
@@ -160,9 +160,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b32_v128relaxed_(nk_u32_t const *sour
             v128_t block_u32x4[4];
             for (nk_size_t offset = 0; offset != 4; ++offset)
                 block_u32x4[offset] = nk_dots_load_b32x4_v128relaxed_(
-                    (nk_u32_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u32_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b32x4x4_v128relaxed_(block_u32x4);
             for (nk_size_t offset = 0; offset != block_columns; ++offset)
@@ -189,9 +188,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_f16_to_f32_v128relaxed_(nk_f16_t cons
             v128_t block_f32x4[4];
             for (nk_size_t offset = 0; offset != 4; ++offset)
                 block_f32x4[offset] = nk_dots_load_f16x4_to_f32x4_v128relaxed_(
-                    (nk_f16_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_f16_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b32x4x4_v128relaxed_(block_f32x4);
             for (nk_size_t offset = 0; offset != block_columns; ++offset)

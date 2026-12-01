@@ -156,8 +156,7 @@ enum {
 NUMKONG_INLINE void nk_attention_gather_bf16_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *tile, void const *source,
                                                           nk_size_t source_stride, nk_size_t valid_positions,
                                                           nk_size_t valid_columns) {
-    nk_dots_bf16_load_a_sapphireamx_(tile, (nk_bf16_t const *)source, source_stride / sizeof(nk_bf16_t),
-                                     valid_positions, valid_columns);
+    nk_dots_bf16_load_a_sapphireamx_(tile, (nk_bf16_t const *)source, source_stride, valid_positions, valid_columns);
 }
 
 NUMKONG_INLINE void nk_attention_gather_e4m3_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *tile, void const *source,

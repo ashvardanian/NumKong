@@ -75,7 +75,7 @@ NUMKONG_INLINE void nk_dots_join_lanes_loongsonasx_(__m256i const *upper_b64x4, 
 }
 
 /** Loads @p count of at most 16 16-bit values, zeroing the rest. */
-NUMKONG_INLINE __m256i nk_dots_load_b16x16_loongsonasx_(nk_u16_t const *source, nk_size_t count) {
+NUMKONG_INLINE __m256i nk_dots_load_b16x16_loongsonasx_(nk_byte_t const *source, nk_size_t count) {
     if (count >= 16) return __lasx_xvld(source, 0);
     nk_b256_vec_t partial_vec;
     nk_partial_load_b16x16_serial_(source, &partial_vec, count);
@@ -83,7 +83,7 @@ NUMKONG_INLINE __m256i nk_dots_load_b16x16_loongsonasx_(nk_u16_t const *source, 
 }
 
 /** Loads @p count of at most 8 32-bit values, zeroing the rest. */
-NUMKONG_INLINE __m256i nk_dots_load_b32x8_loongsonasx_(nk_u32_t const *source, nk_size_t count) {
+NUMKONG_INLINE __m256i nk_dots_load_b32x8_loongsonasx_(nk_byte_t const *source, nk_size_t count) {
     if (count >= 8) return __lasx_xvld(source, 0);
     nk_b256_vec_t partial_vec;
     nk_partial_load_b32x8_serial_(source, &partial_vec, count);
@@ -91,7 +91,7 @@ NUMKONG_INLINE __m256i nk_dots_load_b32x8_loongsonasx_(nk_u32_t const *source, n
 }
 
 /** Loads @p count of at most 8 F16 values widened to F32, zeroing the rest. */
-NUMKONG_INLINE __m256i nk_dots_load_f16x8_to_f32x8_loongsonasx_(nk_f16_t const *source, nk_size_t count) {
+NUMKONG_INLINE __m256i nk_dots_load_f16x8_to_f32x8_loongsonasx_(nk_byte_t const *source, nk_size_t count) {
     nk_b256_vec_t values_vec;
     if (count >= 8) nk_load_f16x8_to_f32x8_loongsonasx_(source, &values_vec);
     else nk_partial_load_f16x8_to_f32x8_loongsonasx_(source, &values_vec, count);
@@ -132,9 +132,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b16_loongsonasx_(nk_u16_t const *sour
             __m256i block_u16x16[16], columns_u16x16[16];
             for (nk_size_t offset = 0; offset != 16; ++offset)
                 block_u16x16[offset] = nk_dots_load_b16x16_loongsonasx_(
-                    (nk_u16_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u16_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b16x8x8_lanes_loongsonasx_(block_u16x16);
             nk_dots_transpose_b16x8x8_lanes_loongsonasx_(block_u16x16 + 8);
@@ -162,9 +161,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b32_loongsonasx_(nk_u32_t const *sour
             __m256i block_u32x8[8], columns_u32x8[8];
             for (nk_size_t offset = 0; offset != 8; ++offset)
                 block_u32x8[offset] = nk_dots_load_b32x8_loongsonasx_(
-                    (nk_u32_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u32_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b32x4x4_lanes_loongsonasx_(block_u32x8);
             nk_dots_transpose_b32x4x4_lanes_loongsonasx_(block_u32x8 + 4);
@@ -192,9 +190,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_f16_to_f32_loongsonasx_(nk_f16_t cons
             __m256i block_f32x8[8], columns_f32x8[8];
             for (nk_size_t offset = 0; offset != 8; ++offset)
                 block_f32x8[offset] = nk_dots_load_f16x8_to_f32x8_loongsonasx_(
-                    (nk_f16_t const *)((nk_byte_t const *)source +
-                                       (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                    (nk_byte_t const *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_f16_t),
                     offset < block_depth ? block_columns : 0);
             nk_dots_transpose_b32x4x4_lanes_loongsonasx_(block_f32x8);
             nk_dots_transpose_b32x4x4_lanes_loongsonasx_(block_f32x8 + 4);

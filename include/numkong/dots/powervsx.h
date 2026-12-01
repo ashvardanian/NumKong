@@ -88,10 +88,9 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b16_powervsx_(nk_u16_t const *source,
             nk_size_t const block_depth = depth - depth_first < 8 ? depth - depth_first : 8;
             nk_vu16x8_t block_u16x8[8];
             for (nk_size_t offset = 0; offset != 8; ++offset)
-                block_u16x8[offset] = vec_xl_len(
-                    (nk_u16_t *)((nk_byte_t const *)source +
-                                 (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                block_u16x8[offset] = (nk_vu16x8_t)vec_xl_len(
+                    (nk_byte_t *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u16_t),
                     offset < block_depth ? block_columns * sizeof(nk_u16_t) : 0);
             nk_dots_transpose_b16x8x8_powervsx_(block_u16x8);
             for (nk_size_t offset = 0; offset != block_columns; ++offset) {
@@ -118,10 +117,9 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b32_powervsx_(nk_u32_t const *source,
             nk_size_t const block_depth = depth - depth_first < 4 ? depth - depth_first : 4;
             nk_vu32x4_t block_u32x4[4];
             for (nk_size_t offset = 0; offset != 4; ++offset)
-                block_u32x4[offset] = vec_xl_len(
-                    (nk_u32_t *)((nk_byte_t const *)source +
-                                 (depth_first + (offset < block_depth ? offset : 0)) * source_stride) +
-                        column,
+                block_u32x4[offset] = (nk_vu32x4_t)vec_xl_len(
+                    (nk_byte_t *)source + (depth_first + (offset < block_depth ? offset : 0)) * source_stride +
+                        column * sizeof(nk_u32_t),
                     offset < block_depth ? block_columns * sizeof(nk_u32_t) : 0);
             nk_dots_transpose_b32x4x4_powervsx_(block_u32x4);
             for (nk_size_t offset = 0; offset != block_columns; ++offset) {

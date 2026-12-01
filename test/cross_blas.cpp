@@ -232,7 +232,11 @@ nk_status_t dots_symmetric_with_blas(scalar_type_ const *a, nk_size_t n, nk_size
                     size);
     rows_end = nk::min_of(n, rows_end);
     for (nk_size_t row = rows_begin; row < rows_end; row++)
-        std::copy(&full[row * n + row], &full[row * n] + n, c + row * (c_stride / sizeof(nk_f64_t)) + row);
+        for (nk_size_t column = row; column < n; column++) {
+            nk_f64_t const value = full[row * n + column];
+            std::memcpy(reinterpret_cast<nk_byte_t *>(c) + row * c_stride + column * sizeof(value), &value,
+                        sizeof(value));
+        }
     return nk_success_k;
 }
 
