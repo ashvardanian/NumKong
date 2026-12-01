@@ -265,11 +265,13 @@ NUMKONG_INLINE void nk_superposition_chains_v128relaxed_(nk_alignments_chain_ser
     *rmsd = nk_superposition_rmsd_serial_(&pass, nk_superposition_residuals_v128relaxed_(&pass));
 }
 
+#if NUMKONG_FAMILY_ALIGNMENTS
 NUMKONG_API nk_status_t nk_superposition_f64_v128relaxed(nk_f64_t const *a_points, nk_size_t a_count,
                                                          nk_f64_t const *b_points, nk_size_t b_count,
                                                          nk_u32_t const *pairs_a, nk_u32_t const *pairs_b,
                                                          nk_size_t pairs, nk_f64_t *rotation, nk_f64_t *translation,
                                                          nk_f64_t *rmsd, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     if (!nk_superposition_shape_valid_serial_(a_count, b_count, pairs_a, pairs_b, pairs))
         return nk_unexpected_dimensions_k;
@@ -283,6 +285,7 @@ NUMKONG_API nk_status_t nk_superposition_f32_v128relaxed(nk_f32_t const *a_point
                                                          nk_u32_t const *pairs_a, nk_u32_t const *pairs_b,
                                                          nk_size_t pairs, nk_f64_t *rotation, nk_f64_t *translation,
                                                          nk_f64_t *rmsd, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     if (!nk_superposition_shape_valid_serial_(a_count, b_count, pairs_a, pairs_b, pairs))
         return nk_unexpected_dimensions_k;
@@ -293,24 +296,28 @@ NUMKONG_API nk_status_t nk_superposition_f32_v128relaxed(nk_f32_t const *a_point
 
 NUMKONG_API nk_status_t nk_alignment_workspace_f64_v128relaxed(nk_size_t rows, nk_size_t columns,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_alignments_workspace_serial_(rows, columns, workspace);
 }
 
 NUMKONG_API nk_status_t nk_warping_workspace_f64_v128relaxed(nk_size_t rows, nk_size_t columns,
                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_alignments_workspace_serial_(rows, columns, workspace);
 }
 
 NUMKONG_API nk_status_t nk_alignment_workspace_f32_v128relaxed(nk_size_t rows, nk_size_t columns,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_alignments_workspace_serial_(rows, columns, workspace);
 }
 
 NUMKONG_API nk_status_t nk_warping_workspace_f32_v128relaxed(nk_size_t rows, nk_size_t columns,
                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_alignments_workspace_serial_(rows, columns, workspace);
 }
@@ -321,6 +328,7 @@ NUMKONG_API nk_status_t nk_alignment_f64_v128relaxed(nk_f64_t const *similaritie
                                                      nk_u32_t *path_rows, nk_u32_t *path_columns,
                                                      nk_size_t path_capacity, nk_size_t *path_count, nk_f64_t *result,
                                                      void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     nk_alignments_grid_f64_serial_t grid;
     nk_alignment_best_f64_serial_t best;
@@ -349,6 +357,7 @@ NUMKONG_API nk_status_t nk_alignment_f32_v128relaxed(nk_f32_t const *similaritie
                                                      nk_u32_t *path_rows, nk_u32_t *path_columns,
                                                      nk_size_t path_capacity, nk_size_t *path_count, nk_f64_t *result,
                                                      void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     nk_alignments_grid_f64_serial_t grid;
     nk_alignment_best_f64_serial_t best;
@@ -377,6 +386,7 @@ NUMKONG_API nk_status_t nk_warping_f64_v128relaxed(nk_f64_t const *costs, nk_siz
                                                    nk_u32_t *path_columns, nk_size_t path_capacity,
                                                    nk_size_t *path_count, nk_f64_t *result, void *workspace,
                                                    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     nk_alignments_grid_f64_serial_t grid;
     nk_f64_t rebase;
@@ -401,6 +411,7 @@ NUMKONG_API nk_status_t nk_warping_f32_v128relaxed(nk_f32_t const *costs, nk_siz
                                                    nk_u32_t *path_columns, nk_size_t path_capacity,
                                                    nk_size_t *path_count, nk_f64_t *result, void *workspace,
                                                    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     nk_alignments_grid_f64_serial_t grid;
     nk_f64_t rebase;
@@ -418,6 +429,7 @@ NUMKONG_API nk_status_t nk_warping_f32_v128relaxed(nk_f32_t const *costs, nk_siz
     *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_ALIGNMENTS
 
 #if defined(__clang__)
 #pragma clang attribute pop

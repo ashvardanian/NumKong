@@ -96,8 +96,10 @@ extern "C" {
 #pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "avxvnni", "avxvnniint8")
 #endif
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i8_sierra(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                          nk_i32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Native i8 × i8 dot product using DPBSSD (signed × signed → i32).
     // No algebraic transformation needed - dpbssd handles signed*signed directly.
@@ -127,6 +129,7 @@ nk_dot_i8_sierra_cycle:
     *result = nk_reduce_add_i32x8_haswell_(sum_i32x8);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_i8x32_state_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8 × i8 → i32
@@ -171,8 +174,10 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_sierra(                               
     results->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_u8_sierra(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                          nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Native u8 × u8 dot product using DPBUUD (unsigned × unsigned → u32).
     // No algebraic transformation needed - dpbuud handles unsigned*unsigned directly.
@@ -203,6 +208,7 @@ nk_dot_u8_sierra_cycle:
     *result = (nk_u32_t)(nk_i32_t)nk_reduce_add_i32x8_haswell_(sum_u32x8);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_u8x32_state_sierra_t {
     __m256i sum_u32x8; // DPBUUD accumulator: u8 × u8 → u32
@@ -246,8 +252,10 @@ NUMKONG_INLINE void nk_dot_u8x32_finalize_sierra(                               
     result->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m3_sierra(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPDPBSSD (signed*signed).
     // Every e2m3 value * 16 is an exact integer in [-120, +120].
@@ -313,6 +321,7 @@ nk_dot_e2m3_sierra_cycle:
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_e2m3x32_state_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8_signed × i8_signed → i32
@@ -454,8 +463,10 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_sierra(                             
     results->xmm = _mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(sum_i32x4), _mm_set1_ps(0.25f)));
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_dot_e2m1x64_state_sierra_t state;
     nk_dot_e2m1x64_init_sierra(&state);
@@ -473,6 +484,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t con
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 #if defined(__clang__)
 #pragma clang attribute pop

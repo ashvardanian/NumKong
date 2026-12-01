@@ -116,7 +116,9 @@ NUMKONG_INLINE nk_status_t nk_alignments_launch_metal_(nk_f32_t const *matrix, i
 }
 
 #if NUMKONG_TARGET_METAL
+#if NUMKONG_FAMILY_ALIGNMENTS
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_alignment_workspace_f32_metal(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
                                                          nk_stream_t stream) {
     nk_unused_(stream);
@@ -181,6 +183,8 @@ NUMKONG_API nk_status_t nk_superposition_f32_metal(nk_f32_t const *a_points, nk_
     nk_metal_size_t const groups = {1, 1, 1}, threads = {nk_alignments_lanes_metal_k, 1, 1};
     return nk_dispatch_metal_(&call, groups, threads);
 }
+#endif
+#endif // NUMKONG_FAMILY_ALIGNMENTS
 
 #endif // NUMKONG_TARGET_METAL
 

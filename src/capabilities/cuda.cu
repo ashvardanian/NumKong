@@ -65,6 +65,12 @@ static bool nk_loads_cuda_(void const *kernel) {
     return loads;
 }
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { nk_probe_threads_cuda_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(nk_probe_threads_cuda_k) nk_probe_cuda_kernel_(void) {}
+
 extern "C" NUMKONG_API nk_status_t nk_capabilities_compiled_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
     int previous = 0;
     *capabilities = 0;
@@ -73,7 +79,7 @@ extern "C" NUMKONG_API nk_status_t nk_capabilities_compiled_cuda(nk_size_t ordin
         nk_unused_(cudaGetLastError());
         return nk_device_code_mismatch_k;
     }
-    nk_capability_t compiled = nk_cap_cuda_k * nk_loads_cuda_((void const *)&nk_dots_pack_f64_cuda_kernel_);
+    nk_capability_t compiled = nk_cap_cuda_k * nk_loads_cuda_((void const *)&nk_probe_cuda_kernel_);
 #if NUMKONG_TARGET_AMPERE
     compiled |= nk_cap_ampere_k * nk_loads_cuda_(nk_probe_ampere_());
 #endif

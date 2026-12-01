@@ -79,8 +79,10 @@ extern "C" {
 #pragma GCC target("arch=armv8.2-a+simd+bf16")
 #endif
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_bf16_neonbfdot(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                               nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     bfloat16x8_t a_bf16x8, b_bf16x8;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
@@ -106,6 +108,7 @@ nk_dot_bf16_neonbfdot_cycle:
 
 NUMKONG_API nk_status_t nk_dot_bf16c_neonbfdot(nk_bf16c_t const *a_pairs, nk_bf16c_t const *b_pairs,
                                                nk_size_t count_pairs, nk_f32c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t sum_real_f32x4 = vdupq_n_f32(0);
     float32x4_t sum_imag_f32x4 = vdupq_n_f32(0);
@@ -135,6 +138,7 @@ NUMKONG_API nk_status_t nk_dot_bf16c_neonbfdot(nk_bf16c_t const *a_pairs, nk_bf1
 
 NUMKONG_API nk_status_t nk_vdot_bf16c_neonbfdot(nk_bf16c_t const *a_pairs, nk_bf16c_t const *b_pairs,
                                                 nk_size_t count_pairs, nk_f32c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t sum_real_f32x4 = vdupq_n_f32(0);
     float32x4_t sum_imag_f32x4 = vdupq_n_f32(0);
@@ -164,6 +168,7 @@ NUMKONG_API nk_status_t nk_vdot_bf16c_neonbfdot(nk_bf16c_t const *a_pairs, nk_bf
 
 NUMKONG_API nk_status_t nk_dot_e4m3_neonbfdot(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                               nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     bfloat16x8_t a_bf16x8, b_bf16x8;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
@@ -189,6 +194,7 @@ nk_dot_e4m3_neonbfdot_cycle:
 
 NUMKONG_API nk_status_t nk_dot_e5m2_neonbfdot(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                               nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     bfloat16x8_t a_bf16x8, b_bf16x8;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
@@ -211,6 +217,7 @@ nk_dot_e5m2_neonbfdot_cycle:
     *result = vaddvq_f32(sum_f32x4);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /** Running state for 128-bit dot accumulation over bf16 scalars on NEON. */
 typedef struct nk_dot_bf16x8_state_neonbfdot_t {

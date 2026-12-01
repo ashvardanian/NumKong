@@ -3496,6 +3496,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
 
 /*  Later generations read the helpers above and emit only their own kernels. */
 #if NUMKONG_TARGET_BLACKWELL
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_backward_prepare_blackwell_ as the Blackwell tier's kernel. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -3534,6 +3535,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 
 #pragma region BF16
 
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_pack_size_simt_(bf16, blackwell, 2)
 nk_define_attention_packed_shape_cuda_(bf16, blackwell)
 nk_define_attention_pack_blackwell_(bf16, blackwell, bf16)
@@ -3557,31 +3559,37 @@ static __global__ void __launch_bounds__(nk_attention_backward_threads_blackwell
 }
 nk_define_attention_backward_cuda_(bf16, blackwell, bf16, nk_attention_backward_launch_blackwell_,
                                    nk_attention_backward_workspace_size_blackwell_)
+#endif
 
 #pragma endregion BF16
 
 #pragma region F16
 
+#if NUMKONG_DTYPE_F16
 nk_define_attention_pack_size_simt_(f16, blackwell, 2)
 nk_define_attention_packed_shape_cuda_(f16, blackwell)
 nk_define_attention_pack_blackwell_(f16, blackwell, f16)
 nk_define_attention_tma_blackwell_(f16, blackwell, f16, 2, 0, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
                                    nk_attention_weights_f16_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion F16
 
 #pragma region E4M3
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_pack_size_simt_(e4m3, blackwell, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, blackwell)
 nk_define_attention_pack_blackwell_(e4m3, blackwell, e4m3)
 nk_define_attention_tma_blackwell_(e4m3, blackwell, e4m3, 1, 0, nk_mma_f8f6f4_blackwell_, nk_mma_f8f6f4_tmem_blackwell_,
                                    nk_attention_weights_e4m3_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion E4M3
 
 #pragma region I8
 
+#if NUMKONG_DTYPE_I8
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_blackwell(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
@@ -3616,8 +3624,10 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwell(nk_size_t key_value_head_
 nk_define_attention_packed_shape_cuda_(i8, blackwell)
 nk_define_attention_tma_blackwell_(i8, blackwell, i8, 1, 1, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
                                    nk_attention_weights_u8_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion I8
+#endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_BLACKWELL
 

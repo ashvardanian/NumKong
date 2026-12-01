@@ -152,6 +152,18 @@ NUMKONG_API nk_status_t nk_capabilities_compiled_cpu(nk_capability_t *capabiliti
     return nk_success_k;
 }
 
+NUMKONG_API nk_u64_t nk_dtypes_compiled(void) {
+    return nk_f64_k * NUMKONG_DTYPE_F64 | nk_f32_k * NUMKONG_DTYPE_F32 | nk_f16_k * NUMKONG_DTYPE_F16 |
+           nk_bf16_k * NUMKONG_DTYPE_BF16 | nk_e4m3_k * NUMKONG_DTYPE_E4M3 | nk_e5m2_k * NUMKONG_DTYPE_E5M2 |
+           nk_e2m3_k * NUMKONG_DTYPE_E2M3 | nk_e3m2_k * NUMKONG_DTYPE_E3M2 | nk_f64c_k * NUMKONG_DTYPE_F64C |
+           nk_f32c_k * NUMKONG_DTYPE_F32C | nk_f16c_k * NUMKONG_DTYPE_F16C | nk_bf16c_k * NUMKONG_DTYPE_BF16C |
+           nk_i64_k * NUMKONG_DTYPE_I64 | nk_i32_k * NUMKONG_DTYPE_I32 | nk_i16_k * NUMKONG_DTYPE_I16 |
+           nk_i8_k * NUMKONG_DTYPE_I8 | nk_u64_k * NUMKONG_DTYPE_U64 | nk_u32_k * NUMKONG_DTYPE_U32 |
+           nk_u16_k * NUMKONG_DTYPE_U16 | nk_u8_k * NUMKONG_DTYPE_U8 | nk_i4_k * NUMKONG_DTYPE_I4 |
+           nk_u4_k * NUMKONG_DTYPE_U4 | nk_u1_k * NUMKONG_DTYPE_U1 | nk_e2m1_k * NUMKONG_DTYPE_E2M1 |
+           nk_ue8m0_k * NUMKONG_DTYPE_UE8M0 | nk_ue4m3_k * NUMKONG_DTYPE_UE4M3;
+}
+
 NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilities) {
     *capabilities = nk_capabilities_enabled_cpu_;
     return nk_success_k;

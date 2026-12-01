@@ -182,6 +182,7 @@ nk_define_dot_(u8, u32, u32, nk_assign_from_to_)                  // nk_dot_u8_s
 #undef nk_define_vdot_complex_
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_DOT
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type. See
  *  dots/serial.h for rationale. */
@@ -194,29 +195,50 @@ nk_define_dot_(u8, u32, u32, nk_assign_from_to_)                  // nk_dot_u8_s
 
 #pragma region F32 and F64 Floats
 
+#if NUMKONG_DTYPE_F32
 nk_define_dot_serial_(dot, f32, f64)
+#endif
+#if NUMKONG_DTYPE_F32C
 nk_define_dot_serial_(dot, f32c, f64c)
 nk_define_dot_serial_(vdot, f32c, f64c)
+#endif
 
 #pragma endregion F32 and F64 Floats
 
 #pragma region F16 and BF16 Floats
 
+#if NUMKONG_DTYPE_F16
 nk_define_dot_serial_(dot, f16, f32)
+#endif
+#if NUMKONG_DTYPE_F16C
 nk_define_dot_serial_(dot, f16c, f32c)
 nk_define_dot_serial_(vdot, f16c, f32c)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 nk_define_dot_serial_(dot, bf16, f32)
+#endif
+#if NUMKONG_DTYPE_BF16C
 nk_define_dot_serial_(dot, bf16c, f32c)
 nk_define_dot_serial_(vdot, bf16c, f32c)
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_dot_serial_(dot, e4m3, f32)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_dot_serial_(dot, e5m2, f32)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_dot_serial_(dot, e2m3, f32)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_dot_serial_(dot, e3m2, f32)
+#endif
 
 NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_e2m1_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
@@ -233,11 +255,16 @@ NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t con
 
 #pragma region I8 and U8 Integers
 
+#if NUMKONG_DTYPE_I8
 nk_define_dot_serial_(dot, i8, i32)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_dot_serial_(dot, u8, u32)
+#endif
 
 NUMKONG_API nk_status_t nk_dot_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_i4_k);
     // i4 values are packed as nibbles: two 4-bit signed values per byte.
@@ -257,6 +284,7 @@ NUMKONG_API nk_status_t nk_dot_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b,
 
 NUMKONG_API nk_status_t nk_dot_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_u4_k);
     // u4 values are packed as nibbles: two 4-bit unsigned values per byte.
@@ -296,6 +324,7 @@ NUMKONG_API nk_status_t nk_dot_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b,
 
 NUMKONG_API nk_status_t nk_dot_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t sum = 0, compensation = 0;
     for (nk_size_t i = 0; i != n; ++i) nk_dot2_f64_serial_(&sum, &compensation, a[i], b[i]);
@@ -305,6 +334,7 @@ NUMKONG_API nk_status_t nk_dot_f64_serial(nk_f64_t const *a, nk_f64_t const *b, 
 
 NUMKONG_API nk_status_t nk_dot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_size_t count_pairs,
                                            nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t sum_real = 0, sum_imag = 0, compensation_real = 0, compensation_imag = 0;
     for (nk_size_t i = 0; i != count_pairs; ++i) {
@@ -322,6 +352,7 @@ NUMKONG_API nk_status_t nk_dot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t c
 
 NUMKONG_API nk_status_t nk_vdot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t sum_real = 0, sum_imag = 0, compensation_real = 0, compensation_imag = 0;
     for (nk_size_t i = 0; i != count_pairs; ++i) {
@@ -342,6 +373,7 @@ NUMKONG_API nk_status_t nk_vdot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t 
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_DOT
 
 #endif // NUMKONG_TARGET_SERIAL
 
@@ -895,6 +927,7 @@ NUMKONG_INLINE void nk_dot_i4x16_finalize_serial(nk_dot_i4x16_state_serial_t con
 #pragma region Binary
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_DOT
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((noinline)), apply_to = function)
 #elif defined(__GNUC__)
@@ -904,6 +937,7 @@ NUMKONG_INLINE void nk_dot_i4x16_finalize_serial(nk_dot_i4x16_state_serial_t con
 
 NUMKONG_API nk_status_t nk_dot_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n_bits, nk_u1_k);
     nk_u32_t dot = 0;
@@ -920,6 +954,7 @@ NUMKONG_API nk_status_t nk_dot_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b,
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_SERIAL
 
 typedef struct nk_dot_u1x128_state_serial_t {

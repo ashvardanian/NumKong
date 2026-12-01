@@ -408,6 +408,9 @@ They compile one version of each operation, the best that machine runs, so build
 A monoversioned build names one machine: one CPU, and at most one GPU architecture per vendor that every GPU in it shares.
 It compiles the best capability that machine runs and folds every dispatch row to it, and CMake refuses two CUDA or two ROCm architectures with `NUMKONG_MULTIVERSIONED=OFF`.
 On any other machine, or under a mask narrowed below the folded capability, a dispatch point answers `nk_missing_kernel_k`, never a crash or a slower kernel.
+`NUMKONG_FAMILIES` and `NUMKONG_DTYPES` list the kernel families and dtypes to compile, every one by default, and the `features_empty`, `features_minimal`, `features_lean` and `features_full` presets name common lists.
+A dispatch point or finder of a left-out member answers `nk_unsupported_k`, -23, while `scalar` and `cast` always compile and Cargo builds compile every member.
+The Rust SDK needs every member, a prebuilt archive passed through `NUMKONG_LIBRARY_DIR` included.
 The scalar math and element conversions, like `nk_f32_sqrt_best` and `nk_f16_to_f32_best`, return values rather than statuses, so their rows keep every kernel.
 
 ## Numeric Types

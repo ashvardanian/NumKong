@@ -134,11 +134,13 @@ static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     if (threadIdx.x == 0) *launch.result = result;
 }
 
+#if NUMKONG_FAMILY_ALIGNMENTS
 static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     nk_superposition_rocm_kernel_(nk_superposition_problem_simt_t const problem) {
     __shared__ nk_f64_t exchange[nk_alignments_shared_values_simt_k];
     nk_superposition_warp_simt_(&problem, exchange, threadIdx.x);
 }
+#endif // NUMKONG_FAMILY_ALIGNMENTS
 
 /** Checks the host-side contract of a program and launches its one warp. */
 NUMKONG_INLINE nk_status_t nk_alignments_launch_rocm_(void const *matrix, int wide, int warping, nk_size_t rows,
@@ -179,6 +181,7 @@ NUMKONG_INLINE nk_status_t nk_alignments_launch_rocm_(void const *matrix, int wi
                            stream);
 }
 
+#if NUMKONG_FAMILY_ALIGNMENTS
 NUMKONG_INLINE nk_status_t nk_superposition_launch_rocm_(void const *a_points, nk_size_t a_count, void const *b_points,
                                                          nk_size_t b_count, nk_u32_t const *pairs_a,
                                                          nk_u32_t const *pairs_b, nk_size_t pairs, int wide,
@@ -209,6 +212,7 @@ NUMKONG_INLINE nk_status_t nk_superposition_launch_rocm_(void const *a_points, n
                            stream);
 }
 
+#if NUMKONG_DTYPE_F64
 NUMKONG_API nk_status_t nk_alignment_workspace_f64_rocm(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
                                                         nk_stream_t stream) {
     nk_unused_(stream);
@@ -255,7 +259,9 @@ NUMKONG_API nk_status_t nk_superposition_f64_rocm(nk_f64_t const *a_points, nk_s
     return nk_superposition_launch_rocm_(a_points, a_count, b_points, b_count, pairs_a, pairs_b, pairs, 1, rotation,
                                          translation, rmsd, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_alignment_workspace_f32_rocm(nk_size_t rows, nk_size_t columns, nk_workspace_t *workspace,
                                                         nk_stream_t stream) {
     nk_unused_(stream);
@@ -302,6 +308,8 @@ NUMKONG_API nk_status_t nk_superposition_f32_rocm(nk_f32_t const *a_points, nk_s
     return nk_superposition_launch_rocm_(a_points, a_count, b_points, b_count, pairs_a, pairs_b, pairs, 0, rotation,
                                          translation, rmsd, stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_ALIGNMENTS
 
 #endif // NUMKONG_TARGET_ROCM
 

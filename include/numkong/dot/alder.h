@@ -108,8 +108,10 @@ extern "C" {
 #pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "avxvnni")
 #endif
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i8_alder(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_i32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Optimized i8 × i8 dot product using algebraic transformation with DPBUSD
     //
@@ -175,6 +177,7 @@ nk_dot_i8_alder_cycle:
     *result = (nk_i32_t)(ab_sum - correction);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_i8x32_state_alder_t {
     __m256i biased_product_sum_i32x8; // Single accumulator: (a+128) × b, correction applied at finalize
@@ -227,8 +230,10 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_alder(                                
     result_vec->xmm = _mm_sub_epi32(biased_i32x4, correction_i32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_u8_alder(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Optimized u8 × u8 dot product using algebraic transformation with DPBUSD
     //
@@ -297,6 +302,7 @@ nk_dot_u8_alder_cycle:
     *result = (nk_u32_t)(ab_dot_signed + correction);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_u8x32_state_alder_t {
     __m256i biased_product_sum_i32x8; // Single accumulator: DPBUSD(b, a^0x80), correction applied at finalize
@@ -401,8 +407,10 @@ NUMKONG_INLINE nk_u32_t nk_sum_u8x32_finalize_alder(nk_sum_u8x32_state_alder_t c
     return (nk_u32_t)_mm_cvtsi128_si64(total_u64x2);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m3_alder(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                           nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPDPBUSD (unsigned × signed).
     // Every e2m3 value × 16 is an exact integer in [-120, +120].
@@ -470,6 +478,7 @@ nk_dot_e2m3_alder_cycle:
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_e2m3x32_state_alder_t {
     __m256i sum_i32x8; // DPBUSD accumulator: u8_magnitude × i8_signed → i32
@@ -614,8 +623,10 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_alder(                              
     results->xmm = _mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(sum_i32x4), _mm_set1_ps(0.25f)));
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_dot_e2m1x64_state_alder_t state;
     nk_dot_e2m1x64_init_alder(&state);
@@ -633,6 +644,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t cons
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 #if defined(__clang__)
 #pragma clang attribute pop

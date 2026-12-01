@@ -81,6 +81,15 @@ fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
 
     let mut library = cmake::Config::new(manifest);
     library.profile("Release").define("NUMKONG_BUILD_LIBRARIES", "OFF").build_target("numkong_static");
+    // Narrow builds are a CMake and C feature, as the SDK reads a left-out kernel as a miss.
+    let features =
+        std::fs::read_to_string(manifest.join("cmake/numkong_features.cmake")).unwrap().replace('(', "( ");
+    let tokens: Vec<&str> = features.split_whitespace().collect();
+    for selection in ["FAMILIES", "DTYPES"] {
+        let every: Vec<&str> =
+            tokens.windows(3).filter(|w| w[0] == "numkong_member(" && w[1] == selection).map(|w| w[2]).collect();
+        library.define(format!("NUMKONG_{selection}"), every.join(";"));
+    }
     // The crate reconfigures whenever Cargo reruns this script, so a feature or variable dropped
     // since the last build leaves the cache instead of keeping its old GPU code.
     for (feature, variable) in FEATURE_OPTIONS {

@@ -207,6 +207,8 @@ NUMKONG_INLINE void nk_dots_transpose_rows_f16_to_f32_loongsonasx_(nk_f16_t cons
     }
 }
 
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_F32
 /*  F32 GEMM: depth_simd_dimensions = 8, as 8 f32s span a 256-bit input, accumulated in f64 through
  *  low and high widening. */
 nk_define_cross_pack_size_(dots, f32, loongsonasx, f32, f32, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/8,
@@ -229,11 +231,13 @@ nk_define_cross_packed_(dots, f32, loongsonasx, f32, f32, f64, nk_b256_vec_t, nk
                         nk_dot_f32x8_update_loongsonasx, nk_dot_f32x8_finalize_loongsonasx, nk_store_b256_loongsonasx_,
                         nk_partial_store_b64x4_serial_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_loongsonasx(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                                 nk_size_t b_stride, void *b_packed,
                                                                 nk_size_t columns_begin, nk_size_t columns_end,
                                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/2, sizeof(nk_f32_t),
@@ -247,6 +251,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_loongsonasx(nk_f32_t const *
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F64
 /* F64 GEMM: depth_simd_dimensions=4 (4 f64s = 256-bit = full LASX register) */
 nk_define_cross_pack_size_(dots, f64, loongsonasx, f64, f64, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/4,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -268,7 +273,9 @@ nk_define_cross_packed_(dots, f64, loongsonasx, f64, f64, f64, nk_b256_vec_t, nk
                         nk_dot_f64x4_update_loongsonasx, nk_dot_f64x4_finalize_loongsonasx, nk_store_b256_loongsonasx_,
                         nk_partial_store_b64x4_serial_,
                         /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_I8
 /* I8 GEMM: depth_simd_dimensions=32 (32 i8s = 256-bit input → i32 accumulation) */
 nk_define_cross_pack_size_(dots, i8, loongsonasx, i8, i8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -290,7 +297,9 @@ nk_define_cross_packed_(dots, i8, loongsonasx, i8, i8, i32, nk_b256_vec_t, nk_do
                         nk_dot_i8x32_update_loongsonasx, nk_dot_i8x32_finalize_loongsonasx, nk_store_b128_loongsonasx_,
                         nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_U8
 /* U8 GEMM: depth_simd_dimensions=32 (32 u8s = 256-bit input → u32 accumulation) */
 nk_define_cross_pack_size_(dots, u8, loongsonasx, u8, u8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -312,7 +321,9 @@ nk_define_cross_packed_(dots, u8, loongsonasx, u8, u8, u32, nk_b256_vec_t, nk_do
                         nk_dot_u8x32_update_loongsonasx, nk_dot_u8x32_finalize_loongsonasx, nk_store_b128_loongsonasx_,
                         nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_U1
 /* U1 GEMM: depth_simd_dimensions=256 (256 bits = 32 bytes per tile → u32 popcount via XVPCNT.W) */
 nk_define_cross_pack_size_(dots, u1, loongsonasx, u1x8, u1x8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/256,
                            /*dimensions_per_value=*/8, /*scale_bytes=*/1)
@@ -334,7 +345,9 @@ nk_define_cross_packed_(dots, u1, loongsonasx, u1x8, u1x8, u32, nk_b256_vec_t, n
                         nk_dot_u1x256_update_loongsonasx, nk_dot_u1x256_finalize_loongsonasx,
                         nk_store_b128_loongsonasx_, nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/256, /*dimensions_per_value=*/8)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /* BF16 GEMM: depth_simd_dimensions=16, packed stores raw bf16 (conversion is just an interleave).
  *  Both symmetric and packed use the bf16x16 update which converts inline. */
 nk_define_cross_pack_size_(dots, bf16, loongsonasx, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
@@ -357,11 +370,13 @@ nk_define_cross_packed_(dots, bf16, loongsonasx, bf16, bf16, f32, nk_b256_vec_t,
                         nk_dot_bf16x16_update_loongsonasx, nk_dot_bf16x16_finalize_loongsonasx,
                         nk_store_b128_loongsonasx_, nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_loongsonasx(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                                  nk_size_t b_stride, void *b_packed,
                                                                  nk_size_t columns_begin, nk_size_t columns_end,
                                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
@@ -375,6 +390,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_loongsonasx(nk_bf16_t const
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F16
 /*  F16 GEMM: symmetric uses 256-bit raw f16 tiles, depth_simd_dimensions = 16, with hardware
  *  xvfcvtl and xvfcvth, while packed pre-converts to f32 during packing, depth_simd_dimensions = 8,
  *  since conversion is expensive. */
@@ -399,11 +415,13 @@ nk_define_cross_packed_(dots, f16, loongsonasx, f16, f32, f32, nk_b256_vec_t, nk
                         nk_dot_through_f32_finalize_loongsonasx_, nk_store_b128_loongsonasx_,
                         nk_partial_store_b32x4_serial_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_loongsonasx(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                                 nk_size_t b_stride, void *b_packed,
                                                                 nk_size_t columns_begin, nk_size_t columns_end,
                                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_loongsonasx_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_f32_t),
@@ -416,6 +434,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_loongsonasx(nk_f16_t const *
         norms[column] = nk_dots_reduce_sumsq_f16_serial_(b + column, depth, b_stride);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOTS
 
 #if defined(__clang__)
 #pragma clang attribute pop

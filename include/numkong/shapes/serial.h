@@ -4232,6 +4232,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f64_serial(void const *const *a_packe
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f64_serial_(a_packed, rows, b_packed, columns, row_points,
@@ -4258,6 +4259,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_serial(void const *const *a_pac
                                                         nk_f64_t *results, nk_size_t results_stride,
                                                         nk_f32_t *rotations, nk_f64_t const *limit,
                                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
@@ -4281,6 +4283,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_serial(void const *const *a_packe
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f32_serial_(a_packed, rows, b_packed, columns, row_points,
@@ -4307,6 +4310,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_serial(void const *const *a_pac
                                                         nk_f64_t *results, nk_size_t results_stride,
                                                         nk_f32_t *rotations, nk_f64_t const *limit,
                                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
@@ -4330,6 +4334,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_serial(void const *const *a_packe
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
@@ -4356,6 +4361,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_serial(void const *const *a_pac
                                                         nk_f32_t *results, nk_size_t results_stride,
                                                         nk_f32_t *rotations, nk_f32_t const *limit,
                                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
@@ -4382,11 +4388,18 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_serial(void const *const *a_pac
 #pragma GCC optimize("no-tree-vectorize", "no-tree-slp-vectorize", "no-ipa-cp-clone", "no-inline")
 #endif
 
+#if NUMKONG_DTYPE_F64
 nk_define_shapes_(f64, f64)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_shapes_(f32, f64)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_shapes_(f16, f32)
+#endif
 
 NUMKONG_API nk_status_t nk_shapes_unpack_f16_to_f32_serial(void const *packed, nk_f32_t *points, nk_stream_t stream) {
+    if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_F16)) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_shapes_unpack_f16_to_f32_serial_(packed, points);
     return nk_success_k;
@@ -4397,6 +4410,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_serial(void const *c
                                                                    nk_f64_t *results, nk_size_t results_stride,
                                                                    nk_f32_t *rotations, void *workspace,
                                                                    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
@@ -4426,6 +4440,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_serial(void const *cons
                                                                 nk_f64_t *results, nk_size_t results_stride,
                                                                 nk_f32_t *rotations, void *workspace,
                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
@@ -4473,6 +4488,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_serial(void const *c
                                                                    nk_f64_t *results, nk_size_t results_stride,
                                                                    nk_f32_t *rotations, void *workspace,
                                                                    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
@@ -4502,6 +4518,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_serial(void const *cons
                                                                 nk_f64_t *results, nk_size_t results_stride,
                                                                 nk_f32_t *rotations, void *workspace,
                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
@@ -4549,6 +4566,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_serial(void const *c
                                                                    nk_f32_t *results, nk_size_t results_stride,
                                                                    nk_f32_t *rotations, void *workspace,
                                                                    nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
@@ -4578,6 +4596,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_serial(void const *cons
                                                                 nk_f32_t *results, nk_size_t results_stride,
                                                                 nk_f32_t *rotations, void *workspace,
                                                                 nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
@@ -4610,6 +4629,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_serial(void const *const *a_packed, 
                                                    void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
@@ -4628,6 +4648,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_serial(void const *const *a_packed, 
                                                    void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
@@ -4646,6 +4667,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_serial(void const *const *a_packed, 
                                                    void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points;
@@ -5202,6 +5224,7 @@ NUMKONG_INLINE void nk_warpingprocrustes_search_f32_serial_(nk_warpingprocrustes
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_serial(nk_size_t row_points, nk_size_t column_points,
                                                                          nk_workspace_t *workspace,
                                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
 }
@@ -5209,6 +5232,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f64_serial(nk_size
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_serial(nk_size_t row_points, nk_size_t column_points,
                                                                          nk_workspace_t *workspace,
                                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_warpingprocrustes_workspace_f64_serial_(row_points, column_points, workspace);
 }
@@ -5216,6 +5240,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_serial(nk_size
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_serial(nk_size_t row_points, nk_size_t column_points,
                                                                          nk_workspace_t *workspace,
                                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
     return nk_warpingprocrustes_workspace_f32_serial_(row_points, column_points, workspace);
 }
@@ -5226,6 +5251,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_serial(void const *const
                                                                nk_f64_t *results, nk_size_t results_stride,
                                                                nk_f32_t *rotations, void *workspace,
                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(stream);
     if (!rows || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f64_serial_t views;
@@ -5253,6 +5279,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_serial(void const *const
                                                                nk_f64_t *results, nk_size_t results_stride,
                                                                nk_f32_t *rotations, void *workspace,
                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(stream);
     if (!rows || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f64_serial_t views;
@@ -5280,6 +5307,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_serial(void const *const
                                                                nk_f32_t *results, nk_size_t results_stride,
                                                                nk_f32_t *rotations, void *workspace,
                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(stream);
     if (!rows || !columns) return nk_success_k;
     nk_warpingprocrustes_views_f32_serial_t views;

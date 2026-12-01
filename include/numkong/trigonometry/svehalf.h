@@ -179,7 +179,9 @@ NUMKONG_INLINE svfloat16_t nk_atan_f16x_svehalf_(svfloat16_t values_f16x) {
 }
 
 #if NUMKONG_TARGET_SVEHALF
+#if NUMKONG_FAMILY_TRIGONOMETRY
 NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
@@ -192,6 +194,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n
 }
 
 NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
@@ -204,6 +207,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n
 }
 
 NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
@@ -214,6 +218,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t 
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_TRIGONOMETRY
 
 #endif // NUMKONG_TARGET_SVEHALF
 

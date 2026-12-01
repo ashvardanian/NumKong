@@ -1003,6 +1003,7 @@ NUMKONG_INLINE void nk_reduce_minmax_strided_u1_serial_(      //
 }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_REDUCE
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
  *  See dots/serial.h for rationale. */
@@ -1016,6 +1017,7 @@ NUMKONG_INLINE void nk_reduce_minmax_strided_u1_serial_(      //
 NUMKONG_API nk_status_t nk_reduce_moments_f32_serial(        //
     nk_f32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f64_t *sum_ptr, nk_f64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_f32_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1024,6 +1026,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f32_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_f64_serial(        //
     nk_f64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f64_t *sum_ptr, nk_f64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_f64_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1032,6 +1035,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_i8_serial(        //
     nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_i8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1040,6 +1044,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i8_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_u8_serial(        //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u8_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1048,6 +1053,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u8_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_i16_serial(        //
     nk_i16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_i16_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1056,6 +1062,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i16_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_u16_serial(        //
     nk_u16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u16_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1064,6 +1071,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u16_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_i32_serial(        //
     nk_i32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_i32_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1072,6 +1080,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i32_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_u32_serial(        //
     nk_u32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u32_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1080,6 +1089,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u32_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_i64_serial(        //
     nk_i64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_i64_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1088,6 +1098,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i64_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_u64_serial(        //
     nk_u64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u64_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1096,6 +1107,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u64_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_f16_serial(        //
     nk_f16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_f16_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1104,6 +1116,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_serial(        //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1);
     nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
@@ -1125,6 +1138,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_e4m3_serial(        //
     nk_e4m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_e4m3_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1133,6 +1147,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_e5m2_serial(        //
     nk_e5m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_e5m2_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1141,6 +1156,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e5m2_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_serial(        //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_e2m3_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1149,6 +1165,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_e2m1_serial(          //
     nk_e2m1x2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_e2m1_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1157,6 +1174,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m1_serial(          //
 NUMKONG_API nk_status_t nk_reduce_moments_e3m2_serial(        //
     nk_e3m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_e3m2_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1165,6 +1183,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e3m2_serial(        //
 NUMKONG_API nk_status_t nk_reduce_moments_i4_serial(          //
     nk_i4x2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_i4_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1173,6 +1192,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i4_serial(          //
 NUMKONG_API nk_status_t nk_reduce_moments_u4_serial(          //
     nk_u4x2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u4_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1181,6 +1201,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u4_serial(          //
 NUMKONG_API nk_status_t nk_reduce_moments_u1_serial(          //
     nk_u1x8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_strided_u1_serial_(data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -1190,6 +1211,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f32_serial(         //
     nk_f32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_f32_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1200,6 +1222,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f64_serial(         //
     nk_f64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_f64_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1210,6 +1233,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i8_serial(         //
     nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i8_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_i8_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                         max_index_ptr);
@@ -1220,6 +1244,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u8_serial(         //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u8_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u8_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                         max_index_ptr);
@@ -1230,6 +1255,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i16_serial(         //
     nk_i16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_i16_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1240,6 +1266,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u16_serial(         //
     nk_u16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u16_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1250,6 +1277,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i32_serial(         //
     nk_i32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_i32_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1260,6 +1288,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u32_serial(         //
     nk_u32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u32_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1270,6 +1299,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i64_serial(         //
     nk_i64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_i64_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1280,6 +1310,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u64_serial(         //
     nk_u64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u64_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1290,6 +1321,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f16_serial(         //
     nk_f16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_f16_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                          max_index_ptr);
@@ -1300,6 +1332,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_serial(         //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_bf16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_bf16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_bf16_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                           max_index_ptr);
@@ -1310,6 +1343,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e4m3_serial(         //
     nk_e4m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_e4m3_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_e4m3_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_e4m3_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                           max_index_ptr);
@@ -1320,6 +1354,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e5m2_serial(         //
     nk_e5m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_e5m2_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_e5m2_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_e5m2_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                           max_index_ptr);
@@ -1330,6 +1365,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_serial(         //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_e2m3_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_e2m3_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_e2m3_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                           max_index_ptr);
@@ -1340,6 +1376,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_serial(         //
     nk_e3m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_e3m2_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_e3m2_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_e3m2_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                           max_index_ptr);
@@ -1350,6 +1387,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i4_serial(           //
     nk_i4x2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i8_t *min_value_ptr, nk_size_t *min_index_ptr,         //
     nk_i8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_i4_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                         max_index_ptr);
@@ -1360,6 +1398,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u4_serial(           //
     nk_u4x2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u8_t *min_value_ptr, nk_size_t *min_index_ptr,         //
     nk_u8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u4_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                         max_index_ptr);
@@ -1370,6 +1409,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u1_serial(           //
     nk_u1x8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u8_t *min_value_ptr, nk_size_t *min_index_ptr,         //
     nk_u8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_strided_u1_serial_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                         max_index_ptr);
@@ -1381,6 +1421,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u1_serial(           //
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_SERIAL
 

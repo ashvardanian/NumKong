@@ -105,8 +105,10 @@ NUMKONG_INLINE void nk_scale_bf16_neonbfdot_(nk_bf16_t const *a, nk_size_t n, nk
 }
 
 #if NUMKONG_TARGET_NEONBFDOT
+#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_sum_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                    nk_bf16_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_add_bf16_neonbfdot_(a, b, n, result);
     return nk_success_k;
@@ -114,6 +116,7 @@ NUMKONG_API nk_status_t nk_each_sum_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t
 
 NUMKONG_API nk_status_t nk_each_scale_bf16_neonbfdot(nk_bf16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                      nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_scale_bf16_neonbfdot_(a, n, *alpha, *beta, result);
     return nk_success_k;
@@ -122,6 +125,7 @@ NUMKONG_API nk_status_t nk_each_scale_bf16_neonbfdot(nk_bf16_t const *a, nk_size
 NUMKONG_API nk_status_t nk_each_blend_bf16_neonbfdot(    //
     nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
     nk_f32_t alpha_val = *alpha;
@@ -175,6 +179,7 @@ NUMKONG_API nk_status_t nk_each_blend_bf16_neonbfdot(    //
 NUMKONG_API nk_status_t nk_each_fma_bf16_neonbfdot(             //
     nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, //
     nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
@@ -213,6 +218,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_neonbfdot(             //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_EACH
 
 #endif // NUMKONG_TARGET_NEONBFDOT
 

@@ -46,6 +46,8 @@ static char const nk_shapes_source_apple10_[] = {
 enum { nk_rmsds_frames_apple10_k = 21 };
 
 #if NUMKONG_TARGET_APPLE10
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_apple10(nk_size_t row_points, nk_size_t column_points,
                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
@@ -90,6 +92,8 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *const *a_packed,
         tiles, ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points, a_packed, rows, b_packed, columns, results,
         results_stride, NUMKONG_NULL, NUMKONG_F32_INF, NUMKONG_NULL, 0, 0, 0, stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #endif // NUMKONG_TARGET_APPLE10
 

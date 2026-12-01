@@ -147,6 +147,19 @@ set(NUMKONG_MARCH "$ENV{NUMKONG_MARCH}"
     CACHE STRING "The `-march` floor, like x86-64-v3 or native, or a WebAssembly module's SIMD capability, like v128"
 )
 option(NUMKONG_MULTIVERSIONED "Keep every capability above the floor, or only the best one NUMKONG_MARCH implies" ON)
+
+# The kernel families and dtypes the libraries compile, every one by default; a left-out member answers
+# `nk_unsupported_k`, an empty list is a real choice, and `scalar` and `cast` always compile.
+include(cmake/numkong_features.cmake)
+numkong_members_option(FAMILIES "${numkong_FAMILIES_members_}" "Kernel families to compile, such as dots;spatials")
+numkong_members_option(DTYPES "${numkong_DTYPES_members_}" "Dtypes to compile kernels for, such as f32;bf16;i8")
+foreach (family_ IN LISTS numkong_FAMILIES_left_out_)
+    list(APPEND numkong_selection_definitions_ ${numkong_FAMILIES_${family_}_switch_}=0)
+endforeach ()
+foreach (dtype_ IN LISTS numkong_DTYPES_left_out_)
+    list(APPEND numkong_selection_definitions_ ${numkong_DTYPES_${dtype_}_switch_}=0)
+endforeach ()
+
 option(NUMKONG_WERROR "Treat compiler warnings as errors" OFF)
 set(NUMKONG_BUILD_SANITIZERS "off"
     CACHE STRING "Sanitizers for every target NumKong builds: off, address with undefined, or thread"
@@ -354,8 +367,8 @@ if (NUMKONG_BUILD_TEST)
     message(STATUS "NumKong: Explicit libm for C++ tests: ${numkong_cxx_math_library_}")
 endif ()
 
-# Only attempt detection if building tests or benchmarks
-if (NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH)
+# Only where the precision suites or benchmarks build, as a partial build skips both
+if ((NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH) AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     # MKL detection
     if (NOT numkong_compare_to_mkl_ STREQUAL "OFF")
         # Use environment variable MKLROOT or standard MKL paths
@@ -480,8 +493,8 @@ if (NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH)
     FetchContent_MakeAvailable(fmt)
 endif ()
 
-# Build benchmarks
-if (NUMKONG_BUILD_BENCH)
+# Build benchmarks, which call every family's tier kernels, so only where the build keeps every member
+if (NUMKONG_BUILD_BENCH AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     add_executable(
         numkong_bench
         bench/main.cpp bench/dot.cpp bench/spatial.cpp bench/set.cpp bench/curved.cpp bench/probability.cpp
@@ -519,8 +532,7 @@ set(numkong_dispatch_units_
     src/dispatch/dot.c src/dispatch/dots.c src/dispatch/spatial.c src/dispatch/spatials.c src/dispatch/set.c
     src/dispatch/sets.c src/dispatch/maxsim.c src/dispatch/attention.c src/dispatch/sparse.c src/dispatch/reduce.c
     src/dispatch/each.c src/dispatch/cast.c src/dispatch/scalar.c src/dispatch/trigonometry.c src/dispatch/curved.c
-    src/dispatch/probability.c src/dispatch/geospatial.c src/dispatch/shapes.c
-    src/dispatch/alignments.c
+    src/dispatch/probability.c src/dispatch/geospatial.c src/dispatch/shapes.c src/dispatch/alignments.c
 )
 set(numkong_library_units_
     ${numkong_dispatch_units_}
@@ -584,7 +596,14 @@ set(numkong_test_sources_
 # The standard and {fmt} headers of `test/harness.hpp`, parsed once per test binary rather than once per suite.
 set(numkong_test_precompiled_ <chrono> <complex> <random> <regex> <string> <vector> <fmt/format.h>)
 
-if (NUMKONG_BUILD_TEST)
+if (NUMKONG_BUILD_TEST AND (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
+    # A build leaving members out runs only the public-ABI check, as the precision suites call left-out kernels.
+    add_executable(numkong_family_test test/family_selection.cpp)
+    target_link_libraries(numkong_family_test numkong_static numkong_cpu_capabilities_disabled_ fmt::fmt)
+    target_compile_definitions(numkong_family_test PRIVATE ${numkong_selection_definitions_})
+    target_compile_features(numkong_family_test PRIVATE cxx_std_23)
+    add_test(NAME numkong_family_test COMMAND numkong_family_test)
+elseif (NUMKONG_BUILD_TEST)
     # C++ precision test (ULP-based error analysis)
     add_executable(numkong_cpu_test ${numkong_test_sources_})
     target_link_libraries(numkong_cpu_test numkong_cpp numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
@@ -619,7 +638,8 @@ if (NUMKONG_BUILD_TEST)
 
     # Header-only consumers may build with `-ffast-math -fno-finite-math-only`, which folds `x - x == 0`
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|IntelLLVM)$" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT
-                                                                               STREQUAL "MSVC")
+                                                                               STREQUAL "MSVC"
+    )
         set_source_files_properties(
             test/shapes_fast_math.cpp PROPERTIES COMPILE_OPTIONS "-ffast-math;-fno-finite-math-only"
                                                  SKIP_PRECOMPILE_HEADERS ON
@@ -777,6 +797,7 @@ foreach (library_ ${numkong_libraries_})
     if (NOT NUMKONG_MULTIVERSIONED)
         target_compile_definitions(${library_} PRIVATE NUMKONG_MULTIVERSIONED=0)
     endif ()
+    target_compile_definitions(${library_} PRIVATE ${numkong_selection_definitions_})
 endforeach ()
 
 add_subdirectory(cpp)
@@ -829,7 +850,9 @@ if (NUMKONG_BUILD_NODE)
 endif ()
 
 # Shared-library test (tests runtime dispatch path)
-if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_LIBRARIES AND TARGET numkong_shared)
+if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_LIBRARIES AND TARGET numkong_shared AND NOT (numkong_FAMILIES_left_out_
+                                                                                      OR numkong_DTYPES_left_out_)
+)
     add_executable(numkong_cpu_shared_test ${numkong_test_sources_})
     target_include_directories(numkong_cpu_shared_test PRIVATE "${PROJECT_SOURCE_DIR}/cpp")
     target_link_libraries(
@@ -966,6 +989,7 @@ if (NUMKONG_METAL_ARCH)
     target_link_libraries(
         numkong_metal_ PRIVATE numkong_cpu_capabilities_disabled_ numkong_metal_capabilities_compiled_ numkong_warnings
     )
+    target_compile_definitions(numkong_metal_ PRIVATE ${numkong_selection_definitions_})
     target_compile_options(numkong_metal_ PRIVATE -fvisibility=hidden "--embed-dir=${PROJECT_SOURCE_DIR}/include")
     foreach (library_ ${numkong_libraries_})
         target_sources(${library_} PRIVATE $<TARGET_OBJECTS:numkong_metal_>)
@@ -1040,7 +1064,7 @@ function (numkong_add_gpu_leaf leaf_ enabled_ capabilities_)
     endif ()
 endfunction ()
 
-if (NUMKONG_BUILD_TEST)
+if (TARGET numkong_cpu_test)
     numkong_add_gpu_leaf(
         numkong_test_cuda "${NUMKONG_CUDA_ARCH}" numkong_cuda_capabilities_compiled_ test/cross_cuda.cu
         test/each_cuda.cu test/cast_cuda.cu test/reduce_cuda.cu test/tensor_cuda.cu test/shapes_cuda.cu
@@ -1070,8 +1094,7 @@ void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
     )
     numkong_add_gpu_leaf(
         numkong_test_metal "${NUMKONG_METAL_ARCH}" numkong_metal_capabilities_compiled_ test/cross_metal.cpp
-        test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp
-        test/alignments_metal.cpp
+        test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp test/alignments_metal.cpp
     )
     foreach (test_ numkong_cpu_test numkong_cpu_shared_test)
         if (TARGET ${test_})
@@ -1094,7 +1117,7 @@ void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
     endif ()
 endif ()
 
-if (NUMKONG_BUILD_BENCH)
+if (TARGET numkong_bench)
     numkong_add_gpu_leaf(
         numkong_bench_cuda "${NUMKONG_CUDA_ARCH}" numkong_cuda_capabilities_compiled_ bench/cross_cuda.cu
         bench/each_cuda.cu bench/cast_cuda.cu bench/reduce_cuda.cu
@@ -1104,46 +1127,46 @@ if (NUMKONG_BUILD_BENCH)
         bench/each_rocm.hip
     )
     target_sources(numkong_bench PRIVATE $<TARGET_OBJECTS:numkong_bench_cuda> $<TARGET_OBJECTS:numkong_bench_rocm>)
-endif ()
 
-# CUDA rows in the same `numkong_bench`, from bench/*_cuda.cu, with optional cuBLAS, cuDNN and cuVS baselines.
-if (NUMKONG_BUILD_BENCH AND NUMKONG_CUDA_ARCH)
-    find_package(CUDAToolkit 13.0 REQUIRED)
-    numkong_configure_cuda_suite(numkong_bench_cuda "${numkong_cuda_resolved_architectures_}")
-    target_compile_definitions(
-        numkong_bench_cuda
-        PRIVATE NUMKONG_COMPARE_TO_CUBLAS=$<BOOL:${NUMKONG_COMPARE_TO_CUBLAS}>
-                NUMKONG_COMPARE_TO_CUDNN=$<BOOL:${NUMKONG_COMPARE_TO_CUDNN}>
-                NUMKONG_COMPARE_TO_CUVS=$<BOOL:${NUMKONG_COMPARE_TO_CUVS}>
-    )
-    target_link_libraries(numkong_bench ${numkong_cuda_runtime_})
-    target_link_libraries(numkong_bench_cuda PRIVATE ${numkong_cuda_runtime_})
-    if (NUMKONG_COMPARE_TO_CUBLAS)
-        target_link_libraries(numkong_bench CUDA::cublas CUDA::cublasLt)
-        target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cublas CUDA::cublasLt)
+    # CUDA rows in the same `numkong_bench`, from bench/*_cuda.cu, with optional cuBLAS, cuDNN and cuVS baselines.
+    if (NUMKONG_CUDA_ARCH)
+        find_package(CUDAToolkit 13.0 REQUIRED)
+        numkong_configure_cuda_suite(numkong_bench_cuda "${numkong_cuda_resolved_architectures_}")
+        target_compile_definitions(
+            numkong_bench_cuda
+            PRIVATE NUMKONG_COMPARE_TO_CUBLAS=$<BOOL:${NUMKONG_COMPARE_TO_CUBLAS}>
+                    NUMKONG_COMPARE_TO_CUDNN=$<BOOL:${NUMKONG_COMPARE_TO_CUDNN}>
+                    NUMKONG_COMPARE_TO_CUVS=$<BOOL:${NUMKONG_COMPARE_TO_CUVS}>
+        )
+        target_link_libraries(numkong_bench ${numkong_cuda_runtime_})
+        target_link_libraries(numkong_bench_cuda PRIVATE ${numkong_cuda_runtime_})
+        if (NUMKONG_COMPARE_TO_CUBLAS)
+            target_link_libraries(numkong_bench CUDA::cublas CUDA::cublasLt)
+            target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cublas CUDA::cublasLt)
+        endif ()
+        if (NUMKONG_COMPARE_TO_CUDNN)
+            include(cmake/numkong_cudnn.cmake)
+            target_link_libraries(numkong_bench numkong_cudnn)
+            target_link_libraries(numkong_bench_cuda PRIVATE numkong_cudnn)
+        endif ()
+        if (NUMKONG_COMPARE_TO_CUVS)
+            include(cmake/numkong_cuvs.cmake)
+            target_link_libraries(numkong_bench numkong_cuvs)
+            target_link_libraries(numkong_bench_cuda PRIVATE numkong_cuvs)
+        endif ()
     endif ()
-    if (NUMKONG_COMPARE_TO_CUDNN)
-        include(cmake/numkong_cudnn.cmake)
-        target_link_libraries(numkong_bench numkong_cudnn)
-        target_link_libraries(numkong_bench_cuda PRIVATE numkong_cudnn)
-    endif ()
-    if (NUMKONG_COMPARE_TO_CUVS)
-        include(cmake/numkong_cuvs.cmake)
-        target_link_libraries(numkong_bench numkong_cuvs)
-        target_link_libraries(numkong_bench_cuda PRIVATE numkong_cuvs)
-    endif ()
-endif ()
 
-if (NUMKONG_BUILD_BENCH AND NUMKONG_ROCM_ARCH)
-    numkong_configure_rocm_test(numkong_bench_rocm "${numkong_rocm_resolved_architectures_}")
-    target_link_libraries(numkong_bench hip::host)
-    target_link_libraries(numkong_bench_rocm PRIVATE hip::host)
-endif ()
+    if (NUMKONG_ROCM_ARCH)
+        numkong_configure_rocm_test(numkong_bench_rocm "${numkong_rocm_resolved_architectures_}")
+        target_link_libraries(numkong_bench hip::host)
+        target_link_libraries(numkong_bench_rocm PRIVATE hip::host)
+    endif ()
 
-# Metal rows in the same `numkong_bench`, from bench/cross_metal.cpp, over the queue's shared memory.
-if (NUMKONG_BUILD_BENCH AND NUMKONG_METAL_ARCH)
-    target_link_libraries(numkong_bench numkong_metal_capabilities_compiled_)
-    target_link_libraries(numkong_bench "-framework Metal" "-framework Foundation")
+    # Metal rows in the same `numkong_bench`, from bench/cross_metal.cpp, over the queue's shared memory.
+    if (NUMKONG_METAL_ARCH)
+        target_link_libraries(numkong_bench numkong_metal_capabilities_compiled_)
+        target_link_libraries(numkong_bench "-framework Metal" "-framework Foundation")
+    endif ()
 endif ()
 
 include(cmake/numkong_install.cmake)

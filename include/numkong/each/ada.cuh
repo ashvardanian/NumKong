@@ -33,6 +33,8 @@ nk_define_each_rmsnorm_simt_(rmscast, f32, e5m2, f32, f32, nk_each_inverse_rms_f
                              nk_f32_to_e5m2_ada_)
 
 #if NUMKONG_TARGET_ADA
+#if NUMKONG_FAMILY_EACH
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_sum_cuda_(e4m3, f32, ada, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
 nk_define_each_scale_cuda_(e4m3, f32, ada, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
 nk_define_each_blend_cuda_(e4m3, f32, ada, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
@@ -40,7 +42,11 @@ nk_define_each_fma_cuda_(e4m3, f32, ada, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada
 nk_define_each_swiglu_cuda_(e4m3, ada, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, e4m3, e4m3, ada, cuda)
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e4m3, ada, cuda)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e5m2, ada, cuda)
+#endif
+#endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_ADA
 
 #if defined(__cplusplus)

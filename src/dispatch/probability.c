@@ -8,7 +8,9 @@
 
 static nk_capability_kernels_t const *nk_kld_f16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -39,21 +41,23 @@ static nk_capability_kernels_t const *nk_kld_f16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_kld_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_kld_f16_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_kld_f16_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_kld_bf16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED ? 0
-                 : NUMKONG_TARGET_RVV   ? nk_cap_rvv_index_k
-                                        : nk_cap_serial_index_k,
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_BF16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
+                 : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
+                                          : nk_cap_serial_index_k,
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
@@ -68,19 +72,21 @@ static nk_capability_kernels_t const *nk_kld_bf16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_kld_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                          nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_kld_bf16_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_kld_bf16_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_kld_f32_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F32,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -111,19 +117,21 @@ static nk_capability_kernels_t const *nk_kld_f32_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_kld_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_kld_f32_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_kld_f32_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_kld_f64_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F64,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -154,19 +162,21 @@ static nk_capability_kernels_t const *nk_kld_f64_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_kld_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_kld_f64_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_kld_f64_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_jsd_f16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -197,21 +207,23 @@ static nk_capability_kernels_t const *nk_jsd_f16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_jsd_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_jsd_f16_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_jsd_f16_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_jsd_bf16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED ? 0
-                 : NUMKONG_TARGET_RVV   ? nk_cap_rvv_index_k
-                                        : nk_cap_serial_index_k,
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_BF16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
+                 : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
+                                          : nk_cap_serial_index_k,
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
@@ -226,19 +238,21 @@ static nk_capability_kernels_t const *nk_jsd_bf16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_jsd_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                          nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_jsd_bf16_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_jsd_bf16_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_jsd_f32_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F32,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -269,19 +283,21 @@ static nk_capability_kernels_t const *nk_jsd_f32_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_jsd_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_jsd_f32_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_jsd_f32_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_jsd_f64_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_PROBABILITY && NUMKONG_DTYPE_F64,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -312,14 +328,14 @@ static nk_capability_kernels_t const *nk_jsd_f64_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_jsd_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities,
-                                                                                      nk_jsd_f64_capabilities());
-    return kernel ? kernel(a, b, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_jsd_f64_capabilities();
+    nk_metric_dense_punned_t const kernel = (nk_metric_dense_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_probability_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dtype,
@@ -359,5 +375,5 @@ NUMKONG_API nk_status_t nk_probability_find_kernel(nk_kernel_kind_t kind, nk_dty
     }
     *kernel = lists ? nk_kernel_pick_(capabilities, lists) : (nk_kernel_punned_t)NUMKONG_NULL;
     *capability = *kernel ? nk_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? nk_success_k : nk_missing_kernel_k;
+    return *kernel ? nk_success_k : lists ? nk_kernel_miss_(lists) : nk_missing_kernel_k;
 }

@@ -563,9 +563,11 @@ NUMKONG_DEVICE nk_f32_t nk_hausdorff_warp_packed_f16_blackwell_(void const *a_pa
 #pragma endregion Chamfer and Hausdorff
 
 #if NUMKONG_TARGET_BLACKWELL
+#if NUMKONG_FAMILY_SHAPES
 
 #pragma region RMSD
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
     nk_rmsds_packed_f16_blackwell_kernel_(nk_rmsds_schedule_blackwell_t const schedule) {
     extern __shared__ unsigned char nk_rmsds_dynamic_shared_blackwell_[];
@@ -605,11 +607,13 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *const *a_packe
     return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_blackwell_kernel_, nk_shapes_threads_blackwell_k,
                                     shared_bytes, shared_bytes, schedule.tiles, &schedule, stream);
 }
+#endif
 
 #pragma endregion RMSD
 
 #pragma region Chamfer and Hausdorff
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_lanes_blackwell_k, 1)
     nk_chamfers_packed_f16_blackwell_kernel_(nk_shapes_schedule_blackwell_t const schedule) {
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
@@ -677,8 +681,10 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_
     return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_blackwell_kernel_,
                                     nk_shapes_lanes_blackwell_k, 0, 0, rows * columns, &schedule, stream);
 }
+#endif
 
 #pragma endregion Chamfer and Hausdorff
+#endif // NUMKONG_FAMILY_SHAPES
 
 #endif // NUMKONG_TARGET_BLACKWELL
 

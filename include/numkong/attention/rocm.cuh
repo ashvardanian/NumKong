@@ -884,6 +884,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
 #pragma region Instantiations
 
 #if NUMKONG_TARGET_ROCM
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_pack_directory_rocm_ as the ROCm baseline's kernel, which its packs launch. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -894,13 +895,28 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_rocm_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
                                       row_bytes, directory_bytes, capability);
 }
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_baseline_rocm_(bf16, rocm, bf16, 2)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_baseline_rocm_(e4m3, rocm, e4m3, 1)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_attention_baseline_rocm_(i8, rocm, i8, 1)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_backward_rocm_(bf16, rocm, bf16)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_attention_rope_rocm_(f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_rope_rocm_(bf16, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_rope_rocm_(e4m3, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#endif // NUMKONG_FAMILY_ATTENTION
 #endif // NUMKONG_TARGET_ROCM
 
 #pragma endregion Instantiations

@@ -219,24 +219,62 @@ nk_define_each_rmsnorm_simt_(rmscast, u32, u8, f32, f32, nk_each_inverse_rms_int
                              nk_assign_from_to_, nk_f32_to_u8_simt_)
 
 #if NUMKONG_TARGET_ROCM
+#if NUMKONG_FAMILY_EACH
+#if NUMKONG_DTYPE_F32
 nk_define_each_sum_rocm_(f32, f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_sum_rocm_(f16, f32, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_sum_rocm_(bf16, f32, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f32, f32, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, e4m3, e4m3, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, bf16, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, f16, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e4m3, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e5m2, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e2m3, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e3m2, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f64, f32, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_rmsnorm_kernel_simt_(rmscast, i32, i8, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_rmsnorm_kernel_simt_(rmscast, u32, u8, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_swiglu_rocm_(f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_swiglu_rocm_(bf16, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_swiglu_rocm_(e4m3, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_ROCM
 
 #undef nk_define_each_sum_rocm_

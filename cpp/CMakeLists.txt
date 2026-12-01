@@ -12,7 +12,7 @@ target_include_directories(
 target_link_libraries(numkong_cpp INTERFACE numkong::types numkong::static)
 
 # The smoke test of the SDK, against the compiled kernels a `numkong::cpp` consumer links, never the header-only engine.
-if (NUMKONG_BUILD_TEST)
+if (NUMKONG_BUILD_TEST AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     add_executable(numkong_test_cpp test.cpp)
     target_link_libraries(numkong_test_cpp PRIVATE numkong::cpp numkong_warnings)
     add_test(NAME numkong_test_cpp COMMAND numkong_test_cpp)

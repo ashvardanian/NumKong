@@ -493,6 +493,8 @@ NUMKONG_INLINE nk_status_t nk_shapes_zero_counters_rocm_(unsigned char *slots, n
 
 #pragma region Packs
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
     nk_shapes_classify_f32_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     for (nk_size_t slot_index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; slot_index < schedule.pairs;
@@ -505,7 +507,9 @@ static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
         nk_shapes_classify_simt_(&schedule, slot_index, rows > columns ? rows : columns);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
     nk_shapes_classify_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     for (nk_size_t slot_index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; slot_index < schedule.pairs;
@@ -518,11 +522,15 @@ static __global__ void __launch_bounds__(nk_shapes_classify_threads_rocm_k, 1)
         nk_shapes_classify_simt_(&schedule, slot_index, rows > columns ? rows : columns);
     }
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Packs
 
 #pragma region Wasserstein Procrustes
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 /** Flips as items: teams of blocks over the workspace for one class, or blocks of 32 lanes taking
  *  the queue's items, each over its warp slot of the workspace or over shared memory. */
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_transport_waves_rocm_k)
@@ -544,7 +552,9 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_
                                                     : (unsigned char *)nk_shapes_shared_rocm_,
                                                 &last);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_transport_waves_rocm_k)
     nk_wassersteinprocrustes_packed_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
@@ -564,6 +574,8 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_
                                                     : (unsigned char *)nk_shapes_shared_rocm_,
                                                 &last);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 /** Walks every pair in chunks of as many pairs as the workspace has slots. A light launch lists the
  *  chunk's pairs by the class of their larger cloud. Each class past one block's shared memory
@@ -650,6 +662,8 @@ NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_rocm_(void const *kernel, 
     return status;
 }
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_rocm(nk_size_t row_points,
                                                                            nk_size_t column_points,
                                                                            nk_workspace_t *workspace,
@@ -664,7 +678,9 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_rocm(nk_si
                                 nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_rocm(nk_size_t row_points,
                                                                            nk_size_t column_points,
                                                                            nk_workspace_t *workspace,
@@ -679,7 +695,9 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_rocm(nk_si
                                 nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
                                                                  nk_size_t row_points, nk_size_t column_points,
@@ -702,7 +720,9 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_rocm(void const *con
                                             sizeof(nk_f64_t), row_points, column_points, workspace, workspace_bytes,
                                             stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
                                                                  nk_size_t row_points, nk_size_t column_points,
@@ -725,11 +745,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_rocm(void const *con
                                             sizeof(nk_f32_t), row_points, column_points, workspace, workspace_bytes,
                                             stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Wasserstein Procrustes
 
 #pragma region Gromov Wasserstein
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 /** One team per start of each pair, the walk inlined once over shared memory and once over global
  *  memory, so that the block tier addresses its network as shared. */
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_transport_waves_rocm_k)
@@ -746,7 +770,9 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_
                                              (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x),
                                              &last);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_transport_waves_rocm_k)
     nk_gromovwassersteins_packed_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     extern __shared__ nk_u64_t nk_shapes_shared_rocm_[];
@@ -761,7 +787,9 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_rocm_k, nk_shapes_
                                              (char *)nk_shapes_shared_rocm_ + nk_shapes_scratch_bytes_simt_(blockDim.x),
                                              &last);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 /** One pair per block over the walker entry, its teams each over their own scratch in the
  *  workspace, for clouds a team's scans cover, and NaN for a pair above its side's bound. */
 static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shapes_transport_waves_rocm_k)
@@ -799,7 +827,9 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, records);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shapes_transport_waves_rocm_k)
     nk_gromovwassersteins_pairs_f16_rocm_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     __shared__ nk_f32_t records[(8 + 3) * nk_shapes_record_simt_k];
@@ -835,6 +865,8 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, records);
     }
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 /** Scores every pair, recording one whose row cloud is above @p row_points or column cloud above
  *  @p column_points as unsolvable. Up to the largest cloud a warp's scans cover, a block takes each
@@ -932,6 +964,8 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_rocm_(void const *flips_kernel, void
     return status;
 }
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
@@ -948,7 +982,9 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rocm(nk_size_
                                       : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                         nk_workspace_t *workspace, nk_stream_t stream) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
@@ -965,7 +1001,9 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_rocm(nk_size_
                                       : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
                                                               void const *const *b_packed, nk_size_t columns,
                                                               nk_size_t row_points, nk_size_t column_points,
@@ -989,7 +1027,9 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rocm(void const *const 
                                   (void const *)&nk_gromovwassersteins_warp_pairs_f32_rocm_kernel_, schedule,
                                   sizeof(nk_f64_t), row_points, column_points, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
                                                               void const *const *b_packed, nk_size_t columns,
                                                               nk_size_t row_points, nk_size_t column_points,
@@ -1013,11 +1053,15 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_rocm(void const *const 
                                   (void const *)&nk_gromovwassersteins_warp_pairs_f16_rocm_kernel_, schedule,
                                   sizeof(nk_f32_t), row_points, column_points, workspace, workspace_bytes, stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Gromov Wasserstein
 
 #pragma region Chamfer and Hausdorff Schedules
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_chamfers_packed_f32_rocm_kernel_(nk_shapes_schedule_simt_t const schedule) {
     nk_f64_t flip_distances[8];
@@ -1039,7 +1083,9 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_simt_(&schedule, row, column, flip_distances);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     nk_chamfers_packed_f16_rocm_kernel_(nk_shapes_schedule_simt_t const schedule) {
     nk_f32_t flip_distances[8];
@@ -1061,21 +1107,27 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_simt_(&schedule, row, column, flip_distances);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
                                                               nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
     workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
                                                               nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
     workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_chamfers_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
                                                     void const *const *b_packed, nk_size_t columns,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
@@ -1113,7 +1165,9 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_rocm(void const *const *a_packe
     return nk_launch_resident_rocm_((void const *)nk_hausdorffs_packed_f32_rocm_kernel_, nk_shapes_lanes_simt_k, 0, 0,
                                     rows * columns, &schedule, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
                                                     void const *const *b_packed, nk_size_t columns,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
@@ -1149,11 +1203,15 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_rocm(void const *const *a_packe
     return nk_launch_resident_rocm_((void const *)nk_hausdorffs_packed_f16_rocm_kernel_, nk_shapes_lanes_simt_k, 0, 0,
                                     rows * columns, &schedule, stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Chamfer and Hausdorff Schedules
 
 #pragma region RMSD
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F64
 static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     nk_rmsds_packed_f64_rocm_kernel_(nk_shapes_schedule_simt_t const schedule) {
     nk_size_t const pairs = schedule.rows * schedule.columns;
@@ -1164,7 +1222,9 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
         results_row[column] = nk_rmsds_pair_f64_simt_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     nk_rmsds_packed_f32_rocm_kernel_(nk_shapes_schedule_simt_t const schedule) {
     nk_size_t const pairs = schedule.rows * schedule.columns;
@@ -1175,7 +1235,9 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
         results_row[column] = nk_rmsds_pair_f32_simt_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
     nk_rmsds_packed_f16_rocm_kernel_(nk_shapes_schedule_simt_t const schedule) {
     nk_size_t const pairs = schedule.rows * schedule.columns;
@@ -1186,7 +1248,9 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
         results_row[column] = nk_rmsds_pair_f16_simt_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F64
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_rocm(void const *const *a_packed, nk_size_t rows,
                                                  void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                  nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
@@ -1202,7 +1266,9 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_rocm(void const *const *a_packed, nk
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_rmsds_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
                                                  void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                  nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
@@ -1218,7 +1284,9 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_rocm(void const *const *a_packed, nk
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
                                                  void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                  nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
@@ -1234,6 +1302,8 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_rocm(void const *const *a_packed, nk
                                     nk_size_divide_round_up_(rows * columns, nk_rmsds_threads_simt_k), &schedule,
                                     stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion RMSD
 #pragma region Warping Procrustes
@@ -1244,15 +1314,21 @@ enum {
     nk_warpingprocrustes_fast_slots_rocm_k = 256,
 };
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     nk_warpingprocrustes_packed_f32_rocm_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
     nk_warpingprocrustes_slot_f32_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     nk_warpingprocrustes_packed_f16_rocm_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
     nk_warpingprocrustes_slot_f16_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 /** The bytes of one warp's slot, on a 256-byte boundary. */
 NUMKONG_INLINE nk_size_t nk_warpingprocrustes_slot_bytes_rocm_(nk_size_t points) {
@@ -1306,18 +1382,24 @@ NUMKONG_INLINE nk_status_t nk_warpingprocrustes_schedule_rocm_(
     return nk_success_k;
 }
 
+#if NUMKONG_FAMILY_SHAPES
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f32_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                        nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(stream);
     return nk_warpingprocrustes_packed_workspace_rocm_(row_points, column_points, workspace);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_workspace_f16_rocm(nk_size_t row_points, nk_size_t column_points,
                                                                        nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(stream);
     return nk_warpingprocrustes_packed_workspace_rocm_(row_points, column_points, workspace);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *const *a_packed, nk_size_t rows,
                                                              void const *const *b_packed, nk_size_t columns,
                                                              nk_size_t row_points, nk_size_t column_points,
@@ -1334,7 +1416,9 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rocm(void const *const *
     return nk_launch_rocm_((void const *)&nk_warpingprocrustes_packed_f32_rocm_kernel_, blocks,
                            nk_alignments_lanes_simt_k, arguments, 0, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rocm(void const *const *a_packed, nk_size_t rows,
                                                              void const *const *b_packed, nk_size_t columns,
                                                              nk_size_t row_points, nk_size_t column_points,
@@ -1351,6 +1435,8 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rocm(void const *const *
     return nk_launch_rocm_((void const *)&nk_warpingprocrustes_packed_f16_rocm_kernel_, blocks,
                            nk_alignments_lanes_simt_k, arguments, 0, stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #pragma endregion Warping Procrustes
 #endif // NUMKONG_TARGET_ROCM

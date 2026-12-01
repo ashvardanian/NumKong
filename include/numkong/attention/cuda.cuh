@@ -970,6 +970,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
 #pragma region Instantiations
 
 #if NUMKONG_TARGET_CUDA
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_pack_directory_cuda_ as the CUDA baseline's kernel, which its packs launch. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -980,11 +981,20 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_cuda_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
                                       row_bytes, directory_bytes, capability);
 }
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_baseline_cuda_(bf16, cuda, bf16, 2)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_attention_baseline_cuda_(f16, cuda, f16, 2)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_baseline_cuda_(e4m3, cuda, e4m3, 1)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_attention_baseline_cuda_(i8, cuda, i8, 1)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /** The two backward kernels of BF16 on the CUDA baseline, keys and values first. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_backward_keys_bf16_cuda_kernel_(nk_attention_backward_arguments_t arguments) {
@@ -996,9 +1006,17 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 }
 nk_define_attention_backward_cuda_(bf16, cuda, bf16, nk_attention_backward_launch_cuda_,
                                    nk_attention_backward_workspace_size_cuda_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_attention_rope_cuda_(f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_rope_cuda_(bf16, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_rope_cuda_(e4m3, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#endif // NUMKONG_FAMILY_ATTENTION
 #endif // NUMKONG_TARGET_CUDA
 
 #pragma endregion Instantiations

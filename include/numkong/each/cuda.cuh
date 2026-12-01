@@ -290,21 +290,51 @@ nk_define_each_rmsnorm_simt_(rmscast, u32, u8, f32, f32, nk_each_inverse_rms_int
                              nk_assign_from_to_, nk_f32_to_u8_simt_)
 
 #if NUMKONG_TARGET_CUDA
+#if NUMKONG_FAMILY_EACH
+#if NUMKONG_DTYPE_F64
 nk_define_each_sum_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_sum_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_sum_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_sum_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_sum_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_sum_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_sum_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_sum_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_sum_cuda_(i8, i64, cuda, nk_assign_from_to_, nk_i64_to_i8_serial_)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_sum_cuda_(u8, i64, cuda, nk_assign_from_to_, nk_i64_to_u8_serial_)
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_sum_cuda_(i16, i64, cuda, nk_assign_from_to_, nk_i64_to_i16_serial_)
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_sum_cuda_(u16, i64, cuda, nk_assign_from_to_, nk_i64_to_u16_serial_)
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_sum_cuda_(i32, i64, cuda, nk_assign_from_to_, nk_i64_to_i32_serial_)
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_sum_cuda_(u32, i64, cuda, nk_assign_from_to_, nk_i64_to_u32_serial_)
+#endif
 
+#if NUMKONG_DTYPE_I64
 static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
     nk_each_sum_i64_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
     nk_i64_t const *a = (nk_i64_t const *)arguments.a, *b = (nk_i64_t const *)arguments.b;
@@ -319,7 +349,9 @@ NUMKONG_API nk_status_t nk_each_sum_i64_cuda(nk_i64_t const *a, nk_i64_t const *
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_i64_cuda_kernel_, sizeof(nk_i64_t), 1, a, b,
                                             NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_U64
 static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
     nk_each_sum_u64_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
     nk_u64_t const *a = (nk_u64_t const *)arguments.a, *b = (nk_u64_t const *)arguments.b;
@@ -334,55 +366,153 @@ NUMKONG_API nk_status_t nk_each_sum_u64_cuda(nk_u64_t const *a, nk_u64_t const *
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_u64_cuda_kernel_, sizeof(nk_u64_t), 1, a, b,
                                             NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F64
 nk_define_each_scale_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_scale_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_scale_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_scale_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_scale_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_scale_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_scale_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_scale_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_scale_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_scale_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_scale_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_scale_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_scale_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_scale_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_scale_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_scale_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F64
 nk_define_each_blend_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_blend_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_blend_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_blend_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_blend_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_blend_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_blend_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_blend_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_blend_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_blend_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_blend_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_blend_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_blend_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_blend_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_blend_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_blend_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F64
 nk_define_each_fma_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_fma_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_fma_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_fma_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_fma_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_fma_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_fma_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_fma_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_fma_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_fma_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_fma_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_fma_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_fma_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_fma_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_fma_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_fma_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F32C
 NUMKONG_API nk_status_t nk_each_sum_f32c_cuda(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                               nk_stream_t stream) {
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_f32_cuda_kernel_, sizeof(nk_f32_t), 1, a, b,
@@ -468,7 +598,9 @@ NUMKONG_API nk_status_t nk_each_fma_f32c_cuda(nk_f32c_t const *a, nk_f32c_t cons
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_fma_f32c_cuda_kernel_, sizeof(nk_f32_t),
                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F64C
 NUMKONG_API nk_status_t nk_each_sum_f64c_cuda(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                               nk_stream_t stream) {
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_f64_cuda_kernel_, sizeof(nk_f64_t), 1, a, b,
@@ -554,22 +686,54 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_cuda(nk_f64c_t const *a, nk_f64c_t cons
     return nk_each_elementwise_launch_cuda_((void const *)&nk_each_fma_f64c_cuda_kernel_, sizeof(nk_f64_t),
                                             sizeof(nk_f64_t), a, b, c, alpha, beta, n, result, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f32, f32, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, e4m3, e4m3, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, bf16, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, f16, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e4m3, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e5m2, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e2m3, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e3m2, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f64, f32, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_rmsnorm_kernel_simt_(rmscast, i32, i8, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_rmsnorm_kernel_simt_(rmscast, u32, u8, cuda, cuda)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_swiglu_cuda_(f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_swiglu_cuda_(bf16, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_swiglu_cuda_(e4m3, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_CUDA
 
 #if defined(__cplusplus)

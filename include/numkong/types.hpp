@@ -150,11 +150,9 @@ constexpr value_type_ max_of(value_type_ first, value_type_ second) noexcept {
  *  Every enumerator takes its value from @c nk_status_t in @c types.h, so the C++ mirror and the
  *  ABI cannot drift, and the crossing is a cast rather than a table.
  *
- *  Statuses fall into three categories, with no interruptions or defects to report. Resources:
- *  @c bad_alloc_k, @c missing_gpu_k, @c device_code_mismatch_k, @c missing_kernel_k and
- *  @c missing_library_k. Input: @c unexpected_dimensions_k, @c device_memory_mismatch_k and
- *  @c misaligned_k. State: @c pack_mismatch_k. Any verb that allocates, binds a device or touches a
- *  file may also return a Resources status. A verb's own block lists only what its contract adds.
+ *  Statuses fall into three categories, with no interruptions or defects to report: Resources,
+ *  Input and State. Any verb that allocates, binds a device or touches a file may also return a
+ *  Resources status. A verb's own block lists only what its contract adds.
  */
 enum class [[nodiscard]] status_t : int {
 
@@ -187,6 +185,9 @@ enum class [[nodiscard]] status_t : int {
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
     missing_library_k = nk_missing_library_k,
+
+    /** The build's @c NUMKONG_FAMILIES or @c NUMKONG_DTYPES leave out this kernel. */
+    unsupported_k = nk_unsupported_k,
 };
 
 /** Whether @p status reports success. */

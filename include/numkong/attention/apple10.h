@@ -42,6 +42,8 @@ static char const nk_attention_source_apple10_[] = {
 #endif
 
 #if NUMKONG_TARGET_APPLE10
+#if NUMKONG_FAMILY_ATTENTION
+#if NUMKONG_DTYPE_BF16
 NUMKONG_API nk_status_t nk_attention_pack_size_bf16_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
@@ -101,7 +103,9 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_apple10(
         log_sum_exp, query_gradient, query_gradient_stride, key_gradient, value_gradient, key_value_gradient_stride,
         tasks_begin, tasks_end, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_attention_pack_size_f16_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                            nk_size_t token_count, nk_size_t segment_count,
                                                            nk_size_t *bytes) {
@@ -144,7 +148,9 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_apple10(
         nk_cross_operand_serial_(nk_f16_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
@@ -187,7 +193,9 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_apple10(
         nk_cross_operand_serial_(nk_e4m3_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_I8
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                           nk_size_t token_count, nk_size_t segment_count,
                                                           nk_size_t *bytes) {
@@ -231,7 +239,9 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_apple10(
                                       key_value_packed, output, output_stride, log_sum_exp, tasks_begin, tasks_end,
                                       workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                              nk_size_t token_count, nk_size_t segment_count,
                                                              nk_size_t *bytes) {
@@ -273,7 +283,9 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_apple10(
         nk_cross_operand_serial_(nk_nvfp4_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                              nk_size_t token_count, nk_size_t segment_count,
                                                              nk_size_t *bytes) {
@@ -316,7 +328,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_apple10(
         nk_cross_operand_serial_(nk_mxfp4_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                                  nk_size_t token_count, nk_size_t segment_count,
                                                                  nk_size_t *bytes) {
@@ -359,7 +373,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_apple10(
         nk_cross_operand_serial_(nk_mxfp6e2m3_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                                  nk_size_t token_count, nk_size_t segment_count,
                                                                  nk_size_t *bytes) {
@@ -402,7 +418,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_apple10(
         nk_cross_operand_serial_(nk_mxfp6e3m2_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                                  nk_size_t token_count, nk_size_t segment_count,
                                                                  nk_size_t *bytes) {
@@ -445,7 +463,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_apple10(
         nk_cross_operand_serial_(nk_mxfp8e4m3_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_apple10(nk_size_t key_value_head_count, nk_size_t depth,
                                                                  nk_size_t token_count, nk_size_t segment_count,
                                                                  nk_size_t *bytes) {
@@ -488,7 +508,9 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_apple10(
         nk_cross_operand_serial_(nk_mxfp8e5m2_k, queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_BF16
 NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_apple10(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                    nk_size_t depth, nk_size_t query_token_count,
                                                                    nk_size_t keys_before, nk_size_t keys_after,
@@ -498,7 +520,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_apple10(nk_size_t hea
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_apple10(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                   nk_size_t depth, nk_size_t query_token_count,
                                                                   nk_size_t keys_before, nk_size_t keys_after,
@@ -508,7 +532,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_apple10(nk_size_t head
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_apple10(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                    nk_size_t depth, nk_size_t query_token_count,
                                                                    nk_size_t keys_before, nk_size_t keys_after,
@@ -518,7 +544,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_apple10(nk_size_t hea
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_I8
 NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_apple10(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                  nk_size_t depth, nk_size_t query_token_count,
                                                                  nk_size_t keys_before, nk_size_t keys_after,
@@ -528,7 +556,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_apple10(nk_size_t head_
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_apple10(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
@@ -539,7 +569,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_apple10(nk_size_t he
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_apple10(nk_size_t head_count,
                                                                     nk_size_t key_value_head_count, nk_size_t depth,
                                                                     nk_size_t query_token_count, nk_size_t keys_before,
@@ -550,7 +582,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_apple10(nk_size_t he
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_apple10(nk_size_t head_count,
                                                                         nk_size_t key_value_head_count, nk_size_t depth,
                                                                         nk_size_t query_token_count,
@@ -561,7 +595,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_apple10(nk_size_
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_apple10(nk_size_t head_count,
                                                                         nk_size_t key_value_head_count, nk_size_t depth,
                                                                         nk_size_t query_token_count,
@@ -572,7 +608,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_apple10(nk_size_
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_apple10(nk_size_t head_count,
                                                                         nk_size_t key_value_head_count, nk_size_t depth,
                                                                         nk_size_t query_token_count,
@@ -583,7 +621,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_apple10(nk_size_
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_apple10(nk_size_t head_count,
                                                                         nk_size_t key_value_head_count, nk_size_t depth,
                                                                         nk_size_t query_token_count,
@@ -594,7 +634,9 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_apple10(nk_size_
     workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
 
+#if NUMKONG_DTYPE_BF16
 NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_apple10(
     nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,
     nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {
@@ -603,6 +645,8 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_apple10(
     workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif
+#endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_APPLE10
 

@@ -951,6 +951,7 @@ int check_status(nk_status_t status) {
     case nk_unexpected_dimensions_k:
     case nk_misaligned_k:
     case nk_pack_mismatch_k: type = PyExc_ValueError; break;
+    case nk_unsupported_k: type = PyExc_NotImplementedError; break;
     default: break;
     }
     PyErr_SetString(type, nk_status_name(status));

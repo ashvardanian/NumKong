@@ -1840,15 +1840,21 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
 #pragma region Baseline Kernels
 
 #if NUMKONG_TARGET_CUDA
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_F64
 nk_define_cross_pack_size_simt_(f64, cuda, f64, f64, 2, 1)
 nk_define_cross_packed_shape_cuda_(f64, cuda)
 nk_define_cross_pack_rows_cuda_(f64, cuda, f64, f64, nk_load_b8_simt_, f64, nk_f64_lane_sumsq_cuda_, 2, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, f64, cuda, f64_cuda, f64, f64, f64, 2, 1)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_cross_pack_size_simt_(f32, cuda, f32, f64, 4, 1)
 nk_define_cross_packed_shape_cuda_(f32, cuda)
 nk_define_cross_pack_rows_cuda_(f32, cuda, f32, f32, nk_load_b8_simt_, f64, nk_f32_lane_sumsq_cuda_, 4, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, f32, cuda, f32_cuda, f32, f32, f64, 4, 1)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /** Rescans the norms of a BF16 pack near F32's range, after the pack kernel wrote them. */
 static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
     nk_dots_pack_bf16_cuda_finish_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t,
@@ -1860,46 +1866,76 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
 nk_define_cross_pack_cuda_(bf16, cuda, bf16, bf16, nk_load_b8_simt_, f32, 8, 1,
                            (void const *)nk_dots_pack_bf16_cuda_finish_kernel_)
 nk_define_cross_cuda_(dot, bf16, cuda, bf16_cuda, bf16, bf16, f32, 8, 1)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_cross_pack_cuda_(f16, cuda, f16, f16, nk_load_b8_simt_, f32, 8, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, f16, cuda, f16_cuda, f16, f16, f32, 8, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_cross_pack_cuda_(e5m2, cuda, e5m2, e5m2, nk_load_b8_simt_, f32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, e5m2, cuda, e5m2_cuda, e5m2, e5m2, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_cross_pack_cuda_(e4m3, cuda, e4m3, e4m3, nk_load_b8_simt_, f32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, e4m3, cuda, e4m3_cuda, e4m3, e4m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_cross_pack_cuda_(e3m2, cuda, e3m2, e3m2, nk_load_b8_simt_, f32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, e3m2, cuda, e3m2_cuda, e3m2, e3m2, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_cross_pack_cuda_(e2m3, cuda, e2m3, e2m3, nk_load_b8_simt_, f32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, e2m3, cuda, e2m3_cuda, e2m3, e2m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_cross_pack_cuda_(e2m1, cuda, e2m1x2, e2m1x2, nk_load_b8_simt_, f32, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, e2m1, cuda, e2m1_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_cross_pack_cuda_(i8, cuda, i8, i8, nk_load_b8_simt_, u32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, i8, cuda, i8_cuda, i8, i8, i32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_cross_pack_cuda_(u8, cuda, u8, u8, nk_load_b8_simt_, u32, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, u8, cuda, u8_cuda, u8, u8, u32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_cross_pack_cuda_(i4, cuda, i4x2, i4x2, nk_load_b8_simt_, u32, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, i4, cuda, i4_cuda, i4x2, i4x2, i32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_cross_pack_cuda_(u4, cuda, u4x2, u4x2, nk_load_b8_simt_, u32, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, u4, cuda, u4_cuda, u4x2, u4x2, u32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_cross_pack_size_simt_(nvfp4, cuda, e2m1x2, cross_wide_sum, 32, 2)
 nk_define_cross_packed_shape_cuda_(nvfp4, cuda)
 nk_define_cross_pack_rows_cuda_(nvfp4, cuda, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_nvfp4_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_simt_(mxfp4, cuda, e2m1x2, cross_wide_sum, 32, 2)
 nk_define_cross_packed_shape_cuda_(mxfp4, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp4, cuda, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_mxfp4_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_simt_(mxfp8e4m3, cuda, e4m3, cross_wide_sum, 16, 1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp8e4m3, cuda, e4m3, e4m3, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_simt_(mxfp8e5m2, cuda, e5m2, cross_wide_sum, 16, 1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp8e5m2, cuda, e5m2, e5m2, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_mxfp8e5m2_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 #endif // NUMKONG_TARGET_CUDA
 
 #pragma endregion Baseline Kernels

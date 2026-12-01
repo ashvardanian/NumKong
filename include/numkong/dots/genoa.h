@@ -60,6 +60,8 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e5m2_genoa_(nk_e5m2_t const *data, 
 #pragma endregion Norms
 
 #if NUMKONG_TARGET_GENOA
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_BF16
 /* BF16 GEMM: depth_simd_dimensions=32 (32 bf16s = 64 bytes = 1 cache line) */
 nk_define_cross_pack_size_(dots, bf16, genoa, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -80,7 +82,9 @@ nk_define_cross_packed_(dots, bf16, genoa, bf16, bf16, f32, nk_b512_vec_t, nk_do
                         nk_dot_through_bf16_update_genoa_, nk_dot_through_bf16_finalize_genoa_, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 /* E4M3 GEMM: depth_simd_dimensions=32 (32 e4m3s = 32 bytes = half cache line), F32 accumulator */
 nk_define_cross_pack_size_(dots, e4m3, genoa, e4m3, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -101,7 +105,9 @@ nk_define_cross_packed_(dots, e4m3, genoa, e4m3, bf16, f32, nk_b512_vec_t, nk_do
                         nk_partial_load_b16x32_skylake_, nk_dot_through_bf16_update_genoa_,
                         nk_dot_through_bf16_finalize_genoa_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E5M2
 /* E5M2 GEMM: depth_simd_dimensions=32 (32 e5m2s = 32 bytes = half cache line), F32 accumulator */
 nk_define_cross_pack_size_(dots, e5m2, genoa, e5m2, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -122,10 +128,12 @@ nk_define_cross_packed_(dots, e5m2, genoa, e5m2, bf16, f32, nk_b512_vec_t, nk_do
                         nk_partial_load_b16x32_skylake_, nk_dot_through_bf16_update_genoa_,
                         nk_dot_through_bf16_finalize_genoa_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_genoa(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                            nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_genoa_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/32, sizeof(nk_bf16_t),
@@ -138,6 +146,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_genoa(nk_bf16_t const *b, n
         norms[column] = nk_dots_reduce_sumsq_bf16_genoa_(packed + column * values_stride, depth, sizeof(nk_bf16_t));
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_GENOA
 

@@ -346,6 +346,9 @@ typedef nk_u64_t nk_capability_t;
 #define nk_cap_apple10_index_k 62
 #define nk_cap_apple10_k       ((nk_capability_t)1 << nk_cap_apple10_index_k)
 
+/** One past the top capability index, below which a left-out table folds every slot. */
+#define nk_cap_end_index_k 63
+
 /** Every GPU capability above, which the CPU dispatch never detects, compiles or enables. */
 #define nk_cap_gpus_k                                                                                                \
     (nk_cap_cuda_k | nk_cap_ampere_k | nk_cap_ada_k | nk_cap_hopper_k | nk_cap_blackwell_k | nk_cap_blackwellrtx_k | \
@@ -1282,6 +1285,10 @@ NUMKONG_API nk_status_t nk_capabilities_compiled_cpu(nk_capability_t *capabiliti
 /** Writes the CPU capabilities dispatch runs within: detected and compiled together. */
 NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilities);
 
+/** The base dtypes this library compiles kernels for, as @c nk_dtype_t bits; a block-scaled
+ *  dtype's kernels are compiled when every one of its bits is set. */
+NUMKONG_API nk_u64_t nk_dtypes_compiled(void);
+
 /**
  *  @brief Prepares the calling thread for the kernels of @p capabilities, and only those.
  *  @param[in] capabilities The capabilities to prepare for, like @c nk_capabilities_enabled_cpu.
@@ -1518,6 +1525,17 @@ NUMKONG_API nk_status_t nk_capabilities_compiled_cpu(nk_capability_t *capabiliti
 NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilities) {
     *capabilities = nk_capabilities_enable_amx_(nk_capabilities_detected_cpu_() & nk_capabilities_compiled_cpu_mask());
     return nk_success_k;
+}
+NUMKONG_API nk_u64_t nk_dtypes_compiled(void) {
+    return nk_f64_k * NUMKONG_DTYPE_F64 | nk_f32_k * NUMKONG_DTYPE_F32 | nk_f16_k * NUMKONG_DTYPE_F16 |
+           nk_bf16_k * NUMKONG_DTYPE_BF16 | nk_e4m3_k * NUMKONG_DTYPE_E4M3 | nk_e5m2_k * NUMKONG_DTYPE_E5M2 |
+           nk_e2m3_k * NUMKONG_DTYPE_E2M3 | nk_e3m2_k * NUMKONG_DTYPE_E3M2 | nk_f64c_k * NUMKONG_DTYPE_F64C |
+           nk_f32c_k * NUMKONG_DTYPE_F32C | nk_f16c_k * NUMKONG_DTYPE_F16C | nk_bf16c_k * NUMKONG_DTYPE_BF16C |
+           nk_i64_k * NUMKONG_DTYPE_I64 | nk_i32_k * NUMKONG_DTYPE_I32 | nk_i16_k * NUMKONG_DTYPE_I16 |
+           nk_i8_k * NUMKONG_DTYPE_I8 | nk_u64_k * NUMKONG_DTYPE_U64 | nk_u32_k * NUMKONG_DTYPE_U32 |
+           nk_u16_k * NUMKONG_DTYPE_U16 | nk_u8_k * NUMKONG_DTYPE_U8 | nk_i4_k * NUMKONG_DTYPE_I4 |
+           nk_u4_k * NUMKONG_DTYPE_U4 | nk_u1_k * NUMKONG_DTYPE_U1 | nk_e2m1_k * NUMKONG_DTYPE_E2M1 |
+           nk_ue8m0_k * NUMKONG_DTYPE_UE8M0 | nk_ue4m3_k * NUMKONG_DTYPE_UE4M3;
 }
 
 /** @copydoc nk_configure_thread_cpu */

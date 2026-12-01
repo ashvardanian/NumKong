@@ -841,7 +841,9 @@ NUMKONG_INLINE void nk_dots_packed_gradients_f16_haswell_(nk_f32_t const *c_grad
 #pragma endregion Transposed Packs and Gradients
 
 #if NUMKONG_TARGET_HASWELL
+#if NUMKONG_FAMILY_DOTS
 
+#if NUMKONG_DTYPE_F32
 /*  F32 GEMM: depth_simd_dimensions = 4, as 4 f32s span 16 bytes for f32 → f64 upcast
  *  accumulation. */
 nk_define_cross_pack_size_(dots, f32, haswell, f32, f32, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/4,
@@ -862,7 +864,9 @@ nk_define_cross_packed_(dots, f32, haswell, f32, f32, f64, nk_b128_vec_t, nk_dot
                         nk_load_b128_haswell_, nk_partial_load_b32x4_haswell_, nk_dot_f32x4_update_haswell,
                         nk_dot_f32x4_finalize_haswell, nk_store_b256_haswell_, nk_partial_store_b64x4_haswell_,
                         /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_F64
 /* F64 GEMM: depth_simd_dimensions=4 (4 f64s = 32 bytes = AVX2 register width) */
 nk_define_cross_pack_size_(dots, f64, haswell, f64, f64, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/4,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -882,7 +886,9 @@ nk_define_cross_packed_(dots, f64, haswell, f64, f64, f64, nk_b256_vec_t, nk_dot
                         nk_load_b256_haswell_, nk_partial_load_b64x4_haswell_, nk_dot_f64x4_update_haswell,
                         nk_dot_f64x4_finalize_haswell, nk_store_b256_haswell_, nk_partial_store_b64x4_haswell_,
                         /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_F16
 /*  F16 GEMM: depth_simd_dimensions = 8, as 8 f16s span a 16-byte, 128-bit input, upcast to 8 f32s
  *  in 256 bits. */
 nk_define_cross_pack_size_(dots, f16, haswell, f16, f32, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/8,
@@ -905,7 +911,9 @@ nk_define_cross_packed_(dots, f16, haswell, f16, f32, f32, nk_b256_vec_t, nk_dot
                         nk_dot_through_f32_update_haswell_, nk_dot_through_f32_finalize_haswell_,
                         nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /*  BF16 GEMM: depth_simd_dimensions = 8, as 8 bf16s span a 16-byte, 128-bit input, upcast to 8 f32s
  *  in 256 bits. */
 /* BF16 GEMM: depth_simd_dimensions=16, raw bf16 storage, unpack(zero, bf16) → f32 inline */
@@ -928,7 +936,9 @@ nk_define_cross_packed_(dots, bf16, haswell, bf16, bf16, f32, nk_b256_vec_t, nk_
                         nk_dot_bf16x16_update_haswell, nk_dot_bf16x16_finalize_haswell, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 /* E4M3 GEMM: depth_simd_dimensions=32 (byte-level batch; widen inside the update helper) */
 nk_define_cross_pack_size_(dots, e4m3, haswell, e4m3, f32, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -950,7 +960,9 @@ nk_define_cross_packed_(dots, e4m3, haswell, e4m3, f32, f32, nk_b256_vec_t, nk_d
                         nk_dot_e4m3x32_update_haswell_, nk_dot_through_f32_finalize_haswell_, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E5M2
 /*  E5M2 GEMM: depth_simd_dimensions=8. Packing stores B as F16, every load widens to F32 for a
  *  plain FMA, and symmetric stays byte-batched. */
 nk_define_cross_pack_size_(dots, e5m2, haswell, e5m2, f16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/8,
@@ -973,7 +985,9 @@ nk_define_cross_packed_(dots, e5m2, haswell, e5m2, f16, f32, nk_b256_vec_t, nk_d
                         nk_partial_load_f16x8_to_f32x8_haswell_, nk_dot_through_f32_update_haswell_,
                         nk_dot_through_f32_finalize_haswell_, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E2M3
 /*  E2M3 GEMM via the integer LUT path: depth_simd_dimensions = 32, as 32 e2m3s span the 32 bytes of
  *  an AVX2 register. */
 nk_define_cross_pack_size_(dots, e2m3, haswell, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
@@ -995,7 +1009,9 @@ nk_define_cross_packed_(dots, e2m3, haswell, e2m3, e2m3, f32, nk_b256_vec_t, nk_
                         nk_dot_e2m3x32_update_haswell, nk_dot_e2m3x32_finalize_haswell, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E2M1
 /*  E2M1 GEMM via the integer LUT path: depth_simd_dimensions = 64, as 64 nibbles span the 32 bytes
  *  of an AVX2 register. */
 nk_define_cross_pack_size_(dots, e2m1, haswell, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
@@ -1017,7 +1033,9 @@ nk_define_cross_packed_(dots, e2m1, haswell, e2m1x2, e2m1x2, f32, nk_b256_vec_t,
                         nk_dot_e2m1x64_update_haswell, nk_dot_e2m1x64_finalize_haswell, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_haswell_, /*depth_simd_dimensions=*/64,
                         /*dimensions_per_value=*/2)
+#endif
 
+#if NUMKONG_DTYPE_E3M2
 /*  E3M2 GEMM via the integer LUT path: depth_simd_dimensions = 32, as 32 e3m2s span the 32 bytes of
  *  an AVX2 register. Every load decodes them into 2 registers of signed halfwords. */
 nk_define_cross_pack_size_(dots, e3m2, haswell, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
@@ -1039,7 +1057,9 @@ nk_define_cross_packed_(dots, e3m2, haswell, e3m2, e3m2, f32, nk_b512_vec_t, nk_
                         nk_partial_load_e3m2x32_to_i16x32_haswell_, nk_dot_e3m2x32_update_haswell,
                         nk_dot_e3m2x32_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_I8
 /* I8 GEMM: depth_simd_dimensions=16 (16 i8s = 16 bytes = 128-bit input) */
 nk_define_cross_pack_size_(dots, i8, haswell, i8, i8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -1059,7 +1079,9 @@ nk_define_cross_packed_(dots, i8, haswell, i8, i8, i32, nk_b128_vec_t, nk_dot_i8
                         nk_load_b128_haswell_, nk_partial_load_b8x16_haswell_, nk_dot_i8x16_update_haswell,
                         nk_dot_i8x16_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_U8
 /* U8 GEMM: depth_simd_dimensions=16 (16 u8s = 16 bytes = 128-bit input) */
 nk_define_cross_pack_size_(dots, u8, haswell, u8, u8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -1079,7 +1101,9 @@ nk_define_cross_packed_(dots, u8, haswell, u8, u8, u32, nk_b128_vec_t, nk_dot_u8
                         nk_load_b128_haswell_, nk_partial_load_b8x16_haswell_, nk_dot_u8x16_update_haswell,
                         nk_dot_u8x16_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_I4
 /*  I4 GEMM: depth_simd_dimensions=32 (32 nibbles = 16 bytes = 128-bit input)
  *  Note: dimensions_per_value=2 because 2 nibbles (i4 values) are packed per byte */
 nk_define_cross_pack_size_(dots, i4, haswell, i4x2, i4x2, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
@@ -1100,7 +1124,9 @@ nk_define_cross_packed_(dots, i4, haswell, i4x2, i4x2, i32, nk_b128_vec_t, nk_do
                         nk_load_b128_haswell_, nk_partial_load_b4x32_serial_, nk_dot_i4x32_update_haswell,
                         nk_dot_i4x32_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+#endif
 
+#if NUMKONG_DTYPE_U4
 /*  U4 GEMM: depth_simd_dimensions=32 (32 nibbles = 16 bytes = 128-bit input)
  *  Note: dimensions_per_value=2 because 2 nibbles (u4 values) are packed per byte */
 nk_define_cross_pack_size_(dots, u4, haswell, u4x2, u4x2, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
@@ -1121,7 +1147,9 @@ nk_define_cross_packed_(dots, u4, haswell, u4x2, u4x2, u32, nk_b128_vec_t, nk_do
                         nk_load_b128_haswell_, nk_partial_load_b4x32_serial_, nk_dot_u4x32_update_haswell,
                         nk_dot_u4x32_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+#endif
 
+#if NUMKONG_DTYPE_U1
 /* U1 GEMM: depth_simd_dimensions=128 (128 bits = 16 bytes) */
 nk_define_cross_pack_size_(dots, u1, haswell, u1x8, u1x8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/128,
                            /*dimensions_per_value=*/8, /*scale_bytes=*/1)
@@ -1141,10 +1169,12 @@ nk_define_cross_packed_(dots, u1, haswell, u1x8, u1x8, u32, nk_b128_vec_t, nk_do
                         nk_load_b128_haswell_, nk_partial_load_b1x128_serial_, nk_dot_u1x128_update_haswell,
                         nk_dot_u1x128_finalize_haswell, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/8)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_haswell(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_haswell_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/4, sizeof(nk_f32_t),
@@ -1161,6 +1191,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_haswell(nk_f32_t const *b, n
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_haswell(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_haswell_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_f32_t),
@@ -1182,6 +1213,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_haswell(nk_bf16_t const *b,
                                                              nk_size_t b_stride, void *b_packed,
                                                              nk_size_t columns_begin, nk_size_t columns_end,
                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_haswell_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/16, sizeof(nk_bf16_t),
@@ -1200,6 +1232,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_haswell(nk_f32_t const *c_
                                                               nk_size_t depth, nk_size_t c_gradient_stride,
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_dots_packed_gradients_bf16_haswell_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                            b_gradient_stride);
@@ -1211,11 +1244,13 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_haswell(nk_f32_t const *c_g
                                                              nk_size_t depth, nk_size_t c_gradient_stride,
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_dots_packed_gradients_f16_haswell_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                           b_gradient_stride);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_HASWELL
 

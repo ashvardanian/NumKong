@@ -152,13 +152,16 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e5m2_genoa_( //
 }
 
 #if NUMKONG_TARGET_GENOA
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_genoa(             //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_bf16_genoa_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 /** Sums and squares @p count E4M3 values @p stride apart, in chunks the accumulators hold. */
 NUMKONG_INLINE void nk_reduce_moments_chunked_e4m3_genoa_(        //
@@ -182,9 +185,11 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_e4m3_genoa_(        //
     }
 }
 
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_e4m3_genoa(             //
     nk_e4m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_e4m3_genoa_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -193,6 +198,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_genoa(             //
 NUMKONG_API nk_status_t nk_reduce_moments_e5m2_genoa(             //
     nk_e5m2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t stride_elements = stride / sizeof(nk_e5m2_t);
     int aligned = (stride % sizeof(nk_e5m2_t) == 0);
@@ -212,6 +218,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e5m2_genoa(             //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_GENOA
 

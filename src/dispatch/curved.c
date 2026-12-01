@@ -8,7 +8,9 @@
 
 static nk_capability_kernels_t const *nk_bilinear_f64_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F64,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -44,19 +46,21 @@ static nk_capability_kernels_t const *nk_bilinear_f64_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                              nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities,
-                                                                                        nk_bilinear_f64_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f64_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_f32_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F32,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -92,19 +96,21 @@ static nk_capability_kernels_t const *nk_bilinear_f32_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
                                              nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities,
-                                                                                        nk_bilinear_f32_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f32_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_f16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
                  : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
@@ -131,19 +137,21 @@ static nk_capability_kernels_t const *nk_bilinear_f16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities,
-                                                                                        nk_bilinear_f16_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f16_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_bf16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED     ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_BF16,
+        best_k = !kept_k                    ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_RVV       ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_GENOA     ? nk_cap_genoa_index_k
                  : NUMKONG_TARGET_HASWELL   ? nk_cap_haswell_index_k
@@ -174,19 +182,21 @@ static nk_capability_kernels_t const *nk_bilinear_bf16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, nk_size_t n,
                                               nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_bilinear_bf16_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_bf16_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_mahalanobis_f64_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F64,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -222,19 +232,21 @@ static nk_capability_kernels_t const *nk_mahalanobis_f64_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_mahalanobis_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                                 nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_mahalanobis_f64_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_mahalanobis_f64_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_mahalanobis_f32_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F32,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
@@ -270,19 +282,21 @@ static nk_capability_kernels_t const *nk_mahalanobis_f32_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_mahalanobis_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
                                                 nk_f64_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_mahalanobis_f32_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_mahalanobis_f32_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_mahalanobis_f16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F16,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_RVV     ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_HASWELL ? nk_cap_haswell_index_k
                  : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
@@ -309,19 +323,21 @@ static nk_capability_kernels_t const *nk_mahalanobis_f16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_mahalanobis_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
                                                 nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_mahalanobis_f16_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_mahalanobis_f16_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_mahalanobis_bf16_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED     ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_BF16,
+        best_k = !kept_k                    ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_RVV       ? nk_cap_rvv_index_k
                  : NUMKONG_TARGET_GENOA     ? nk_cap_genoa_index_k
                  : NUMKONG_TARGET_HASWELL   ? nk_cap_haswell_index_k
@@ -352,20 +368,22 @@ static nk_capability_kernels_t const *nk_mahalanobis_bf16_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_mahalanobis_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c,
                                                  nk_size_t n, nk_f32_t *result, nk_capability_t capabilities,
                                                  nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_mahalanobis_bf16_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_mahalanobis_bf16_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_f64c_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F64C,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SMEF64  ? nk_cap_smef64_index_k
                                           : nk_cap_serial_index_k,
@@ -386,19 +404,21 @@ static nk_capability_kernels_t const *nk_bilinear_f64c_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f64c_best(nk_f64c_t const *a, nk_f64c_t const *b, nk_f64c_t const *c, nk_size_t n,
                                               nk_f64c_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_bilinear_f64c_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f64c_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_f32c_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED   ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F32C,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
                  : NUMKONG_TARGET_SMEF64  ? nk_cap_smef64_index_k
                  : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
@@ -425,21 +445,23 @@ static nk_capability_kernels_t const *nk_bilinear_f32c_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f32c_best(nk_f32c_t const *a, nk_f32c_t const *b, nk_f32c_t const *c, nk_size_t n,
                                               nk_f64c_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_bilinear_f32c_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f32c_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_f16c_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED ? 0
-                 : NUMKONG_TARGET_NEON  ? nk_cap_neon_index_k
-                                        : nk_cap_serial_index_k,
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_F16C,
+        best_k = !kept_k                  ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED ? 0
+                 : NUMKONG_TARGET_NEON    ? nk_cap_neon_index_k
+                                          : nk_cap_serial_index_k,
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
@@ -454,19 +476,21 @@ static nk_capability_kernels_t const *nk_bilinear_f16c_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_f16c_best(nk_f16c_t const *a, nk_f16c_t const *b, nk_f16c_t const *c, nk_size_t n,
                                               nk_f32c_t *result, nk_capability_t capabilities, nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_bilinear_f16c_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_f16c_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_bilinear_bf16c_capabilities(void) {
     enum {
-        best_k = NUMKONG_MULTIVERSIONED     ? 0
+        kept_k = NUMKONG_FAMILY_CURVED && NUMKONG_DTYPE_BF16C,
+        best_k = !kept_k                    ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_GENOA     ? nk_cap_genoa_index_k
                  : NUMKONG_TARGET_NEONBFDOT ? nk_cap_neonbfdot_index_k
                                             : nk_cap_serial_index_k,
@@ -487,15 +511,15 @@ static nk_capability_kernels_t const *nk_bilinear_bf16c_capabilities(void) {
         {0, nk_no_kernels_},
         {0, nk_no_kernels_},
     };
-    return lists;
+    return kept_k ? lists : nk_left_out_kernels_;
 }
 
 NUMKONG_API nk_status_t nk_bilinear_bf16c_best(nk_bf16c_t const *a, nk_bf16c_t const *b, nk_bf16c_t const *c,
                                                nk_size_t n, nk_f32c_t *result, nk_capability_t capabilities,
                                                nk_stream_t stream) {
-    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(
-        capabilities, nk_bilinear_bf16c_capabilities());
-    return kernel ? kernel(a, b, c, n, result, stream) : nk_missing_kernel_k;
+    nk_capability_kernels_t const *lists = nk_bilinear_bf16c_capabilities();
+    nk_metric_curved_punned_t const kernel = (nk_metric_curved_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, c, n, result, stream) : nk_kernel_miss_(lists);
 }
 
 NUMKONG_API nk_status_t nk_curved_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dtype, nk_capability_t capabilities,
@@ -558,5 +582,5 @@ NUMKONG_API nk_status_t nk_curved_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
     }
     *kernel = lists ? nk_kernel_pick_(capabilities, lists) : (nk_kernel_punned_t)NUMKONG_NULL;
     *capability = *kernel ? nk_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? nk_success_k : nk_missing_kernel_k;
+    return *kernel ? nk_success_k : lists ? nk_kernel_miss_(lists) : nk_missing_kernel_k;
 }

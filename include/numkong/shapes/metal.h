@@ -296,7 +296,9 @@ NUMKONG_INLINE nk_size_t nk_warpingprocrustes_simdgroup_scratch_bytes_f16_metal_
 }
 
 #if NUMKONG_TARGET_METAL
+#if NUMKONG_FAMILY_SHAPES
 
+#if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_metal(nk_size_t row_points, nk_size_t column_points,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
     nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
@@ -487,6 +489,8 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_metal(void const *const 
     nk_metal_size_t const grid = {groups, 1, 1}, team = {nk_shapes_lanes_metal_k, 1, 1};
     return nk_dispatch_metal_(&call, grid, team);
 }
+#endif
+#endif // NUMKONG_FAMILY_SHAPES
 
 #endif // NUMKONG_TARGET_METAL
 

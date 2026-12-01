@@ -42,6 +42,15 @@ typedef enum {
     nk_capability_groups_k,
 } nk_capability_group_t;
 
+/** The groups of a dispatch point this build leaves out: every one has only the null slot 0. */
+static nk_capability_kernels_t const nk_left_out_kernels_[nk_capability_groups_k] = {
+    {0, nk_no_kernels_}, {0, nk_no_kernels_}, {0, nk_no_kernels_}, {0, nk_no_kernels_}};
+
+/** @c nk_unsupported_k for a dispatch point the build leaves out, else @c nk_missing_kernel_k. */
+NUMKONG_INLINE nk_status_t nk_kernel_miss_(nk_capability_kernels_t const groups[nk_capability_groups_k]) {
+    return groups == nk_left_out_kernels_ ? nk_unsupported_k : nk_missing_kernel_k;
+}
+
 /** Every bit of @p x at or below its highest set one, or zero. */
 NUMKONG_CONSTEXPR nk_u64_t nk_u64_smear_down_(nk_u64_t x) {
     x |= x >> 1, x |= x >> 2, x |= x >> 4, x |= x >> 8, x |= x >> 16, x |= x >> 32;

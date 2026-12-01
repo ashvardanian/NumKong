@@ -143,28 +143,46 @@ nk_define_sparse_dot_helpers_(u16, bf16, f32, nk_bf16_to_f32_serial_)
 nk_define_sparse_dot_helpers_(u32, f32, f64, nk_assign_from_to_)
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_SPARSE
 /*  Keep the serial instantiations below actually scalar, regardless of build type. The search
  *  helpers above stay outside: they are @c always_inline, which clang refuses to combine with a
  *  pushed @c noinline. See dots/serial.h for rationale. */
+#if NUMKONG_DTYPE_U16 || NUMKONG_DTYPE_U32 || NUMKONG_DTYPE_U64 || (NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16) || \
+    (NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((noinline)), apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC optimize("no-tree-vectorize", "no-tree-slp-vectorize", "no-ipa-cp-clone", "no-inline")
 #endif
+#endif
 
+#if NUMKONG_DTYPE_U16
 nk_define_sparse_intersect_(u16) // nk_sparse_intersect_u16_serial
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_sparse_intersect_(u32) // nk_sparse_intersect_u32_serial
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_sparse_intersect_(u64) // nk_sparse_intersect_u64_serial
+#endif
 
+#if NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16
 nk_define_sparse_dot_(u16, bf16, f32) // nk_sparse_dot_u16bf16_serial
+#endif
+#if NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32
 nk_define_sparse_dot_(u32, f32, f64)  // nk_sparse_dot_u32f32_serial
+#endif
 
+#if NUMKONG_DTYPE_U16 || NUMKONG_DTYPE_U32 || NUMKONG_DTYPE_U64 || (NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16) || \
+    (NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif
+#endif // NUMKONG_FAMILY_SPARSE
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

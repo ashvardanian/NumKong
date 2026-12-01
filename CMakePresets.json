@@ -19,6 +19,51 @@
       }
     },
     {
+      "name": "features_empty",
+      "hidden": true,
+      "description": "Every list empty: the library keeps its entry points and the always compiled scalar and cast families, and every other dispatch point answers `nk_unsupported_k`.",
+      "cacheVariables": {
+        "NUMKONG_FAMILIES": "",
+        "NUMKONG_DTYPES": ""
+      }
+    },
+    {
+      "name": "features_minimal",
+      "hidden": true,
+      "description": "The dense dot products and distances over the common dtypes, the smallest build serving vector search.",
+      "cacheVariables": {
+        "NUMKONG_FAMILIES": "dot;dots;reduce;spatial;spatials",
+        "NUMKONG_DTYPES": "f32;f16;bf16;i8;u8"
+      }
+    },
+    {
+      "name": "features_lean",
+      "hidden": true,
+      "description": "Every family over every dtype but the minifloats, their block scales and the nibbles.",
+      "cacheVariables": {
+        "NUMKONG_FAMILIES": "alignments;dot;dots;spatials;sets;maxsim;spatial;curved;set;sparse;probability;attention;geospatial;shapes;each;reduce;trigonometry",
+        "NUMKONG_DTYPES": "f64;f32;f16;bf16;e4m3;e5m2;f64c;f32c;f16c;bf16c;i64;i32;i16;i8;u64;u32;u16;u8;u1"
+      }
+    },
+    {
+      "name": "features_default",
+      "hidden": true,
+      "description": "The lists every package ships, the options' own defaults: every family and dtype.",
+      "cacheVariables": {
+        "NUMKONG_FAMILIES": "alignments;dot;dots;spatials;sets;maxsim;spatial;curved;set;sparse;probability;attention;geospatial;shapes;each;reduce;trigonometry",
+        "NUMKONG_DTYPES": "f64;f32;f16;bf16;e4m3;e5m2;e2m3;e3m2;f64c;f32c;f16c;bf16c;i64;i32;i16;i8;u64;u32;u16;u8;i4;u4;u1;e2m1;ue8m0;ue4m3"
+      }
+    },
+    {
+      "name": "features_full",
+      "hidden": true,
+      "description": "Every family and dtype, for the development, sanitizer and benchmark trees.",
+      "cacheVariables": {
+        "NUMKONG_FAMILIES": "alignments;dot;dots;spatials;sets;maxsim;spatial;curved;set;sparse;probability;attention;geospatial;shapes;each;reduce;trigonometry",
+        "NUMKONG_DTYPES": "f64;f32;f16;bf16;e4m3;e5m2;e2m3;e3m2;f64c;f32c;f16c;bf16c;i64;i32;i16;i8;u64;u32;u16;u8;i4;u4;u1;e2m1;ue8m0;ue4m3"
+      }
+    },
+    {
       "name": "darwin",
       "hidden": true,
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }

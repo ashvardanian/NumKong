@@ -394,23 +394,59 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(char const *kernel, nk_cross_o
 #pragma endregion Cross Macros
 
 #if NUMKONG_TARGET_METAL
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_I8
 nk_define_cross_metal_(i8, metal, i8, i32, u32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_cross_metal_(u8, metal, u8, u32, u32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_cross_metal_(i4, metal, i4x2, i32, u32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_cross_metal_(u4, metal, u4x2, u32, u32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_cross_metal_(f16, metal, f16, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_cross_metal_(bf16, metal, bf16, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_cross_metal_(e4m3, metal, e4m3, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_cross_metal_(e5m2, metal, e5m2, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_cross_metal_(e3m2, metal, e3m2, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_cross_metal_(e2m3, metal, e2m3, f32, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_cross_metal_(e2m1, metal, e2m1x2, f32, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp8e4m3, metal, e4m3, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp8e5m2, metal, e5m2, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp6e2m3, metal, e2m3, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp6e3m2, metal, e3m2, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp4, metal, e2m1x2, f32, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_cross_metal_(nvfp4, metal, e2m1x2, f32, f32, 32, 2)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 #endif // NUMKONG_TARGET_METAL
 
 #if defined(__cplusplus)

@@ -43,6 +43,7 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_SVEHALF // Kernels only: an empty pragma region would fail under -Werror
+#if NUMKONG_FAMILY_DOT
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+sve+fp16"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -52,6 +53,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_dot_f16_svehalf(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_f32x = svdup_f32(0);
@@ -78,6 +80,7 @@ NUMKONG_API nk_status_t nk_dot_f16_svehalf(nk_f16_t const *a_scalars, nk_f16_t c
 
 NUMKONG_API nk_status_t nk_dot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f32c_t *results, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_real_f32x = svdup_f32(0);
@@ -121,6 +124,7 @@ NUMKONG_API nk_status_t nk_dot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t 
 
 NUMKONG_API nk_status_t nk_vdot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                              nk_f32c_t *results, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_real_f32x = svdup_f32(0);
@@ -167,6 +171,7 @@ NUMKONG_API nk_status_t nk_vdot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_SVEHALF
 
 #if defined(__cplusplus)

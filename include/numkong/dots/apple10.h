@@ -63,23 +63,59 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_apple10_(char const *kernel, nk_cross
 #pragma endregion Launchers
 
 #if NUMKONG_TARGET_APPLE10
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_I8
 nk_define_cross_metal_(i8, apple10, i8, i32, u32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_cross_metal_(i4, apple10, i4x2, i32, u32, 64, 2)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_cross_metal_(u4, apple10, u4x2, u32, u32, 64, 2)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_cross_metal_(u8, apple10, u8, u32, u32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_cross_metal_(f16, apple10, f16, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_cross_metal_(bf16, apple10, bf16, f32, f32, 32, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_cross_metal_(e4m3, apple10, e4m3, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_cross_metal_(e5m2, apple10, e5m2, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_cross_metal_(e3m2, apple10, e3m2, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_cross_metal_(e2m3, apple10, e2m3, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_cross_metal_(e2m1, apple10, e2m1x2, f32, f32, 128, 2)
+#endif
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp8e4m3, apple10, e4m3, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp8e5m2, apple10, e5m2, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp6e2m3, apple10, e2m3, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp6e3m2, apple10, e3m2, f32, f32, 64, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_metal_(mxfp4, apple10, e2m1x2, f32, f32, 64, 2)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_cross_metal_(nvfp4, apple10, e2m1x2, f32, f32, 64, 2)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_APPLE10
 

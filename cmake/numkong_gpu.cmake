@@ -181,6 +181,7 @@ function (numkong_add_gpu_unit source_ codes_ capabilities_)
     target_link_libraries(
         numkong_${unit_}_ PRIVATE numkong_cpu_capabilities_disabled_ numkong_warnings ${capabilities_}
     )
+    target_compile_definitions(numkong_${unit_}_ PRIVATE ${numkong_selection_definitions_})
     if (MSVC AND numkong_arch_arm64_)
         target_compile_definitions(numkong_${unit_}_ PRIVATE _ARM64_)
     endif ()

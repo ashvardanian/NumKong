@@ -1,123 +1,248 @@
+# Large formatting commits that should be ignored in git blame
+
+# Chore: Formatting CMake
 962d36ce18d18cf48e93e7fc7ac2562abecce662
+# Chore: Spelling and docs
 de1e3df94e275546c8980640002b9016b954b0aa
+# Chore: Refactor helper names
 bba0df2717b6148d1d3c407269ae4e9b402dd756
+# Chore: Clean-up `substract_bf16x32_genoa`
 4fd1e56c3f56c1f1a2ff9382e1a2f92e7827b00c
+# Chore: Prefix internal funcs with `_`
 88be861f5854d3693de2d958b1ac043486eb64c1
+# Improve: C/C++ formatting
 a4022a988287e527757ecc9bc16a4f2e7dc4770e
+# Improve: Formatting benchmarks
 750c59f5116a2000507a0cec09db009fd7d31232
+# Break: `cos` distance renamed to `angular`
 b480b5c3ebddd6de0f8e1c179cdc02f18edbb8ae
+# Chore: Colocate trigonometry docs & dispatch
 55e6f7a48ce10afe421c7b94fe01062cb6336e90
+# Chore: Colocate probability docs & dispatch
 d79fe7abe32561cb3447bb3d2e832984b468e355
+# Chore: Colocate geospatial docs & dispatch
 37dd664b16a6e1d7d54aea5b78a84ae658517c19
+# Chore: Colocate curved metrics docs & dispatch
 dd060989521f4cc2b3b7b736f0a413bf24e39dff
+# Chore: Colocate spatial docs & dispatch
 ddac3514c66b7a411cd319e5956c78ad772dba15
+# Chore: Colocate sparse docs & dispatch
 c4d02406513110efd8b199a0b6febff6061ae9c3
+# Chore: Colocate mesh docs & dispatch
 7370fe55bbdfe83b28135182c5b1e110a927a77d
+# Chore: Formatting CPython attribute macros
 7ccec27fc044db5f4b41ab3b635e7ae3abf1c6a4
+# Chore: Colocate matmul docs & dispatch
 36cf2bd77ce6621ac1555e84bb31bb39b4c615b7
+# Chore: Colocate elementwise docs & dispatch
 ed3973c56ce8f94bb9e400e43d1dda4c4ef83372
+# Chore: Colocate dot-product docs & dispatch
 0f964498aa2f2969df3295d368e674167727d561
+# Chore: Remove legace matmul tiling
 6265b0acb90adb2e331b9da16588045e70245c24
+# Chore: Consistent variable naming
 10cfc27088de412cf78609d4950877fc2ad92763
+# Chore: Less nested reductions control flow
 6410193b420e80115b258f07df0d369c5014dd60
+# Chore: Refactor benchmarks for different return types
 7b5af935865cf4c56061b531f28004bff5d30f8c
+# Chore: Rename to NumKong
 626177d4fb9deb52535e629f4f80f64ac9d0a00c
+# Chore: Split dot-products
 d0589f66f05b082ee55b405b20bf20f648b60a66
+# Chore: Split binary metrics by ISA
 ead0955991ff43116cebefa42440496c684bea60
+# Chore: Split docs by programming language
 9d5146f359b14087f6453c1a74ceb3bb13f5f8c2
+# Chore: Split reductions for different ISAs
 d5df6be574082bc754972c11866be5fbf9698151
+# Chore: Split elementwise ops by ISA
 0b86dd4601986555578f017f3ff37ab39bf0193b
+# Chore: Split MatMuls by ISA
 e75b8ffbeab01a3f8c4e2df9edde021217308df7
+# Chore: Split spatial metrics by ISA
 821907e0c6f99bc8846869db26faee508fa5155c
+# Chore: Split meshes comparison by ISA
 a83f6ee3b7e7ae66f0375090a6b1db4720a9849e
+# Chore: Split trigonometry by ISA
 85c27bd0ba9ee032c899a230d5eae64e8756826b
+# Chore: Avoid underscore prefix UB in C
 5ca93f14ec5fc5b779b0a8785200a8ff325c26ac
+# Chore: Replace `nk_metric_kind_t` with `nk_kernel_kind_t`
 16b93b0720f9ffc00e8e891d60a322a093c3a8b8
+# Chore: Split & extend Python binding
 3a7ce06024b28fdd29c4e494bbe0a2b007fea3cc
+# Chore: Split & extend Rust binding
 10378640dbd0f3063e1f4d3de8c080ce85b17184
+# Chore: Remove irrelevant files
 0aa22702d72c925b7c0896ac46eb9c92f1ba9330
+# Chore: Trailing newlines
 a76aac381808cc22445c471b5ed8580bf0bb555c
+# Chore: CMake formatting
 9a1fa9ef7d3a02bc62508a0d7fe5b951ea0d469e
+# Chore: Annotate Math and ISA docs
 b38118fa6216dd310214c8ec49eae7de645be3b9
+# Chore: Revert `nonull` to allow optional outputs
 39ccd0cf42240549145dc0581a0b967cebea2a3f
+# Chore: Name with `each_*` prefix
 43e6294e8e8b12af9dd9f3033c71dbd6c34174aa
+# Chore: Refactoring `dots.h` order
 140efb9213beeeade76f06daae52709f87fe70da
+# Chore: Outdated `k_tile` wording
 47d0e3748e3aed9b7b59d72e11c975d4768f6b28
+# Chore: Use inner-product for scalar dots
 bb1001fcaee1fff0fbf9d7eb63a96253709e05e8
+# Chore: Move Rust & Py benchmarks into NumWars
 c8f85f4f40076f3c63341a962942f4eef461b42f
+# Chore: Split numeric type and ISA name in dots macros
 34039a2fcb31287723eff779bac0ffb228c10ede
+# Chore: Rename `l2` → `euclidean` & `binary` → `set`
 87984bf5d212443eeb0940bd05ef49ae9b512a5e
+# Chore: Rename to `TransposedMatrixMultiplier`
 e78ca7b57499456f0a6c83e7d4f7d6b64de4f7b3
+# Chore: Docstring inconsistencies
 489a74a056a758f1475e1ff2ce52ef3ae642d5e3
+# Chore: Consistent test naming
 378f11c89f23a7fe9a76242d8b834486effb9c4e
+# Chore: Benchmark & test size defaults
 2ea7cb19e7b3e70d4768eca643e75c92ad7c13f4
+# Chore: Formatting "cross" macros
 acb40dc196328ffe831e4f59f9c1f0b0a247925b
+# Chore: Group benchmarks by ISA
 a918a68a87a3a10f68ba84bf57e780f1910e6564
+# Chore: Formatting code & docstrings
 fcde24a4cdf8d04319612e2e3ae79fd8d702ec90
+# Chore: Naming inconsistencies
 564b778a40bc16ad32850f6e6f8fe4a70785a8b7
+# Chore: Filename inconsistencies
 fcf687908a4134e023329271fade845c8a489701
+# Chore: Prefix trigonometric funcs with `each`
 1c713ed445a51e3c7ceb7457bf1ad9640cdd2933
+# Chore: Move statefuls dots into ISA files
 fed878a7337438399399bc2ffdf8901144b8051e
+# Chore: Move stateful set/spatial ops to ISA files
 dbed5d244972064cf68a331cd74242f90d50695b
+# Chore: Include and pragma inconsistencies
 f29b5ea9127edfb18ec84ccb6143e5e5627d20e7
+# Chore: Separate capabilties header for faster compilation
 34b59661fe7165f3f9551c10789fdda28fd933ef
+# Chore: Variable naming in WASM
 c574af91c0f589ea9f2e2b2dee29c5c1335e8547
+# Chore: Separate Sparse, Geospatial, Probability ISA-specific files
 4779d0a85a3470881880c386f28186abb2706f3b
+# Chore: Split tests & benchmarks into many TUs
 29b87633c57facd4b9f7e0e13ae2313890dd956b
+# Chore: Split C++ headers hub into parts
 3ff23a0a604e7b3c9303a6f0ccf0242cea86dc15
+# Chore: More consistent SME & AMX code
 a8400c0ba26fe94bbef82d8eba80351edffa0f34
+# Chore: Naming/wiring dispatch inconsistencies
 a4ad87abde8c0b34ac1ccf302648a91e61518836
+# Chore: Testing & dispatch inconsistencies
 b35f05b3efb913156308e43761c8de511622534a
+# Chore: Formatting serial dot-product macros
 ff062f0414889f469391f2b859ffae15e4c0bd41
+# Chore: Formatting benchmarks
 4309f546d4695d38b6024e2c79ab445017aacc22
+# Chore: Consistent variable naming for new reductions
 ffa009e2e073ac10301bedda7de60e3b71260720
+# Chore: Variable naming in `dots`
 5d75880b19faed89b39bd7c09542ec67fe40c83f
+# Chore: Grouping type aliases
 b988721ed3c8f3112dcd5009ea1d5332fcaaf69e
+# Chore: Revert printing accurate duration in PyTest
 13b4d9930345e72dad26f60b8c341aacc578b2b7
+# Chore: Macro formatting
 9ed34d74fd8124e788509c552527ae3ce9aaa937
+# Chore: Move `fma` & `dot2` stable serial helpers
 c839a6096378f68e7d075626cdcde2c53203bb41
+# Chore: Helpers & missing symbols
 9707a5f16c087ef7794ac048af05bc697a866b4a
+# Chore: SME & SVE variable naming style
 8051bfd337ecec6e9c5e2ff6f47c241e8625877d
+# Chore: PyTest wording
 e3dc82a401553698c3647c3f19cbd86d5dcf81c6
+# Chore: Ordering logic by `dtype` range
 514ac91895b597206480d4a0b5dd34c43b30ac00
+# Chore: Inconsistent order
 43844491f9ef897e37c48246ce9542fe9ffbbfc7
+# Chore: Rename to PackedMatrix to match Python
 801910b77e77070f283faf0eb10dde482c0e8a50
+# Chore: Move serial FMA kernels
 10f593e2dd47faf7e2e9d06a9c638a18a481ef2c
+# Chore: Avoid fallback pure JS kernels
 b6024d83996923ee4f0a3467539148691e8d3875
+# Chore: CMake formatting & internal vs external vars
 6ba298c7a7f9093ce8d099c18731f4b2abd63d7c
+# Chore: More JS/TS-friendly code/docs style
 e6c0a8aa9cbdc466969b0a85e4dabe29eba59727
+# Chore: Stale environment logs
 39e5bbc88e3d28d9ba82ebdb106b7ad03d86689e
+# Chore: Corrupted GEMM name literals
 8d7c5fa745383153859de008b9ec28dad8fa350d
+# Chore: Remove old Rust benchmark mentions
 6b86a390f18ebc048323f78bbbf08df6e1f5576d
+# Chore: Regroup Py interfaces
 178dffd5d119f881dcf649fd84fdba678ab4e4c6
+# Chore: Stale type annotations
 29c190984e0e99cec25736c68b06f0f3b74d2558
+# Chore: "scalars" vs "types" file naming
 185e43613f6a3d46aaa55680d2572db8ffa67278
+# Chore: Drop legacy license classifier for `setuptools`
 67050ed740d6af9d64dd2a43915f60d2eb63c28b
+# Chore: Drop `package-lock.json` from history
 202a63fd4aac97504a3cc4ffb6baa2559da44c25
+# Chore: Split Rust mega-files into C/C++ like modules
 86784018da0209029fa7c8860459716524845dac
+# Chore: Avoid "m/n/k/q/d" wording
 7f64075a0213832132893dcc5a5190a42458e132
+# Chore: Drop dedicated `repr` tests
 b808cd041d6a15a7cd661094780b0056eb180c54
+# Chore: Automated formatting
 a73f2a98fbeb6c65678a97afeb9129473cb07cfd
+# Chore: New performance tables
 0089ac8e9dbe1fa602a9ebd539c521b5e2210f5a
+# Chore: Inconsistent variable naming on NEON
 e6a43fb8f209d702536abfa2376c4e6127e3018f
+# Chore: Drop old mini-float cast tests
 c21e0bb3730156259a498b7aeee2ceacc24998a1
+# Chore: WASI-related compatibility improvements
 87ed8cb448d17dcb24857243d24afbdf88fd181b
+# Chore: `SqEuclidean` capitalization in Swift
 a6d1ed7a19a8f416b83dd8b441d5391dba017c08
+# Chore: Cleaner test calls
 6a71d532989449c94e233360f001c400fb0f5784
+# Chore: Revert conditional `__arm_streaming_compatible` macro
 b824f5913be3738b525558de669987b971ad71a3
+# Chore: Ordering test/benchmarks by `dtype`
 08aa80fe60071268fed0083bffaf38ad9617b406
+# Chore: Reorganize for simpler include chain for C++
 dcdb3289b8170cc4f855194fb9e3d75987e9154f
+# Chore: Style consistency for integer `minmax` on NEON
 17e97d9b2d28eb607ee9a1cdf32baf15bf16d5ec
+# Chore: JS formatting
 617c99f3d9dbc98f46417bb6e25d5802dbf52222
+# Chore: Links capitalization
 342c7459dd64ccfe3eed53315d3f8675c7669f90
+# Chore: The maximum coordinate angle & other environment variables
 1f02420dfd6e5073b3b2199d1ff4f9a9953bb7ef
+# Chore: Split CI intro parts
 51fb41d0fb61ab22099a1db4ed0fc90046af687c
+# Chore: Bump `.clang-format` specs
 74cedfd1e8f18bac291a4463f7b3d6ceb60542b0
+# Chore: Drop Genoa kernels for Float6
 3e03f400aa4b6b725b8ca4110d2f4d327eaeda90
+# Chore: Drop FHM kernels for Float6
 1361f04f2371c9b9ca70fcc476cbfe7e5a291be3
+# Chore: Linting & static analysis
 42845bdd0a616843c2f4cc478917c5b5a242293f
+# Chore: GCC has a LoongArch optimizer bug affecting F16 on -O2
 e405dd3f8f23a774ef6f21f1be043c010f0edd4a
+# Chore: Remove Sapphire E4M3 backends
 8322ba6d5e471eaebc551fa28564edc3f314be19
+# Chore: High & low, even & odd wording
 4c6c9b3ca554e741c61b93ff75f66e222cac9d0a
+# Chore: Wording for strides, dimensions
 ff20886eaf7e338e3e79c0af4aa5f56f9c4bde5e
+# Chore: Contributors name aliases
 53627463d6283b8d0fc0f90ac7bab97e7ae8d3fa

@@ -351,6 +351,139 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #define NUMKONG_MULTIVERSIONED 1
 #endif
 
+/** 0 leaves the kernel family out of the library; 1, the default, compiles it. */
+#if !defined(NUMKONG_FAMILY_ALIGNMENTS)
+#define NUMKONG_FAMILY_ALIGNMENTS 1
+#endif
+#if !defined(NUMKONG_FAMILY_DOT)
+#define NUMKONG_FAMILY_DOT 1
+#endif
+#if !defined(NUMKONG_FAMILY_DOTS)
+#define NUMKONG_FAMILY_DOTS 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPATIALS)
+#define NUMKONG_FAMILY_SPATIALS 1
+#endif
+#if !defined(NUMKONG_FAMILY_SETS)
+#define NUMKONG_FAMILY_SETS 1
+#endif
+#if !defined(NUMKONG_FAMILY_MAXSIM)
+#define NUMKONG_FAMILY_MAXSIM 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPATIAL)
+#define NUMKONG_FAMILY_SPATIAL 1
+#endif
+#if !defined(NUMKONG_FAMILY_CURVED)
+#define NUMKONG_FAMILY_CURVED 1
+#endif
+#if !defined(NUMKONG_FAMILY_SET)
+#define NUMKONG_FAMILY_SET 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPARSE)
+#define NUMKONG_FAMILY_SPARSE 1
+#endif
+#if !defined(NUMKONG_FAMILY_PROBABILITY)
+#define NUMKONG_FAMILY_PROBABILITY 1
+#endif
+#if !defined(NUMKONG_FAMILY_ATTENTION)
+#define NUMKONG_FAMILY_ATTENTION 1
+#endif
+#if !defined(NUMKONG_FAMILY_GEOSPATIAL)
+#define NUMKONG_FAMILY_GEOSPATIAL 1
+#endif
+#if !defined(NUMKONG_FAMILY_SHAPES)
+#define NUMKONG_FAMILY_SHAPES 1
+#endif
+#if !defined(NUMKONG_FAMILY_EACH)
+#define NUMKONG_FAMILY_EACH 1
+#endif
+#if !defined(NUMKONG_FAMILY_REDUCE)
+#define NUMKONG_FAMILY_REDUCE 1
+#endif
+#if !defined(NUMKONG_FAMILY_TRIGONOMETRY)
+#define NUMKONG_FAMILY_TRIGONOMETRY 1
+#endif
+
+/** 0 leaves the dtype's kernels out of the library; 1, the default, compiles them. */
+#if !defined(NUMKONG_DTYPE_F64)
+#define NUMKONG_DTYPE_F64 1
+#endif
+#if !defined(NUMKONG_DTYPE_F32)
+#define NUMKONG_DTYPE_F32 1
+#endif
+#if !defined(NUMKONG_DTYPE_F16)
+#define NUMKONG_DTYPE_F16 1
+#endif
+#if !defined(NUMKONG_DTYPE_BF16)
+#define NUMKONG_DTYPE_BF16 1
+#endif
+#if !defined(NUMKONG_DTYPE_E4M3)
+#define NUMKONG_DTYPE_E4M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_E5M2)
+#define NUMKONG_DTYPE_E5M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_E2M3)
+#define NUMKONG_DTYPE_E2M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_E3M2)
+#define NUMKONG_DTYPE_E3M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_F64C)
+#define NUMKONG_DTYPE_F64C 1
+#endif
+#if !defined(NUMKONG_DTYPE_F32C)
+#define NUMKONG_DTYPE_F32C 1
+#endif
+#if !defined(NUMKONG_DTYPE_F16C)
+#define NUMKONG_DTYPE_F16C 1
+#endif
+#if !defined(NUMKONG_DTYPE_BF16C)
+#define NUMKONG_DTYPE_BF16C 1
+#endif
+#if !defined(NUMKONG_DTYPE_I64)
+#define NUMKONG_DTYPE_I64 1
+#endif
+#if !defined(NUMKONG_DTYPE_I32)
+#define NUMKONG_DTYPE_I32 1
+#endif
+#if !defined(NUMKONG_DTYPE_I16)
+#define NUMKONG_DTYPE_I16 1
+#endif
+#if !defined(NUMKONG_DTYPE_I8)
+#define NUMKONG_DTYPE_I8 1
+#endif
+#if !defined(NUMKONG_DTYPE_U64)
+#define NUMKONG_DTYPE_U64 1
+#endif
+#if !defined(NUMKONG_DTYPE_U32)
+#define NUMKONG_DTYPE_U32 1
+#endif
+#if !defined(NUMKONG_DTYPE_U16)
+#define NUMKONG_DTYPE_U16 1
+#endif
+#if !defined(NUMKONG_DTYPE_U8)
+#define NUMKONG_DTYPE_U8 1
+#endif
+#if !defined(NUMKONG_DTYPE_I4)
+#define NUMKONG_DTYPE_I4 1
+#endif
+#if !defined(NUMKONG_DTYPE_U4)
+#define NUMKONG_DTYPE_U4 1
+#endif
+#if !defined(NUMKONG_DTYPE_U1)
+#define NUMKONG_DTYPE_U1 1
+#endif
+#if !defined(NUMKONG_DTYPE_E2M1)
+#define NUMKONG_DTYPE_E2M1 1
+#endif
+#if !defined(NUMKONG_DTYPE_UE8M0)
+#define NUMKONG_DTYPE_UE8M0 1
+#endif
+#if !defined(NUMKONG_DTYPE_UE4M3)
+#define NUMKONG_DTYPE_UE4M3 1
+#endif
+
 /*  Compiling for 64-bit Arm: NUMKONG_ARCH_ARM64_
  *  @see Arm C Language Extensions: https://arm-software.github.io/acle/main/acle.html
  *
@@ -1816,12 +1949,9 @@ typedef enum {
  *  @brief Outcome of every NumKong call that can fail: zero on success, negative when nothing was
  *      written. Positive values are reserved for results written with a caveat.
  *
- *  Statuses fall into three categories, with no interruptions or defects to report. Resources:
- *  @c nk_bad_alloc_k, @c nk_missing_gpu_k, @c nk_device_code_mismatch_k, @c nk_missing_kernel_k
- *  and @c nk_missing_library_k. Input: @c nk_unexpected_dimensions_k,
- *  @c nk_device_memory_mismatch_k and @c nk_misaligned_k. State: @c nk_pack_mismatch_k. Any verb
- *  that allocates, binds a device or touches a file may also return a Resources status. A verb's
- *  own block lists only what its contract adds.
+ *  Statuses fall into three categories, with no interruptions or defects to report: Resources,
+ *  Input and State. Any verb that allocates, binds a device or touches a file may also return a
+ *  Resources status. A verb's own block lists only what its contract adds.
  */
 typedef enum NUMKONG_NODISCARD_ {
 
@@ -1854,6 +1984,9 @@ typedef enum NUMKONG_NODISCARD_ {
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
     nk_missing_library_k = -22,
+
+    /** The build's @c NUMKONG_FAMILIES or @c NUMKONG_DTYPES leave out this kernel. */
+    nk_unsupported_k = -23,
 } nk_status_t;
 
 /** Default alignment in bytes for host allocations. */
@@ -1955,6 +2088,7 @@ NUMKONG_CONSTEXPR char const *nk_status_name_(nk_status_t status) {
     case nk_misaligned_k: return "misaligned operand";
     case nk_pack_mismatch_k: return "packed by another capability";
     case nk_missing_library_k: return "the NumKong library is not linked; call a capability's kernel or link it";
+    case nk_unsupported_k: return "the build leaves out this kernel's family or dtype";
     }
     return "an unrecognized status";
 }

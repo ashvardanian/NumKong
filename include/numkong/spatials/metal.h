@@ -85,40 +85,98 @@ extern "C" {
     }
 
 #if NUMKONG_TARGET_METAL
+#if NUMKONG_FAMILY_SPATIALS
+#if NUMKONG_DTYPE_I8
 nk_define_spatials_metal_(angular, i8, metal, i8, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_spatials_metal_(angular, u8, metal, u8, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_spatials_metal_(angular, i4, metal, i4x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_spatials_metal_(angular, u4, metal, u4x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_spatials_metal_(angular, f16, metal, f16, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_spatials_metal_(angular, bf16, metal, bf16, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_spatials_metal_(angular, e4m3, metal, e4m3, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_spatials_metal_(angular, e5m2, metal, e5m2, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_spatials_metal_(angular, e3m2, metal, e3m2, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_spatials_metal_(angular, e2m3, metal, e2m3, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_spatials_metal_(angular, e2m1, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_spatials_metal_(euclidean, i8, metal, i8, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_spatials_metal_(euclidean, u8, metal, u8, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_spatials_metal_(euclidean, i4, metal, i4x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_spatials_metal_(euclidean, u4, metal, u4x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_spatials_metal_(euclidean, f16, metal, f16, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_spatials_metal_(euclidean, bf16, metal, bf16, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_spatials_metal_(euclidean, e4m3, metal, e4m3, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_spatials_metal_(euclidean, e5m2, metal, e5m2, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_spatials_metal_(euclidean, e3m2, metal, e3m2, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_spatials_metal_(euclidean, e2m3, metal, e2m3, 16, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_spatials_metal_(euclidean, e2m1, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 nk_define_spatials_metal_(angular, mxfp8e4m3, metal, e4m3, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, mxfp8e4m3, metal, e4m3, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 nk_define_spatials_metal_(angular, mxfp8e5m2, metal, e5m2, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, mxfp8e5m2, metal, e5m2, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 nk_define_spatials_metal_(angular, mxfp6e2m3, metal, e2m3, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, mxfp6e2m3, metal, e2m3, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 nk_define_spatials_metal_(angular, mxfp6e3m2, metal, e3m2, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, mxfp6e3m2, metal, e3m2, 32, 1, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 nk_define_spatials_metal_(angular, mxfp4, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, mxfp4, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_spatials_metal_(angular, nvfp4, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
 nk_define_spatials_metal_(euclidean, nvfp4, metal, e2m1x2, 32, 2, NUMKONG_METAL_LANGUAGE_4_0_, 1)
+#endif
+#endif // NUMKONG_FAMILY_SPATIALS
 #endif // NUMKONG_TARGET_METAL
 
 #if defined(__cplusplus)

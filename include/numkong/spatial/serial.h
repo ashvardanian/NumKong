@@ -253,6 +253,7 @@ NUMKONG_INLINE void nk_sqeuclidean_u4_serial_(nk_u4x2_t const *a, nk_u4x2_t cons
 }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_SPATIAL
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
  *  See dots/serial.h for rationale. */
@@ -265,6 +266,7 @@ NUMKONG_INLINE void nk_sqeuclidean_u4_serial_(nk_u4x2_t const *a, nk_u4x2_t cons
 
 NUMKONG_API nk_status_t nk_angular_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t dot_product = 0, a_norm_sq = 0, b_norm_sq = 0;
     nk_f64_t dot_compensation = 0, a_compensation = 0, b_compensation = 0;
@@ -285,9 +287,12 @@ NUMKONG_API nk_status_t nk_angular_f64_serial(nk_f64_t const *a, nk_f64_t const 
     }
     return nk_success_k;
 }
+#if NUMKONG_DTYPE_F64
 nk_define_sqeuclidean_serial_(f64, f64)                                    // nk_sqeuclidean_f64_serial
+#endif
 NUMKONG_API nk_status_t nk_euclidean_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t distance_sq;
     nk_sqeuclidean_f64_serial_(a, b, n, &distance_sq);
@@ -295,18 +300,25 @@ NUMKONG_API nk_status_t nk_euclidean_f64_serial(nk_f64_t const *a, nk_f64_t cons
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F32
 nk_define_angular_(f32, f64, f64, nk_assign_from_to_, nk_rsqrt_f64_serial_) // nk_angular_f32_serial
 nk_define_sqeuclidean_serial_(f32, f64)                                    // nk_sqeuclidean_f32_serial
 nk_define_euclidean_(f32, f64, f64, f64, nk_assign_from_to_, nk_sqrt_f64_serial_) // nk_euclidean_f32_serial
+#endif
 
+#if NUMKONG_DTYPE_F16
 nk_define_angular_(f16, f32, f32, nk_f16_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_f16_serial
 nk_define_sqeuclidean_serial_(f16, f32)                                // nk_sqeuclidean_f16_serial
 nk_define_euclidean_(f16, f32, f32, f32, nk_f16_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_f16_serial
+#endif
 
+#if NUMKONG_DTYPE_BF16
 nk_define_angular_(bf16, f32, f32, nk_bf16_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_bf16_serial
 nk_define_sqeuclidean_serial_(bf16, f32)                                 // nk_sqeuclidean_bf16_serial
+#endif
 NUMKONG_API nk_status_t nk_euclidean_bf16_serial(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t distance_sq;
     nk_sqeuclidean_bf16_serial_(a, b, n, &distance_sq);
@@ -314,32 +326,45 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_serial(nk_bf16_t const *a, nk_bf16_t c
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_angular_(e4m3, f32, f32, nk_e4m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e4m3_serial
 nk_define_sqeuclidean_serial_(e4m3, f32)                                 // nk_sqeuclidean_e4m3_serial
 nk_define_euclidean_(e4m3, f32, f32, f32, nk_e4m3_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e4m3_serial
+#endif
 
+#if NUMKONG_DTYPE_E5M2
 nk_define_angular_(e5m2, f32, f32, nk_e5m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e5m2_serial
 nk_define_sqeuclidean_serial_(e5m2, f32)                                 // nk_sqeuclidean_e5m2_serial
 nk_define_euclidean_(e5m2, f32, f32, f32, nk_e5m2_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e5m2_serial
+#endif
 
+#if NUMKONG_DTYPE_E2M3
 nk_define_angular_(e2m3, f32, f32, nk_e2m3_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e2m3_serial
 nk_define_sqeuclidean_serial_(e2m3, f32)                                 // nk_sqeuclidean_e2m3_serial
 nk_define_euclidean_(e2m3, f32, f32, f32, nk_e2m3_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e2m3_serial
+#endif
 
+#if NUMKONG_DTYPE_E3M2
 nk_define_angular_(e3m2, f32, f32, nk_e3m2_to_f32_serial_, nk_rsqrt_f32_serial_) // nk_angular_e3m2_serial
 nk_define_sqeuclidean_serial_(e3m2, f32)                                 // nk_sqeuclidean_e3m2_serial
 nk_define_euclidean_(e3m2, f32, f32, f32, nk_e3m2_to_f32_serial_, nk_sqrt_f32_serial_) // nk_euclidean_e3m2_serial
+#endif
 
+#if NUMKONG_DTYPE_I8
 nk_define_angular_(i8, i32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_i8_serial
 nk_define_sqeuclidean_serial_(i8, u32)                                    // nk_sqeuclidean_i8_serial
 nk_define_euclidean_(i8, i32, u32, f32, nk_assign_from_to_, nk_sqrt_f32_serial_) // nk_euclidean_i8_serial
+#endif
 
+#if NUMKONG_DTYPE_U8
 nk_define_angular_(u8, u32, f32, nk_assign_from_to_, nk_rsqrt_f32_serial_) // nk_angular_u8_serial
 nk_define_sqeuclidean_serial_(u8, u32)                                    // nk_sqeuclidean_u8_serial
 nk_define_euclidean_(u8, u32, u32, f32, nk_assign_from_to_, nk_sqrt_f32_serial_) // nk_euclidean_u8_serial
+#endif
 
 NUMKONG_API nk_status_t nk_sqeuclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_sqeuclidean_i4_serial_(a, b, n, result);
     return nk_success_k;
@@ -347,6 +372,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t c
 
 NUMKONG_API nk_status_t nk_euclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t distance_sq;
     nk_sqeuclidean_i4_serial_(a, b, n, &distance_sq);
@@ -356,6 +382,7 @@ NUMKONG_API nk_status_t nk_euclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t con
 
 NUMKONG_API nk_status_t nk_angular_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_i4_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
@@ -381,6 +408,7 @@ NUMKONG_API nk_status_t nk_angular_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const
 
 NUMKONG_API nk_status_t nk_sqeuclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_sqeuclidean_u4_serial_(a, b, n, result);
     return nk_success_k;
@@ -388,6 +416,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t c
 
 NUMKONG_API nk_status_t nk_euclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t distance_sq;
     nk_sqeuclidean_u4_serial_(a, b, n, &distance_sq);
@@ -397,6 +426,7 @@ NUMKONG_API nk_status_t nk_euclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t con
 
 NUMKONG_API nk_status_t nk_angular_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_u4_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
@@ -425,6 +455,7 @@ NUMKONG_API nk_status_t nk_angular_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_SPATIAL
 
 #endif // NUMKONG_TARGET_SERIAL
 

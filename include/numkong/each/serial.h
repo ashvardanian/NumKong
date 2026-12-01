@@ -290,6 +290,7 @@ NUMKONG_INLINE void nk_each_crossentropy_saturate_bf16_serial_(nk_bf16_t const *
 }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_EACH
 /*  Keep the serial instantiations below actually scalar, regardless of build type: they are the
  *  dispatch floor that runs on every CPU of the architecture. See dots/serial.h. */
 #if defined(__clang__)
@@ -311,23 +312,52 @@ NUMKONG_INLINE void nk_each_crossentropy_saturate_bf16_serial_(nk_bf16_t const *
 #endif
 #endif
 
+#if NUMKONG_DTYPE_F64
 nk_define_each_sum_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_sum_f64_serial
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_sum_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_sum_f32_serial
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_sum_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_sum_f16_serial
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_sum_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_sum_bf16_serial
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_sum_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_sum_e4m3_serial
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_sum_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_sum_e5m2_serial
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_sum_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_sum_e2m3_serial
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_sum_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_sum_e3m2_serial
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_sum_(i8, i64, nk_assign_from_to_, nk_i64_to_i8_serial_)         // nk_each_sum_i8_serial
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_sum_(u8, i64, nk_assign_from_to_, nk_i64_to_u8_serial_)         // nk_each_sum_u8_serial
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_sum_(i16, i64, nk_assign_from_to_, nk_i64_to_i16_serial_)       // nk_each_sum_i16_serial
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_sum_(u16, i64, nk_assign_from_to_, nk_i64_to_u16_serial_)       // nk_each_sum_u16_serial
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_sum_(i32, i64, nk_assign_from_to_, nk_i64_to_i32_serial_)       // nk_each_sum_i32_serial
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_sum_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_)       // nk_each_sum_u32_serial
+#endif
 
 NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) result[i] = nk_saturating_add_i64_serial_(a[i], b[i]);
     return nk_success_k;
@@ -335,61 +365,158 @@ NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const
 
 NUMKONG_API nk_status_t nk_each_sum_u64_serial(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) result[i] = nk_saturating_add_u64_serial_(a[i], b[i]);
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F64
 nk_define_each_scale_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_scale_f64_serial
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_scale_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_scale_f32_serial
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_scale_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_scale_f16_serial
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_scale_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_scale_bf16_serial
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_scale_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_scale_e4m3_serial
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_scale_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_scale_e5m2_serial
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_scale_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_scale_e2m3_serial
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_scale_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_scale_e3m2_serial
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_scale_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_scale_i8_serial
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_scale_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_scale_u8_serial
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_scale_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_scale_i16_serial
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_scale_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_scale_u16_serial
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_scale_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_scale_i32_serial
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_scale_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_scale_u32_serial
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_scale_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_scale_i64_serial
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_scale_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_scale_u64_serial
+#endif
 
+#if NUMKONG_DTYPE_F64
 nk_define_each_blend_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_blend_f64_serial
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_blend_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_blend_f32_serial
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_blend_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_blend_f16_serial
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_blend_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_blend_bf16_serial
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_blend_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_blend_e4m3_serial
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_blend_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_blend_e5m2_serial
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_blend_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_blend_e2m3_serial
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_blend_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_blend_e3m2_serial
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_blend_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_blend_i8_serial
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_blend_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_blend_u8_serial
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_blend_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_blend_i16_serial
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_blend_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_blend_u16_serial
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_blend_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_blend_i32_serial
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_blend_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_blend_u32_serial
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_blend_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_blend_i64_serial
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_blend_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_blend_u64_serial
+#endif
 
+#if NUMKONG_DTYPE_F64
 nk_define_each_fma_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_fma_f64_serial
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_fma_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_fma_f32_serial
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_fma_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_fma_f16_serial
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_fma_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_fma_bf16_serial
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_fma_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_fma_e4m3_serial
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_fma_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_fma_e5m2_serial
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_fma_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_fma_e2m3_serial
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_fma_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_fma_e3m2_serial
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_fma_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_fma_i8_serial
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_fma_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_fma_u8_serial
+#endif
+#if NUMKONG_DTYPE_I16
 nk_define_each_fma_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_fma_i16_serial
+#endif
+#if NUMKONG_DTYPE_U16
 nk_define_each_fma_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_fma_u16_serial
+#endif
+#if NUMKONG_DTYPE_I32
 nk_define_each_fma_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_fma_i32_serial
+#endif
+#if NUMKONG_DTYPE_U32
 nk_define_each_fma_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_fma_u32_serial
+#endif
+#if NUMKONG_DTYPE_I64
 nk_define_each_fma_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_fma_i64_serial
+#endif
+#if NUMKONG_DTYPE_U64
 nk_define_each_fma_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_fma_u64_serial
+#endif
 
 #undef nk_define_each_scale_
 #undef nk_define_each_sum_
@@ -398,6 +525,7 @@ nk_define_each_fma_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         /
 
 NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t const *a_scalars = (nk_f32_t const *)a, *b_scalars = (nk_f32_t const *)b;
     nk_f32_t *result_scalars = (nk_f32_t *)result;
@@ -407,6 +535,7 @@ NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t co
 
 NUMKONG_API nk_status_t nk_each_sum_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const *a_scalars = (nk_f64_t const *)a, *b_scalars = (nk_f64_t const *)b;
     nk_f64_t *result_scalars = (nk_f64_t *)result;
@@ -416,6 +545,7 @@ NUMKONG_API nk_status_t nk_each_sum_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
 
 NUMKONG_API nk_status_t nk_each_scale_f32c_serial(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
                                                   nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
@@ -429,6 +559,7 @@ NUMKONG_API nk_status_t nk_each_scale_f32c_serial(nk_f32c_t const *a, nk_size_t 
 
 NUMKONG_API nk_status_t nk_each_scale_f64c_serial(nk_f64c_t const *a, nk_size_t n, nk_f64c_t const *alpha,
                                                   nk_f64c_t const *beta, nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
@@ -443,6 +574,7 @@ NUMKONG_API nk_status_t nk_each_scale_f64c_serial(nk_f64c_t const *a, nk_size_t 
 NUMKONG_API nk_status_t nk_each_blend_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n,
                                                   nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
@@ -462,6 +594,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32c_serial(nk_f32c_t const *a, nk_f32c_t 
 NUMKONG_API nk_status_t nk_each_blend_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n,
                                                   nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
@@ -481,6 +614,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64c_serial(nk_f64c_t const *a, nk_f64c_t 
 NUMKONG_API nk_status_t nk_each_fma_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_f32c_t const *c, nk_size_t n,
                                                 nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
@@ -503,6 +637,7 @@ NUMKONG_API nk_status_t nk_each_fma_f32c_serial(nk_f32c_t const *a, nk_f32c_t co
 NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_f64c_t const *c, nk_size_t n,
                                                 nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
@@ -561,10 +696,18 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
         return nk_success_k;                                                                                    \
     }
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_swiglu_(e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_swiglu_(f16, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_swiglu_(bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
+#endif
 #undef nk_define_each_swiglu_
 
 /** RMSNorm: y = x × rsqrt(mean(x²) + epsilon) × γ, where a NULL γ means unit scale. Each row, with
@@ -609,23 +752,44 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
         return nk_success_k;                                                                                           \
     }
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_(rmsnorm, e4m3, e4m3, nk_f32_t, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_rmsnorm_(rmsnorm, f16, f16, nk_f32_t, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_each_rmsnorm_(rmsnorm, bf16, bf16, nk_f32_t, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
 nk_define_each_rmsnorm_(rmscast, f32, bf16, nk_f32_t, nk_assign_from_to_, nk_f32_to_bf16_serial_)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_each_rmsnorm_(rmscast, f32, f16, nk_f32_t, nk_assign_from_to_, nk_f32_to_f16_serial_)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_each_rmsnorm_(rmscast, f32, e4m3, nk_f32_t, nk_assign_from_to_, nk_f32_to_e4m3_serial_)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_each_rmsnorm_(rmscast, f32, e5m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e5m2_serial_)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_each_rmsnorm_(rmscast, f32, e2m3, nk_f32_t, nk_assign_from_to_, nk_f32_to_e2m3_serial_)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_each_rmsnorm_(rmscast, f32, e3m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e3m2_serial_)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f32_t, nk_assign_from_to_, nk_f32_to_i8_serial_)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_to_u8_serial_)
+#endif
 #undef nk_define_each_rmsnorm_
 
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y,
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
@@ -648,6 +812,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_serial(nk_f64_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f64_t const *x_row = (nk_f64_t const *)((unsigned char const *)x + r * x_stride);
@@ -674,6 +839,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_serial(nk_f32_t const *gate
                                                             nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
                                                             nk_size_t up_gradient_stride, nk_f32_t gate_scale,
                                                             nk_f32_t output_scale, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -700,6 +866,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_serial(nk_f16_t const *gate
                                                             nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
                                                             nk_size_t up_gradient_stride, nk_f32_t gate_scale,
                                                             nk_f32_t output_scale, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -726,6 +893,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_serial(
     nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
     nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
     nk_f32_t output_scale, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -753,6 +921,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_serial(nk_f32_t const *x, 
                                                              nk_size_t columns, nk_size_t x_stride,
                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                              nk_f32_t epsilon, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
@@ -803,6 +972,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_serial(nk_f16_t const *x, 
                                                              nk_size_t columns, nk_size_t x_stride,
                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                              nk_f32_t epsilon, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
@@ -855,6 +1025,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_serial(nk_bf16_t const *x
                                                               nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                               nk_f32_t epsilon, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
@@ -906,6 +1077,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
                                                         nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
                                                         nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                         nk_f32_t gradient_scale, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
@@ -984,6 +1156,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
                                                          nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
                                                          nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                          nk_f32_t gradient_scale, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
@@ -1065,6 +1238,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

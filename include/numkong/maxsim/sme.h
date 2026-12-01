@@ -972,9 +972,11 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_pack_f32_streaming_( //
 }
 
 #if NUMKONG_TARGET_SME
+#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
         ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
@@ -990,6 +992,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme( //
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
         ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
@@ -1002,13 +1005,16 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) { //
+NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    //
     *bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
     if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
@@ -1017,13 +1023,16 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sme(void const *packed, nk_s
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) { //
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    //
     *bytes = nk_dots_pack_size_b16_sme_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
     if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
@@ -1034,7 +1043,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sme(void const *packed, nk_si
 
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sme( //
     nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
-    nk_stream_t stream) { //
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    //
     nk_assert_(stream == NUMKONG_NULL);
     // Delegate tile interleaving and squared norms computation to dots pack.
     // Both headers are 64 bytes with identical layout for the first 6 fields.
@@ -1056,7 +1067,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sme( //
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f16_sme( //
     nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
-    nk_stream_t stream) { //
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    //
     nk_assert_(stream == NUMKONG_NULL);
     // Delegate tile interleaving and squared norms computation to dots pack.
     // Both headers are 64 bytes with identical layout for the first 6 fields.
@@ -1076,13 +1089,16 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sme( //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) { //
+NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sme(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    //
     *bytes = nk_maxsim_pack_bytes_f32_sme_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sme(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sme_packed_header_t const *header = (nk_maxsim_sme_packed_header_t const *)packed;
     if (header->capability != nk_cap_sme_k) return nk_pack_mismatch_k;
@@ -1093,7 +1109,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sme(void const *packed, nk_si
 
 NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme( //
     nk_f32_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
-    nk_stream_t stream) { //
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    //
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const expansion = 4;                    // i8 → i32 SMOPA
     nk_size_t const tile_dimension = nk_cntw_sme_();  // 16 for SVL=512
@@ -1141,6 +1159,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sme( //
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_sme( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
         ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
@@ -1152,6 +1171,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sme( //
     nk_stop_sme_streaming_();
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_MAXSIM
 #endif // NUMKONG_TARGET_SME
 
 #if defined(__clang__)

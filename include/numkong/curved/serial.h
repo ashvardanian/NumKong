@@ -129,20 +129,40 @@ extern "C" {
     }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_CURVED
+#if NUMKONG_DTYPE_F32
 /* f32 → f64 accumulator → f64 output */
 nk_define_bilinear_(f32, f64, f64, nk_assign_from_to_)          // nk_bilinear_f32_serial
+#endif
+#if NUMKONG_DTYPE_F32C
 nk_define_bilinear_complex_(f32c, f64, f64, nk_assign_from_to_) // nk_bilinear_f32c_serial
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_mahalanobis_(f32, f64, f64, nk_assign_from_to_)       // nk_mahalanobis_f32_serial
+#endif
 
+#if NUMKONG_DTYPE_F16
 /* f16 → f32 accumulator → f32 output: f16 has ~3 decimal digits, f32 gives ample headroom. */
 nk_define_bilinear_(f16, f32, f32, nk_f16_to_f32_serial_)          // nk_bilinear_f16_serial
+#endif
+#if NUMKONG_DTYPE_F16C
 nk_define_bilinear_complex_(f16c, f32, f32, nk_f16_to_f32_serial_) // nk_bilinear_f16c_serial
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_mahalanobis_(f16, f32, f32, nk_f16_to_f32_serial_)       // nk_mahalanobis_f16_serial
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /* bf16 → f32 accumulator → f32 output: bf16 has ~2 decimal digits, f32 gives ample headroom. */
 nk_define_bilinear_(bf16, f32, f32, nk_bf16_to_f32_serial_)          // nk_bilinear_bf16_serial
+#endif
+#if NUMKONG_DTYPE_BF16C
 nk_define_bilinear_complex_(bf16c, f32, f32, nk_bf16_to_f32_serial_) // nk_bilinear_bf16c_serial
+#endif
+#if NUMKONG_DTYPE_BF16
 nk_define_mahalanobis_(bf16, f32, f32, nk_bf16_to_f32_serial_)       // nk_mahalanobis_bf16_serial
+#endif
+#endif                                                        // NUMKONG_FAMILY_CURVED
 #endif                                                        // NUMKONG_TARGET_SERIAL
 
 #undef nk_define_bilinear_
@@ -150,8 +170,10 @@ nk_define_mahalanobis_(bf16, f32, f32, nk_bf16_to_f32_serial_)       // nk_mahal
 #undef nk_define_mahalanobis_
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_CURVED
 NUMKONG_API nk_status_t nk_bilinear_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                                nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t outer_sum = 0, outer_comp = 0;
     for (nk_size_t row = 0; row != n; ++row) {
@@ -167,6 +189,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64_serial(nk_f64_t const *a, nk_f64_t const
 NUMKONG_API nk_status_t nk_bilinear_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs,
                                                 nk_f64c_t const *c_pairs, nk_size_t n, nk_f64c_t *results,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t outer_sum_real = 0, outer_comp_real = 0;
     nk_f64_t outer_sum_imag = 0, outer_comp_imag = 0;
@@ -201,6 +224,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_serial(nk_f64c_t const *a_pairs, nk_f64
 
 NUMKONG_API nk_status_t nk_mahalanobis_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                                   nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t outer_sum = 0, outer_comp = 0;
     for (nk_size_t row = 0; row != n; ++row) {
@@ -215,6 +239,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f64_serial(nk_f64_t const *a, nk_f64_t co
     *result = nk_sqrt_f64_serial_(quadratic);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_CURVED
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

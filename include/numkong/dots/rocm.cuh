@@ -1198,11 +1198,17 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
 #pragma region Baseline Kernels
 
 #if NUMKONG_TARGET_ROCM
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_F64
 nk_define_cross_pack_rocm_(f64, rocm, f64, f64, nk_load_b8_simt_, f64, nk_f64_lane_sumsq_rocm_, 2, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f64, rocm, f64_rocm, f64, f64, f64, 2, 1)
+#endif
+#if NUMKONG_DTYPE_F32
 nk_define_cross_pack_rocm_(f32, rocm, f32, f32, nk_load_b8_simt_, f64, nk_f32_lane_sumsq_rocm_, 4, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f32, rocm, f64_rocm, f32, f32, f64, 4, 1)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /** Rescans the norms of a BF16 pack near F32's range, after the pack kernel wrote them. */
 static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
     nk_dots_pack_bf16_rocm_finish_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t,
@@ -1214,27 +1220,49 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
 nk_define_cross_pack_rocm_(bf16, rocm, bf16, bf16, nk_load_b8_simt_, f32, nk_bf16_lane_sumsq_simt_, 8, 1,
                            (void const *)nk_dots_pack_bf16_rocm_finish_kernel_)
 nk_define_cross_rocm_(dot, bf16, rocm, b32_rocm, bf16, bf16, f32, 8, 1)
+#endif
+#if NUMKONG_DTYPE_F16
 nk_define_cross_pack_rocm_(f16, rocm, f16, f16, nk_load_b8_simt_, f32, nk_f16_lane_sumsq_simt_, 8, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f16, rocm, b32_rocm, f16, f16, f32, 8, 1)
+#endif
+#if NUMKONG_DTYPE_E5M2
 nk_define_cross_pack_rocm_(e5m2, rocm, e5m2, e5m2, nk_load_b8_simt_, f32, nk_e5m2_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e5m2, rocm, b32_rocm, e5m2, e5m2, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
 nk_define_cross_pack_rocm_(e4m3, rocm, e4m3, e4m3, nk_load_b8_simt_, f32, nk_e4m3_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e4m3, rocm, b32_rocm, e4m3, e4m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
 nk_define_cross_pack_rocm_(e3m2, rocm, e3m2, e3m2, nk_load_b8_simt_, f32, nk_e3m2_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e3m2, rocm, b32_rocm, e3m2, e3m2, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
 nk_define_cross_pack_rocm_(e2m3, rocm, e2m3, e2m3, nk_load_b8_simt_, f32, nk_e2m3_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m3, rocm, b32_rocm, e2m3, e2m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M1
 nk_define_cross_pack_rocm_(e2m1, rocm, e2m1x2, e2m1x2, nk_load_b8_simt_, f32, nk_e2m1_lane_sumsq_simt_, 32, 2,
                            NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m1, rocm, b32_rocm, e2m1x2, e2m1x2, f32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_I8
 nk_define_cross_pack_rocm_(i8, rocm, i8, i8, nk_load_b8_simt_, u32, nk_i8_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i8, rocm, b32_rocm, i8, i8, i32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_U8
 nk_define_cross_pack_rocm_(u8, rocm, u8, u8, nk_load_b8_simt_, u32, nk_u8_lane_sumsq_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u8, rocm, b32_rocm, u8, u8, u32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_I4
 nk_define_cross_pack_rocm_(i4, rocm, i4x2, i4x2, nk_load_b8_simt_, u32, nk_i4_lane_sumsq_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i4, rocm, b32_rocm, i4x2, i4x2, i32, 32, 2)
+#endif
+#if NUMKONG_DTYPE_U4
 nk_define_cross_pack_rocm_(u4, rocm, u4x2, u4x2, nk_load_b8_simt_, u32, nk_u4_lane_sumsq_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u4, rocm, b32_rocm, u4x2, u4x2, u32, 32, 2)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 #endif // NUMKONG_TARGET_ROCM
 
 #pragma endregion Baseline Kernels
