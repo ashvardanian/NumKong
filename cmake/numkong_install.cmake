@@ -101,9 +101,9 @@ if (NUMKONG_INSTALL)
         install(DIRECTORY include/numkong DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
         install(TARGETS numkong_header EXPORT numkongTargets)
     endif ()
-    # The SDK links the archive, so it installs only beside the libraries, under a root of its own.
+    # The SDK links the archive, so it installs only beside the libraries.
     if (NUMKONG_BUILD_LIBRARIES)
-        install(DIRECTORY cpp/numkong DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/numkong-cpp)
+        install(DIRECTORY cpp/numkong DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
         install(TARGETS numkong_cpp EXPORT numkongTargets)
     endif ()
     install(EXPORT numkongTargets FILE numkongTargets.cmake NAMESPACE numkong::
@@ -141,11 +141,9 @@ if (NUMKONG_INSTALL)
         else ()
             set(numkong_pc_includedir_ "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
         endif ()
-        # The SDK root and the library join the header root only where the libraries install.
-        set(numkong_pc_cflags_ "-I\${includedir}")
+        # Only an install carrying the libraries links them.
         set(numkong_pc_libs_ "")
         if (NUMKONG_BUILD_LIBRARIES)
-            string(APPEND numkong_pc_cflags_ " -I\${includedir}/numkong-cpp")
             set(numkong_pc_libs_ "-L\${libdir} -lnumkong_shared")
         endif ()
 
