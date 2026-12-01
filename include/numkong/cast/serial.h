@@ -2332,7 +2332,10 @@ typedef enum {
     nk_cast_hub_bytes_k = 0,
 
     /** F32 values or complex pairs narrowed straight to BF16, keeping NaN payloads. */
-    nk_cast_hub_bf16_k,
+    nk_cast_hub_bf16_from_f32_k,
+
+    /** BF16 values or complex pairs widened to F32 by the 16-bit shift, keeping NaN payloads. */
+    nk_cast_hub_f32_from_bf16_k,
 
     /** Unsigned integers on both ends, through U64 with saturation. */
     nk_cast_hub_u64_k,
@@ -2382,8 +2385,14 @@ NUMKONG_CONSTEXPR int nk_cast_plan_serial_(nk_dtype_t from_dtype, nk_dtype_t to_
         plan->hub = nk_cast_hub_bytes_k, plan->unit_values = 16;
         while ((addresses | plan->count) & (plan->unit_values - 1)) plan->unit_values /= 2;
     }
-    else if (from_dtype == nk_f32_k && to_dtype == nk_bf16_k) { plan->hub = nk_cast_hub_bf16_k; }
-    else if (from_dtype == nk_f32c_k && to_dtype == nk_bf16c_k) { plan->hub = nk_cast_hub_bf16_k, plan->count *= 2; }
+    else if (from_dtype == nk_f32_k && to_dtype == nk_bf16_k) { plan->hub = nk_cast_hub_bf16_from_f32_k; }
+    else if (from_dtype == nk_f32c_k && to_dtype == nk_bf16c_k) {
+        plan->hub = nk_cast_hub_bf16_from_f32_k, plan->count *= 2;
+    }
+    else if (from_dtype == nk_bf16_k && to_dtype == nk_f32_k) { plan->hub = nk_cast_hub_f32_from_bf16_k; }
+    else if (from_dtype == nk_bf16c_k && to_dtype == nk_f32c_k) {
+        plan->hub = nk_cast_hub_f32_from_bf16_k, plan->count *= 2;
+    }
     else if (!from_bits || !to_bits) { return 0; }
     else if (from_family == nk_dtype_family_uint_k && to_family == nk_dtype_family_uint_k) {
         plan->hub = nk_cast_hub_u64_k;

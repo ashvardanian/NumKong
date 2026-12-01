@@ -55,7 +55,8 @@ enum nk_dtype_t : uint {
 /** The hub a bulk cast converts through, laid out as @c nk_cast_hub_t of the C launchers. */
 enum nk_cast_hub_metal_t : uint {
     nk_cast_hub_bytes_metal_k = 0,
-    nk_cast_hub_bf16_metal_k,
+    nk_cast_hub_bf16_from_f32_metal_k,
+    nk_cast_hub_f32_from_bf16_metal_k,
     nk_cast_hub_u64_metal_k,
     nk_cast_hub_i64_metal_k,
     nk_cast_hub_f32c_metal_k,
@@ -526,8 +527,12 @@ inline void nk_cast_unit_metal_(device uchar const *from, device uchar *to, cons
         }
         return;
     }
-    if (hub == nk_cast_hub_bf16_metal_k) {
+    if (hub == nk_cast_hub_bf16_from_f32_metal_k) {
         to_u16s[unit] = nk_f32_to_bf16_metal_(from_u32s[unit]);
+        return;
+    }
+    if (hub == nk_cast_hub_f32_from_bf16_metal_k) {
+        to_u32s[unit] = uint(from_u16s[unit]) << 16;
         return;
     }
     ulong const first = unit * arguments.unit_values, left = arguments.count - first;
