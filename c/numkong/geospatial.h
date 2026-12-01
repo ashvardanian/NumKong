@@ -573,12 +573,12 @@ NUMKONG_INLINE nk_error_bound_t nk_haversines_error_bound(nk_dtype_t dtype) {
     return bound;
 }
 
-/** Returns the error bound of a Vincenty angular distance in radians: 20 roundings on the longest
- *  path from the reduced latitudes through one iteration and the series, relative to the angle, and
- *  the longitude the iteration stops within as an absolute floor. */
+/** Returns the error bound of a Vincenty angular distance, absolute in radians: the longitude the
+ *  iteration stops within, and 20 roundings on the longest path from the reduced latitudes through
+ *  one iteration and the series. */
 NUMKONG_INLINE nk_error_bound_t nk_vincentys_error_bound(nk_dtype_t dtype) {
-    nk_error_bound_t const bound = {20 * nk_accumulation_error_bound(dtype), 0,
-                                    NUMKONG_VINCENTY_CONVERGENCE_THRESHOLD_F64};
+    nk_error_bound_t const bound = {
+        0, 0, NUMKONG_VINCENTY_CONVERGENCE_THRESHOLD_F64 + 20 * nk_accumulation_error_bound(dtype)};
     return bound;
 }
 

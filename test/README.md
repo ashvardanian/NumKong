@@ -63,7 +63,7 @@ All floating-point families report `max_abs` and `max_rel`; the rest of each row
 - __`approximate_k`__ — results computed and stored in one type, measured against a ULP budget: trigonometry and elementwise sums.
   Fails on `max_ulp > NUMKONG_ULP_THRESHOLD_{F32,F16,BF16}`, picked by the type of the results.
 - __`bounded_k`__ — results held to the `nk_*_error_bound` of their family, like `nk_dot_error_bound`, on every backend: dot products, batched dots and distances, bilinear and Mahalanobis forms, sparse dots, moments, probability divergences, single-vector distances, MaxSim, geographic distances, and elementwise scale, blend and FMA.
-  A result may land relative · |result| + magnitude · Σ|terms| + absolute from exact, per the `nk_error_bound_t` of its family, plus the rounding into its output type, where `tracked` references carry Σ|terms| through the same arithmetic.
+  A result may land relative · |exact| + magnitude · Σ|terms| + absolute from exact, per the `nk_error_bound_t` of its family, plus the rounding into its output type, where `tracked` references carry Σ|terms| through the same arithmetic.
   Reports `max_bound`, the largest error as a share of its own bound, and fails when it exceeds 1.
 - __`normalized_reduction_k`__ — attention outputs, which pass through zero where ULP distances explode.
   Fails when `max_abs` exceeds `NUMKONG_SCALE_THRESHOLD` times the largest reference.

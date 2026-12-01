@@ -239,10 +239,10 @@ void accumulate_attention(error_stats_t &stats, output_vector_ const &output, re
                                      : std::ldexp(largest_value, -static_cast<int>(weights_) - 1);
     double const floor = nk::max_of(test_run.settings.scale_threshold * largest_reference, weights_floor);
     for (std::size_t index = 0; index < output.size_values(); index++) {
-        // Scores off by ε scale weights by e^±2ε at most, moving the mean by (e^2ε − 1) · max|v|
+        // Scores off by ε move the mean by (e^2ε − 1) · max|v|, and no mean leaves ±max|v|
         double const score_error = score_errors.empty() ? 0 : score_errors[index / depth];
         stats.accumulate_bounded(output[index], to_double(reference[index]),
-                                 floor + std::expm1(2 * score_error) * largest_value);
+                                 floor + nk::min_of(std::expm1(2 * score_error), 2.0) * largest_value);
     }
 }
 
@@ -761,7 +761,21 @@ void dots_reference(nk::operand_pointer<in_type_> a, nk::operand_pointer<in_type
             for (std::size_t j = 0; j < column_count; j++) {
                 in_type_ const *b_row = reinterpret_cast<in_type_ const *>(b_bytes + j * b_stride);
                 result_type_ sum {};
-                for (std::size_t l = 0; l < depth_values; l++) sum = fma_reference(a_row[l], b_row[l], sum);
+                // Non-finite terms alone decide a real dot, as nk_f64_non_finite_term_ defines;
+                // finite partial sums reach the reference type's range only for F64 inputs
+                constexpr bool real_with_specials = nk::a_nan_capable_dtype<in_type_> &&
+                                                    !nk::is_complex_dtype<in_type_>();
+                [[maybe_unused]] double non_finite_sum = 0;
+                for (std::size_t l = 0; l < depth_values; l++) {
+                    if constexpr (real_with_specials)
+                        if (!a_row[l].is_finite() || !b_row[l].is_finite()) {
+                            non_finite_sum += to_double(a_row[l]) * to_double(b_row[l]);
+                            continue;
+                        }
+                    sum = fma_reference(a_row[l], b_row[l], sum);
+                }
+                if constexpr (real_with_specials)
+                    if (non_finite_sum != 0) sum = widen<result_type_>(f64_t(non_finite_sum));
                 c_row[j] = sum;
             }
         }
@@ -1489,22 +1503,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                     for (std::size_t row = 0; row < rows; row++)
                         for (std::size_t column = 0; column < columns; column++) {
                             result_t const actual = c[row * c_stride / sizeof(result_t) + column];
-                            // The oracle rounds Inf × 1 to NaN, so special rows are checked directly
-                            if constexpr (std::is_same_v<scalar_t, f64_t>)
-                                if (test_case.operands == dots_operands_t::non_finite_k &&
-                                    (row < 4 || column + 1 == columns)) {
-                                    double const value = to_double(actual);
-                                    bool const not_a_number = column + 1 == columns || row == 1 ||
-                                                              (row != 3 && column == 0) || (row == 2 && column != 1);
-                                    double const expected = row != 3      ? (column == 1 ? -HUGE_VAL : HUGE_VAL)
-                                                            : column == 0 ? 0x1p1023
-                                                            : column == 1 ? 0.0
-                                                                          : HUGE_VAL;
-                                    stats.expect_true(not_a_number ? std::isnan(value) : value == expected,
-                                                      "an F64 dot lost a NaN, an infinity's sign or an overflow");
-                                    continue;
-                                }
-                            stats.accumulate(actual, c_reference[row * columns + column]);
+                            reference_t const &expected = c_reference[row * columns + column];
+                            stats.accumulate(actual, expected);
                         }
                 expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
             };
@@ -1868,12 +1868,9 @@ error_stats_t test_dots_symmetric(backend_type_ backend, symmetric_kernel_type_ 
             };
             auto const check = [&] {
                 for (std::size_t row = rows_begin; row < rows_end; row++)
-                    for (std::size_t column = row; column < count; column++) {
-                        result_t const actual = c[row * c_stride / sizeof(result_t) + column];
-                        if (non_finite && column + 1 == count)
-                            stats.expect_true(std::isnan(to_double(actual)), "an F64 Gram column lost a NaN");
-                        else stats.accumulate(actual, c_reference[row * count + column]);
-                    }
+                    for (std::size_t column = row; column < count; column++)
+                        stats.accumulate(c[row * c_stride / sizeof(result_t) + column],
+                                         c_reference[row * count + column]);
                 expect_symmetric_untouched<result_t>(stats, c, count, c_stride, rows_begin, rows_end);
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;

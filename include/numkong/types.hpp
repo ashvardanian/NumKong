@@ -2617,7 +2617,7 @@ struct ue4m3_t {
 /**
  *  @brief Hardware-friendly @b "double-double" arithmetic with ~106-bit mantissa.
  *
- *  Uses Knuth two-sum + FMA for error-free transformations. Provides ~106 bits of mantissa
+ *  Uses Dekker two-sum + FMA for error-free transformations. Provides ~106 bits of mantissa
  *  precision using two doubles, at roughly 11x the cost of native @c double arithmetic, being
  *  roughly 8x more efficient than Boost.Multiprecision types.
  *
@@ -2745,16 +2745,14 @@ struct f118_t {
     inline f118_t &operator/=(f118_t const &o) noexcept { return *this = *this / o; }
 
     /** Subtraction with ~93 bits precision, max rel err 7.4e-29 vs __float128. */
-    constexpr f118_t operator-(f118_t const &o) const noexcept {
-        f118_t s = two_sum_(high_, -o.high_);
-        s.low_ += low_ - o.low_;
-        return quick_two_sum_(s.high_, s.low_);
-    }
+    constexpr f118_t operator-(f118_t const &o) const noexcept { return *this + f118_t(-o.high_, -o.low_); }
 
     /** Multiplication with ~104 bits precision, max rel err 2.5e-32 vs __float128, ~105 bits vs
      *  Boost. */
     inline f118_t operator*(f118_t const &o) const noexcept {
         double p1 = high_ * o.high_;
+        // A non-finite product is what IEEE gives, before the FMA below meets Inf - Inf
+        if (!f64_t(p1).is_finite()) return f118_t(p1);
         double p2 = std::fma(high_, o.high_, -p1);
         p2 += high_ * o.low_;
         p2 += low_ * o.high_;
@@ -3411,28 +3409,26 @@ struct f118_t {
     }
 
     /**
-     *  @brief Error-free addition, Knuth two-sum algorithm.
+     *  @brief Error-free addition, Dekker's fast two-sum with the larger magnitude first.
      *
-     *  Computes sum exactly, where <tt>high_ + low_ == a + b</tt> with no rounding error.
-     *  Works for any IEEE 754 floats.
+     *  Computes sum exactly, where <tt>high_ + low_ == a + b</tt> with no rounding error. Unlike
+     *  Knuth's branch-free two-sum, its error term never overflows while the sum is finite.
      *
      *  @param[in] a First operand.
      *  @param[in] b Second operand.
      *  @return f118_t with <tt>a + b</tt> rounded in @c high_ and its rounding error in @c low_.
      *
-     *  Reference: Knuth, "The Art of Computer Programming", Vol 2, Section 4.2.2
+     *  Reference: Dekker, "A floating-point technique for extending the available precision", 1971
      */
     static constexpr f118_t two_sum_(double a, double b) noexcept {
-        double sum = a + b;
-        double b_virtual = sum - a;
-        return f118_t(sum, (a - (sum - b_virtual)) + (b - b_virtual));
+        return nk_f64_abs_(a) < nk_f64_abs_(b) ? quick_two_sum_(b, a) : quick_two_sum_(a, b);
     }
 
     /**
      *  @brief Fast error-free addition when |a| ≥ |b|.
      *
      *  Faster variant of @c two_sum_ that requires |a| ≥ |b| as a precondition.
-     *  Saves 3 floating-point operations vs @c two_sum_.
+     *  Skips the magnitude comparison @c two_sum_ makes.
      *
      *  @param[in] a First operand; must satisfy |a| ≥ |b|.
      *  @param[in] b Second operand.
@@ -3440,7 +3436,10 @@ struct f118_t {
      *
      *  Reference: Dekker, "A floating-point technique for extending the available precision", 1971
      */
-    static constexpr f118_t quick_two_sum_(double a, double b) noexcept { return f118_t(a + b, b - ((a + b) - a)); }
+    static constexpr f118_t quick_two_sum_(double a, double b) noexcept {
+        double const sum = a + b;
+        return f64_t(sum).is_finite() ? f118_t(sum, b - (sum - a)) : f118_t(sum);
+    }
 
     /**
      *  @brief Error-free product using FMA, two_prod_ algorithm.

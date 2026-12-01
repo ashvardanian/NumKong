@@ -466,12 +466,12 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                 if constexpr (procrustes_k) {
                     bool const rooted = std::is_same_v<scalar_type_, f16_t> && layout == transport_layout_t::ring_k;
                     nk_error_bound_t const transport = nk_wassersteinprocrustes_error_bound(dtype, points + largest);
-                    nk_f64_t const squared = (transport.magnitude + transport.absolute) * scale;
+                    nk_f64_t const squared = transport.magnitude * scale;
                     bound = rooted ? std::sqrt(squared) : nk::min_of(std::sqrt(squared), squared / reference);
                 }
                 else {
                     nk_error_bound_t const transport = nk_gromovwassersteins_error_bound(dtype, points + largest);
-                    nk_f64_t const loss = (transport.magnitude + transport.absolute) * scale;
+                    nk_f64_t const loss = transport.magnitude * scale;
                     bound = nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference));
                 }
                 nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +
@@ -535,7 +535,7 @@ error_stats_t test_transport_packed(workspace_size_type_ workspace_size, kernel_
                 nk_error_bound_t const transport = procrustes_k
                                                        ? nk_wassersteinprocrustes_error_bound(dtype, 2 * points)
                                                        : nk_gromovwassersteins_error_bound(dtype, 2 * points);
-                nk_f64_t const squared = (transport.magnitude + transport.absolute) * reach * reach;
+                nk_f64_t const squared = transport.magnitude * reach * reach;
                 nk_f64_t const bound = procrustes_k ? nk::min_of(std::sqrt(squared), squared / reference)
                                                     : nk::min_of(0.5 * std::sqrt(squared), squared / (8 * reference));
                 nk_f64_t const displacement = shapes_storage_bound<scalar_type_, kind_>(row_references[row]) +

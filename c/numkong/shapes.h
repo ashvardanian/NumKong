@@ -1608,24 +1608,24 @@ NUMKONG_INLINE nk_error_bound_t nk_hausdorffs_error_bound(nk_dtype_t dtype) {
     return bound;
 }
 
-/** Returns the error bound of Wasserstein-Procrustes squared distances, both parts relative to
- *  (r_a + r_b)²: a plan's cost over up to @p points arcs of 3-product costs as its magnitude, and
- *  its pricing tolerance as its absolute floor. */
+/** Returns the error bound of Wasserstein-Procrustes squared distances, its magnitude relative to
+ *  (r_a + r_b)²: the cost of a plan over up to @p points arcs of 3-product costs, and its pricing
+ *  tolerance on top. */
 NUMKONG_INLINE nk_error_bound_t nk_wassersteinprocrustes_error_bound(nk_dtype_t dtype, nk_size_t points) {
     nk_error_bound_t const bound = {0,
                                     points * nk_shapes_sum_error_bound(dtype).magnitude +
-                                        40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
-                                    nk_shapes_transport_tolerance_(dtype, points)};
+                                        40 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)) +
+                                        nk_shapes_transport_tolerance_(dtype, points),
+                                    0};
     return bound;
 }
 
-/** Returns the error bound of Gromov-Wasserstein losses, both parts relative to (r_a + r_b)²:
- *  distance products up to four times the cost scale as its magnitude, and as its absolute floor
- *  the pricing tolerance of each linear step and the Frank-Wolfe gap it stops at. F16 clouds add
- *  their fixed point's: distances within a cloud round to 𝐵 bits of twice the larger radius, the
- *  most that keep squared sums over @p points² cells under 2⁶², and move each product by 16 × 2⁻ᴮ,
- *  and the gradient, cut at each of up to 32 steps to the bits the simplex sums, moves the loss by
- *  1024 units of its last bit. */
+/** Returns the error bound of Gromov-Wasserstein losses, its magnitude relative to (r_a + r_b)²:
+ *  distance products up to four times the cost scale, plus the pricing tolerance of each linear
+ *  step and the Frank-Wolfe gap it stops at. F16 clouds add their fixed point's: distances within
+ *  a cloud round to 𝐵 bits of twice the larger radius, the most that keep squared sums over
+ *  @p points² cells under 2⁶², and move each product by 16 × 2⁻ᴮ, and the gradient, cut at each of
+ *  up to 32 steps to the bits the simplex sums, moves the loss by 1024 units of its last bit. */
 NUMKONG_INLINE nk_error_bound_t nk_gromovwassersteins_error_bound(nk_dtype_t dtype, nk_size_t points) {
     nk_f64_t fixed_point = 0;
     if (dtype == nk_f16_k) {
@@ -1639,8 +1639,9 @@ NUMKONG_INLINE nk_error_bound_t nk_gromovwassersteins_error_bound(nk_dtype_t dty
     }
     nk_error_bound_t const bound = {0,
                                     4 * (points * nk_shapes_sum_error_bound(dtype).magnitude +
-                                         72 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype))),
-                                    6 * nk_shapes_transport_tolerance_(dtype, points) + fixed_point};
+                                         72 * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype))) +
+                                        6 * nk_shapes_transport_tolerance_(dtype, points) + fixed_point,
+                                    0};
     return bound;
 }
 

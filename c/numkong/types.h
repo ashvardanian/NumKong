@@ -2323,10 +2323,10 @@ NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
 }
 
 /** The error a correct kernel may make, where M is the magnitude its oracle tracks, Σ|terms| for
- *  sums: |result − exact| ≤ relative × |result| + magnitude × M + absolute. */
+ *  sums: |result − exact| ≤ relative × |exact| + magnitude × M + absolute. */
 typedef struct nk_error_bound_t {
 
-    /** Per |result|: roundings after the reduction, and a compensated sum's final one. */
+    /** Per |exact|: roundings after the reduction, and a compensated sum's final one. */
     nk_f64_t relative;
 
     /** Per tracked magnitude: the reduction's γ(n), or γ(n)² when compensated. */
@@ -2336,11 +2336,19 @@ typedef struct nk_error_bound_t {
     nk_f64_t absolute;
 } nk_error_bound_t;
 
-/** Higham's γ(n) = n × u / (1 − n × u), which bounds n roundings of unit roundoff @p unit, and
- *  +Inf once n × u reaches 1. */
+/** Higham's γ(n) = n × u / (1 − n × u) bounds n roundings of unit roundoff @p unit up to n × u = ½.
+ *  Past it, 2²ⁿᵘ − 1 bounds their (1 − u)⁻ⁿ − 1, taken linearly between powers of two, which stays
+ *  finite, grows with n and meets γ's 1 at ½. */
 NUMKONG_CONSTEXPR nk_f64_t nk_error_gamma_(nk_f64_t count, nk_f64_t unit) {
     nk_f64_t const roundings = count * unit;
-    return roundings < 1 ? roundings / (1 - roundings) : NUMKONG_F64_INF;
+    if (roundings <= 0.5) return roundings / (1 - roundings);
+    // (1 − u)⁻ⁿ ≤ 2²ⁿᵘ for u ≤ ½, and 2ᶠ ≤ 1 + f for f in [0, 1]
+    nk_f64_t const exponent = 2 * roundings;
+    if (!(exponent < 1024)) return NUMKONG_F64_INF;
+    nk_u32_t const whole = (nk_u32_t)exponent;
+    nk_f64_t power = 1;
+    for (nk_u32_t doubling = 0; doubling < whole; ++doubling) power *= 2;
+    return power * (1 + (exponent - whole)) - 1;
 }
 
 /** Canonical name of a data type - the spelling bindings parse and interchange formats carry;

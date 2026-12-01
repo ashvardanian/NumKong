@@ -1632,9 +1632,10 @@ struct error_stats_t {
     }
 
     /** Records one result against its reference, failing on NaN or when the error exceeds @p bound
-     *  plus the rounding into @p actual_type_. Past that type's finite range, a saturated or
-     *  overflowed result of the reference's sign is exact. Non-finite references hold to IEEE: a
-     *  NaN reference demands a NaN result, and an infinite one an infinity of its sign. */
+     *  plus the rounding into @p actual_type_. The value the reference rounds to is exact, as is a
+     *  finite result clamped to that type's range when the reference lies past it. Non-finite
+     *  references hold to IEEE: a NaN reference demands a NaN result, and an infinite one an
+     *  infinity of its sign. */
     template <typename actual_type_, typename expected_type_>
     void accumulate_bounded(actual_type_ actual, expected_type_ expected, nk_f64_t bound,
                             std::source_location where = std::source_location::current()) noexcept {
@@ -1643,10 +1644,15 @@ struct error_stats_t {
         if (std::isinf(reference)) expect_true(result == reference, "an infinite reference gave another", where);
         if (!std::isfinite(reference)) return accumulate_scalar(actual, reference);
         nk_f64_t const limit = to_double(actual_type_::finite_max());
-        bool const saturated = std::fabs(reference) > limit && std::fabs(result) >= limit &&
+        bool const saturated = std::fabs(reference) > limit && std::isfinite(result) && std::fabs(result) >= limit &&
                                std::signbit(result) == std::signbit(reference);
-        nk_f64_t const error = saturated || result == reference ? 0 : std::fabs(result - reference);
-        nk_f64_t const ratio = error == 0 ? 0 : error / (bound + half_ulp<actual_type_>(reference));
+        bool const rounded = result == to_double(narrow<actual_type_>(expected));
+        nk_f64_t const error = saturated || rounded ? 0 : std::fabs(result - reference);
+        nk_f64_t const tolerance = bound + half_ulp<actual_type_>(reference);
+        // An infinite tolerance holds nothing, so it fails any result that differs at all
+        nk_f64_t const ratio = error == 0                 ? 0
+                               : std::isfinite(tolerance) ? error / tolerance
+                                                          : std::numeric_limits<nk_f64_t>::infinity();
         max_bound_ratio = std::isnan(ratio) ? std::numeric_limits<nk_f64_t>::infinity()
                                             : nk::max_of(max_bound_ratio, ratio);
         accumulate_scalar(actual, reference);
@@ -1660,8 +1666,7 @@ struct error_stats_t {
     }
 
     /** Records a result against a tracked reference: integers exactly once it rounds into them,
-     *  floats within @c error_bound of the reference and its magnitude. An infinite result passes
-     *  only against a reference that is not finite, as no finite true result yields one. */
+     *  floats within @c error_bound of the reference and its magnitude, non-finite ones by IEEE. */
     template <typename actual_type_, typename value_type_>
     void accumulate(actual_type_ actual, tracked<value_type_> const &expected) noexcept {
         // A complex modulus scales its parts first, so a finite one near the range doesn't overflow
@@ -1670,14 +1675,15 @@ struct error_stats_t {
             relative = std::hypot(error_bound.relative * to_double(expected.value.real()),
                                   error_bound.relative * to_double(expected.value.imag()));
         else relative = error_bound.relative * std::fabs(to_double(expected.value));
-        nk_f64_t const bound = relative + error_bound.magnitude * expected.magnitude + error_bound.absolute;
+        // A zero coefficient bounds nothing, even an infinite reference or magnitude
+        if (error_bound.relative == 0) relative = 0;
+        nk_f64_t const magnitude = error_bound.magnitude == 0 ? 0 : error_bound.magnitude * expected.magnitude;
+        nk_f64_t const bound = relative + magnitude + error_bound.absolute;
         if constexpr (nk::is_integral_dtype<actual_type_>())
             accumulate_scalar(actual, narrow<actual_type_>(expected.value));
         else if constexpr (nk::is_complex_dtype<actual_type_>())
             accumulate_bounded(actual.real(), expected.value.real(), bound),
                 accumulate_bounded(actual.imag(), expected.value.imag(), bound);
-        else if (std::isinf(to_double(actual)) && !std::isfinite(to_double(expected.value)))
-            accumulate_scalar(actual, to_double(actual));
         else accumulate_bounded(actual, expected.value, bound);
     }
 

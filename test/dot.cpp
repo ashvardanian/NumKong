@@ -55,6 +55,35 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
 
         stats.accumulate(result, reference);
     }
+    // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
+    if constexpr (std::is_same_v<scalar_t, f16_t> || std::is_same_v<scalar_t, bf16_t>) {
+        std::size_t const depth = 4'194'303;
+        nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
+                       deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
+        stats.expect_true(shallower <= deeper && std::isfinite(deeper),
+                          "the dot bound shrinks or turns infinite across n × u = 1");
+        auto deep_a = make_vector<scalar_t>(depth), deep_b = make_vector<scalar_t>(depth);
+        deep_a[0] = narrow<scalar_t>(4096.0), deep_b[0] = narrow<scalar_t>(4096.0);
+        deep_a[depth - 1] = narrow<scalar_t>(8.0), deep_b[depth - 1] = narrow<scalar_t>(1.0);
+        result_t result;
+        if (!stats.expect_status(
+                kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
+            return stats;
+        // A bound past n × u = ½ admits zero, so the exact 2²⁴ + 8 holds the result to its rounding
+        stats.accumulate_bounded(result, 0x1p24 + 8.0, 0.0);
+        // Past any bound, or the F32 range, only the value the reference rounds to passes
+        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity(), past_range = 0x1.fffffep127 + 0x1p102;
+        error_stats_t rounded(nk_error_bound_t {0, 1, 0}), misrounded(nk_error_bound_t {0, 1, 0}),
+            clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0});
+        rounded.accumulate_bounded(result_t(0x1p24f), 0x1p24 + 1.0, infinity);
+        misrounded.accumulate_bounded(result_t(0x1p24f + 2.0f), 0x1p24 + 1.0, infinity);
+        clamped.accumulate_bounded(result_t(0x1.fffffep127f), past_range, 0.0);
+        overflowed.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), past_range, 0.0);
+        stats.expect_true(!should_fail(rounded) && should_fail(misrounded),
+                          "an infinite bound judged a result by more than its rounding");
+        stats.expect_true(!should_fail(clamped) && should_fail(overflowed),
+                          "a reference rounding to F32_MAX took an overflowed result or refused it");
+    }
     return stats;
 }
 

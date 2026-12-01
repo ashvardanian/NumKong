@@ -865,12 +865,12 @@ nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f6
         return nk_hausdorffs_error_bound(dtype).relative * reference + displacement;
     else if constexpr (kind_ == nk_kernel_wassersteinprocrustes_packed_k) {
         nk_error_bound_t const bound = nk_wassersteinprocrustes_error_bound(dtype, points);
-        nk_f64_t const squared = (bound.magnitude + bound.absolute) * scale;
+        nk_f64_t const squared = bound.magnitude * scale;
         return nk::min_of(std::sqrt(squared), squared / reference) + displacement;
     }
     else {
         nk_error_bound_t const bound = nk_gromovwassersteins_error_bound(dtype, points);
-        nk_f64_t const loss = (bound.magnitude + bound.absolute) * scale;
+        nk_f64_t const loss = bound.magnitude * scale;
         return nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference)) + 2 * displacement;
     }
 }
