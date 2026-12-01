@@ -49,12 +49,18 @@ extern "C" {
 
 /** Reciprocal square root of 4 floats with Newton-Raphson refinement, 0 for an infinite input. */
 NUMKONG_INLINE __m128 nk_rsqrt_f32x4_haswell_(__m128 x) {
-    __m128 rsqrt_f32x4 = _mm_rsqrt_ps(x);
-    __m128 nr_f32x4 = _mm_mul_ps(_mm_mul_ps(x, rsqrt_f32x4), rsqrt_f32x4);
+    // `_mm_rsqrt_ps` reads subnormals as 0, so they go in scaled by 2⁶⁴ and come out scaled by 2³²
+    __m128 const subnormal_f32x4 = _mm_and_ps(_mm_cmplt_ps(x, _mm_set1_ps(0x1p-126f)),
+                                              _mm_cmpgt_ps(x, _mm_setzero_ps()));
+    __m128 const scaled_f32x4 = _mm_mul_ps(x, _mm_blendv_ps(_mm_set1_ps(1.0f), _mm_set1_ps(0x1p64f), subnormal_f32x4));
+    __m128 rsqrt_f32x4 = _mm_rsqrt_ps(scaled_f32x4);
+    __m128 nr_f32x4 = _mm_mul_ps(_mm_mul_ps(scaled_f32x4, rsqrt_f32x4), rsqrt_f32x4);
     nr_f32x4 = _mm_sub_ps(_mm_set1_ps(3.0f), nr_f32x4);
     // The Newton step turns the estimate of 0 for an infinite input into ∞ × 0 = NaN
     __m128 const finite_f32x4 = _mm_cmpneq_ps(x, _mm_set1_ps(NUMKONG_F32_INF));
-    return _mm_and_ps(finite_f32x4, _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), rsqrt_f32x4), nr_f32x4));
+    __m128 const root_f32x4 = _mm_and_ps(finite_f32x4,
+                                         _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), rsqrt_f32x4), nr_f32x4));
+    return _mm_mul_ps(root_f32x4, _mm_blendv_ps(_mm_set1_ps(1.0f), _mm_set1_ps(0x1p32f), subnormal_f32x4));
 }
 
 /** Square root of 4 floats, clamping negatives from rounding to zero and keeping NaN. */

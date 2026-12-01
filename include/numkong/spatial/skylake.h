@@ -47,12 +47,18 @@ extern "C" {
 /** Reciprocal square root of 16 floats with Newton-Raphson refinement (~28-bit precision), 0 for an
  *  infinite input. */
 NUMKONG_INLINE __m512 nk_rsqrt_f32x16_skylake_(__m512 x) {
-    __m512 rsqrt_f32x16 = _mm512_rsqrt14_ps(x);
-    __m512 nr_f32x16 = _mm512_mul_ps(_mm512_mul_ps(x, rsqrt_f32x16), rsqrt_f32x16);
+    // Subnormals go in scaled by 2⁶⁴ and come out scaled by 2³², as in `nk_rsqrt_f32x4_haswell_`
+    __mmask16 const subnormal_m16 = _mm512_cmp_ps_mask(x, _mm512_set1_ps(0x1p-126f), _CMP_LT_OQ) &
+                                    _mm512_cmp_ps_mask(x, _mm512_setzero_ps(), _CMP_GT_OQ);
+    __m512 const scaled_f32x16 = _mm512_mask_mul_ps(x, subnormal_m16, x, _mm512_set1_ps(0x1p64f));
+    __m512 rsqrt_f32x16 = _mm512_rsqrt14_ps(scaled_f32x16);
+    __m512 nr_f32x16 = _mm512_mul_ps(_mm512_mul_ps(scaled_f32x16, rsqrt_f32x16), rsqrt_f32x16);
     nr_f32x16 = _mm512_sub_ps(_mm512_set1_ps(3.0f), nr_f32x16);
     // The Newton step turns the estimate of 0 for an infinite input into ∞ × 0 = NaN
     __mmask16 const finite_m16 = _mm512_cmp_ps_mask(x, _mm512_set1_ps(NUMKONG_F32_INF), _CMP_NEQ_UQ);
-    return _mm512_maskz_mul_ps(finite_m16, _mm512_mul_ps(_mm512_set1_ps(0.5f), rsqrt_f32x16), nr_f32x16);
+    __m512 const root_f32x16 = _mm512_maskz_mul_ps(finite_m16, _mm512_mul_ps(_mm512_set1_ps(0.5f), rsqrt_f32x16),
+                                                   nr_f32x16);
+    return _mm512_mask_mul_ps(root_f32x16, subnormal_m16, root_f32x16, _mm512_set1_ps(0x1p32f));
 }
 
 #pragma region F32 and F64 Floats

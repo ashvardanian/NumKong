@@ -1201,8 +1201,9 @@ inline constexpr std::array<double, 17> bf16_terms_near_max_k = {
 
 /** Packs by @p pack the vector of @c bf16_terms_near_max_k and the same vector scaled by 2^-63 in
  *  turn, and expects the angular of the other against it within the published bound of 0, as only
- *  finite packed and query norms let it. A query of +Inf and 0 against a packed -Inf and 0 must
- *  give NaN, as only infinite norms do. */
+ *  finite packed and query norms let it. Four 2^-75, whose squares flush in F32 although their norm
+ *  2^-148 does not, against 1, 0, 0, 0 must give 0.5 either way round, and 1 had that norm flushed.
+ *  A query of +Inf and 0 against a packed -Inf and 0 must give NaN, as only infinite norms do. */
 template <typename backend_type_, typename pack_type_, typename angulars_kernel_type_>
 void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backend, pack_type_ pack,
                                       angulars_kernel_type_ angulars_fn) {
@@ -1224,6 +1225,18 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
         if (!stats.expect_status(backend.synchronize())) return;
         accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.0, 0.0, depth);
     }
+    std::size_t const tiny_stride = backend.row_stride(4 * sizeof(bf16_t));
+    for (bool const tiny_query : {false, true}) {
+        backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, tiny_stride / sizeof(bf16_t)),
+                                              b = make_vector<bf16_t>(backend, 4);
+        for (std::size_t index = 0; index < 4; ++index) (tiny_query ? a : b)[index] = narrow<bf16_t>(0x1p-75);
+        (tiny_query ? b : a)[0] = narrow<bf16_t>(1.0);
+        backend_vector<std::byte, backend_type_> const packed = pack(b, 4);
+        backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
+                     1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+        if (!stats.expect_status(backend.synchronize())) return;
+        accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.5, 0.0, 4);
+    }
     double const infinity = std::numeric_limits<double>::infinity();
     std::size_t const infinite_stride = backend.row_stride(2 * sizeof(bf16_t));
     backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, infinite_stride / sizeof(bf16_t)),
@@ -1237,7 +1250,8 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
 }
 
 /** Two BF16 rows of a Gram matrix, of @c bf16_terms_near_max_k and the same scaled by 2^-63, and
- *  expects their angular within the published bound of 0, as only finite in-tile norms let it. */
+ *  expects their angular within the published bound of 0, as only finite in-tile norms let it.
+ *  Rows of 1, 0, 0, 0 and four 2^-75 must give 0.5, and 1 had the tiny norm 2^-148 flushed. */
 template <typename backend_type_, typename launch_type_>
 void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &backend, launch_type_ launch) {
     std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
@@ -1253,6 +1267,14 @@ void expect_symmetric_norms_near_max_bf16(error_stats_t &stats, backend_type_ &b
                                     2 * sizeof(bf16_t::angular_result_t))))
         return;
     accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.0, 0.0, depth);
+    std::size_t const tiny_stride = backend.row_stride(4 * sizeof(bf16_t)), tiny_values = tiny_stride / sizeof(bf16_t);
+    backend_vector<bf16_t, backend_type_> tiny = make_vector<bf16_t>(backend, 2 * tiny_values);
+    tiny[0] = narrow<bf16_t>(1.0);
+    for (std::size_t index = 0; index < 4; ++index) tiny[tiny_values + index] = narrow<bf16_t>(0x1p-75);
+    if (!stats.expect_status(launch(tiny.raw_values_data(), 2, 4, tiny_stride, angulars.raw_values_data(),
+                                    2 * sizeof(bf16_t::angular_result_t))))
+        return;
+    accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angulars[1], 0.5, 0.0, 4);
 }
 
 /** @c expect_packed_norm_near_max_bf16 over the plain pack and the pack from the transpose. */
