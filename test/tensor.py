@@ -1723,10 +1723,12 @@ def test_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Genera
     """The struct-of-arrays components export zero-copy (the GPU-interop contract): both
     `block_scales` and the packed `elements` round-trip through DLPack preserving shape. (NumPy
     can't reinterpret the custom 'ue4m3'/'ue8m0'/'e2m1' buffer formats, so the contract is asserted
-    via shape rather than a uint8 view.)"""
+    via shape rather than a uint8 view.) The scales' dtype name, 'ue4m3', parses back into a factory."""
     dense = np_rng.standard_normal((2, 64)).astype(np.float32)
     quantized = nk.Tensor(dense).astype("nvfp4")
     scales = quantized.block_scales
+    assert scales.dtype == "ue4m3"
+    assert nk.zeros(tuple(scales.shape), dtype="ue4m3").dtype == "ue4m3"
     assert tuple(nk.from_dlpack(scales).shape) == tuple(scales.shape)
     assert tuple(nk.from_dlpack(quantized.elements).shape) == tuple(quantized.elements.shape)
 

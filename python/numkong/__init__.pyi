@@ -2937,6 +2937,20 @@ def gromovwassersteins_packed(
     """Compute Gromov-Wasserstein distances between the clouds' own distance matrices."""
     ...
 
+def warpingprocrustes_packed(
+    a: ShapesPackedMatrix,
+    b: ShapesPackedMatrix,
+    /,
+    *,
+    rotations: _BufferType | None = None,
+    workspace: _BufferType | None = None,
+    out: _BufferType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor:
+    """Compute Warping-Procrustes distances between ordered chains, the path residual after the best proper fit."""
+    ...
+
 def chamfers_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
@@ -2968,6 +2982,17 @@ def gromovwassersteins_packed_workspace(
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
     """Return the `workspace` gromovwassersteins_packed() takes for these threads, any alignment included."""
+    ...
+
+def warpingprocrustes_packed_workspace(
+    a: ShapesPackedMatrix,
+    b: ShapesPackedMatrix,
+    /,
+    *,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` warpingprocrustes_packed() takes for these threads, any alignment included."""
     ...
 
 # endregion Shapes

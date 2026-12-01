@@ -11,9 +11,13 @@
 //!   equal to it when that correspondence is an optimal plan
 //! - [`ShapesPackedMatrix::gromovwassersteins`]: the transport distance between the clouds' own
 //!   distance matrices
+//! - [`ShapesPackedMatrix::warpingprocrustes`]: the residual along the best warping path of two
+//!   ordered chains after the best proper rigid fit
 //!
-//! None of them needs a correspondence between points, and the two sides may differ in size. Every
-//! kind is invariant to rotation, reflection and translation, and between packs made by
+//! Hausdorff, Chamfer and the two transport kinds need no correspondence between points, and the
+//! two sides may differ in size; Warping-Procrustes finds the correspondence of two ordered chains
+//! itself, so they may differ in size too. Every kind is invariant to rotation and translation, the
+//! four unordered kinds to reflection as well, and between packs made by
 //! [`ShapesPackedMatrix::new_normalized`], which divide each cloud by its RMS distance from the
 //! centroid, to scale as well. Distances are `f32` for `f16` clouds and `f64` for the others, and
 //! the optional rotations are row-major `[f32; 9]` matrices taking each column cloud onto each row
@@ -278,6 +282,20 @@ unsafe extern "C" {
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_workspace_f16_best(
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_workspace_f32_best(
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
 
     fn nk_wassersteinprocrustes_packed_f16_best(
         a_packed: *const *const u8,
@@ -325,6 +343,36 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_gromovwassersteins_packed_f32_best(
+        a_packed: *const *const u8,
+        rows: nk_size_t,
+        b_packed: *const *const u8,
+        columns: nk_size_t,
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        results: *mut f64,
+        results_stride: nk_size_t,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_f16_best(
+        a_packed: *const *const u8,
+        rows: nk_size_t,
+        b_packed: *const *const u8,
+        columns: nk_size_t,
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        results: *mut f32,
+        results_stride: nk_size_t,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_f32_best(
         a_packed: *const *const u8,
         rows: nk_size_t,
         b_packed: *const *const u8,
@@ -455,6 +503,28 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_gromovwassersteins_packed_f64_best(
+        a_packed: *const *const u8,
+        rows: nk_size_t,
+        b_packed: *const *const u8,
+        columns: nk_size_t,
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        results: *mut f64,
+        results_stride: nk_size_t,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: nk_size_t,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_workspace_f64_best(
+        row_points: nk_size_t,
+        column_points: nk_size_t,
+        workspace: *mut Workspace,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
+    ) -> nk_status_t;
+    fn nk_warpingprocrustes_packed_f64_best(
         a_packed: *const *const u8,
         rows: nk_size_t,
         b_packed: *const *const u8,
@@ -647,6 +717,34 @@ pub trait Shapes: private::Sealed + StorageElement {
     /// # Safety
     /// The contract of [`Shapes::wassersteinprocrustes_packed`].
     unsafe fn gromovwassersteins_packed(
+        a_packed: *const *const u8,
+        rows: usize,
+        b_packed: *const *const u8,
+        columns: usize,
+        row_points: usize,
+        column_points: usize,
+        results: *mut Self::Distance,
+        results_stride: usize,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error>;
+
+    /// Reports the scratch Warping-Procrustes accepts between chains of up to `row_points` and
+    /// `column_points` points on the device of `stream`.
+    fn warpingprocrustes_packed_workspace(
+        row_points: usize,
+        column_points: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error>;
+
+    /// Warping-Procrustes distances between every row chain and every column chain.
+    ///
+    /// # Safety
+    /// The contract of [`Shapes::wassersteinprocrustes_packed`].
+    unsafe fn warpingprocrustes_packed(
         a_packed: *const *const u8,
         rows: usize,
         b_packed: *const *const u8,
@@ -948,6 +1046,60 @@ impl Shapes for f16 {
             .check()
         }
     }
+
+    fn warpingprocrustes_packed_workspace(
+        row_points: usize,
+        column_points: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_warpingprocrustes_packed_workspace_f16_best(
+                row_points,
+                column_points,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    unsafe fn warpingprocrustes_packed(
+        a_packed: *const *const u8,
+        rows: usize,
+        b_packed: *const *const u8,
+        columns: usize,
+        row_points: usize,
+        column_points: usize,
+        results: *mut f32,
+        results_stride: usize,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            nk_warpingprocrustes_packed_f16_best(
+                a_packed,
+                rows,
+                b_packed,
+                columns,
+                row_points,
+                column_points,
+                results,
+                results_stride,
+                rotations,
+                workspace,
+                workspace_bytes,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
+        }
+    }
 }
 
 impl Shapes for f32 {
@@ -1231,6 +1383,60 @@ impl Shapes for f32 {
             .check()
         }
     }
+
+    fn warpingprocrustes_packed_workspace(
+        row_points: usize,
+        column_points: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_warpingprocrustes_packed_workspace_f32_best(
+                row_points,
+                column_points,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    unsafe fn warpingprocrustes_packed(
+        a_packed: *const *const u8,
+        rows: usize,
+        b_packed: *const *const u8,
+        columns: usize,
+        row_points: usize,
+        column_points: usize,
+        results: *mut f64,
+        results_stride: usize,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            nk_warpingprocrustes_packed_f32_best(
+                a_packed,
+                rows,
+                b_packed,
+                columns,
+                row_points,
+                column_points,
+                results,
+                results_stride,
+                rotations,
+                workspace,
+                workspace_bytes,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
+        }
+    }
 }
 
 impl Shapes for f64 {
@@ -1497,6 +1703,60 @@ impl Shapes for f64 {
     ) -> Result<(), Error> {
         unsafe {
             nk_gromovwassersteins_packed_f64_best(
+                a_packed,
+                rows,
+                b_packed,
+                columns,
+                row_points,
+                column_points,
+                results,
+                results_stride,
+                rotations,
+                workspace,
+                workspace_bytes,
+                capabilities.bits(),
+                stream,
+            )
+            .check()
+        }
+    }
+
+    fn warpingprocrustes_packed_workspace(
+        row_points: usize,
+        column_points: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Error> {
+        let mut workspace = Workspace::default();
+        unsafe {
+            nk_warpingprocrustes_packed_workspace_f64_best(
+                row_points,
+                column_points,
+                &mut workspace,
+                stream.capabilities().bits(),
+                stream.as_raw(),
+            )
+        }
+        .check()?;
+        Ok(workspace)
+    }
+
+    unsafe fn warpingprocrustes_packed(
+        a_packed: *const *const u8,
+        rows: usize,
+        b_packed: *const *const u8,
+        columns: usize,
+        row_points: usize,
+        column_points: usize,
+        results: *mut f64,
+        results_stride: usize,
+        rotations: *mut f32,
+        workspace: *mut u8,
+        workspace_bytes: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            nk_warpingprocrustes_packed_f64_best(
                 a_packed,
                 rows,
                 b_packed,
@@ -1844,6 +2104,44 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         })
     }
 
+    /// Warping-Procrustes distances from every chain of `self` to every chain of `columns`: the
+    /// root of the least squared residual along an anchored warping path after the best proper
+    /// rigid fit, symmetric in its sides.
+    ///
+    /// The workspace comes from `self`'s allocator for the call. Outputs and conventions match
+    /// [`hausdorffs`](Self::hausdorffs).
+    pub fn warpingprocrustes<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::Distance],
+        rotations: Option<&mut [[f32; 9]]>,
+    ) -> Result<(), Error> {
+        let (results_stride, rotations) = check_outputs(self.clouds, columns.clouds, results, rotations)?;
+        let workspace_bytes = Scalar::warpingprocrustes_packed_workspace(
+            self.largest,
+            columns.largest,
+            &Stream::default(Capabilities::CPUS),
+        )?
+        .fastest_bytes;
+        with_workspace(self.allocator(), workspace_bytes, |workspace| unsafe {
+            Scalar::warpingprocrustes_packed(
+                self.packs().as_ptr(),
+                self.clouds,
+                columns.packs().as_ptr(),
+                columns.clouds,
+                self.largest,
+                columns.largest,
+                results.as_mut_ptr(),
+                results_stride,
+                rotations,
+                workspace,
+                workspace_bytes,
+                Capabilities::CPUS,
+                null_mut(),
+            )
+        })
+    }
+
     /// [`rmsds`](Self::rmsds) queued on the stream of `scope`, with its capabilities.
     ///
     /// On a GPU the packs of both sets, `results`, `rotations` and `workspace` must lie in memory
@@ -1984,6 +2282,38 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         let stream = scope.stream();
         unsafe {
             Scalar::gromovwassersteins_packed(
+                self.packs().as_ptr(),
+                self.clouds,
+                columns.packs().as_ptr(),
+                columns.clouds,
+                self.largest,
+                columns.largest,
+                results.as_mut_ptr(),
+                results_stride,
+                rotations,
+                workspace.as_mut_ptr(),
+                workspace.len(),
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
+    }
+
+    /// [`warpingprocrustes`](Self::warpingprocrustes) queued on the stream of `scope`, as in
+    /// [`wassersteinprocrustes_on`](Self::wassersteinprocrustes_on), with a `workspace` of a size
+    /// [`Shapes::warpingprocrustes_packed_workspace`] accepts.
+    pub fn warpingprocrustes_on<'scope, OtherAlloc: Allocator>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::Distance],
+        rotations: Option<&'scope mut [[f32; 9]]>,
+        workspace: &'scope mut [u8],
+    ) -> Result<(), Error> {
+        let (results_stride, rotations) = check_outputs(self.clouds, columns.clouds, results, rotations)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::warpingprocrustes_packed(
                 self.packs().as_ptr(),
                 self.clouds,
                 columns.packs().as_ptr(),
@@ -2225,6 +2555,48 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
             pool,
             |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
                 Scalar::gromovwassersteins_packed(
+                    row_packs,
+                    1,
+                    column_packs,
+                    count,
+                    row_points,
+                    column_points,
+                    results,
+                    results_stride,
+                    rotations,
+                    workspace,
+                    workspace_bytes,
+                    Capabilities::CPUS,
+                    null_mut(),
+                )
+            },
+        )
+    }
+
+    /// [`warpingprocrustes`](Self::warpingprocrustes) with the row chains split across `pool`,
+    /// each thread on its own workspace from `self`'s allocator.
+    pub fn warpingprocrustes_parallel<OtherAlloc: Allocator>(
+        &self,
+        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::Distance],
+        rotations: Option<&mut [[f32; 9]]>,
+        pool: &mut fu::ThreadPool,
+    ) -> Result<(), Error> {
+        let workspace_bytes = Scalar::warpingprocrustes_packed_workspace(
+            self.largest,
+            columns.largest,
+            &Stream::default(Capabilities::CPUS),
+        )?
+        .fastest_bytes;
+        let (row_points, column_points) = (self.largest, columns.largest);
+        self.rows_parallel(
+            columns,
+            results,
+            rotations,
+            workspace_bytes,
+            pool,
+            |row_packs, column_packs, count, results, results_stride, rotations, workspace| unsafe {
+                Scalar::warpingprocrustes_packed(
                     row_packs,
                     1,
                     column_packs,
@@ -2530,6 +2902,18 @@ mod tests {
     }
 
     #[test]
+    fn shapes_warpingprocrustes_follows_the_order() {
+        let reversed = moved_cloud([0.3, 0.0, -1.0]);
+        let in_order: Vec<[f32; 3]> = reversed.iter().rev().copied().collect();
+        let rows = ShapesPackedMatrix::new(&[&CLOUD[..]]).unwrap();
+        let columns = ShapesPackedMatrix::new(&[&in_order[..], &reversed[..]]).unwrap();
+        let mut distances = [0.0_f64; 2];
+        rows.warpingprocrustes(&columns, &mut distances, None).unwrap();
+        assert!(distances[0] <= 1e-5, "a rigid copy in order scores {}", distances[0]);
+        assert!(distances[1] > 0.1, "the reversed copy scores {}", distances[1]);
+    }
+
+    #[test]
     fn shapes_normalized_packs_ignore_size() {
         let grown: Vec<[f32; 3]> =
             moved_cloud([1.0, -2.0, 0.5]).iter().map(|point| point.map(|value| value * 3.7)).collect();
@@ -2575,11 +2959,12 @@ mod tests {
         let rows = ShapesPackedMatrix::new(&[small, &large[..], empty]).unwrap();
         let columns = ShapesPackedMatrix::new(&[&large[..], small, empty]).unwrap();
         type Kind = fn(&ShapesPackedMatrix<f32>, &ShapesPackedMatrix<f32>, &mut [f64]) -> Result<(), Error>;
-        let kinds: [Kind; 4] = [
+        let kinds: [Kind; 5] = [
             |a, b, results| a.chamfers(b, results, None, f64::INFINITY),
             |a, b, results| a.hausdorffs(b, results, None, f64::INFINITY),
             |a, b, results| a.wassersteinprocrustes(b, results, None),
             |a, b, results| a.gromovwassersteins(b, results, None),
+            |a, b, results| a.warpingprocrustes(b, results, None),
         ];
         for kind in kinds {
             let (mut forward, mut backward) = ([0.0_f64; 9], [0.0_f64; 9]);
@@ -2650,7 +3035,7 @@ mod tests {
             Option<&mut [[f32; 9]]>,
             &mut fu::ThreadPool,
         ) -> Result<(), Error>;
-        let kinds: [(Serial, Parallel); 6] = [
+        let kinds: [(Serial, Parallel); 7] = [
             (
                 |a, b, results, rotations| a.chamfers(b, results, rotations, f64::INFINITY),
                 |a, b, results, rotations, pool| a.chamfers_parallel(b, results, rotations, f64::INFINITY, pool),
@@ -2669,6 +3054,7 @@ mod tests {
             ),
             (ShapesPackedMatrix::wassersteinprocrustes, ShapesPackedMatrix::wassersteinprocrustes_parallel),
             (ShapesPackedMatrix::gromovwassersteins, ShapesPackedMatrix::gromovwassersteins_parallel),
+            (ShapesPackedMatrix::warpingprocrustes, ShapesPackedMatrix::warpingprocrustes_parallel),
         ];
         for (serial, parallel) in kinds {
             let (mut expected, mut found) = ([0.0_f64; 20], [f64::NAN; 20]);
@@ -2696,7 +3082,8 @@ mod tests {
         let chamfers_bytes = f32::chamfers_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
         let wasserstein_bytes = f32::wassersteinprocrustes_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
         let gromov_bytes = f32::gromovwassersteins_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
-        workspace.resize(chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes), 0_u8);
+        let warping_bytes = f32::warpingprocrustes_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
+        workspace.resize(chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes).max(warping_bytes), 0_u8);
 
         stream
             .scope(|scope| packs.chamfers_on(scope, &packs, &mut found, None, f64::INFINITY, &mut workspace))
@@ -2714,6 +3101,9 @@ mod tests {
         assert_eq!(found[..], expected[..]);
         stream.scope(|scope| packs.gromovwassersteins_on(scope, &packs, &mut found, None, &mut workspace)).unwrap();
         plain.gromovwassersteins(&plain, &mut expected, None).unwrap();
+        assert_eq!(found[..], expected[..]);
+        stream.scope(|scope| packs.warpingprocrustes_on(scope, &packs, &mut found, None, &mut workspace)).unwrap();
+        plain.warpingprocrustes(&plain, &mut expected, None).unwrap();
         assert_eq!(found[..], expected[..]);
     }
 

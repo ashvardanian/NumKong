@@ -655,7 +655,8 @@ The pack layout is private, and the `cloud_points(i)`, `centroid(i)`, `frame(i)`
 `unpack(i, &mut points)` writes cloud `i` back interleaved, in its original pose and scale, within one rounding to the cloud type.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 
-The transport kinds, `wassersteinprocrustes` and `gromovwassersteins`, allocate their workspace through the row set's allocator for the call.
+`ShapesPackedMatrix::warpingprocrustes` scores every packed chain against every other, finding each pair's warping path and proper rigid fit itself.
+The transport kinds, `wassersteinprocrustes` and `gromovwassersteins`, and `warpingprocrustes` allocate their workspace through the row set's allocator for the call.
 
 Every kind has a safe `_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
 `new_in` with a `UnifiedAllocator` writes the table and the packs into one block, which a GPU reads as it stands, as the host packs and every capability reads every pack.
@@ -756,7 +757,7 @@ assert_eq!(gram.shape(), &[4096, 4096]);
 ```
 
 Packing splits the same way: `DotsPackedMatrix::new_parallel` by columns, `AttentionPackedMatrix::new_parallel` by segments and heads, and `ShapesPackedMatrix::new_parallel` by clouds.
-`ShapesPackedMatrix::chamfers_parallel` and its three siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
+`ShapesPackedMatrix::chamfers_parallel` and its siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
 
 Rayon or a manual thread pool can still work if the rest of your application already depends on them.
 

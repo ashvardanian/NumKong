@@ -9,8 +9,8 @@
  *    @c copy, which gathers them into the unified memory a GPU reads.
  *  - @c shapes_pack: packs one cloud, or a sequence of clouds of any sizes, into it.
  *  - @c shapes_pack_normalized: packs them the same way, each divided by its RMS radius.
- *  - @c rmsds_packed and its hausdorffs, chamfers, wassersteinprocrustes and gromovwassersteins
- *    siblings: the distance between every row cloud and every column cloud.
+ *  - @c rmsds_packed and its hausdorffs, chamfers, wassersteinprocrustes, gromovwassersteins and
+ *    warpingprocrustes siblings: the distance between every row cloud and every column cloud.
  *  - @c chamfers_packed_workspace and its transport siblings: the @c Workspace record of the
  *    sizes a @c workspace= may hold.
  *
@@ -617,8 +617,8 @@ char const doc_shapes_pack[] =                                                  
     "  threads (int, optional): Worker threads, defaulting to 1.\n\n"                  //
     "Returns:\n"                                                                       //
     "  ShapesPackedMatrix: The packed clouds, for hausdorffs_packed(),\n"              //
-    "    chamfers_packed(), wassersteinprocrustes_packed() and\n"                      //
-    "    gromovwassersteins_packed().\n\n"                                             //
+    "    chamfers_packed(), wassersteinprocrustes_packed(),\n"                         //
+    "    gromovwassersteins_packed() and warpingprocrustes_packed().\n\n"              //
     "Signature:\n"                                                                     //
     "  >>> def shapes_pack(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix: ...";
 
@@ -1030,6 +1030,19 @@ PyObject *api_gromovwassersteins_packed_workspace(PyObject *self, PyObject *cons
     return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_gromovwassersteins_packed_workspace_k);
 }
 
+char const doc_warpingprocrustes_packed_workspace[] =                            //
+    "warpingprocrustes_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n" //
+    "The workspace= warpingprocrustes_packed() takes, as in\n"                   //
+    "chamfers_packed_workspace().\n\n"                                           //
+    "Signature:\n"                                                               //
+    "  >>> def warpingprocrustes_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
+
+PyObject *api_warpingprocrustes_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                 PyObject *kwnames) {
+    nk_unused_(self);
+    return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_warpingprocrustes_packed_workspace_k);
+}
+
 char const doc_rmsds_packed[] =                                                               //
     "rmsds_packed(a, b, /, *, out=None, threads=1) -> Tensor\n\n"                             //
     "Superposed RMSDs between every cloud of a and every cloud of b, point i matching\n"      //
@@ -1178,4 +1191,34 @@ PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, P
     nk_unused_(self);
     return shapes_packed_common(args, nargs, kwnames, nk_kernel_gromovwassersteins_packed_k,
                                 nk_kernel_gromovwassersteins_packed_workspace_k);
+}
+
+char const doc_warpingprocrustes_packed[] =                                              //
+    "warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None, "              //
+    "out=None, threads=1) -> Tensor\n\n"                                                 //
+    "Warping-Procrustes distances between every chain of a and every chain of b.\n\n"    //
+    "Each pair, taken in its canonical order so the result is symmetric, starts from\n"  //
+    "the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an\n" //
+    "anchored warping path over the squared residuals and a proper rigid fit over it.\n" //
+    "The distance is the root of the least residual, zero between two empty chains\n"    //
+    "and infinite between an empty and a non-empty one.\n\n"                             //
+    "Args:\n"                                                                            //
+    "  a (ShapesPackedMatrix): Row chains, packed by shapes_pack() in point order.\n"    //
+    "  b (ShapesPackedMatrix): Column chains, packed in the same dtype.\n"               //
+    "  rotations (array_like, optional): As in hausdorffs_packed().\n"                   //
+    "  workspace (array_like, optional): As in chamfers_packed(), of\n"                  //
+    "    warpingprocrustes_packed_workspace(a, b, threads=threads).\n"                   //
+    "  out (array_like, optional): As in rmsds_packed().\n"                              //
+    "  threads (int, optional): As in rmsds_packed().\n\n"                               //
+    "Returns:\n"                                                                         //
+    "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"    //
+    "    for the others.\n\n"                                                            //
+    "Signature:\n"                                                                       //
+    "  >>> def warpingprocrustes_packed(a, b, /, *, rotations=None, workspace=None,\n"   //
+    "  ...     out=None, threads=1) -> Tensor: ...";
+
+PyObject *api_warpingprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+    nk_unused_(self);
+    return shapes_packed_common(args, nargs, kwnames, nk_kernel_warpingprocrustes_packed_k,
+                                nk_kernel_warpingprocrustes_packed_workspace_k);
 }

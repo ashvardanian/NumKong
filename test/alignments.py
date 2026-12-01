@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Test the chain kernels: nk.alignment with affine gaps, nk.warping and nk.superposition.
+"""Test the chain kernels: nk.alignment with affine gaps, nk.warping, nk.superposition and nk.warpingprocrustes_packed.
 
-Covers: float64, float32.
+Covers: float64, float32, float16.
 Baselines: NumPy dynamic programs and a known rigid motion.
 Matches C++ suite: test/alignments.cpp.
 Run: python -m pytest test/alignments.py
@@ -93,3 +93,26 @@ def test_superposition_recovers_a_rigid_motion(dtype: str, np_rng: np.random.Gen
     assert rmsd < tolerance * 10
     with pytest.raises(Exception):
         nk.superposition(a, b[:5], path)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
+def test_warpingprocrustes_packed_vanishes_between_rigid_copies(dtype: str, np_rng: np.random.Generator):
+    """A chain and its turned copy score zero and the rotation undoes the turn, while a prefix scores above zero."""
+    index = np.arange(24, dtype=np.float64)
+    noise = np_rng.uniform(-0.5, 0.5, size=(24, 2))
+    curve = np.stack([index, 3 * np.sin(index * 0.5) + noise[:, 0], 2 * np.cos(index * 0.3) + noise[:, 1]], axis=1)
+    angle = 0.9
+    turn = np.array([[math.cos(angle), -math.sin(angle), 0], [math.sin(angle), math.cos(angle), 0], [0, 0, 1]])
+    chains = [curve, curve @ turn.T + [5.0, -1.0, 2.0], curve[:17], np.zeros((0, 3))]
+    packs = nk.shapes_pack(chains, dtype=dtype)
+    rotations = np.zeros((4, 4, 3, 3), dtype=np.float32)
+    distances = np.asarray(nk.warpingprocrustes_packed(packs, packs, rotations=rotations))
+    bound = {"float64": 1e-9, "float32": 1e-4, "float16": 5e-2}[dtype] * 24
+    assert distances[0, 0] <= bound
+    assert distances[0, 1] <= bound
+    np.testing.assert_array_equal(distances, distances.T)
+    assert distances[3, 3] == 0
+    assert math.isinf(distances[2, 3])
+    assert distances[0, 2] > 0
+    np.testing.assert_allclose(rotations[0, 1, :2, :2], turn[:2, :2].T, atol=max(bound / 24, 2**-22))
