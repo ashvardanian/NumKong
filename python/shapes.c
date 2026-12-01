@@ -11,7 +11,8 @@
  *  - @c shapes_pack_normalized: packs them the same way, each divided by its RMS radius.
  *  - @c rmsds_packed and its hausdorffs, chamfers, wassersteinprocrustes and gromovwassersteins
  *    siblings: the distance between every row cloud and every column cloud.
- *  - @c chamfers_workspace_size and its transport siblings: the bytes a @c workspace= must hold.
+ *  - @c chamfers_packed_workspace and its transport siblings: the @c Workspace record of the
+ *    sizes a @c workspace= may hold.
  *
  *  Shape naming convention used in docs and errors:
  *  - packed @c a: @b [rows] clouds
@@ -674,24 +675,26 @@ static nk_size_t shapes_windows(nk_size_t threads, nk_size_t pairs) {
     return threads < pairs ? threads : pairs;
 }
 
-/** Sizes one window's workspace of @p workspace_kind for the largest clouds of @p a and @p b. */
-static int shapes_workspace_bytes(nk_kernel_kind_t workspace_kind, ShapesPackedMatrix const *a,
-                                  ShapesPackedMatrix const *b, nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t size_fn = NULL;
+/** Fills @p record with one window's workspace of @p workspace_kind for the largest clouds of @p a
+ *  and @p b on the device of @p stream. */
+static int shapes_workspace_record(nk_kernel_kind_t workspace_kind, ShapesPackedMatrix const *a,
+                                   ShapesPackedMatrix const *b, nk_capability_t capabilities, nk_stream_t stream,
+                                   nk_workspace_t *record) {
+    nk_shapes_packed_workspace_punned_t workspace_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(workspace_kind, a->dtype, capabilities, (nk_kernel_punned_t *)&size_fn, &cap);
-    if (!size_fn || !cap) {
+    nk_find_kernel_punned(workspace_kind, a->dtype, capabilities, (nk_kernel_punned_t *)&workspace_fn, &cap);
+    if (!workspace_fn || !cap) {
         PyErr_Format(PyExc_LookupError, "No %s kernel for dtype '%s'", nk_kernel_name(workspace_kind),
                      nk_dtype_to_pybuffer_typestr(a->dtype));
         return 0;
     }
-    return check_status(size_fn(a->largest, b->largest, bytes));
+    return check_status(workspace_fn(a->largest, b->largest, record, stream));
 }
 
 /** The bytes a @c workspace= holding @p windows aligned windows of @p workspace_bytes must span,
  *  wherever its buffer starts. */
 static nk_size_t shapes_workspace_span(nk_size_t workspace_bytes, nk_size_t windows) {
-    if (!workspace_bytes) return 0;
+    if (!workspace_bytes || !windows) return 0;
     return windows * nk_size_round_up_to_multiple_(workspace_bytes, nk_default_alignment_k) + nk_default_alignment_k -
            1;
 }
@@ -708,6 +711,8 @@ typedef struct shapes_packed_task_t {
     nk_size_t rows;
     void const *const *b_packed;
     nk_size_t columns;
+    nk_size_t row_points;
+    nk_size_t column_points;
     char *results;
     nk_size_t results_stride;
     nk_f32_t *rotations;
@@ -721,23 +726,24 @@ typedef struct shapes_packed_task_t {
 /** Scores @p rows row clouds from @p row against @p columns column clouds from @p first. */
 static nk_status_t shapes_packed_block_(shapes_packed_task_t const *task, nk_size_t row, nk_size_t rows,
                                         nk_size_t first, nk_size_t columns, void *workspace) {
-    void const *const *a_packed = task->a_packed + row;
-    void const *const *b_packed = task->b_packed + first;
+    void const *const *a_packed = task->a_packed + row, *const *b_packed = task->b_packed + first;
+    nk_size_t const row_points = task->row_points, column_points = task->column_points;
     char *results = task->results + row * task->results_stride + first * (task->results_stride / task->columns);
     nk_f32_t *rotations = task->rotations ? task->rotations + (row * task->columns + first) * 9 : NULL;
     if (task->kind == nk_kernel_rmsds_packed_k)
-        return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
-                                                        task->results_stride, task->stream);
+        return ((nk_rmsds_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points, column_points,
+                                                        results, task->results_stride, task->stream);
     if (task->kind == nk_kernel_hausdorffs_packed_k)
-        return ((nk_hausdorffs_packed_punned_t)task->kernel)(
-            a_packed, rows, b_packed, columns, results, task->results_stride, rotations, &task->limit, task->stream);
+        return ((nk_hausdorffs_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points,
+                                                             column_points, results, task->results_stride, rotations,
+                                                             &task->limit, task->stream);
     if (task->kind == nk_kernel_chamfers_packed_k)
-        return ((nk_chamfers_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
-                                                           task->results_stride, rotations, &task->limit, workspace,
-                                                           task->workspace_bytes, task->stream);
-    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, results,
-                                                                    task->results_stride, rotations, workspace,
-                                                                    task->workspace_bytes, task->stream);
+        return ((nk_chamfers_packed_punned_t)task->kernel)(a_packed, rows, b_packed, columns, row_points, column_points,
+                                                           results, task->results_stride, rotations, &task->limit,
+                                                           workspace, task->workspace_bytes, task->stream);
+    return ((nk_wassersteinprocrustes_packed_punned_t)task->kernel)(
+        a_packed, rows, b_packed, columns, row_points, column_points, results, task->results_stride, rotations,
+        workspace, task->workspace_bytes, task->stream);
 }
 
 static nk_status_t shapes_packed_tile_(nk_size_t tile_index, nk_size_t worker_index, void *context) {
@@ -833,9 +839,9 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     nk_f64_t const requested_limit = limit_object ? PyFloat_AsDouble(limit_object) : NUMKONG_F64_INF;
     if (limit_object && PyErr_Occurred()) return NULL;
 
-    nk_size_t workspace_bytes = 0;
-    if (takes_workspace && !shapes_workspace_bytes(workspace_kind, a, b, capabilities, &workspace_bytes)) return NULL;
-    if (on_gpu && (!out_object || (workspace_bytes && !workspace_object))) {
+    nk_workspace_t record = {0, 0, 0};
+    if (takes_workspace && !shapes_workspace_record(workspace_kind, a, b, capabilities, stream, &record)) return NULL;
+    if (on_gpu && (!out_object || (record.smallest_bytes && !workspace_object))) {
         PyErr_Format(PyExc_ValueError, "%s on a GPU needs out= and any workspace=, as no verb allocates", name);
         return NULL;
     }
@@ -859,33 +865,42 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     // Each window solves in its own workspace, so there are no more windows than workers, and a
     // GPU parallelizes every pair itself in one launch rather than the thread pool
     nk_size_t const windows = on_gpu ? 1 : shapes_windows(threads, a->clouds * b->clouds);
-    nk_size_t const workspace_stride = nk_size_round_up_to_multiple_(workspace_bytes, nk_default_alignment_k);
-    nk_size_t const workspace_span = shapes_workspace_span(workspace_bytes, windows);
+    nk_size_t workspace_stride = nk_size_round_up_to_multiple_(record.fastest_bytes, nk_default_alignment_k);
+    nk_size_t const smallest_span = shapes_workspace_span(record.smallest_bytes, windows);
     if (workspace_object) {
         if (!nk_get_writable_buffer(workspace_object, &workspace_view, &workspace_backing, on_gpu)) {
             workspace_view.obj = NULL;
             goto cleanup;
         }
-        if (!PyBuffer_IsContiguous(&workspace_view, 'C') || (nk_size_t)workspace_view.len < workspace_span) {
+        if (!PyBuffer_IsContiguous(&workspace_view, 'C') || (nk_size_t)workspace_view.len < smallest_span) {
             PyErr_Format(PyExc_ValueError,
                          "workspace must be a writable contiguous buffer of at least %zu bytes, one aligned " //
                          "workspace for each of min(threads, rows * columns) = %zu windows",
-                         (size_t)workspace_span, (size_t)windows);
+                         (size_t)smallest_span, (size_t)windows);
             goto cleanup;
         }
-        if (workspace_span) aligned_workspace = (char *)workspace_view.buf;
+        if (record.fastest_bytes && windows) aligned_workspace = (char *)workspace_view.buf;
     }
-    else if (workspace_span) {
-        workspace = PyMem_Malloc(workspace_span);
+    else if (record.fastest_bytes && windows) {
+        workspace = PyMem_Malloc(shapes_workspace_span(record.fastest_bytes, windows));
         if (!workspace) {
             PyErr_NoMemory();
             goto cleanup;
         }
         aligned_workspace = workspace;
     }
-    if (aligned_workspace)
-        aligned_workspace += (nk_default_alignment_k - (uintptr_t)aligned_workspace % nk_default_alignment_k) %
-                             nk_default_alignment_k;
+    if (aligned_workspace) {
+        nk_size_t const padding = (nk_default_alignment_k - (uintptr_t)aligned_workspace % nk_default_alignment_k) %
+                                  nk_default_alignment_k;
+        aligned_workspace += padding;
+        // Each window takes an equal aligned share of a caller's buffer past its padding, a lone
+        // window all of it, and an empty grid has no window to share it
+        if (workspace_object && windows) {
+            nk_size_t const usable = (nk_size_t)workspace_view.len - padding;
+            workspace_stride = windows == 1 ? usable
+                                            : usable / windows / nk_default_alignment_k * nk_default_alignment_k;
+        }
+    }
 
     // An empty Tensor holds no data pointer for the kernel to write through
     if (a->clouds && b->clouds) {
@@ -899,11 +914,13 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
                                            .rows = a->clouds,
                                            .b_packed = b->packs,
                                            .columns = b->clouds,
+                                           .row_points = a->largest,
+                                           .column_points = b->largest,
                                            .results = out_object ? (char *)out.buf : distances->data,
                                            .results_stride = b->clouds * nk_dtype_bytes_per_value(out_dtype),
                                            .rotations = rotations_object ? (nk_f32_t *)rotations.buf : NULL,
                                            .workspace = aligned_workspace,
-                                           .workspace_bytes = workspace_bytes,
+                                           .workspace_bytes = workspace_stride,
                                            .workspace_stride = workspace_stride,
                                            .windows = windows,
                                            .stream = stream};
@@ -924,10 +941,10 @@ cleanup:
     return returned;
 }
 
-/** Answers how many bytes a @c workspace= needs between the clouds of two packed sets, across the
- *  min(threads, rows × columns) windows @c threads= cuts the cloud pairs into. */
-static PyObject *shapes_workspace_size_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
-                                              nk_kernel_kind_t workspace_kind) {
+/** Answers the @c Workspace a @c workspace= takes between the clouds of two packed sets, across the
+ *  min(threads, rows × columns) aligned windows @c threads= cuts the cloud pairs into. */
+static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
+                                                nk_kernel_kind_t workspace_kind) {
     if (nargs != 2) {
         PyErr_Format(PyExc_TypeError, "%s() requires exactly 2 positional arguments: a, b",
                      nk_kernel_name(workspace_kind));
@@ -963,50 +980,54 @@ static PyObject *shapes_workspace_size_common(PyObject *const *args, Py_ssize_t 
                      nk_dtype_to_pybuffer_typestr(b->dtype));
         return NULL;
     }
-    nk_size_t workspace_bytes = 0;
-    if (!shapes_workspace_bytes(workspace_kind, a, b, capabilities, &workspace_bytes)) return NULL;
+    nk_workspace_t record;
+    if (!shapes_workspace_record(workspace_kind, a, b, capabilities, stream, &record)) return NULL;
     nk_size_t const windows = capabilities & nk_cap_gpus_k ? 1 : shapes_windows(threads, a->clouds * b->clouds);
-    return PyLong_FromSize_t(shapes_workspace_span(workspace_bytes, windows));
+    nk_workspace_t const spans = {shapes_workspace_span(record.fastest_bytes, windows),
+                                  shapes_workspace_span(record.smallest_bytes, windows),
+                                  windows * record.bytes_per_slot};
+    return workspace_from_record(&spans);
 }
 
-char const doc_chamfers_workspace_size[] =                                                   //
-    "chamfers_workspace_size(a, b, /, *, threads=1) -> int\n\n"                              //
-    "Bytes of the workspace= that chamfers_packed(a, b, threads=threads) needs, sized for\n" //
-    "the largest clouds of a and b, any buffer alignment included, and 0 when none is.\n"    //
-    "capabilities= sizes it for that mask, defaulting to the mask a was copied with, and\n"  //
-    "a GPU, which runs one launch, ignores threads=.\n\n"                                    //
-    "Signature:\n"                                                                           //
-    "  >>> def chamfers_workspace_size(a, b, /, *, threads=1) -> int: ...";
+char const doc_chamfers_packed_workspace[] =                                                  //
+    "chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n"                       //
+    "The workspace= that chamfers_packed(a, b, threads=threads) takes, sized for the\n"       //
+    "largest clouds of a and b, as a Workspace of fastest_bytes, smallest_bytes and\n"        //
+    "bytes_per_slot, any buffer alignment included, and Workspace(0, 0, 0) when it takes\n"   //
+    "none. capabilities= sizes it for that mask, defaulting to the mask a was copied with,\n" //
+    "and a GPU, which runs one launch, ignores threads=.\n\n"                                 //
+    "Signature:\n"                                                                            //
+    "  >>> def chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
 
-PyObject *api_chamfers_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+PyObject *api_chamfers_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return shapes_workspace_size_common(args, nargs, kwnames, nk_kernel_chamfers_workspace_size_k);
+    return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_chamfers_packed_workspace_k);
 }
 
-char const doc_wassersteinprocrustes_workspace_size[] =                      //
-    "wassersteinprocrustes_workspace_size(a, b, /, *, threads=1) -> int\n\n" //
-    "Bytes of the workspace= wassersteinprocrustes_packed() needs, as in\n"  //
-    "chamfers_workspace_size().\n\n"                                         //
-    "Signature:\n"                                                           //
-    "  >>> def wassersteinprocrustes_workspace_size(a, b, /, *, threads=1) -> int: ...";
+char const doc_wassersteinprocrustes_packed_workspace[] =                            //
+    "wassersteinprocrustes_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n" //
+    "The workspace= wassersteinprocrustes_packed() takes, as in\n"                   //
+    "chamfers_packed_workspace().\n\n"                                               //
+    "Signature:\n"                                                                   //
+    "  >>> def wassersteinprocrustes_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
 
-PyObject *api_wassersteinprocrustes_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
-                                                   PyObject *kwnames) {
+PyObject *api_wassersteinprocrustes_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                     PyObject *kwnames) {
     nk_unused_(self);
-    return shapes_workspace_size_common(args, nargs, kwnames, nk_kernel_wassersteinprocrustes_workspace_size_k);
+    return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_wassersteinprocrustes_packed_workspace_k);
 }
 
-char const doc_gromovwassersteins_workspace_size[] =                      //
-    "gromovwassersteins_workspace_size(a, b, /, *, threads=1) -> int\n\n" //
-    "Bytes of the workspace= gromovwassersteins_packed() needs, as in\n"  //
-    "chamfers_workspace_size().\n\n"                                      //
-    "Signature:\n"                                                        //
-    "  >>> def gromovwassersteins_workspace_size(a, b, /, *, threads=1) -> int: ...";
+char const doc_gromovwassersteins_packed_workspace[] =                            //
+    "gromovwassersteins_packed_workspace(a, b, /, *, threads=1) -> Workspace\n\n" //
+    "The workspace= gromovwassersteins_packed() takes, as in\n"                   //
+    "chamfers_packed_workspace().\n\n"                                            //
+    "Signature:\n"                                                                //
+    "  >>> def gromovwassersteins_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
 
-PyObject *api_gromovwassersteins_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
-                                                PyObject *kwnames) {
+PyObject *api_gromovwassersteins_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                  PyObject *kwnames) {
     nk_unused_(self);
-    return shapes_workspace_size_common(args, nargs, kwnames, nk_kernel_gromovwassersteins_workspace_size_k);
+    return shapes_packed_workspace_common(args, nargs, kwnames, nk_kernel_gromovwassersteins_packed_workspace_k);
 }
 
 char const doc_rmsds_packed[] =                                                               //
@@ -1079,8 +1100,9 @@ char const doc_chamfers_packed[] =                                              
     "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                //
     "  rotations (array_like, optional): As in hausdorffs_packed().\n"                    //
     "  limit (float, optional): As in hausdorffs_packed().\n"                             //
-    "  workspace (array_like, optional): Writable contiguous scratch of at least\n"       //
-    "    chamfers_workspace_size(a, b, threads=threads) bytes, or None to allocate.\n"    //
+    "  workspace (array_like, optional): Writable contiguous scratch of at least the\n"   //
+    "    smallest_bytes of chamfers_packed_workspace(a, b, threads=threads), its\n"       //
+    "    fastest_bytes at full speed, or None to allocate those.\n"                       //
     "  out (array_like, optional): As in rmsds_packed().\n"                               //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                //
     "Returns:\n"                                                                          //
@@ -1092,7 +1114,8 @@ char const doc_chamfers_packed[] =                                              
 
 PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return shapes_packed_common(args, nargs, kwnames, nk_kernel_chamfers_packed_k, nk_kernel_chamfers_workspace_size_k);
+    return shapes_packed_common(args, nargs, kwnames, nk_kernel_chamfers_packed_k,
+                                nk_kernel_chamfers_packed_workspace_k);
 }
 
 char const doc_wassersteinprocrustes_packed[] =                                            //
@@ -1110,7 +1133,7 @@ char const doc_wassersteinprocrustes_packed[] =                                 
     "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"                 //
     "  rotations (array_like, optional): As in hausdorffs_packed().\n"                     //
     "  workspace (array_like, optional): As in chamfers_packed(), of\n"                    //
-    "    wassersteinprocrustes_workspace_size(a, b, threads=threads) bytes.\n"             //
+    "    wassersteinprocrustes_packed_workspace(a, b, threads=threads).\n"                 //
     "  out (array_like, optional): As in rmsds_packed().\n"                                //
     "  threads (int, optional): As in rmsds_packed().\n\n"                                 //
     "Returns:\n"                                                                           //
@@ -1123,7 +1146,7 @@ char const doc_wassersteinprocrustes_packed[] =                                 
 PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return shapes_packed_common(args, nargs, kwnames, nk_kernel_wassersteinprocrustes_packed_k,
-                                nk_kernel_wassersteinprocrustes_workspace_size_k);
+                                nk_kernel_wassersteinprocrustes_packed_workspace_k);
 }
 
 char const doc_gromovwassersteins_packed[] =                                             //
@@ -1141,7 +1164,7 @@ char const doc_gromovwassersteins_packed[] =                                    
     "  b (ShapesPackedMatrix): Column clouds, packed in the same dtype.\n"               //
     "  rotations (array_like, optional): As in hausdorffs_packed().\n"                   //
     "  workspace (array_like, optional): As in chamfers_packed(), of\n"                  //
-    "    gromovwassersteins_workspace_size(a, b, threads=threads) bytes.\n"              //
+    "    gromovwassersteins_packed_workspace(a, b, threads=threads).\n"                  //
     "  out (array_like, optional): As in rmsds_packed().\n"                              //
     "  threads (int, optional): As in rmsds_packed().\n\n"                               //
     "Returns:\n"                                                                         //
@@ -1154,5 +1177,5 @@ char const doc_gromovwassersteins_packed[] =                                    
 PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return shapes_packed_common(args, nargs, kwnames, nk_kernel_gromovwassersteins_packed_k,
-                                nk_kernel_gromovwassersteins_workspace_size_k);
+                                nk_kernel_gromovwassersteins_packed_workspace_k);
 }

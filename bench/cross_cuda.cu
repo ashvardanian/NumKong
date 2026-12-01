@@ -192,16 +192,16 @@ void bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
     run_attention_rope<nk_e4m3_k>(env, "attention_rope_e4m3_cuda", nk_attention_rope_e4m3_cuda, backend);
     run_transport_cuda<nk_f32_k>(
         env, "wassersteinprocrustes_packed_f32_cuda", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f32_cuda, nk_wassersteinprocrustes_workspace_size_f32_cuda));
+        with_workspace(nk_wassersteinprocrustes_packed_f32_cuda, nk_wassersteinprocrustes_packed_workspace_f32_cuda));
     run_transport_cuda<nk_f16_k>(
         env, "wassersteinprocrustes_packed_f16_cuda", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f16_cuda, nk_wassersteinprocrustes_workspace_size_f16_cuda));
+        with_workspace(nk_wassersteinprocrustes_packed_f16_cuda, nk_wassersteinprocrustes_packed_workspace_f16_cuda));
     run_transport_cuda<nk_f32_k>(
         env, "gromovwassersteins_packed_f32_cuda", backend,
-        with_workspace(nk_gromovwassersteins_packed_f32_cuda, nk_gromovwassersteins_workspace_size_f32_cuda));
+        with_workspace(nk_gromovwassersteins_packed_f32_cuda, nk_gromovwassersteins_packed_workspace_f32_cuda));
     run_transport_cuda<nk_f16_k>(
         env, "gromovwassersteins_packed_f16_cuda", backend,
-        with_workspace(nk_gromovwassersteins_packed_f16_cuda, nk_gromovwassersteins_workspace_size_f16_cuda));
+        with_workspace(nk_gromovwassersteins_packed_f16_cuda, nk_gromovwassersteins_packed_workspace_f16_cuda));
     run_shapes_packed<nk_f16_k>(env, "rmsds_packed_f16_cuda", backend, nk_rmsds_packed_f16_cuda, {shapes_rmsds_tile_k});
     run_shapes_packed<nk_f32_k>(env, "rmsds_packed_f32_cuda", backend, nk_rmsds_packed_f32_cuda, {shapes_rmsds_tile_k});
     run_shapes_packed<nk_f64_k>(env, "rmsds_packed_f64_cuda", backend, nk_rmsds_packed_f64_cuda, {shapes_rmsds_tile_k});
@@ -210,10 +210,10 @@ void bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
     run_shapes_packed<nk_f32_k>(env, "hausdorffs_packed_f32_cuda", backend, nk_hausdorffs_packed_f32_cuda,
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(env, "chamfers_packed_f16_cuda", backend,
-                                with_workspace(nk_chamfers_packed_f16_cuda, nk_chamfers_workspace_size_f16_cuda),
+                                with_workspace(nk_chamfers_packed_f16_cuda, nk_chamfers_packed_workspace_f16_cuda),
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f32_k>(env, "chamfers_packed_f32_cuda", backend,
-                                with_workspace(nk_chamfers_packed_f32_cuda, nk_chamfers_workspace_size_f32_cuda),
+                                with_workspace(nk_chamfers_packed_f32_cuda, nk_chamfers_packed_workspace_f32_cuda),
                                 {shapes_flips_tile_k});
     run_benchmark(env, "haversines_packed_f64_cuda<16384x16384>", measure_geodesics_cuda, backend,
                   nk_haversines_pack_size_f64_cuda, nk_haversines_pack_f64_cuda, nk_haversines_packed_f64_cuda,
@@ -736,7 +736,7 @@ void bench_cross_blackwell([[maybe_unused]] bench_settings_t const &env, [[maybe
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(
         env, "chamfers_packed_f16_blackwell", backend,
-        with_workspace(nk_chamfers_packed_f16_blackwell, nk_chamfers_workspace_size_f16_blackwell),
+        with_workspace(nk_chamfers_packed_f16_blackwell, nk_chamfers_packed_workspace_f16_blackwell),
         {shapes_flips_tile_k});
 #endif // NUMKONG_TARGET_BLACKWELL
 }

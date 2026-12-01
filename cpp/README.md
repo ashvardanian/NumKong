@@ -285,7 +285,7 @@ That cuts the pair count almost in half before any micro-kernel details matter.
 
 ## Many-to-Many Shape Distances
 
-`nk::shapes_packed` owns many packs in one allocation and exposes the pointer array the [C shape kernels](../c/README.md#many-to-many-shape-distances) take; `nk::shapes_pack` packs them, and `nk::shapes_pack_normalized` packs them normalized:
+`nk::shapes_packed` owns many packs in one allocation, with their largest cloud, and each verb passes its pointers, count and largest cloud to the [C shape kernels](../c/README.md#many-to-many-shape-distances); `nk::shapes_pack` packs them, and `nk::shapes_pack_normalized` packs them normalized:
 
 ```cpp
 nk::f32_t const query[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -293,7 +293,7 @@ nk::f32_t const candidate[] = {0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1};
 std::span<nk::f32_t const> clouds[] = {query, candidate};
 auto [packs, status] = nk::shapes_pack<nk::f32_t>(clouds);
 nk::f64_t distances[4];
-status = nk::hausdorffs_packed<nk::f32_t>(packs.data(), 2, packs.data(), 2, distances, 2 * sizeof(nk::f64_t), nullptr,
+status = nk::hausdorffs_packed<nk::f32_t>(packs, packs, distances, 2 * sizeof(nk::f64_t), nullptr,
                                           nk::f64_t::positive_infinity());
 ```
 

@@ -127,7 +127,7 @@ nk_status_t warp_pack_rocm_(void (*kernel)(raw_type_ const *, nk_size_t, void *)
                             nk_size_t count, void *packed) noexcept {
     raw_type_ *staged = nullptr;
     if (hipMallocManaged(&staged, (count * 3 + 1) * sizeof(raw_type_)) != hipSuccess) return nk_bad_alloc_k;
-    std::memcpy(staged, points, count * 3 * sizeof(raw_type_));
+    if (count) std::memcpy(staged, points, count * 3 * sizeof(raw_type_));
     kernel<<<1, 32>>>(staged, count, packed);
     hipError_t const status = hipDeviceSynchronize();
     static_cast<void>(hipFree(staged));
@@ -200,7 +200,7 @@ nk_status_t warp_pack_cuda_(void (*kernel)(raw_type_ const *, nk_size_t, void *)
                             nk_size_t count, void *packed) noexcept {
     raw_type_ *staged = nullptr;
     if (cudaMallocManaged(&staged, (count * 3 + 1) * sizeof(raw_type_)) != cudaSuccess) return nk_bad_alloc_k;
-    std::memcpy(staged, points, count * 3 * sizeof(raw_type_));
+    if (count) std::memcpy(staged, points, count * 3 * sizeof(raw_type_));
     kernel<<<1, 32>>>(staged, count, packed);
     cudaError_t const status = cudaDeviceSynchronize();
     static_cast<void>(cudaFree(staged));

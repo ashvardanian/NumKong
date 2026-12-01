@@ -271,10 +271,15 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_neonfhm_(void const *row_packe
 #if NUMKONG_TARGET_NEONFHM
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_neonfhm(void const *const *a_packed, nk_size_t rows,
                                                        void const *const *b_packed, nk_size_t columns,
-                                                       nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                       nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
+                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f32_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
+    if (!rows || !columns) return nk_success_k;
+    nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                         column_points, workspace, workspace_bytes);
+    if (accepted != nk_success_k) return accepted;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
     for (nk_size_t row = 0; row != rows; ++row) {
@@ -296,6 +301,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_neonfhm(void const *const *a_pack
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_neonfhm(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f32_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f32_t const *limit,
                                                          nk_stream_t stream) {
@@ -372,7 +378,8 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_neonfhm_(void const *row_packed, void 
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_neonfhm(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
@@ -403,9 +410,11 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_neonfhm(void const *const *a_packed,
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_neonfhm(nk_size_t row_points, nk_size_t column_points,
-                                                               nk_size_t *bytes) {
-    *bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_neonfhm(nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 

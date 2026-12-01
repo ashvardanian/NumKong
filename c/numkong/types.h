@@ -176,10 +176,10 @@
 #endif
 
 #if defined(_MSC_VER)
-#define NUMKONG_INLINE __forceinline static
+#define NUMKONG_INLINE   __forceinline static
 #define NUMKONG_OUTLINED __declspec(noinline) static
 #elif defined(__clang__)
-#define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ __attribute__((always_inline)) NUMKONG_C_INLINE_
+#define NUMKONG_INLINE   NUMKONG_MAYBE_UNUSED_ __attribute__((always_inline)) NUMKONG_C_INLINE_
 #define NUMKONG_OUTLINED NUMKONG_MAYBE_UNUSED_ __attribute__((noinline)) static
 #else
 
@@ -1495,6 +1495,12 @@ typedef __vector double nk_vf64x2_t;
 #define nk_at_least_(n)
 #else
 #define nk_at_least_(n) static n
+#endif
+
+#if defined(__cplusplus)
+#include <limits> // `std::numeric_limits`
+#else
+#include <math.h> // `NAN`
 #endif
 
 #ifdef __cplusplus
@@ -2959,9 +2965,14 @@ NUMKONG_CONSTEXPR int nk_size_span_checked_(nk_size_t count, nk_size_t stride, n
 NUMKONG_CONSTEXPR nk_f32_t nk_f32_abs_(nk_f32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_f64_t nk_f64_abs_(nk_f64_t x) { return x < 0 ? -x : x; }
 
-/** Quiet NaNs, which C names portably only in <tt>\<math.h\></tt>. */
-NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return __builtin_nan(""); }
-NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return __builtin_nanf(""); }
+/** Quiet NaNs from each language's standard library, so they stay constant expressions. */
+#if defined(__cplusplus)
+NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return std::numeric_limits<nk_f64_t>::quiet_NaN(); }
+NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return std::numeric_limits<nk_f32_t>::quiet_NaN(); }
+#else
+NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return (nk_f64_t)NAN; }
+NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return NAN; }
+#endif
 NUMKONG_CONSTEXPR nk_i64_t nk_i32_abs_(nk_i32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_u32_t nk_u32_abs_(nk_u32_t x) { return x; }
 

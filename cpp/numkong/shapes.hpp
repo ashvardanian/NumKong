@@ -10,8 +10,8 @@
  *  std::span<nk::f32_t const> clouds[] = {first_cloud, second_cloud};
  *  auto [packs, status] = nk::shapes_pack<nk::f32_t>(clouds);
  *  nk::f64_t distances[4];
- *  status = nk::hausdorffs_packed<nk::f32_t>(packs.data(), 2, packs.data(), 2, distances, 2 * sizeof(nk::f64_t),
- *                                            nullptr, nk::f64_t::positive_infinity());
+ *  status = nk::hausdorffs_packed<nk::f32_t>(packs, packs, distances, 2 * sizeof(nk::f64_t), nullptr,
+ *                                            nk::f64_t::positive_infinity());
  *  @endcode
  */
 #ifndef NUMKONG_SHAPES_HPP
@@ -148,10 +148,8 @@ status_t shapes_unpack(void const *packed, typename in_type_::raw_t *points,
 
 /**
  *  @brief Superposed RMSDs between every row pack and every column pack of equally many points.
- *  @param[in] a_packed The row packs, one per row cloud.
- *  @param[in] rows Number of row packs.
- *  @param[in] b_packed The column packs, one per column cloud.
- *  @param[in] columns Number of column packs.
+ *  @param[in] a The row packs, one per row cloud.
+ *  @param[in] b The column packs, one per column cloud.
  *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
  *  @param[in] results_stride Bytes between the rows of @p results.
  *  @param[in] capabilities Capabilities to pick from.
@@ -162,28 +160,30 @@ status_t shapes_unpack(void const *packed, typename in_type_::raw_t *points,
  *  - @c unexpected_dimensions_k The packs differ in points.
  *  - @c missing_kernel_k
  */
-template <a_shapes_dtype in_type_>
-status_t rmsds_packed(void const *const *a_packed, std::size_t rows, void const *const *b_packed, std::size_t columns,
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t rmsds_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                      shapes_packed<in_type_, b_allocator_type_> const &b,
                       typename in_type_::shapes_distance_t *results, std::size_t results_stride,
                       nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_rmsds_packed_f64_best(a_packed, rows, b_packed, columns, &results->raw_,
-                                                              results_stride, capabilities, stream));
+        return static_cast<status_t>(nk_rmsds_packed_f64_best(a.data(), a.size(), b.data(), b.size(), a.max_points(),
+                                                              b.max_points(), &results->raw_, results_stride,
+                                                              capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_rmsds_packed_f32_best(a_packed, rows, b_packed, columns, &results->raw_,
-                                                              results_stride, capabilities, stream));
+        return static_cast<status_t>(nk_rmsds_packed_f32_best(a.data(), a.size(), b.data(), b.size(), a.max_points(),
+                                                              b.max_points(), &results->raw_, results_stride,
+                                                              capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_rmsds_packed_f16_best(a_packed, rows, b_packed, columns, &results->raw_,
-                                                              results_stride, capabilities, stream));
+        return static_cast<status_t>(nk_rmsds_packed_f16_best(a.data(), a.size(), b.data(), b.size(), a.max_points(),
+                                                              b.max_points(), &results->raw_, results_stride,
+                                                              capabilities, stream));
     else static_assert(false, "nk_rmsds_packed has no kernel for this dtype");
 }
 
 /**
  *  @brief Hausdorff distances between every row and every column pack, the best of 8 axis flips.
- *  @param[in] a_packed The row packs, one per row cloud.
- *  @param[in] rows Number of row packs.
- *  @param[in] b_packed The column packs, one per column cloud.
- *  @param[in] columns Number of column packs.
+ *  @param[in] a The row packs, one per row cloud.
+ *  @param[in] b The column packs, one per column cloud.
  *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
  *  @param[in] results_stride Bytes between the rows of @p results.
  *  @param[out] rotations Null, or the @b [rows,columns,3,3] rotations taking each column cloud onto
@@ -193,120 +193,127 @@ status_t rmsds_packed(void const *const *a_packed, std::size_t rows, void const 
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  */
-template <a_shapes_dtype in_type_>
-status_t hausdorffs_packed(void const *const *a_packed, std::size_t rows, void const *const *b_packed,
-                           std::size_t columns, typename in_type_::shapes_distance_t *results,
-                           std::size_t results_stride, f32_t *rotations, typename in_type_::shapes_distance_t limit,
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t hausdorffs_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                           shapes_packed<in_type_, b_allocator_type_> const &b,
+                           typename in_type_::shapes_distance_t *results, std::size_t results_stride, f32_t *rotations,
+                           typename in_type_::shapes_distance_t limit,
                            nk_capability_t capabilities = default_capabilities(),
                            nk_stream_t stream = nullptr) noexcept {
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(
-            nk_hausdorffs_packed_f64_best(a_packed, rows, b_packed, columns, &results->raw_, results_stride,
-                                          reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
+        return static_cast<status_t>(nk_hausdorffs_packed_f64_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(
-            nk_hausdorffs_packed_f32_best(a_packed, rows, b_packed, columns, &results->raw_, results_stride,
-                                          reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
+        return static_cast<status_t>(nk_hausdorffs_packed_f32_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(
-            nk_hausdorffs_packed_f16_best(a_packed, rows, b_packed, columns, &results->raw_, results_stride,
-                                          reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
+        return static_cast<status_t>(nk_hausdorffs_packed_f16_best(
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), &limit.raw_, capabilities, stream));
     else static_assert(false, "nk_hausdorffs_packed has no kernel for this dtype");
 }
 
 /**
  *  @brief Chamfer distances between every row pack and every column pack, the best of 8 axis flips.
- *  @param[in] a_packed The row packs, one per row cloud.
- *  @param[in] rows Number of row packs.
- *  @param[in] b_packed The column packs, one per column cloud.
- *  @param[in] columns Number of column packs.
+ *  @param[in] a The row packs, one per row cloud.
+ *  @param[in] b The column packs, one per column cloud.
  *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
  *  @param[in] results_stride Bytes between the rows of @p results.
  *  @param[out] rotations Null, or the @b [rows,columns,3,3] rotations taking each column cloud onto
  *      each row cloud through the centroids.
  *  @param[in] limit Distances up to it are exact; past it, a pair may stop early and report a lower
  *      bound that also lies past it, with that bound's flip in @p rotations. Infinity scores all.
- *  @param[in,out] workspace Scratch of what @c chamfers_workspace_size reports, or more.
+ *  @param[in,out] workspace Scratch of a size the record of @c chamfers_packed_workspace accepts.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  */
-template <a_shapes_dtype in_type_>
-status_t chamfers_packed(void const *const *a_packed, std::size_t rows, void const *const *b_packed,
-                         std::size_t columns, typename in_type_::shapes_distance_t *results, std::size_t results_stride,
-                         f32_t *rotations, typename in_type_::shapes_distance_t limit, std::span<std::byte> workspace,
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t chamfers_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                         shapes_packed<in_type_, b_allocator_type_> const &b,
+                         typename in_type_::shapes_distance_t *results, std::size_t results_stride, f32_t *rotations,
+                         typename in_type_::shapes_distance_t limit, std::span<std::byte> workspace,
                          nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        return static_cast<status_t>(nk_chamfers_packed_f64_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
+        return static_cast<status_t>(
+            nk_chamfers_packed_f64_best(a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(),
+                                        &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
+                                        &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        return static_cast<status_t>(nk_chamfers_packed_f32_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
+        return static_cast<status_t>(
+            nk_chamfers_packed_f32_best(a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(),
+                                        &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
+                                        &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        return static_cast<status_t>(nk_chamfers_packed_f16_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
+        return static_cast<status_t>(
+            nk_chamfers_packed_f16_best(a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(),
+                                        &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
+                                        &limit.raw_, workspace.data(), workspace.size(), capabilities, stream));
     else static_assert(false, "nk_chamfers_packed has no kernel for this dtype");
 }
 
 /**
- *  @brief Returns the workspace bytes of @c chamfers_packed between clouds of up to @p row_points
- *      and @p column_points points.
+ *  @brief Reports the scratch @c chamfers_packed accepts between clouds of up to @p row_points and
+ *      @p column_points points, all zero when it never takes any.
  *  @param[in] row_points Most points in any row cloud.
  *  @param[in] column_points Most points in any column cloud.
  *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the GPU stream the call will queue on.
  */
 template <a_shapes_dtype in_type_>
-expected<std::size_t> chamfers_workspace_size(std::size_t row_points, std::size_t column_points,
-                                              nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
+expected<nk_workspace_t> chamfers_packed_workspace(std::size_t row_points, std::size_t column_points,
+                                                   nk_capability_t capabilities = default_capabilities(),
+                                                   nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        status = nk_chamfers_workspace_size_f64_best(row_points, column_points, capabilities, &bytes);
+        status = nk_chamfers_packed_workspace_f64_best(row_points, column_points, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        status = nk_chamfers_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
+        status = nk_chamfers_packed_workspace_f32_best(row_points, column_points, &workspace, capabilities, stream);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        status = nk_chamfers_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(false, "nk_chamfers_workspace_size has no kernel for this dtype");
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+        status = nk_chamfers_packed_workspace_f16_best(row_points, column_points, &workspace, capabilities, stream);
+    else static_assert(false, "nk_chamfers_packed_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
 }
 
 /**
- *  @brief Returns the workspace bytes of @c wassersteinprocrustes_packed between clouds of up to
+ *  @brief Reports the scratch @c wassersteinprocrustes_packed accepts between clouds of up to
  *      @p row_points and @p column_points points.
  *  @param[in] row_points Most points in any row cloud.
  *  @param[in] column_points Most points in any column cloud.
  *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the GPU stream the call will queue on.
  */
 template <a_shapes_dtype in_type_>
-expected<std::size_t> wassersteinprocrustes_workspace_size(
-    std::size_t row_points, std::size_t column_points, nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
+expected<nk_workspace_t> wassersteinprocrustes_packed_workspace(std::size_t row_points, std::size_t column_points,
+                                                                nk_capability_t capabilities = default_capabilities(),
+                                                                nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        status = nk_wassersteinprocrustes_workspace_size_f64_best(row_points, column_points, capabilities, &bytes);
+        status = nk_wassersteinprocrustes_packed_workspace_f64_best(row_points, column_points, &workspace, capabilities,
+                                                                    stream);
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        status = nk_wassersteinprocrustes_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
+        status = nk_wassersteinprocrustes_packed_workspace_f32_best(row_points, column_points, &workspace, capabilities,
+                                                                    stream);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        status = nk_wassersteinprocrustes_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(false, "nk_wassersteinprocrustes_workspace_size has no kernel for this dtype");
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+        status = nk_wassersteinprocrustes_packed_workspace_f16_best(row_points, column_points, &workspace, capabilities,
+                                                                    stream);
+    else static_assert(false, "nk_wassersteinprocrustes_packed_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
 }
 
 /**
  *  @brief Wasserstein-Procrustes distances between every row pack and every column pack.
- *  @param[in] a_packed The row packs, one per row cloud.
- *  @param[in] rows Number of row packs.
- *  @param[in] b_packed The column packs, one per column cloud.
- *  @param[in] columns Number of column packs.
+ *  @param[in] a The row packs, one per row cloud.
+ *  @param[in] b The column packs, one per column cloud.
  *  @param[out] results The @b [rows,columns] distances, @p results_stride bytes apart.
  *  @param[in] results_stride Bytes between the rows of @p results.
  *  @param[out] rotations Null, or the @b [rows,columns,3,3] rotations taking each column cloud onto
  *      each row cloud through the centroids.
- *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of what
- *      @c wassersteinprocrustes_workspace_size reports for the largest clouds, with the same
- *      capabilities, or more.
+ *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the record of
+ *      @c wassersteinprocrustes_packed_workspace accepts for both owners' largest clouds.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *
@@ -317,63 +324,69 @@ expected<std::size_t> wassersteinprocrustes_workspace_size(
  *  - @c unexpected_dimensions_k A short workspace.
  *  - @c missing_kernel_k
  */
-template <a_shapes_dtype in_type_>
-status_t wassersteinprocrustes_packed(void const *const *a_packed, std::size_t rows, void const *const *b_packed,
-                                      std::size_t columns, typename in_type_::shapes_distance_t *results,
-                                      std::size_t results_stride, f32_t *rotations, std::span<std::byte> workspace,
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t wassersteinprocrustes_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                                      shapes_packed<in_type_, b_allocator_type_> const &b,
+                                      typename in_type_::shapes_distance_t *results, std::size_t results_stride,
+                                      f32_t *rotations, std::span<std::byte> workspace,
                                       nk_capability_t capabilities = default_capabilities(),
                                       nk_stream_t stream = nullptr) noexcept {
     if constexpr (std::is_same_v<in_type_, f64_t>)
         return static_cast<status_t>(nk_wassersteinprocrustes_packed_f64_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f32_t>)
         return static_cast<status_t>(nk_wassersteinprocrustes_packed_f32_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_wassersteinprocrustes_packed_f16_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else static_assert(false, "nk_wassersteinprocrustes_packed has no kernel for this dtype");
 }
 
-/** The workspace bytes of @c gromovwassersteins_packed, queried like the Procrustes workspace. */
+/** The scratch @c gromovwassersteins_packed accepts, queried like the Procrustes workspace. */
 template <a_shapes_dtype in_type_>
-expected<std::size_t> gromovwassersteins_workspace_size(
-    std::size_t row_points, std::size_t column_points, nk_capability_t capabilities = default_capabilities()) noexcept {
-    nk_size_t bytes = 0;
+expected<nk_workspace_t> gromovwassersteins_packed_workspace(std::size_t row_points, std::size_t column_points,
+                                                             nk_capability_t capabilities = default_capabilities(),
+                                                             nk_stream_t stream = nullptr) noexcept {
+    nk_workspace_t workspace {};
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, f64_t>)
-        status = nk_gromovwassersteins_workspace_size_f64_best(row_points, column_points, capabilities, &bytes);
+        status = nk_gromovwassersteins_packed_workspace_f64_best(row_points, column_points, &workspace, capabilities,
+                                                                 stream);
     else if constexpr (std::is_same_v<in_type_, f32_t>)
-        status = nk_gromovwassersteins_workspace_size_f32_best(row_points, column_points, capabilities, &bytes);
+        status = nk_gromovwassersteins_packed_workspace_f32_best(row_points, column_points, &workspace, capabilities,
+                                                                 stream);
     else if constexpr (std::is_same_v<in_type_, f16_t>)
-        status = nk_gromovwassersteins_workspace_size_f16_best(row_points, column_points, capabilities, &bytes);
-    else static_assert(false, "nk_gromovwassersteins_workspace_size has no kernel for this dtype");
-    return {static_cast<std::size_t>(bytes), static_cast<status_t>(status)};
+        status = nk_gromovwassersteins_packed_workspace_f16_best(row_points, column_points, &workspace, capabilities,
+                                                                 stream);
+    else static_assert(false, "nk_gromovwassersteins_packed_workspace has no kernel for this dtype");
+    return {workspace, static_cast<status_t>(status)};
 }
 
 /** Gromov-Wasserstein distances between every row and column pack, with the parameters of
- *  @c wassersteinprocrustes_packed and the workspace of @c gromovwassersteins_workspace_size. */
-template <a_shapes_dtype in_type_>
-status_t gromovwassersteins_packed(void const *const *a_packed, std::size_t rows, void const *const *b_packed,
-                                   std::size_t columns, typename in_type_::shapes_distance_t *results,
-                                   std::size_t results_stride, f32_t *rotations, std::span<std::byte> workspace,
+ *  @c wassersteinprocrustes_packed and the workspace of @c gromovwassersteins_packed_workspace. */
+template <a_shapes_dtype in_type_, typename a_allocator_type_, typename b_allocator_type_>
+status_t gromovwassersteins_packed(shapes_packed<in_type_, a_allocator_type_> const &a,
+                                   shapes_packed<in_type_, b_allocator_type_> const &b,
+                                   typename in_type_::shapes_distance_t *results, std::size_t results_stride,
+                                   f32_t *rotations, std::span<std::byte> workspace,
                                    nk_capability_t capabilities = default_capabilities(),
                                    nk_stream_t stream = nullptr) noexcept {
     if constexpr (std::is_same_v<in_type_, f64_t>)
         return static_cast<status_t>(nk_gromovwassersteins_packed_f64_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f32_t>)
         return static_cast<status_t>(nk_gromovwassersteins_packed_f32_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else if constexpr (std::is_same_v<in_type_, f16_t>)
         return static_cast<status_t>(nk_gromovwassersteins_packed_f16_best(
-            a_packed, rows, b_packed, columns, &results->raw_, results_stride, reinterpret_cast<nk_f32_t *>(rotations),
-            workspace.data(), workspace.size(), capabilities, stream));
+            a.data(), a.size(), b.data(), b.size(), a.max_points(), b.max_points(), &results->raw_, results_stride,
+            reinterpret_cast<nk_f32_t *>(rotations), workspace.data(), workspace.size(), capabilities, stream));
     else static_assert(false, "nk_gromovwassersteins_packed has no kernel for this dtype");
 }
 

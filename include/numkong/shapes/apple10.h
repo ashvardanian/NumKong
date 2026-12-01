@@ -45,16 +45,17 @@ static char const nk_shapes_source_apple10_[] = {
 enum { nk_rmsds_frames_apple10_k = 21 };
 
 #if NUMKONG_TARGET_APPLE10
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_apple10(nk_size_t row_points, nk_size_t column_points,
-                                                               nk_size_t *bytes) {
-    nk_unused_(row_points), nk_unused_(column_points);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_apple10(nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
                                                        void const *const *b_packed, nk_size_t columns,
-                                                       nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                       nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
+                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f32_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     nk_unused_(workspace), nk_unused_(workspace_bytes);
@@ -66,6 +67,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_apple10(void const *const *a_pack
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f32_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f32_t const *limit,
                                                          nk_stream_t stream) {
@@ -76,7 +78,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_apple10(void const *const *a_pa
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_apple10(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     nk_size_t const tiles = nk_size_divide_round_up_(rows, nk_rmsds_frames_apple10_k) *

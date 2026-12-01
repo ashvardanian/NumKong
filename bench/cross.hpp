@@ -116,15 +116,10 @@ template <typename backend_type_, typename kernel_type_, typename workspace_kern
 bool workspace_size_bytes(loop_t &loop, backend_type_ &backend, nk_size_t &bytes,
                           scratch_kernel<kernel_type_, workspace_kernel_type_> scratch,
                           arguments_types_... arguments) noexcept {
-    // The shapes queries report bare bytes
-    if constexpr (std::is_invocable_v<workspace_kernel_type_, arguments_types_..., nk_size_t *>)
-        return succeeded(loop, scratch.workspace(arguments..., &bytes));
-    else {
-        nk_workspace_t workspace {};
-        if (!succeeded(loop, backend.call(scratch.workspace, arguments..., &workspace))) return false;
-        bytes = workspace.fastest_bytes;
-        return true;
-    }
+    nk_workspace_t workspace {};
+    if (!succeeded(loop, backend.call(scratch.workspace, arguments..., &workspace))) return false;
+    bytes = workspace.fastest_bytes;
+    return true;
 }
 
 /** The `<columns>` suffix of a one-row benchmark name, `<rows x columns>` for more rows. */
@@ -1296,10 +1291,10 @@ inline constexpr shapes_tile_t shapes_flips_tile_k {512, 512, 256, 256}, shapes_
 /** Launches a shape @p kernel, whichever kind the aliases of @p input_type_ say it is, with no
  *  rotations and every pair scored in full. */
 template <typename input_type_, typename backend_type_, typename kernel_type_>
-nk_status_t call_shapes_packed(backend_type_ &backend, kernel_type_ kernel, void const *const *a_table,
-                               std::size_t rows, void const *const *b_table, std::size_t columns,
-                               typename input_type_::shapes_distance_t::raw_t *results, std::byte *workspace,
-                               nk_size_t workspace_bytes) {
+nk_status_t call_shapes_packed(backend_type_ &backend, kernel_type_ kernel, void const *const *a_packed, nk_size_t rows,
+                               void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                               nk_size_t column_points, typename input_type_::shapes_distance_t::raw_t *results,
+                               std::byte *workspace, nk_size_t workspace_bytes) {
     using input_t = input_type_;
     using distance_t = typename input_t::shapes_distance_t;
     using raw_distance_t = typename distance_t::raw_t;
@@ -1307,15 +1302,17 @@ nk_status_t call_shapes_packed(backend_type_ &backend, kernel_type_ kernel, void
     nk_f32_t *const no_rotations = nullptr;
     raw_distance_t const unbounded = distance_t::positive_infinity().raw_;
     if constexpr (std::is_same_v<kernel_type_, typename input_t::rmsds_packed_kernel_t>)
-        return backend.call(kernel, a_table, rows, b_table, columns, results, results_stride);
+        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
+                            results_stride);
     else if constexpr (std::is_same_v<kernel_type_, typename input_t::hausdorffs_packed_kernel_t>)
-        return backend.call(kernel, a_table, rows, b_table, columns, results, results_stride, no_rotations, &unbounded);
+        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
+                            results_stride, no_rotations, &unbounded);
     else if constexpr (std::is_same_v<kernel_type_, typename input_t::chamfers_packed_kernel_t>)
-        return backend.call(kernel, a_table, rows, b_table, columns, results, results_stride, no_rotations, &unbounded,
-                            workspace, workspace_bytes);
+        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
+                            results_stride, no_rotations, &unbounded, workspace, workspace_bytes);
     else
-        return backend.call(kernel, a_table, rows, b_table, columns, results, results_stride, no_rotations, workspace,
-                            workspace_bytes);
+        return backend.call(kernel, a_packed, rows, b_packed, columns, row_points, column_points, results,
+                            results_stride, no_rotations, workspace, workspace_bytes);
 }
 
 /** Times a shape @p kernel over one @p tile per rotating set. Clouds are packed on the host by the
@@ -1373,8 +1370,8 @@ void measure_shapes_packed(loop_t &loop, bench_settings_t const &env, backend_ty
         void const *const *table = reinterpret_cast<void const *const *>(packs.raw_values_data() + set * set_bytes +
                                                                          table_offset);
         return call_shapes_packed<input_t>(backend, kernel_of(kernel), table, tile.rows, table + tile.rows,
-                                           tile.columns, results.raw_values_data(), workspace.raw_values_data(),
-                                           workspace_bytes);
+                                           tile.columns, tile.row_points, tile.column_points, results.raw_values_data(),
+                                           workspace.raw_values_data(), workspace_bytes);
     });
     if (timed) loop.rate("distances", static_cast<double>(tile.rows * tile.columns));
 }
@@ -1400,7 +1397,7 @@ void run_shapes_packed(bench_settings_t const &env, std::string const &name, bac
                        kernel_type_ kernel) {
     using input_t = typename nk::type_for<input_dtype_>::type;
     using transport_t = scratch_kernel<typename input_t::wassersteinprocrustes_packed_kernel_t,
-                                       typename input_t::shapes_workspace_size_kernel_t>;
+                                       typename input_t::shapes_packed_workspace_kernel_t>;
     std::size_t const points = env.shape_points;
     if constexpr (std::is_base_of_v<device_backend_t, backend_type_>) {
         std::size_t const side = std::is_same_v<kernel_type_, transport_t> ? 16 : 256;

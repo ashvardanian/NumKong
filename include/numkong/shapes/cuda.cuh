@@ -585,17 +585,20 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_cuda_k, nk_shapes_
 
 /** Walks every pair in chunks of as many pairs as the workspace has slots. A light launch lists the
  *  chunk's pairs by the class of their larger cloud. Each class past one block's shared memory
- *  takes teams of blocks over the workspace, up to clouds of @p largest points, recording any pair
- *  above as unsolvable. Then one launch of one-warp blocks takes every other class's flips from the
- *  queue, the largest clouds first, each block over a warp slot of the workspace sized for the
- *  largest of those classes, or over shared memory where that costs no resident warps. No call
- *  waits on the device. */
+ *  takes teams of blocks over the workspace. Any pair whose row cloud is above @p row_points or
+ *  column cloud above @p column_points scores NaN. Then one launch of one-warp blocks takes every
+ *  other class's flips from the queue, the largest clouds first, each block over a warp slot of the
+ *  workspace sized for the largest of those classes, or over shared memory where that costs no
+ *  resident warps. No call waits on the device. */
 NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_cuda_(void const *kernel, void const *classify_kernel,
                                                             nk_shapes_transport_schedule_simt_t schedule,
-                                                            nk_size_t point_bytes, nk_size_t largest, void *workspace,
+                                                            nk_size_t point_bytes, nk_size_t row_points,
+                                                            nk_size_t column_points, void *workspace,
                                                             nk_size_t workspace_bytes, nk_stream_t stream) {
     if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
-    if (!largest) return nk_unexpected_dimensions_k;
+    nk_size_t largest = row_points > column_points ? row_points : column_points;
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    if (!largest) largest = 1; // empty clouds still finish on a walk, sized like the query's
     nk_size_t const team_stride = nk_shapes_team_stride_simt_(largest, point_bytes);
     nk_size_t const teams = nk_shapes_teams_simt_(largest, point_bytes);
     nk_size_t const head_bytes = nk_shapes_workspace_bytes_simt_(0, largest, point_bytes);
@@ -612,7 +615,8 @@ NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_cuda_(void const *kernel, 
     schedule.queue = counts + nk_shapes_classes_simt_k;
     schedule.slots = (unsigned char *)(lists + nk_shapes_classes_simt_k * slots);
     schedule.slot_stride = nk_shapes_slot_bytes_simt_(), schedule.gromov = 0;
-    schedule.class_counts = counts, schedule.class_limit = (nk_u32_t)largest;
+    schedule.class_counts = counts, schedule.row_points = (nk_u32_t)row_points;
+    schedule.column_points = (nk_u32_t)column_points;
     unsigned char *team_states = schedule.slots + slots * schedule.slot_stride;
     nk_size_t const region_bytes = workspace_bytes - (nk_size_t)(team_states - (unsigned char *)workspace);
     schedule.team_stride = team_stride, schedule.teams = teams, schedule.warp_scratch = team_states;
@@ -664,22 +668,39 @@ NUMKONG_INLINE nk_status_t nk_shapes_transport_launch_cuda_(void const *kernel, 
     return status;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f32_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_size_t *bytes) {
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_cuda(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_stream_t stream) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
-    *bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, largest ? largest : 1, sizeof(nk_f64_t));
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    nk_size_t const points = largest ? largest : 1;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points, sizeof(nk_f64_t));
+    workspace->smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
+    workspace->bytes_per_slot = workspace->smallest_bytes -
+                                nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f16_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_size_t *bytes) {
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_cuda(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_stream_t stream) {
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
-    *bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, largest ? largest : 1, sizeof(nk_f32_t));
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    nk_size_t const points = largest ? largest : 1;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, points, sizeof(nk_f32_t));
+    workspace->smallest_bytes = nk_shapes_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
+    workspace->bytes_per_slot = workspace->smallest_bytes -
+                                nk_shapes_workspace_bytes_simt_(0, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
                                                                  nk_f64_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
@@ -694,14 +715,15 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_cuda(void const *con
     schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
     schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
     schedule.results_stride = results_stride;
-    return nk_shapes_transport_launch_cuda_(
-        (void const *)&nk_wassersteinprocrustes_packed_f32_cuda_kernel_,
-        (void const *)&nk_shapes_classify_f32_cuda_kernel_, schedule, sizeof(nk_f64_t),
-        nk_shapes_workspace_bound_simt_(workspace_bytes, sizeof(nk_f64_t)), workspace, workspace_bytes, stream);
+    return nk_shapes_transport_launch_cuda_((void const *)&nk_wassersteinprocrustes_packed_f32_cuda_kernel_,
+                                            (void const *)&nk_shapes_classify_f32_cuda_kernel_, schedule,
+                                            sizeof(nk_f64_t), row_points, column_points, workspace, workspace_bytes,
+                                            stream);
 }
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
                                                                  nk_f32_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
@@ -716,10 +738,10 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_cuda(void const *con
     schedule.a_packed = a_packed, schedule.b_packed = b_packed, schedule.results = results;
     schedule.rotations = rotations, schedule.rows = rows, schedule.columns = columns;
     schedule.results_stride = results_stride;
-    return nk_shapes_transport_launch_cuda_(
-        (void const *)&nk_wassersteinprocrustes_packed_f16_cuda_kernel_,
-        (void const *)&nk_shapes_classify_f16_cuda_kernel_, schedule, sizeof(nk_f32_t),
-        nk_shapes_workspace_bound_simt_(workspace_bytes, sizeof(nk_f32_t)), workspace, workspace_bytes, stream);
+    return nk_shapes_transport_launch_cuda_((void const *)&nk_wassersteinprocrustes_packed_f16_cuda_kernel_,
+                                            (void const *)&nk_shapes_classify_f16_cuda_kernel_, schedule,
+                                            sizeof(nk_f32_t), row_points, column_points, workspace, workspace_bytes,
+                                            stream);
 }
 
 #pragma endregion Wasserstein Procrustes
@@ -759,7 +781,7 @@ static __global__ void __launch_bounds__(nk_shapes_large_team_cuda_k, nk_shapes_
 }
 
 /** One pair per block over the walker entry, its warps each over their own scratch in the
- *  workspace, for clouds a warp's scans cover, and NaN for a pair above @c class_limit . */
+ *  workspace, for clouds a warp's scans cover, and NaN for a pair above its side's bound. */
 static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shapes_pair_blocks_cuda_k)
     nk_gromovwassersteins_pairs_f32_cuda_kernel_(nk_shapes_transport_schedule_simt_t const schedule) {
     __shared__ nk_f64_t records[(8 + 3) * nk_shapes_record_simt_k];
@@ -771,7 +793,7 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         nk_size_t const rows = ((nk_shapes_packed_header_f64_t const *)a)->points;
         nk_size_t const columns = ((nk_shapes_packed_header_f64_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
-        if ((rows > columns ? rows : columns) > schedule.class_limit) {
+        if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f64_t const unsolvable = nk_f64_nan_();
             if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, &unsolvable);
             continue;
@@ -789,9 +811,9 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_warp_
     void *scratch = schedule.slots + blockIdx.x * schedule.slot_stride;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
         nk_f64_t records[3 * nk_shapes_record_simt_k];
-        nk_gromovwassersteins_warp_starts_f32_cuda_(schedule.a_packed[pair / schedule.columns],
-                                                    schedule.b_packed[pair % schedule.columns], schedule.class_limit,
-                                                    scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
+        nk_gromovwassersteins_warp_starts_f32_cuda_(
+            schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
+            schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, records);
     }
 }
@@ -807,7 +829,7 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         nk_u32_t const rows = ((nk_shapes_packed_header_f32_t const *)a)->points;
         nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)b)->points;
         // An oversized pair finishes from a private record that no slower warp still reads
-        if ((rows > columns ? rows : columns) > schedule.class_limit) {
+        if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f32_t const unsolvable = nk_f32_nan_();
             if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, &unsolvable);
             continue;
@@ -825,27 +847,29 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_warp_
     void *scratch = schedule.slots + blockIdx.x * schedule.slot_stride;
     for (nk_size_t pair = blockIdx.x; pair < schedule.pairs; pair += gridDim.x) {
         nk_f32_t records[3 * nk_shapes_record_simt_k];
-        nk_gromovwassersteins_warp_starts_f16_cuda_(schedule.a_packed[pair / schedule.columns],
-                                                    schedule.b_packed[pair % schedule.columns], schedule.class_limit,
-                                                    scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
+        nk_gromovwassersteins_warp_starts_f16_cuda_(
+            schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
+            schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
         if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, records);
     }
 }
 
-/** Scores every pair of clouds of up to @p largest points, recording any pair above as unsolvable.
- *  Up to the largest cloud a warp's scans cover, a block takes each pair whole on the walker entry:
- *  8 warps while the pairs leave warps idle, else one, as many as the workspace holds scratch for.
- *  Above, the pairs go in chunks of as many as the workspace has slots: the flips of a chunk as
- *  queue items of one-warp blocks, then its starts on a block each. Clouds past a block's shared
- *  memory take teams of blocks over the workspace for both. */
+/** Scores every pair, recording one whose row cloud is above @p row_points or column cloud above
+ *  @p column_points as unsolvable. Up to the largest cloud a warp's scans cover, a block takes each
+ *  pair whole on the walker entry: 8 warps while the pairs leave warps idle, else one, as many as
+ *  the workspace holds scratch for. Above, the pairs go in chunks of as many as the workspace has
+ *  slots: the flips of a chunk as queue items of one-warp blocks, then its starts on a block each.
+ *  Clouds past a block's shared memory take teams of blocks over the workspace for both. */
 NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void const *starts_kernel,
                                                   void const *pairs_kernel, void const *warp_pairs_kernel,
                                                   nk_shapes_transport_schedule_simt_t schedule, nk_size_t point_bytes,
-                                                  nk_size_t largest, void *workspace, nk_size_t workspace_bytes,
-                                                  nk_stream_t stream) {
+                                                  nk_size_t row_points, nk_size_t column_points, void *workspace,
+                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if ((nk_size_t)workspace & (nk_default_alignment_k - 1)) return nk_misaligned_k;
-    if (!largest || nk_gromov_workspace_bytes_simt_(largest, point_bytes) > workspace_bytes)
-        return nk_unexpected_dimensions_k;
+    nk_size_t largest = row_points > column_points ? row_points : column_points;
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    if (!largest) largest = 1; // empty clouds still finish on a walk, sized like the query's
+    schedule.row_points = (nk_u32_t)row_points, schedule.column_points = (nk_u32_t)column_points;
     nk_status_t status = nk_success_k;
     if (largest <= nk_shapes_small_cloud_cuda_k) {
         schedule.slots = (unsigned char *)workspace;
@@ -853,9 +877,10 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
             point_bytes == sizeof(nk_f64_t) ? nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(largest)
                                             : nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(largest),
             256);
-        schedule.class_limit = (nk_u32_t)largest, schedule.pair_begin = 0;
+        schedule.pair_begin = 0;
         schedule.pairs = schedule.rows * schedule.columns;
         nk_size_t const scratches = workspace_bytes / schedule.slot_stride;
+        if (!scratches) return nk_unexpected_dimensions_k;
         nk_size_t resident = 0;
         status = nk_shapes_resident_warps_cuda_(pairs_kernel, nk_shapes_pair_threads_simt_k, 0, &resident, stream);
         if (status != nk_success_k) return status;
@@ -864,15 +889,20 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
         return nk_launch_resident_cuda_(warps == 1 ? warp_pairs_kernel : pairs_kernel, warps * nk_shapes_lanes_simt_k,
                                         0, 0, blocks < schedule.pairs ? blocks : schedule.pairs, &schedule, stream);
     }
+    // Pair slots fill the workspace beside the teams' states and the queue word, up to the query's
+    nk_size_t const fixed_bytes = nk_gromov_workspace_bytes_simt_(0, largest, point_bytes);
+    nk_size_t const slot_bytes = nk_gromov_slot_bytes_simt_(largest), most_slots = nk_gromov_slots_simt_(largest);
+    nk_size_t const fitting = workspace_bytes > fixed_bytes ? (workspace_bytes - fixed_bytes) / slot_bytes : 0;
+    if (!fitting) return nk_unexpected_dimensions_k;
     nk_u32_t supported = 0;
     status = nk_shapes_largest_supported_cuda_(nk_shapes_large_team_cuda_k, point_bytes, &supported, stream);
     if (status != nk_success_k) return status;
-    nk_size_t const slots = nk_gromov_slots_simt_(largest), pairs = schedule.rows * schedule.columns;
+    nk_size_t const slots = fitting < most_slots ? fitting : most_slots, pairs = schedule.rows * schedule.columns;
     schedule.slots = (unsigned char *)workspace, schedule.slot_stride = nk_gromov_slot_bytes_simt_(largest);
     schedule.plans_offset = nk_shapes_slot_plans_simt_k, schedule.gromov_offset = nk_gromov_dense_offset_simt_(largest);
     schedule.gromov_stride = nk_shapes_gromov_bytes_simt_(largest);
     schedule.class_counts = NUMKONG_NULL, schedule.class_count = NUMKONG_NULL, schedule.class_slots = NUMKONG_NULL;
-    schedule.class_ceiling = (nk_u32_t)largest, schedule.class_limit = (nk_u32_t)largest, schedule.gromov = 1;
+    schedule.class_ceiling = (nk_u32_t)largest, schedule.gromov = 1;
     schedule.team_states = NUMKONG_NULL, schedule.team_stride = nk_shapes_team_stride_simt_(largest, point_bytes);
     schedule.teams = nk_shapes_teams_simt_(largest, point_bytes);
     // The teams' states after the slots double as warp slots, and the queue word follows them
@@ -920,20 +950,43 @@ NUMKONG_INLINE nk_status_t nk_gromov_launch_cuda_(void const *flips_kernel, void
     return status;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f32_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                                      nk_size_t *bytes) {
-    *bytes = nk_gromov_workspace_bytes_simt_(row_points > column_points ? row_points : column_points, sizeof(nk_f64_t));
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_size_t const largest = row_points > column_points ? row_points : column_points;
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    nk_size_t const points = largest ? largest : 1;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points, sizeof(nk_f64_t));
+    // Clouds a block solves whole take a warp's scratch each, larger ones a slot beside the teams
+    int const whole = points <= nk_shapes_small_cloud_cuda_k;
+    workspace->bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
+                                            nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(points), 256)
+                                      : nk_gromov_slot_bytes_simt_(points);
+    workspace->smallest_bytes = whole ? workspace->bytes_per_slot
+                                      : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f64_t));
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f16_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                                      nk_size_t *bytes) {
-    *bytes = nk_gromov_workspace_bytes_simt_(row_points > column_points ? row_points : column_points, sizeof(nk_f32_t));
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_size_t const largest = row_points > column_points ? row_points : column_points;
+    if (largest > nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1)) return nk_unexpected_dimensions_k;
+    nk_size_t const points = largest ? largest : 1;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_gromov_workspace_bytes_simt_(nk_gromov_slots_simt_(points), points, sizeof(nk_f32_t));
+    // Clouds a block solves whole take a warp's scratch each, larger ones a slot beside the teams
+    int const whole = points <= nk_shapes_small_cloud_cuda_k;
+    workspace->bytes_per_slot = whole ? nk_size_round_up_to_multiple_(
+                                            nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(points), 256)
+                                      : nk_gromov_slot_bytes_simt_(points);
+    workspace->smallest_bytes = whole ? workspace->bytes_per_slot
+                                      : nk_gromov_workspace_bytes_simt_(1, points, sizeof(nk_f32_t));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
                                                               void const *const *b_packed, nk_size_t columns,
+                                                              nk_size_t row_points, nk_size_t column_points,
                                                               nk_f64_t *results, nk_size_t results_stride,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
@@ -952,12 +1005,12 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_cuda(void const *const 
                                   (void const *)&nk_gromovwassersteins_packed_f32_cuda_kernel_,
                                   (void const *)&nk_gromovwassersteins_pairs_f32_cuda_kernel_,
                                   (void const *)&nk_gromovwassersteins_warp_pairs_f32_cuda_kernel_, schedule,
-                                  sizeof(nk_f64_t), nk_gromov_workspace_bound_simt_(workspace_bytes, sizeof(nk_f64_t)),
-                                  workspace, workspace_bytes, stream);
+                                  sizeof(nk_f64_t), row_points, column_points, workspace, workspace_bytes, stream);
 }
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
                                                               void const *const *b_packed, nk_size_t columns,
+                                                              nk_size_t row_points, nk_size_t column_points,
                                                               nk_f32_t *results, nk_size_t results_stride,
                                                               nk_f32_t *rotations, void *workspace,
                                                               nk_size_t workspace_bytes, nk_stream_t stream) {
@@ -976,8 +1029,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_cuda(void const *const 
                                   (void const *)&nk_gromovwassersteins_packed_f16_cuda_kernel_,
                                   (void const *)&nk_gromovwassersteins_pairs_f16_cuda_kernel_,
                                   (void const *)&nk_gromovwassersteins_warp_pairs_f16_cuda_kernel_, schedule,
-                                  sizeof(nk_f32_t), nk_gromov_workspace_bound_simt_(workspace_bytes, sizeof(nk_f32_t)),
-                                  workspace, workspace_bytes, stream);
+                                  sizeof(nk_f32_t), row_points, column_points, workspace, workspace_bytes, stream);
 }
 
 #pragma endregion Gromov Wasserstein
@@ -1028,22 +1080,23 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
     }
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f32_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                            nk_size_t *bytes) {
-    nk_unused_(row_points), nk_unused_(column_points);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_cuda(nk_size_t row_points, nk_size_t column_points,
-                                                            nk_size_t *bytes) {
-    nk_unused_(row_points), nk_unused_(column_points);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_cuda(nk_size_t row_points, nk_size_t column_points,
+                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_f32_t *rotations,
                                                     nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
@@ -1062,7 +1115,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_cuda(void const *const *a_packed,
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
@@ -1079,7 +1133,8 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_cuda(void const *const *a_packe
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_f32_t *rotations,
                                                     nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_stream_t stream) {
@@ -1097,7 +1152,8 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_cuda(void const *const *a_packed,
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f32_t const *limit, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
@@ -1150,8 +1206,9 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_cuda(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
-                                                 nk_size_t results_stride, nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1)) return nk_misaligned_k;
     nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,
@@ -1165,8 +1222,9 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_cuda(void const *const *a_packed, nk
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f32_cuda(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
-                                                 nk_size_t results_stride, nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f64_t) - 1)) return nk_misaligned_k;
     nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,
@@ -1180,8 +1238,9 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_cuda(void const *const *a_packed, nk
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_cuda(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
-                                                 nk_size_t results_stride, nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
+                                                 nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
     nk_status_t const reached = nk_shapes_accessible_cuda_(a_packed, rows, b_packed, columns, results, results_stride,

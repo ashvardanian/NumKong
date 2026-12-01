@@ -2937,37 +2937,37 @@ def gromovwassersteins_packed(
     """Compute Gromov-Wasserstein distances between the clouds' own distance matrices."""
     ...
 
-def chamfers_workspace_size(
+def chamfers_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that chamfers_packed() needs, any alignment included."""
+) -> Workspace:
+    """Return the `workspace` chamfers_packed() takes for these threads, any alignment included."""
     ...
 
-def wassersteinprocrustes_workspace_size(
+def wassersteinprocrustes_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that wassersteinprocrustes_packed() needs."""
+) -> Workspace:
+    """Return the `workspace` wassersteinprocrustes_packed() takes for these threads, any alignment included."""
     ...
 
-def gromovwassersteins_workspace_size(
+def gromovwassersteins_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that gromovwassersteins_packed() needs."""
+) -> Workspace:
+    """Return the `workspace` gromovwassersteins_packed() takes for these threads, any alignment included."""
     ...
 
 # endregion Shapes

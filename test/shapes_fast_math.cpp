@@ -85,8 +85,8 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
             if (!stats.expect_true(row && column, "a range-edge cloud did not pack")) return stats;
             nk_f64_t const expected = normalized ? largest / std::sqrt(squares / 4) : (edges[shape] / 2) * largest;
             distance = std::numeric_limits<distance_t>::quiet_NaN();
-            stats.expect_status(
-                hausdorffs(&row, 1, &column, 1, &distance, sizeof(distance), rotation, &unbounded, nullptr));
+            stats.expect_status(hausdorffs(&row, 1, &column, 1, 4, normalized ? 1 : 4, &distance, sizeof(distance),
+                                           rotation, &unbounded, nullptr));
             stats.expect_true(std::isfinite(distance) && std::fabs(distance - expected) <= relative_bound * expected,
                               "a range-edge cloud scores off its exact distance");
         }
@@ -106,7 +106,7 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
             distance = 0;
             for (nk_f32_t &entry : rotation) entry = 0;
             stats.expect_status(
-                hausdorffs(&finite, 1, &poisoned, 1, &distance, sizeof(distance), rotation, &unbounded, nullptr));
+                hausdorffs(&finite, 1, &poisoned, 1, 4, 4, &distance, sizeof(distance), rotation, &unbounded, nullptr));
             stats.expect_true(std::isnan(distance), "a non-finite cloud's distance is a number");
             for (nk_f32_t entry : rotation)
                 stats.expect_true(std::isnan(entry), "a non-finite cloud's rotation is a number");

@@ -184,7 +184,7 @@ pub use trigonometry::{TrigAtan, TrigAtanOps, TrigCos, TrigCosOps, TrigSin, Trig
 pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
-pub use shapes::{Shapes, ShapesPackedMatrix};
+pub use shapes::{Shapes, ShapesPackedMatrix, Workspace};
 
 // Re-export geospatial
 pub use geospatial::{HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};

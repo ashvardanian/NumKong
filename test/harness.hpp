@@ -2168,6 +2168,38 @@ inline void report_special_failure(char const *operation, special_case_t const &
 
 #pragma endregion Special Values
 
+/** Launches at the bounds @p workspace accepts and one byte past its fastest, which @p scratch
+ *  holds, running @p check after each, and expects the sizes just below its bounds refused; false
+ *  once an accepted size fails. */
+template <typename launch_type_, typename check_type_>
+bool expect_workspace_sizes(error_stats_t &stats, nk_workspace_t workspace, void *scratch, launch_type_ launch,
+                            check_type_ check) noexcept {
+    if (!stats.expect_true(workspace.smallest_bytes <= workspace.fastest_bytes,
+                           "smallest workspace exceeds fastest workspace"))
+        return false;
+    auto const expect_refused = [&](std::size_t bytes) {
+        stats.expect_true(launch(bytes ? scratch : nullptr, bytes) == nk_unexpected_dimensions_k,
+                          "a short workspace was accepted");
+    };
+    auto const expect_runs = [&](std::size_t bytes) {
+        if (!stats.expect_status(launch(bytes ? scratch : nullptr, bytes))) return false;
+        check();
+        return true;
+    };
+    std::size_t const span = workspace.fastest_bytes - workspace.smallest_bytes;
+    if (workspace.smallest_bytes != 0) // just below the least it accepts
+        expect_refused(workspace.smallest_bytes - 1);
+    if (span > 1 && workspace.bytes_per_slot == 0) expect_refused(workspace.fastest_bytes - 1);
+    if (!expect_runs(workspace.smallest_bytes)) return false;
+    if (workspace.bytes_per_slot) {
+        if (span > workspace.bytes_per_slot && !expect_runs(workspace.smallest_bytes + workspace.bytes_per_slot))
+            return false;
+        if (span > 1 && !expect_runs(workspace.fastest_bytes - 1)) return false;
+    }
+    if (span != 0 && !expect_runs(workspace.fastest_bytes)) return false;
+    return workspace.fastest_bytes == 0 || expect_runs(workspace.fastest_bytes + 1);
+}
+
 #pragma region Backends
 
 /** Runs CPU kernels in place: operands in host memory, direct calls, results readable at once,

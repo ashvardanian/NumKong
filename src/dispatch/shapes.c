@@ -494,13 +494,15 @@ static nk_capability_kernels_t const *nk_hausdorffs_packed_f16_capabilities(void
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_best(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f32_t const *limit, nk_capability_t capabilities,
                                                       nk_stream_t stream) {
     nk_hausdorffs_packed_punned_t const kernel = (nk_hausdorffs_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_hausdorffs_packed_f16_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, stream)
                   : nk_missing_kernel_k;
 }
 
@@ -562,17 +564,19 @@ static nk_capability_kernels_t const *nk_hausdorffs_packed_f32_capabilities(void
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_best(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, nk_capability_t capabilities,
                                                       nk_stream_t stream) {
     nk_hausdorffs_packed_punned_t const kernel = (nk_hausdorffs_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_hausdorffs_packed_f32_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_chamfers_workspace_size_f16_capabilities(void) {
+static nk_capability_kernels_t const *nk_chamfers_packed_workspace_f16_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -586,28 +590,29 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f16_capabilitie
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_neon,
 #endif
 #if NUMKONG_TARGET_NEONFHM
-        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_neonfhm,
+        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_neonfhm,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
         best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
-                                            : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_v128relaxed,
+                                            : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
-        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_powervsx,
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
+                                         : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_powervsx,
 #endif
     };
     enum {
@@ -619,17 +624,17 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f16_capabilitie
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_cuda,
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_cuda,
 #endif
 #if NUMKONG_TARGET_BLACKWELL
         cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
-                                               : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_blackwell,
+                                               : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_blackwell,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_rocm,
+        (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_rocm,
 #endif
     };
     enum {
@@ -641,11 +646,12 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f16_capabilitie
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        metal_best_k > nk_cap_metal_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_metal,
+        metal_best_k > nk_cap_metal_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_metal,
 #endif
 #if NUMKONG_TARGET_APPLE10
         metal_best_k > nk_cap_apple10_index_k ? NUMKONG_NULL
-                                              : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f16_apple10,
+                                              : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f16_apple10,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -661,11 +667,12 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f16_capabilitie
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_best(nk_size_t row_points, nk_size_t column_points,
-                                                            nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_chamfers_workspace_size_f16_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_best(nk_size_t row_points, nk_size_t column_points,
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                              nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_chamfers_packed_workspace_f16_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_chamfers_packed_f16_capabilities(void) {
@@ -755,18 +762,19 @@ static nk_capability_kernels_t const *nk_chamfers_packed_f16_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_best(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_f32_t *rotations,
                                                     nk_f32_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_capability_t capabilities, nk_stream_t stream) {
     nk_chamfers_packed_punned_t const kernel = (nk_chamfers_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_chamfers_packed_f16_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_chamfers_workspace_size_f32_capabilities(void) {
+static nk_capability_kernels_t const *nk_chamfers_packed_workspace_f32_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -779,37 +787,38 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f32_capabilitie
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
         best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
-                                            : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_v128relaxed,
+                                            : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
-        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_powervsx,
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
+                                         : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_powervsx,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_cuda,
+        (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_chamfers_workspace_size_f32_rocm,
+        (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -824,11 +833,12 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f32_capabilitie
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f32_best(nk_size_t row_points, nk_size_t column_points,
-                                                            nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_chamfers_workspace_size_f32_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_best(nk_size_t row_points, nk_size_t column_points,
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                              nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_chamfers_packed_workspace_f32_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_chamfers_packed_f32_capabilities(void) {
@@ -889,18 +899,19 @@ static nk_capability_kernels_t const *nk_chamfers_packed_f32_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f32_best(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_f32_t *rotations,
                                                     nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_capability_t capabilities, nk_stream_t stream) {
     nk_chamfers_packed_punned_t const kernel = (nk_chamfers_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_chamfers_packed_f32_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f16_capabilities(void) {
+static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_workspace_f16_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -914,49 +925,49 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f1
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_serial,
+                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_serial,
 #if NUMKONG_TARGET_NEON
         best_k > nk_cap_neon_index_k ? NUMKONG_NULL
-                                     : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_neon,
+                                     : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
         best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_haswell,
+                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_skylake,
+                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
         best_k > nk_cap_rvv_index_k ? NUMKONG_NULL
-                                    : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_rvv,
+                                    : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
         best_k > nk_cap_v128relaxed_index_k
             ? NUMKONG_NULL
-            : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_v128relaxed,
+            : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
         best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
-                                         : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_powervsx,
+                                         : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_powervsx,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_cuda,
+        (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_rocm,
+        (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_rocm,
 #endif
     };
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f16_metal,
+        (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f16_metal,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -971,15 +982,17 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f1
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f16_best(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_capability_t capabilities,
-                                                                         nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_wassersteinprocrustes_workspace_size_f16_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_best(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_capability_t capabilities,
+                                                                           nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_wassersteinprocrustes_packed_workspace_f16_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f32_capabilities(void) {
+static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_workspace_f32_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -993,43 +1006,43 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f3
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_serial,
+                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_serial,
 #if NUMKONG_TARGET_NEON
         best_k > nk_cap_neon_index_k ? NUMKONG_NULL
-                                     : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_neon,
+                                     : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
         best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_haswell,
+                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_skylake,
+                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
         best_k > nk_cap_rvv_index_k ? NUMKONG_NULL
-                                    : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_rvv,
+                                    : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
         best_k > nk_cap_v128relaxed_index_k
             ? NUMKONG_NULL
-            : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_v128relaxed,
+            : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
         best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
-                                         : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_powervsx,
+                                         : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_powervsx,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_cuda,
+        (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f32_rocm,
+        (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1044,12 +1057,14 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f3
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f32_best(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_capability_t capabilities,
-                                                                         nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_wassersteinprocrustes_workspace_size_f32_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_best(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_capability_t capabilities,
+                                                                           nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_wassersteinprocrustes_packed_workspace_f32_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_f16_capabilities(void) {
@@ -1119,16 +1134,14 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_f16_capabi
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_best(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_f32_t *results, nk_size_t results_stride,
-                                                                 nk_f32_t *rotations, void *workspace,
-                                                                 nk_size_t workspace_bytes,
-                                                                 nk_capability_t capabilities, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_wassersteinprocrustes_packed_punned_t const kernel = (nk_wassersteinprocrustes_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_wassersteinprocrustes_packed_f16_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
@@ -1193,20 +1206,18 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_f32_capabi
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_best(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_f64_t *results, nk_size_t results_stride,
-                                                                 nk_f32_t *rotations, void *workspace,
-                                                                 nk_size_t workspace_bytes,
-                                                                 nk_capability_t capabilities, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_wassersteinprocrustes_packed_punned_t const kernel = (nk_wassersteinprocrustes_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_wassersteinprocrustes_packed_f32_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f16_capabilities(void) {
+static nk_capability_kernels_t const *nk_gromovwassersteins_packed_workspace_f16_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -1220,47 +1231,49 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f16_c
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_serial,
+                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_serial,
 #if NUMKONG_TARGET_NEON
         best_k > nk_cap_neon_index_k ? NUMKONG_NULL
-                                     : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_neon,
+                                     : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
         best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_haswell,
+                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_skylake,
+                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL
+                                    : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
-        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
-                                            : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_v128relaxed,
+        best_k > nk_cap_v128relaxed_index_k
+            ? NUMKONG_NULL
+            : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
         best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
-                                         : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_powervsx,
+                                         : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_powervsx,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_cuda,
+        (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_rocm,
+        (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_rocm,
 #endif
     };
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f16_metal,
+        (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f16_metal,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1275,14 +1288,16 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f16_c
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f16_best(nk_size_t row_points, nk_size_t column_points,
-                                                                      nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_gromovwassersteins_workspace_size_f16_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_best(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace,
+                                                                        nk_capability_t capabilities,
+                                                                        nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_gromovwassersteins_packed_workspace_f16_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f32_capabilities(void) {
+static nk_capability_kernels_t const *nk_gromovwassersteins_packed_workspace_f32_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_POWERVSX       ? nk_cap_powervsx_index_k
@@ -1296,41 +1311,43 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f32_c
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_serial,
+                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_serial,
 #if NUMKONG_TARGET_NEON
         best_k > nk_cap_neon_index_k ? NUMKONG_NULL
-                                     : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_neon,
+                                     : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
         best_k > nk_cap_haswell_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_haswell,
+                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_skylake,
+                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL
+                                    : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
-        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL
-                                            : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_v128relaxed,
+        best_k > nk_cap_v128relaxed_index_k
+            ? NUMKONG_NULL
+            : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_v128relaxed,
 #endif
 #if NUMKONG_TARGET_POWERVSX
         best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL
-                                         : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_powervsx,
+                                         : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_powervsx,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_cuda,
+        (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f32_rocm,
+        (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1345,11 +1362,13 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f32_c
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f32_best(nk_size_t row_points, nk_size_t column_points,
-                                                                      nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_gromovwassersteins_workspace_size_f32_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_best(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace,
+                                                                        nk_capability_t capabilities,
+                                                                        nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_gromovwassersteins_packed_workspace_f32_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_gromovwassersteins_packed_f16_capabilities(void) {
@@ -1417,16 +1436,14 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_packed_f16_capabilit
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_best(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_f32_t *results, nk_size_t results_stride,
-                                                              nk_f32_t *rotations, void *workspace,
-                                                              nk_size_t workspace_bytes, nk_capability_t capabilities,
-                                                              nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_gromovwassersteins_packed_punned_t const kernel = (nk_gromovwassersteins_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_gromovwassersteins_packed_f16_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
@@ -1489,16 +1506,14 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_packed_f32_capabilit
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_best(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_f64_t *results, nk_size_t results_stride,
-                                                              nk_f32_t *rotations, void *workspace,
-                                                              nk_size_t workspace_bytes, nk_capability_t capabilities,
-                                                              nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_gromovwassersteins_packed_punned_t const kernel = (nk_gromovwassersteins_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_gromovwassersteins_packed_f32_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
@@ -1666,12 +1681,14 @@ static nk_capability_kernels_t const *nk_rmsds_packed_f64_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_best(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
-                                                 nk_size_t results_stride, nk_capability_t capabilities,
-                                                 nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_rmsds_packed_punned_t const kernel = (nk_rmsds_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_rmsds_packed_f64_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_missing_kernel_k;
+    return kernel
+               ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, stream)
+               : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_rmsds_packed_f32_capabilities(void) {
@@ -1732,12 +1749,14 @@ static nk_capability_kernels_t const *nk_rmsds_packed_f32_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f32_best(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
-                                                 nk_size_t results_stride, nk_capability_t capabilities,
-                                                 nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
+                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_rmsds_packed_punned_t const kernel = (nk_rmsds_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_rmsds_packed_f32_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_missing_kernel_k;
+    return kernel
+               ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, stream)
+               : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_rmsds_packed_f16_capabilities(void) {
@@ -1827,12 +1846,14 @@ static nk_capability_kernels_t const *nk_rmsds_packed_f16_capabilities(void) {
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_best(void const *const *a_packed, nk_size_t rows,
-                                                 void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
-                                                 nk_size_t results_stride, nk_capability_t capabilities,
-                                                 nk_stream_t stream) {
+                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                 nk_size_t column_points, nk_f32_t *results, nk_size_t results_stride,
+                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_rmsds_packed_punned_t const kernel = (nk_rmsds_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_rmsds_packed_f16_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, stream) : nk_missing_kernel_k;
+    return kernel
+               ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride, stream)
+               : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_hausdorffs_packed_f64_capabilities(void) {
@@ -1858,17 +1879,19 @@ static nk_capability_kernels_t const *nk_hausdorffs_packed_f64_capabilities(void
 }
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_best(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                       nk_f64_t const *limit, nk_capability_t capabilities,
                                                       nk_stream_t stream) {
     nk_hausdorffs_packed_punned_t const kernel = (nk_hausdorffs_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_hausdorffs_packed_f64_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_chamfers_workspace_size_f64_capabilities(void) {
+static nk_capability_kernels_t const *nk_chamfers_packed_workspace_f64_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
@@ -1876,9 +1899,9 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f64_capabilitie
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f64_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f64_serial,
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_workspace_size_f64_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_chamfers_packed_workspace_f64_skylake,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1890,11 +1913,12 @@ static nk_capability_kernels_t const *nk_chamfers_workspace_size_f64_capabilitie
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f64_best(nk_size_t row_points, nk_size_t column_points,
-                                                            nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_chamfers_workspace_size_f64_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
+                                                              nk_workspace_t *workspace, nk_capability_t capabilities,
+                                                              nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_chamfers_packed_workspace_f64_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_chamfers_packed_f64_capabilities(void) {
@@ -1920,18 +1944,19 @@ static nk_capability_kernels_t const *nk_chamfers_packed_f64_capabilities(void) 
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f64_best(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_f32_t *rotations,
                                                     nk_f64_t const *limit, void *workspace, nk_size_t workspace_bytes,
                                                     nk_capability_t capabilities, nk_stream_t stream) {
     nk_chamfers_packed_punned_t const kernel = (nk_chamfers_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_chamfers_packed_f64_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, limit, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, limit, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f64_capabilities(void) {
+static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_workspace_f64_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
@@ -1940,10 +1965,10 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f6
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f64_serial,
+                                       : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f64_serial,
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_workspace_size_f64_skylake,
+                                        : (nk_kernel_punned_t)&nk_wassersteinprocrustes_packed_workspace_f64_skylake,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1955,12 +1980,14 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_workspace_size_f6
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f64_best(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_capability_t capabilities,
-                                                                         nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_wassersteinprocrustes_workspace_size_f64_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f64_best(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_capability_t capabilities,
+                                                                           nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_wassersteinprocrustes_packed_workspace_f64_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_f64_capabilities(void) {
@@ -1986,20 +2013,18 @@ static nk_capability_kernels_t const *nk_wassersteinprocrustes_packed_f64_capabi
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_best(void const *const *a_packed, nk_size_t rows,
-                                                                 void const *const *b_packed, nk_size_t columns,
-                                                                 nk_f64_t *results, nk_size_t results_stride,
-                                                                 nk_f32_t *rotations, void *workspace,
-                                                                 nk_size_t workspace_bytes,
-                                                                 nk_capability_t capabilities, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_wassersteinprocrustes_packed_punned_t const kernel = (nk_wassersteinprocrustes_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_wassersteinprocrustes_packed_f64_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
-static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f64_capabilities(void) {
+static nk_capability_kernels_t const *nk_gromovwassersteins_packed_workspace_f64_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED ? 0
         : NUMKONG_TARGET_SKYLAKE        ? nk_cap_skylake_index_k
@@ -2008,10 +2033,10 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f64_c
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         best_k > nk_cap_serial_index_k ? NUMKONG_NULL
-                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f64_serial,
+                                       : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f64_serial,
 #if NUMKONG_TARGET_SKYLAKE
         best_k > nk_cap_skylake_index_k ? NUMKONG_NULL
-                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_workspace_size_f64_skylake,
+                                        : (nk_kernel_punned_t)&nk_gromovwassersteins_packed_workspace_f64_skylake,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -2023,11 +2048,13 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_workspace_size_f64_c
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f64_best(nk_size_t row_points, nk_size_t column_points,
-                                                                      nk_capability_t capabilities, nk_size_t *bytes) {
-    nk_shapes_workspace_size_punned_t const kernel = (nk_shapes_workspace_size_punned_t)nk_kernel_pick_(
-        capabilities, nk_gromovwassersteins_workspace_size_f64_capabilities());
-    return kernel ? kernel(row_points, column_points, bytes) : nk_missing_kernel_k;
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f64_best(nk_size_t row_points, nk_size_t column_points,
+                                                                        nk_workspace_t *workspace,
+                                                                        nk_capability_t capabilities,
+                                                                        nk_stream_t stream) {
+    nk_shapes_packed_workspace_punned_t const kernel = (nk_shapes_packed_workspace_punned_t)nk_kernel_pick_(
+        capabilities, nk_gromovwassersteins_packed_workspace_f64_capabilities());
+    return kernel ? kernel(row_points, column_points, workspace, stream) : nk_missing_kernel_k;
 }
 
 static nk_capability_kernels_t const *nk_gromovwassersteins_packed_f64_capabilities(void) {
@@ -2052,16 +2079,14 @@ static nk_capability_kernels_t const *nk_gromovwassersteins_packed_f64_capabilit
     return lists;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_best(void const *const *a_packed, nk_size_t rows,
-                                                              void const *const *b_packed, nk_size_t columns,
-                                                              nk_f64_t *results, nk_size_t results_stride,
-                                                              nk_f32_t *rotations, void *workspace,
-                                                              nk_size_t workspace_bytes, nk_capability_t capabilities,
-                                                              nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_best(
+    void const *const *a_packed, nk_size_t rows, void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+    nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations, void *workspace,
+    nk_size_t workspace_bytes, nk_capability_t capabilities, nk_stream_t stream) {
     nk_gromovwassersteins_packed_punned_t const kernel = (nk_gromovwassersteins_packed_punned_t)nk_kernel_pick_(
         capabilities, nk_gromovwassersteins_packed_f64_capabilities());
-    return kernel ? kernel(a_packed, rows, b_packed, columns, results, results_stride, rotations, workspace,
-                           workspace_bytes, stream)
+    return kernel ? kernel(a_packed, rows, b_packed, columns, row_points, column_points, results, results_stride,
+                           rotations, workspace, workspace_bytes, stream)
                   : nk_missing_kernel_k;
 }
 
@@ -2079,15 +2104,15 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
         case nk_kernel_rmsds_packed_k: lists = nk_rmsds_packed_f64_capabilities(); break;
         case nk_kernel_hausdorffs_packed_k: lists = nk_hausdorffs_packed_f64_capabilities(); break;
         case nk_kernel_chamfers_packed_k: lists = nk_chamfers_packed_f64_capabilities(); break;
-        case nk_kernel_chamfers_workspace_size_k: lists = nk_chamfers_workspace_size_f64_capabilities(); break;
-        case nk_kernel_wassersteinprocrustes_workspace_size_k:
-            lists = nk_wassersteinprocrustes_workspace_size_f64_capabilities();
+        case nk_kernel_chamfers_packed_workspace_k: lists = nk_chamfers_packed_workspace_f64_capabilities(); break;
+        case nk_kernel_wassersteinprocrustes_packed_workspace_k:
+            lists = nk_wassersteinprocrustes_packed_workspace_f64_capabilities();
             break;
         case nk_kernel_wassersteinprocrustes_packed_k:
             lists = nk_wassersteinprocrustes_packed_f64_capabilities();
             break;
-        case nk_kernel_gromovwassersteins_workspace_size_k:
-            lists = nk_gromovwassersteins_workspace_size_f64_capabilities();
+        case nk_kernel_gromovwassersteins_packed_workspace_k:
+            lists = nk_gromovwassersteins_packed_workspace_f64_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f64_capabilities(); break;
         default: break;
@@ -2103,15 +2128,15 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
         case nk_kernel_rmsds_packed_k: lists = nk_rmsds_packed_f16_capabilities(); break;
         case nk_kernel_hausdorffs_packed_k: lists = nk_hausdorffs_packed_f16_capabilities(); break;
         case nk_kernel_chamfers_packed_k: lists = nk_chamfers_packed_f16_capabilities(); break;
-        case nk_kernel_chamfers_workspace_size_k: lists = nk_chamfers_workspace_size_f16_capabilities(); break;
-        case nk_kernel_wassersteinprocrustes_workspace_size_k:
-            lists = nk_wassersteinprocrustes_workspace_size_f16_capabilities();
+        case nk_kernel_chamfers_packed_workspace_k: lists = nk_chamfers_packed_workspace_f16_capabilities(); break;
+        case nk_kernel_wassersteinprocrustes_packed_workspace_k:
+            lists = nk_wassersteinprocrustes_packed_workspace_f16_capabilities();
             break;
         case nk_kernel_wassersteinprocrustes_packed_k:
             lists = nk_wassersteinprocrustes_packed_f16_capabilities();
             break;
-        case nk_kernel_gromovwassersteins_workspace_size_k:
-            lists = nk_gromovwassersteins_workspace_size_f16_capabilities();
+        case nk_kernel_gromovwassersteins_packed_workspace_k:
+            lists = nk_gromovwassersteins_packed_workspace_f16_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f16_capabilities(); break;
         default: break;
@@ -2127,15 +2152,15 @@ NUMKONG_API nk_status_t nk_shapes_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
         case nk_kernel_rmsds_packed_k: lists = nk_rmsds_packed_f32_capabilities(); break;
         case nk_kernel_hausdorffs_packed_k: lists = nk_hausdorffs_packed_f32_capabilities(); break;
         case nk_kernel_chamfers_packed_k: lists = nk_chamfers_packed_f32_capabilities(); break;
-        case nk_kernel_chamfers_workspace_size_k: lists = nk_chamfers_workspace_size_f32_capabilities(); break;
-        case nk_kernel_wassersteinprocrustes_workspace_size_k:
-            lists = nk_wassersteinprocrustes_workspace_size_f32_capabilities();
+        case nk_kernel_chamfers_packed_workspace_k: lists = nk_chamfers_packed_workspace_f32_capabilities(); break;
+        case nk_kernel_wassersteinprocrustes_packed_workspace_k:
+            lists = nk_wassersteinprocrustes_packed_workspace_f32_capabilities();
             break;
         case nk_kernel_wassersteinprocrustes_packed_k:
             lists = nk_wassersteinprocrustes_packed_f32_capabilities();
             break;
-        case nk_kernel_gromovwassersteins_workspace_size_k:
-            lists = nk_gromovwassersteins_workspace_size_f32_capabilities();
+        case nk_kernel_gromovwassersteins_packed_workspace_k:
+            lists = nk_gromovwassersteins_packed_workspace_f32_capabilities();
             break;
         case nk_kernel_gromovwassersteins_packed_k: lists = nk_gromovwassersteins_packed_f32_capabilities(); break;
         default: break;

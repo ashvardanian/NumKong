@@ -624,8 +624,8 @@ typedef enum {
     /** Packed cloud restoration into the input type, the inverse of packing. */
     nk_kernel_shapes_unpack_k = '1',
 
-    /** Workspace bytes of many-to-many Chamfer. */
-    nk_kernel_chamfers_workspace_size_k = '~',
+    /** The workspace record of many-to-many Chamfer. */
+    nk_kernel_chamfers_packed_workspace_k = '~',
 
     /** Many-to-many Chamfer over principal-frame flips. */
     nk_kernel_chamfers_packed_k = '8',
@@ -633,14 +633,14 @@ typedef enum {
     /** Many-to-many Hausdorff over principal-frame flips. */
     nk_kernel_hausdorffs_packed_k = '9',
 
-    /** Workspace bytes of many-to-many Wasserstein-Procrustes. */
-    nk_kernel_wassersteinprocrustes_workspace_size_k = '5',
+    /** The workspace record of many-to-many Wasserstein-Procrustes. */
+    nk_kernel_wassersteinprocrustes_packed_workspace_k = '5',
 
     /** Many-to-many Wasserstein-Procrustes: exact transport alternated with Kabsch. */
     nk_kernel_wassersteinprocrustes_packed_k = 't',
 
-    /** Workspace bytes of many-to-many Gromov-Wasserstein. */
-    nk_kernel_gromovwassersteins_workspace_size_k = '6',
+    /** The workspace record of many-to-many Gromov-Wasserstein. */
+    nk_kernel_gromovwassersteins_packed_workspace_k = '6',
 
     /** Many-to-many Gromov-Wasserstein over plain distances within each cloud. */
     nk_kernel_gromovwassersteins_packed_k = 'c',
@@ -776,12 +776,12 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_shapes_pack_normalized_k: return "shapes_pack_normalized";
     case nk_kernel_shapes_packed_shape_k: return "shapes_packed_shape";
     case nk_kernel_shapes_unpack_k: return "shapes_unpack";
-    case nk_kernel_chamfers_workspace_size_k: return "chamfers_workspace_size";
+    case nk_kernel_chamfers_packed_workspace_k: return "chamfers_packed_workspace";
     case nk_kernel_chamfers_packed_k: return "chamfers_packed";
     case nk_kernel_hausdorffs_packed_k: return "hausdorffs_packed";
-    case nk_kernel_wassersteinprocrustes_workspace_size_k: return "wassersteinprocrustes_workspace_size";
+    case nk_kernel_wassersteinprocrustes_packed_workspace_k: return "wassersteinprocrustes_packed_workspace";
     case nk_kernel_wassersteinprocrustes_packed_k: return "wassersteinprocrustes_packed";
-    case nk_kernel_gromovwassersteins_workspace_size_k: return "gromovwassersteins_workspace_size";
+    case nk_kernel_gromovwassersteins_packed_workspace_k: return "gromovwassersteins_packed_workspace";
     case nk_kernel_gromovwassersteins_packed_k: return "gromovwassersteins_packed";
     case nk_kernel_rmsds_packed_k: return "rmsds_packed";
     case nk_kernel_attention_pack_size_k: return "attention_pack_size";
@@ -874,14 +874,14 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "shapes_pack_normalized")) return nk_kernel_shapes_pack_normalized_k;
     if (nk_same_literal_(name, length, "shapes_packed_shape")) return nk_kernel_shapes_packed_shape_k;
     if (nk_same_literal_(name, length, "shapes_unpack")) return nk_kernel_shapes_unpack_k;
-    if (nk_same_literal_(name, length, "chamfers_workspace_size")) return nk_kernel_chamfers_workspace_size_k;
+    if (nk_same_literal_(name, length, "chamfers_packed_workspace")) return nk_kernel_chamfers_packed_workspace_k;
     if (nk_same_literal_(name, length, "chamfers_packed")) return nk_kernel_chamfers_packed_k;
     if (nk_same_literal_(name, length, "hausdorffs_packed")) return nk_kernel_hausdorffs_packed_k;
-    if (nk_same_literal_(name, length, "wassersteinprocrustes_workspace_size"))
-        return nk_kernel_wassersteinprocrustes_workspace_size_k;
+    if (nk_same_literal_(name, length, "wassersteinprocrustes_packed_workspace"))
+        return nk_kernel_wassersteinprocrustes_packed_workspace_k;
     if (nk_same_literal_(name, length, "wassersteinprocrustes_packed")) return nk_kernel_wassersteinprocrustes_packed_k;
-    if (nk_same_literal_(name, length, "gromovwassersteins_workspace_size"))
-        return nk_kernel_gromovwassersteins_workspace_size_k;
+    if (nk_same_literal_(name, length, "gromovwassersteins_packed_workspace"))
+        return nk_kernel_gromovwassersteins_packed_workspace_k;
     if (nk_same_literal_(name, length, "gromovwassersteins_packed")) return nk_kernel_gromovwassersteins_packed_k;
     if (nk_same_literal_(name, length, "rmsds_packed")) return nk_kernel_rmsds_packed_k;
     if (nk_same_literal_(name, length, "attention_pack_size")) return nk_kernel_attention_pack_size_k;
@@ -1077,26 +1077,30 @@ typedef nk_status_t (*nk_shapes_packed_shape_punned_t)(void const *packed, nk_si
 
 typedef nk_status_t (*nk_shapes_unpack_punned_t)(void const *packed, void *points, nk_stream_t stream);
 
-/** Workspace sizes are host arithmetic, like pack sizes, so they take no stream. */
-typedef nk_status_t (*nk_shapes_workspace_size_punned_t)(nk_size_t row_points, nk_size_t column_points,
-                                                         nk_size_t *bytes);
+/** The workspace records of the shape kinds, given the stream a GPU call will queue on. */
+typedef nk_status_t (*nk_shapes_packed_workspace_punned_t)(nk_size_t row_points, nk_size_t column_points,
+                                                           nk_workspace_t *workspace, nk_stream_t stream);
 
 typedef nk_status_t (*nk_chamfers_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                   void const *const *b_packed, nk_size_t columns, void *results,
-                                                   nk_size_t results_stride, void *rotations, void const *limit,
-                                                   void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+                                                   void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                   nk_size_t column_points, void *results, nk_size_t results_stride,
+                                                   void *rotations, void const *limit, void *workspace,
+                                                   nk_size_t workspace_bytes, nk_stream_t stream);
 
 typedef nk_status_t (*nk_hausdorffs_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                     void const *const *b_packed, nk_size_t columns, void *results,
+                                                     void const *const *b_packed, nk_size_t columns,
+                                                     nk_size_t row_points, nk_size_t column_points, void *results,
                                                      nk_size_t results_stride, void *rotations, void const *limit,
                                                      nk_stream_t stream);
 
 typedef nk_status_t (*nk_rmsds_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
-                                                void const *const *b_packed, nk_size_t columns, void *results,
-                                                nk_size_t results_stride, nk_stream_t stream);
+                                                void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
+                                                nk_size_t column_points, void *results, nk_size_t results_stride,
+                                                nk_stream_t stream);
 
 typedef nk_status_t (*nk_wassersteinprocrustes_packed_punned_t)(void const *const *a_packed, nk_size_t rows,
                                                                 void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
                                                                 void *results, nk_size_t results_stride,
                                                                 void *rotations, void *workspace,
                                                                 nk_size_t workspace_bytes, nk_stream_t stream);

@@ -1387,12 +1387,12 @@ static PyMethodDef nk_methods[] = {
      doc_wassersteinprocrustes_packed},
     {"gromovwassersteins_packed", (PyCFunction)api_gromovwassersteins_packed, METH_FASTCALL | METH_KEYWORDS,
      doc_gromovwassersteins_packed},
-    {"chamfers_workspace_size", (PyCFunction)api_chamfers_workspace_size, METH_FASTCALL | METH_KEYWORDS,
-     doc_chamfers_workspace_size},
-    {"wassersteinprocrustes_workspace_size", (PyCFunction)api_wassersteinprocrustes_workspace_size,
-     METH_FASTCALL | METH_KEYWORDS, doc_wassersteinprocrustes_workspace_size},
-    {"gromovwassersteins_workspace_size", (PyCFunction)api_gromovwassersteins_workspace_size,
-     METH_FASTCALL | METH_KEYWORDS, doc_gromovwassersteins_workspace_size},
+    {"chamfers_packed_workspace", (PyCFunction)api_chamfers_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_chamfers_packed_workspace},
+    {"wassersteinprocrustes_packed_workspace", (PyCFunction)api_wassersteinprocrustes_packed_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_wassersteinprocrustes_packed_workspace},
+    {"gromovwassersteins_packed_workspace", (PyCFunction)api_gromovwassersteins_packed_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_gromovwassersteins_packed_workspace},
 
     // Matrix multiplication with pre-packed matrices
     {"dots_pack", (PyCFunction)api_dots_pack, METH_FASTCALL | METH_KEYWORDS, doc_dots_pack},

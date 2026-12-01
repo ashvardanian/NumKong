@@ -2251,12 +2251,12 @@ enum {
  *  plan at @c plans_offset , then the dense state of each start, @c gromov_stride bytes apart from
  *  @c gromov_offset on. A Wasserstein-Procrustes launch solves the @c class_count pairs listed at
  *  @c class_slots , whose larger clouds hold at most @c class_ceiling points, which sizes its
- *  state, and the last one records those above @c class_limit as unsolvable. Without a list, a
- *  launch takes every pair of its chunk. With @c team_states , teams of blocks keep their state in
- *  global memory, @c team_stride bytes apart, at most @c teams of them. Without, one-warp blocks
- *  take the @c items items from the @c queue word, the classes up to @c class_count largest first,
- *  each block keeping its state at @c warp_scratch , @c warp_stride bytes per block, or in shared
- *  memory for a zero stride. */
+ *  state. Every launch records a pair whose row cloud is above @c row_points or column cloud above
+ *  @c column_points as unsolvable. Without a list, a launch takes every pair of its chunk. With
+ *  @c team_states , teams of blocks keep their state in global memory, @c team_stride bytes apart,
+ *  at most @c teams of them. Without, one-warp blocks take the @c items items from the @c queue
+ *  word, the classes up to @c class_count largest first, each block keeping its state at
+ *  @c warp_scratch , @c warp_stride bytes per block, or in shared memory for a zero stride. */
 typedef struct {
     void const *const *a_packed;
     void const *const *b_packed;
@@ -2268,7 +2268,7 @@ typedef struct {
     nk_size_t slot_stride, plans_offset, gromov_offset, gromov_stride;
     nk_u32_t *class_counts;
     nk_u32_t const *class_count, *class_slots;
-    nk_u32_t class_ceiling, class_limit;
+    nk_u32_t class_ceiling, row_points, column_points;
     int gromov;
     unsigned char *team_states;
     nk_size_t team_stride, teams;
@@ -2305,7 +2305,7 @@ NUMKONG_INLINE nk_size_t nk_shapes_teams_simt_(nk_size_t largest, nk_size_t poin
  *  @p largest points: the class counts, the queue word and a spare that keeps the slots 8-byte
  *  aligned, a list of slots per class, the slots, then the teams' states, which one-warp blocks
  *  reuse as their warp slots. The teams take the whole budget their count is cut to, so the bytes
- *  never shrink for a larger cloud and the largest cloud a workspace holds bisects. */
+ *  never shrink for a larger cloud. */
 NUMKONG_INLINE nk_size_t nk_shapes_workspace_bytes_simt_(nk_size_t slots, nk_size_t largest, nk_size_t point_bytes) {
     nk_size_t const team_stride = nk_shapes_team_stride_simt_(largest, point_bytes);
     nk_size_t const all_teams = team_stride * nk_shapes_teams_simt_k;
@@ -2327,9 +2327,10 @@ NUMKONG_INLINE nk_size_t nk_gromov_dense_offset_simt_(nk_size_t largest) {
 }
 
 /** Bytes of a Gromov-Wasserstein pair slot for clouds of up to @p largest points: the records, the
- *  plans, and the 3 starts' dense state. */
+ *  plans, and the 3 starts' dense state, padded so the slots end where the teams' states start. */
 NUMKONG_INLINE nk_size_t nk_gromov_slot_bytes_simt_(nk_size_t largest) {
-    return nk_gromov_dense_offset_simt_(largest) + 3 * nk_shapes_gromov_bytes_simt_(largest);
+    return nk_size_round_up_to_multiple_(
+        nk_gromov_dense_offset_simt_(largest) + 3 * nk_shapes_gromov_bytes_simt_(largest), 256);
 }
 
 /** Pair slots of a Gromov-Wasserstein workspace for clouds of up to @p largest points. */
@@ -2338,11 +2339,11 @@ NUMKONG_INLINE nk_size_t nk_gromov_slots_simt_(nk_size_t largest) {
     return slots < 16 ? 16 : slots > 4096 ? 4096 : slots;
 }
 
-/** Bytes of a Gromov-Wasserstein workspace for clouds of up to @p largest points of @p point_bytes
- *  per coordinate: the slots, then the teams, which one-warp blocks reuse as their warp slots, and
- *  last the queue word those blocks take their items from. */
-NUMKONG_INLINE nk_size_t nk_gromov_workspace_bytes_simt_(nk_size_t largest, nk_size_t point_bytes) {
-    return nk_size_round_up_to_multiple_(nk_gromov_slots_simt_(largest) * nk_gromov_slot_bytes_simt_(largest), 256) +
+/** Bytes of a Gromov-Wasserstein workspace of @p slots pair slots for clouds of up to @p largest
+ *  points of @p point_bytes per coordinate: the slots, then the teams, which one-warp blocks reuse
+ *  as their warp slots, and last the queue word those blocks take their items from. */
+NUMKONG_INLINE nk_size_t nk_gromov_workspace_bytes_simt_(nk_size_t slots, nk_size_t largest, nk_size_t point_bytes) {
+    return slots * nk_gromov_slot_bytes_simt_(largest) +
            nk_shapes_teams_simt_(largest, point_bytes) * nk_shapes_team_stride_simt_(largest, point_bytes) +
            sizeof(nk_u32_t);
 }
@@ -2431,10 +2432,12 @@ NUMKONG_DEVICE void nk_shapes_rotation_f32_simt_(nk_f32_t const *row_frame, nk_f
                                          row_axes[6 + row] * inner_column[6 + column];
 }
 
-/** Whether a pair with @p rows and @p columns points is above the launch's largest cloud. */
+/** Whether a pair with @p rows and @p columns points, its sides @p swapped , is above the launch's
+ *  largest cloud or either side's bound. */
 NUMKONG_DEVICE int nk_shapes_pair_oversize_simt_(nk_shapes_transport_schedule_simt_t const *schedule, nk_u32_t rows,
-                                                 nk_u32_t columns) {
-    return (rows > columns ? rows : columns) > schedule->class_ceiling;
+                                                 nk_u32_t columns, int swapped) {
+    return (rows > columns ? rows : columns) > schedule->class_ceiling ||
+           (swapped ? columns : rows) > schedule->row_points || (swapped ? rows : columns) > schedule->column_points;
 }
 
 /** This block's team for a launch of @p items items: itself alone without team states, else as
@@ -2464,12 +2467,13 @@ NUMKONG_DEVICE void nk_shapes_team_carve_simt_(nk_shapes_team_simt_t const *team
 }
 
 /** Lists each pair of the chunk under the class of its larger cloud, the last class taking every
- *  cloud above @c class_limit . */
+ *  cloud above both sides' bounds. */
 NUMKONG_DEVICE void nk_shapes_classify_simt_(nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t slot_index,
                                              nk_u32_t largest) {
+    nk_u32_t const bound = schedule->row_points > schedule->column_points ? schedule->row_points
+                                                                          : schedule->column_points;
     nk_u32_t class_index = 0;
-    while (nk_shapes_class_ceiling_simt_(class_index) < largest &&
-           nk_shapes_class_ceiling_simt_(class_index) < schedule->class_limit &&
+    while (nk_shapes_class_ceiling_simt_(class_index) < largest && nk_shapes_class_ceiling_simt_(class_index) < bound &&
            class_index + 1 != nk_shapes_classes_simt_k)
         ++class_index;
     nk_u32_t const position = atomicAdd(&schedule->class_counts[class_index], 1u);
@@ -2583,19 +2587,6 @@ NUMKONG_DEVICE void nk_shapes_record_f16_simt_(unsigned char *slot, nk_size_t of
     __syncthreads();
 }
 
-/** The largest cloud a Wasserstein-Procrustes workspace of @p workspace_bytes holds with every pair
- *  slot, as the size queries lay it out, bisected over their bytes, which grow with the cloud. */
-NUMKONG_INLINE nk_size_t nk_shapes_workspace_bound_simt_(nk_size_t workspace_bytes, nk_size_t point_bytes) {
-    nk_size_t low = 0, high = (nk_size_t)nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1) + 1;
-    while (low + 1 < high) {
-        nk_size_t const middle = (low + high) / 2;
-        if (nk_shapes_workspace_bytes_simt_(nk_shapes_pair_slots_simt_k, middle, point_bytes) <= workspace_bytes)
-            low = middle;
-        else high = middle;
-    }
-    return low;
-}
-
 /** The flip whose plan starts @p start of an f32 pair, the best proper flip for 0 and mirrored for
  *  1, the first of equal ones as the serial solver keeps it, and the first of its kind when no cost
  *  is below infinity. */
@@ -2680,14 +2671,6 @@ NUMKONG_DEVICE void nk_gromovwassersteins_finish_f16_simt_(nk_shapes_transport_s
     nk_f32_t *output = schedule->rotations + pair * 9;
     for (int cell = 0; cell != 9; ++cell)
         output[cell] = finite ? pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : nk_f32_nan_();
-}
-
-/** The largest cloud a Gromov-Wasserstein workspace of @p workspace_bytes holds, as the size
- *  queries lay it out. */
-NUMKONG_INLINE nk_size_t nk_gromov_workspace_bound_simt_(nk_size_t workspace_bytes, nk_size_t point_bytes) {
-    nk_size_t largest = nk_shapes_class_ceiling_simt_(nk_shapes_classes_simt_k - 1);
-    while (largest && nk_gromov_workspace_bytes_simt_(largest, point_bytes) > workspace_bytes) --largest;
-    return largest;
 }
 
 #pragma endregion Transport Walks
@@ -4561,7 +4544,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             nk_u32_t const rows = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)row_pack)->points;                 \
             nk_u32_t const columns = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)column_pack)->points;           \
             nk_f64_t cost, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                  \
-            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns) ||                                              \
+            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns, swapped) ||                                     \
                 !nk_shapes_packs_finite_f32_simt_(row_pack, column_pack))                                              \
                 cost = nk_f64_nan_();                                                                                  \
             else if (!rows || !columns) cost = rows == columns ? 0 : NUMKONG_F64_INF;                                  \
@@ -4624,7 +4607,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             nk_u32_t const rows = ((nk_shapes_packed_header_f32_t const *)row_pack)->points;                           \
             nk_u32_t const columns = ((nk_shapes_packed_header_f32_t const *)column_pack)->points;                     \
             nk_f32_t cost, rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                  \
-            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns) ||                                              \
+            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns, swapped) ||                                     \
                 !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack))                                              \
                 cost = nk_f32_nan_();                                                                                  \
             else if (!rows || !columns) cost = rows == columns ? 0 : NUMKONG_F32_INF;                                  \
@@ -4679,7 +4662,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             nk_u32_t const columns = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)column_pack)->points;           \
             nk_f64_t const *flip_records = (nk_f64_t const *)(slot + nk_shapes_slot_records_simt_k);                   \
             nk_f64_t loss, fit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                       \
-            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns) ||                                              \
+            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns, swapped) ||                                     \
                 !nk_shapes_packs_finite_f32_simt_(row_pack, column_pack))                                              \
                 loss = nk_f64_nan_();                                                                                  \
             else if (!rows || !columns) loss = rows == columns ? 0 : NUMKONG_F64_INF;                                  \
@@ -4761,7 +4744,7 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
             nk_f32_t const radii = row_header->max_radius * row_factor + column_header->max_radius;                    \
             nk_f32_t const *flip_records = (nk_f32_t const *)(slot + nk_shapes_slot_records_simt_k);                   \
             nk_f32_t loss, fit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                       \
-            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns) ||                                              \
+            if (nk_shapes_pair_oversize_simt_(schedule, rows, columns, swapped) ||                                     \
                 !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack))                                              \
                 loss = nk_f32_nan_();                                                                                  \
             else if (!rows || !columns) loss = rows == columns ? 0 : NUMKONG_F32_INF;                                  \
@@ -4982,11 +4965,11 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
      *  flips of Wasserstein-Procrustes, then Frank-Wolfe from the best proper plan, the best                          \
      *  mirrored one and the product plan. Leaves each start's loss in @p records , and with                           \
      *  @p fitted its orthogonal fit in the 9 entries after it, and tells whether the pair had                         \
-     *  points to solve; else the first record holds its distance, or NaN for a cloud above                            \
-     *  @p ceiling points. */                                                                                          \
+     *  points to solve; else the first record holds its distance, or NaN for a row cloud above                        \
+     *  @p row_points points or a column cloud above @p column_points . */                                             \
     NUMKONG_DEVICE int nk_gromovwassersteins_warp_starts_f16_##vendor##_(                                              \
-        void const *a_packed, void const *b_packed, nk_u32_t ceiling, void *scratch, unsigned lane, int fitted,        \
-        nk_f32_t *records) {                                                                                           \
+        void const *a_packed, void const *b_packed, nk_u32_t row_points, nk_u32_t column_points, void *scratch,        \
+        unsigned lane, int fitted, nk_f32_t *records) {                                                                \
         for (int cell = 0; cell != 3 * nk_shapes_record_simt_k; ++cell)                                                \
             records[cell] = cell % nk_shapes_record_simt_k % 4 == 1 ? 1 : 0;                                           \
         int const swapped = nk_shapes_column_first_f16_simt_(a_packed, b_packed);                                      \
@@ -4998,7 +4981,9 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         nk_u32_t const rows = row_header->points, columns = column_header->points;                                     \
         nk_u32_t const largest = rows > columns ? rows : columns, arcs = rows + columns;                               \
         nk_f32_t const radii = row_header->max_radius * row_factor + column_header->max_radius;                        \
-        if (largest > ceiling || !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack)) records[0] = nk_f32_nan_(); \
+        if ((swapped ? columns : rows) > row_points || (swapped ? rows : columns) > column_points ||                   \
+            !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack))                                                  \
+            records[0] = nk_f32_nan_();                                                                                \
         else if (!rows || !columns) records[0] = rows == columns ? 0 : NUMKONG_F32_INF;                                \
         else {                                                                                                         \
             nk_shapes_points_f16_simt_t points;                                                                        \
@@ -5076,11 +5061,11 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
      *  flips of Wasserstein-Procrustes, then Frank-Wolfe from the best proper plan, the best                          \
      *  mirrored one and the product plan. Leaves each start's loss in @p records , and with                           \
      *  @p fitted its orthogonal fit in the 9 entries after it, and tells whether the pair had                         \
-     *  points to solve; else the first record holds its distance, or NaN for a cloud above                            \
-     *  @p ceiling points. */                                                                                          \
+     *  points to solve; else the first record holds its distance, or NaN for a row cloud above                        \
+     *  @p row_points points or a column cloud above @p column_points . */                                             \
     NUMKONG_DEVICE int nk_gromovwassersteins_warp_starts_f32_##vendor##_(                                              \
-        void const *a_packed, void const *b_packed, nk_u32_t ceiling, void *scratch, unsigned lane, int fitted,        \
-        nk_f64_t *records) {                                                                                           \
+        void const *a_packed, void const *b_packed, nk_u32_t row_points, nk_u32_t column_points, void *scratch,        \
+        unsigned lane, int fitted, nk_f64_t *records) {                                                                \
         for (int cell = 0; cell != 3 * nk_shapes_record_simt_k; ++cell)                                                \
             records[cell] = cell % nk_shapes_record_simt_k % 4 == 1 ? 1 : 0;                                           \
         int const swapped = nk_shapes_column_first_f32_simt_(a_packed, b_packed);                                      \
@@ -5090,7 +5075,8 @@ NUMKONG_DEVICE nk_f64_t nk_rmsds_pair_f64_simt_(void const *row_packed, void con
         nk_u32_t const rows = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)row_pack)->points;                     \
         nk_u32_t const columns = (nk_u32_t)((nk_shapes_packed_header_f64_t const *)column_pack)->points;               \
         nk_u32_t const largest = rows > columns ? rows : columns, arcs = rows + columns;                               \
-        if (largest > ceiling || !nk_shapes_packs_finite_f32_simt_(row_pack, column_pack)) {                           \
+        if ((swapped ? columns : rows) > row_points || (swapped ? rows : columns) > column_points ||                   \
+            !nk_shapes_packs_finite_f32_simt_(row_pack, column_pack)) {                                                \
             records[0] = nk_f64_nan_();                                                                                \
             return 0;                                                                                                  \
         }                                                                                                              \

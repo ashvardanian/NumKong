@@ -58,11 +58,11 @@ PyObject *api_hausdorffs_packed(PyObject *self, PyObject *const *args, Py_ssize_
 PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_wassersteinprocrustes_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_gromovwassersteins_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_chamfers_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_wassersteinprocrustes_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
-                                                   PyObject *kwnames);
-PyObject *api_gromovwassersteins_workspace_size(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
-                                                PyObject *kwnames);
+PyObject *api_chamfers_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_wassersteinprocrustes_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                     PyObject *kwnames);
+PyObject *api_gromovwassersteins_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                  PyObject *kwnames);
 
 extern char const doc_shapes_pack[];
 extern char const doc_shapes_pack_normalized[];
@@ -71,9 +71,9 @@ extern char const doc_hausdorffs_packed[];
 extern char const doc_chamfers_packed[];
 extern char const doc_wassersteinprocrustes_packed[];
 extern char const doc_gromovwassersteins_packed[];
-extern char const doc_chamfers_workspace_size[];
-extern char const doc_wassersteinprocrustes_workspace_size[];
-extern char const doc_gromovwassersteins_workspace_size[];
+extern char const doc_chamfers_packed_workspace[];
+extern char const doc_wassersteinprocrustes_packed_workspace[];
+extern char const doc_gromovwassersteins_packed_workspace[];
 
 #ifdef __cplusplus
 }

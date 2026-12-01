@@ -593,12 +593,12 @@ def metal_operands(generator: np.random.Generator, kind: str, stream: int | None
 def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: int | None = None) -> dict:
     """The `workspace=` a Metal transport kind needs, in unified memory, or nothing."""
     sizes = {
-        "wassersteinprocrustes": nk.wassersteinprocrustes_workspace_size,
-        "gromovwassersteins": nk.gromovwassersteins_workspace_size,
+        "wassersteinprocrustes": nk.wassersteinprocrustes_packed_workspace,
+        "gromovwassersteins": nk.gromovwassersteins_packed_workspace,
     }
     if kind not in sizes:
         return {}
-    bytes_needed = sizes[kind](packs, packs)
+    bytes_needed = sizes[kind](packs, packs).fastest_bytes
     return {"workspace": nk.zeros(bytes_needed, dtype="uint8").copy(capabilities=gpu, stream=stream)}
 
 
@@ -750,18 +750,21 @@ def test_limit_keeps_distances_within_it(capabilities, kind: str, dtype: str, np
 @pytest.mark.parametrize("kind", ["chamfers", "wassersteinprocrustes", "gromovwassersteins"])
 @pytest.mark.parametrize("threads", [1, 3])
 def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: int, np_rng: np.random.Generator):
-    """A caller's `workspace` of the queried size scores as the allocated one, and a short one raises."""
+    """A caller's `workspace` of either queried size scores as the allocated one, and a shorter one raises."""
     a = nk.shapes_pack([random_cloud(np_rng, size) for size in (9, 21, 14, 7)], dtype="float32")
     b = nk.shapes_pack([random_cloud(np_rng, size) for size in (17, 11)], dtype="float32")
     packed = getattr(nk, f"{kind}_packed")
-    size = getattr(nk, f"{kind}_workspace_size")(a, b, threads=threads, capabilities=capabilities)
-    workspace = np.zeros(size, dtype=np.uint8)
+    record = getattr(nk, f"{kind}_packed_workspace")(a, b, threads=threads, capabilities=capabilities)
+    assert isinstance(record, nk.Workspace)
     expected = np.asarray(packed(a, b, threads=threads, capabilities=capabilities))
-    distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
-    np.testing.assert_array_equal(distances, expected)
-    if size:
+    for size in (record.smallest_bytes, record.fastest_bytes):
+        workspace = np.zeros(size, dtype=np.uint8)
+        distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
+        np.testing.assert_array_equal(distances, expected)
+    if record.smallest_bytes:
         with pytest.raises(ValueError, match="workspace must be a writable"):
-            packed(a, b, workspace=workspace[: size - 1], threads=threads, capabilities=capabilities)
+            short = np.zeros(record.smallest_bytes - 1, dtype=np.uint8)
+            packed(a, b, workspace=short, threads=threads, capabilities=capabilities)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

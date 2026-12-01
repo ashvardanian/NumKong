@@ -343,7 +343,7 @@ Set intersection itself is often the workload.
 
 Shape kernels compare 3D point clouds of any size, with no correspondence between points: Chamfer, Hausdorff, Wasserstein-Procrustes, and Gromov-Wasserstein.
 Each cloud is packed once, centered and rotated onto its principal axes, and every kernel scores a list of row packs against a list of column packs.
-Packs are built one cloud at a time, so a caller passes whatever packs it holds as an array of pointers.
+Packs are built one cloud at a time, so a caller passes whatever packs it holds as an array of pointers and its count per side, then the most points among each side's packs, the same two sizes the workspace query takes.
 
 ```c
 nk_f32_t const query[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};          // 4 points
@@ -357,20 +357,23 @@ void *candidate_packed = aligned_alloc(alignment, (candidate_bytes + alignment -
 nk_shapes_pack_f32_best(query, 4, query_packed, capabilities, NULL);
 nk_shapes_pack_f32_best(candidate, 5, candidate_packed, capabilities, NULL);
 
-void const *rows[] = {query_packed}, *columns[] = {candidate_packed};
+void const *query_packs[] = {query_packed}, *candidate_packs[] = {candidate_packed};
 nk_f64_t chamfer = 0, procrustes = 0;
 nk_f32_t rotation[9]; // takes the candidate onto the query, through the centroids in the headers
-nk_size_t chamfer_bytes = 0;
-nk_chamfers_workspace_size_f32_best(4, 5, capabilities, &chamfer_bytes);
+nk_workspace_t chamfer_scratch = {0};
+nk_chamfers_packed_workspace_f32_best(4, 5, &chamfer_scratch, capabilities, NULL);
+nk_size_t const chamfer_bytes = chamfer_scratch.fastest_bytes;
 void *chamfer_workspace = aligned_alloc(alignment, (chamfer_bytes + alignment - 1) / alignment * alignment);
-nk_chamfers_packed_f32_best(rows, 1, columns, 1, &chamfer, sizeof(nk_f64_t), rotation, INFINITY, chamfer_workspace,
-                            chamfer_bytes, capabilities, NULL);
+nk_f64_t const unlimited = INFINITY;
+nk_chamfers_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &chamfer, sizeof(nk_f64_t), rotation, &unlimited,
+                            chamfer_workspace, chamfer_bytes, capabilities, NULL);
 
-nk_size_t workspace_bytes = 0;
-nk_wassersteinprocrustes_workspace_size_f32_best(4, 5, capabilities, &workspace_bytes);
+nk_workspace_t scratch = {0};
+nk_wassersteinprocrustes_packed_workspace_f32_best(4, 5, &scratch, capabilities, NULL);
+nk_size_t const workspace_bytes = scratch.fastest_bytes;
 void *workspace = aligned_alloc(alignment, (workspace_bytes + alignment - 1) / alignment * alignment);
-nk_wassersteinprocrustes_packed_f32_best(rows, 1, columns, 1, &procrustes, sizeof(nk_f64_t), NULL, workspace,
-                                         workspace_bytes, capabilities, NULL);
+nk_wassersteinprocrustes_packed_f32_best(query_packs, 1, candidate_packs, 1, 4, 5, &procrustes, sizeof(nk_f64_t), NULL,
+                                         workspace, workspace_bytes, capabilities, NULL);
 
 nk_f64_t query_radius = 0, candidate_radius = 0; // |query_radius - candidate_radius| bounds Hausdorff from below
 nk_shapes_packed_shape_f32_best(query_packed, NULL, NULL, NULL, NULL, NULL, &query_radius, capabilities, NULL);
@@ -438,10 +441,9 @@ A GPU capability, like `nk_dots_packed_bf16_ampere`, takes its CPU twin's argume
 Only the capability queries take an ordinal; the stream names the device for everything else.
 `nk_memory_allocate_unified_best` and `nk_memory_free_unified_best` hand out and return memory the host and that device both address, and `nk_stream_synchronize_best` waits for the stream.
 Batched kernels that may need scratch, like the packed and symmetric families and attention, take a `workspace, workspace_bytes` pair before the capabilities and never allocate.
-The `*_workspace_*` twin of the packed and symmetric families and of attention fills an `nk_workspace_t` for the given shape and the device of the stream the call will queue on.
+The `*_workspace_*` twin of the packed and symmetric families, of attention and of the shape kinds fills an `nk_workspace_t` for the given shape and the device of the stream the call will queue on.
 The call accepts `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not zero, every size between them, running one more unit of work at once per `bytes_per_slot` above `smallest_bytes`.
 Allocating `fastest_bytes` runs at full speed, and a zero `smallest_bytes` means a slower path runs without scratch.
-Shape `*_workspace_size_*` twins report bare bytes instead, and a zero-byte workspace runs their scratch-free path where the capability has one.
 
 ```c
 nk_size_t devices = 0;

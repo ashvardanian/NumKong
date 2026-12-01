@@ -684,7 +684,7 @@ The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` a
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
 `nk.ShapesPackedMatrix.pack_size(points, dtype)` returns the bytes one pack takes.
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
-Chamfer, Wasserstein-Procrustes and Gromov-Wasserstein allocate their workspace inside the call, or take a writable `workspace=` of `nk.chamfers_workspace_size(a, b, threads=threads)` bytes, with its `wassersteinprocrustes` and `gromovwassersteins` siblings.
+Chamfer, Wasserstein-Procrustes and Gromov-Wasserstein allocate their workspace inside the call, or take a writable `workspace=` of at least the `smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes` and `gromovwassersteins` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
 Every kind takes `out=`, a writable `[rows, columns]` buffer of its output dtype.
 Every kind takes `threads=`, splitting the cloud pairs into min(threads, rows × columns) windows with a workspace each, so one query against many clouds fills every worker, and both packing functions take it to split the clouds.

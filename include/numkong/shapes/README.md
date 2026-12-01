@@ -173,7 +173,7 @@ On 200 pools of real molecules the first skips 65% of random candidates and 16% 
 Hausdorff and Chamfer take a `limit` in their output type, by pointer in the public kernels and by value in device bodies.
 A distance up to the limit is exact, and past it a pair may stop early and report a lower bound that also lies past the limit, so infinity scores every pair.
 On walks of real conformers candidates cluster just past the radius, so Hausdorff, which one far point settles, gains the most, and Chamfer, which averages both directions, gains the least.
-SIMD capabilities score Chamfer's two directions in one sweep, keeping the shorter cloud's running minima in a workspace that `nk_chamfers_workspace_size_*` sizes, since $\|a - S b\| = \|b - S a\|$ for every sign pattern $S$.
+SIMD capabilities score Chamfer's two directions in one sweep, keeping the shorter cloud's running minima in a workspace that `nk_chamfers_packed_workspace_*` sizes, since $\|a - S b\| = \|b - S a\|$ for every sign pattern $S$.
 
 Two clouds rotated onto their own principal axes differ by at most a sign per axis, so Hausdorff and Chamfer compare them under the 8 sign patterns instead of searching rotations.
 4 patterns are rotations and 4 are reflections, and all 8 are kept, so mirror images score as equals and the determinant of the returned rotation tells them apart.
@@ -239,8 +239,8 @@ The two solvers share one region of a warp's state, as a pair runs only one of t
 The workspace holds pair slots, each a counter and the records of its flips and starts, plus the dense matrices of Gromov-Wasserstein, then the warps' states, and a call walks its pairs in chunks of as many pairs as it holds slots.
 No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then one launch takes their flips from a queue word, the largest clouds first, with each warp's state in the workspace, or in shared memory where that keeps as many warps resident.
 Clouds past one block's shared memory take teams of blocks over the workspace instead.
-The bytes of a workspace grow with the clouds it was sized for, which bounds its launches.
-Pack tables, packs, outputs and workspace are device memory, and a pair beyond the clouds its workspace was sized for gets a NaN.
+A launch sizes its states for the larger of `row_points` and `column_points`, refuses a workspace short of that, and takes as many pair slots as the workspace holds beside them, down to one.
+Pack tables, packs, outputs and workspace are device memory, so the host cannot check a pack against its side's size, and a pair above it gets a NaN.
 
 ### Canonical Pair Order
 

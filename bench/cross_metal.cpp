@@ -238,14 +238,15 @@ nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
         run_attention_rope<nk_e4m3_k>(env, "attention_rope_e4m3_metal", nk_attention_rope_e4m3_metal, backend);
         run_shapes_packed<nk_f16_k>(env, "rmsds_packed_f16_metal", backend, nk_rmsds_packed_f16_metal);
         run_shapes_packed<nk_f16_k>(env, "hausdorffs_packed_f16_metal", backend, nk_hausdorffs_packed_f16_metal);
-        run_shapes_packed<nk_f16_k>(env, "chamfers_packed_f16_metal", backend,
-                                    with_workspace(nk_chamfers_packed_f16_metal, nk_chamfers_workspace_size_f16_metal));
+        run_shapes_packed<nk_f16_k>(
+            env, "chamfers_packed_f16_metal", backend,
+            with_workspace(nk_chamfers_packed_f16_metal, nk_chamfers_packed_workspace_f16_metal));
         run_shapes_packed<nk_f16_k>(env, "wassersteinprocrustes_packed_f16_metal", backend,
                                     with_workspace(nk_wassersteinprocrustes_packed_f16_metal,
-                                                   nk_wassersteinprocrustes_workspace_size_f16_metal));
+                                                   nk_wassersteinprocrustes_packed_workspace_f16_metal));
         run_shapes_packed<nk_f16_k>(
             env, "gromovwassersteins_packed_f16_metal", backend,
-            with_workspace(nk_gromovwassersteins_packed_f16_metal, nk_gromovwassersteins_workspace_size_f16_metal));
+            with_workspace(nk_gromovwassersteins_packed_f16_metal, nk_gromovwassersteins_packed_workspace_f16_metal));
     }
 #if NUMKONG_TARGET_APPLE9
     if (enabled & nk_cap_apple9_k) {
@@ -433,8 +434,9 @@ nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
     if (!(enabled & nk_cap_apple10_k)) return nk::status_t::success_k;
     run_shapes_packed<nk_f16_k>(env, "rmsds_packed_f16_apple10", backend, nk_rmsds_packed_f16_apple10);
     run_shapes_packed<nk_f16_k>(env, "hausdorffs_packed_f16_apple10", backend, nk_hausdorffs_packed_f16_apple10);
-    run_shapes_packed<nk_f16_k>(env, "chamfers_packed_f16_apple10", backend,
-                                with_workspace(nk_chamfers_packed_f16_apple10, nk_chamfers_workspace_size_f16_apple10));
+    run_shapes_packed<nk_f16_k>(
+        env, "chamfers_packed_f16_apple10", backend,
+        with_workspace(nk_chamfers_packed_f16_apple10, nk_chamfers_packed_workspace_f16_apple10));
     run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_apple10", nk_dots_pack_size_nvfp4_apple10,
                                 nk_dots_pack_nvfp4_apple10, nk_dots_packed_nvfp4_apple10, backend);
     run_dots_symmetric<nk_nvfp4_k>(env, "dots_symmetric_nvfp4_apple10", nk_dots_symmetric_nvfp4_apple10, backend);
