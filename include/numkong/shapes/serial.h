@@ -1682,22 +1682,22 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
  *  the first arc within the tolerance of the block's least enters, as in every solver, and no
  *  rounding orders tied arcs. @c ties counts the second pass's stages: by tiles, then arc by arc
  *  through a tile that held a tied arc. Pivots shift potentials in place, so for @c f64 clouds a
- *  sweep is followed by others from potentials walked afresh, until one pivots nothing, and
- *  @c shipped sums the mass the pivots moved. One assignment between equal clouds by successive
- *  shortest paths, shared by every capability, which relaxes the rows it hands out in its own
- *  lanes. Each of n row points ships to one column point over arcs that cost as the network
- *  simplex's do. Row and column potentials u and v keep every reduced cost c − u − v at zero or
- *  above, and a match's at zero. A solve first prices each row from u = 0 with every column open,
- *  taking its least c − v as u, releasing a match that another column undercuts by more than the
- *  tolerance and matching a free row to its least column while that is free; so the same pass seeds
- *  a first solve, where nothing is matched, and repairs a later one after the costs moved. Each row
- *  left free then runs Dijkstra over the reduced costs, relaxing the rows it reaches through the
- *  columns it closes until it closes a free one, lifts the potentials of all it reached by their
- *  distance below that column's and matches along the path back. @c shipped counts the matches a
- *  solve made. The state lies over a transport workspace: u, v, the distances and an infinity per
- *  closed column in its potentials, @c points_stride apart, and in the tree's arrays, as 64-bit
- *  lanes, the matches of rows and of columns, the closed columns in order and the row each column
- *  was reached from. */
+ *  certifying sweep follows, from compensated potentials walked afresh after each pivot, which
+ *  @c pivots counts between walks, and @c shipped sums the mass moved. One assignment between equal
+ *  clouds by successive shortest paths, shared by every capability, which relaxes the rows it hands
+ *  out in its own lanes. Each of n row points ships to one column point over arcs that cost as the
+ *  network simplex's do. Row and column potentials u and v keep every reduced cost c − u − v at
+ *  zero or above, and a match's at zero. A solve first prices each row from u = 0 with every column
+ *  open, taking its least c − v as u, releasing a match that another column undercuts by more than
+ *  the tolerance and matching a free row to its least column while that is free; so the same pass
+ *  seeds a first solve, where nothing is matched, and repairs a later one after the costs moved.
+ *  Each row left free then runs Dijkstra over the reduced costs, relaxing the rows it reaches
+ *  through the columns it closes until it closes a free one, lifts the potentials of all it reached
+ *  by their distance below that column's and matches along the path back. @c shipped counts the
+ *  matches a solve made. The state lies over a transport workspace: u, v, the distances and an
+ *  infinity per closed column in its potentials, @c points_stride apart, and in the tree's arrays,
+ *  as 64-bit lanes, the matches of rows and of columns, the closed columns in order and the row
+ *  each column was reached from. */
 #define nk_define_shapes_workspace_(input_type, math_type)                                                             \
     typedef struct nk_shapes_workspace_##input_type##_serial_t {                                                       \
         nk_##math_type##_t *row_points, *column_points, *rotated_points;                                               \
@@ -1820,7 +1820,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
         simplex->row = 0, simplex->column = 0, simplex->tile = 0;                                                      \
         simplex->tolerance = tolerance, simplex->entering_cost = -tolerance;                                           \
         simplex->entering_row = 0, simplex->entering_column = 0, simplex->ties = 0;                                    \
-        simplex->shipped = 0, simplex->pivots = 1;                                                                     \
+        simplex->shipped = 0, simplex->pivots = 0;                                                                     \
     }                                                                                                                  \
     /* Brings the priced entering arc into the tree, cuts the blocking one and updates the depths                      \
      *  and potentials of the subtree it cut off. Returns the mass it moved around the cycle. */                       \
@@ -2096,14 +2096,6 @@ NUMKONG_INLINE void nk_shapes_tree_potentials_compensated_serial_(nk_u32_t const
     }
 }
 
-/** Returns 1 before the first sweep and after each one that pivoted, whose potentials the caller
- *  walks afresh from the tree, or 0 once a sweep from fresh potentials found the plan optimal. */
-NUMKONG_INLINE int nk_shapes_simplex_next_sweep_f64_serial_(nk_shapes_simplex_f64_serial_t *simplex) {
-    if (!simplex->pivots) return 0;
-    simplex->pivots = 0, simplex->scanned = 0, simplex->tile = 0;
-    return 1;
-}
-
 /** For @c f64 clouds, whose lifts round past the tolerance: 1 after a sweep that matched anything,
  *  whose rows the caller prices again from the plan it left, or 0 once pricing kept every match. */
 NUMKONG_INLINE int nk_shapes_assignment_next_sweep_f64_serial_(nk_shapes_assignment_f64_serial_t *assignment) {
@@ -2243,29 +2235,32 @@ NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_f64_serial_(nk_shapes_workspac
 }
 
 /** Like @c nk_shapes_network_simplex_f64_serial_ with the plan certified in compensated sums, for
- *  @c f64 clouds: the first sweep pivots on plain reduced costs, and each later one walks the
- *  potentials and prices compensated, until one pivots nothing. */
+ *  @c f64 clouds: the first sweep pivots on plain reduced costs, and the certifying sweep prices
+ *  compensated from potentials walked afresh after every pivot. */
 NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_compensated_f64_serial_(nk_shapes_workspace_f64_serial_t const *views,
                                                                           nk_f64_t const *gradient, nk_size_t rows,
                                                                           nk_size_t columns, nk_f64_t tolerance) {
     nk_shapes_simplex_f64_serial_t simplex;
     nk_shapes_simplex_start_f64_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
                                         tolerance);
-    nk_shapes_simplex_next_sweep_f64_serial_(&simplex);
     nk_shapes_tree_costs_f64_serial_(views, gradient, rows, columns);
     nk_shapes_tree_potentials_f64_serial_(views->tree, views->tree_stride, views->potential, rows);
     while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
         nk_shapes_price_tile_f64_serial_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
                                          &simplex.entering_cost, &simplex.entering_row, &simplex.entering_column);
     // The certifying sweep runs even when plain pricing kept the plan
-    simplex.pivots = 1;
-    while (nk_shapes_simplex_next_sweep_f64_serial_(&simplex)) {
-        nk_shapes_tree_costs_f64_serial_(views, gradient, rows, columns);
-        nk_shapes_tree_potentials_compensated_serial_(views->tree, views->tree_stride, views->potential, rows, columns);
-        while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
-            nk_shapes_price_tile_compensated_f64_serial_(views, gradient, rows, columns, simplex.row, simplex.column,
-                                                         simplex.tile, &simplex.entering_cost, &simplex.entering_row,
-                                                         &simplex.entering_column);
+    simplex.scanned = 0, simplex.tile = 0, simplex.pivots = 1;
+    while (nk_shapes_simplex_next_tile_f64_serial_(&simplex)) {
+        // A pivot shifts only the high parts, which absorb a shift below half their ulp
+        if (simplex.pivots) {
+            simplex.pivots = 0;
+            nk_shapes_tree_costs_f64_serial_(views, gradient, rows, columns);
+            nk_shapes_tree_potentials_compensated_serial_(views->tree, views->tree_stride, views->potential, rows,
+                                                          columns);
+        }
+        nk_shapes_price_tile_compensated_f64_serial_(views, gradient, rows, columns, simplex.row, simplex.column,
+                                                     simplex.tile, &simplex.entering_cost, &simplex.entering_row,
+                                                     &simplex.entering_column);
     }
     return simplex.shipped;
 }

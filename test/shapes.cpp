@@ -627,8 +627,82 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
             bound = std::sqrt(bound);
         }
         if (run(rows, columns, results, rotations))
-            stats.expect_true(to_double(results[0]) >= bound * (1 - 0x1p-40) && bound >= 0x1p80 * (1 - 0x1p-40),
+            stats.expect_true(std::isfinite(to_double(results[0])) && to_double(results[0]) >= bound * (1 - 0x1p-40) &&
+                                  bound >= 0x1p80 * (1 - 0x1p-40),
                               "a public lower bound passes the distance across the rescale");
+    }
+
+    // Two far points beside small tied ones leave reduced costs below the potentials' ulp, so the
+    // certifying sweep refreshes compensated potentials after every pivot, for points or a gradient
+    if constexpr (std::is_same_v<scalar_t, f64_t> &&
+                  (kind_ == wassersteinprocrustes_k || kind_ == gromovwassersteins_k)) {
+        static constexpr nk_f64_t points[34][3] = {{0x1.d78p+21, 0x1.a7p+21, 0x1.6cp+21},
+                                                   {-0x1.08p+18, -0x1.b687p+18, 0x1.5d55p+21},
+                                                   {-0x1.1ep-2, 0x1.4p-3, -0x1.6p-4},
+                                                   {0x1.b8p-4, -0x1.e7p-2, 0x1.a7p-8},
+                                                   {-0x1.8p-3, 0x1.cp-4, -0x1p-4},
+                                                   {0x1p-3, 0x1.4p-2, -0x1.6p-4},
+                                                   {0x1.e8p-2, -0x1p-3, 0x1.cp-8},
+                                                   {-0x1p-2, 0x1.6p-2, 0x1.cp-4},
+                                                   {0x1.afp-2, -0x1.91p-2, -0x1.86p-2},
+                                                   {0x1p-1, -0x1p-1, -0x1.ep-4},
+                                                   {0x1.e1p-2, 0x1.28p-4, -0x1.04cp-2},
+                                                   {0x1.9p-2, -0x1p-1, -0x1.8p-4},
+                                                   {0x1.3e4p+20, 0x1p+13, -0x1.34p+19},
+                                                   {-0x1.00ep+20, -0x1.53p+19, 0x1.6cp+17},
+                                                   {-0x1.74p-3, -0x1.51p-2, -0x1.56p-4},
+                                                   {0x1.6p-2, -0x1.9p-4, 0x1.94p-3},
+                                                   {0x1.4p-2, 0x1.5bp-2, -0x1.aep-3},
+                                                   {0x1.ap-2, -0x1.8p-4, -0x1.4p-4},
+                                                   {-0x1.b8p-6, -0x1.50cp-2, 0x1.3p-2},
+                                                   {-0x1.74ee6fb8p-3, -0x1.36791cp-2, 0x1.93a63p-3},
+                                                   {0x1.6d9d2p-2, 0x1.900f922p-2, 0x1.65396fcp-2},
+                                                   {0x1.6d9d27ep-2, -0x1.cebb614p-2, -0x1.563488p-4},
+                                                   {-0x1.36b87ap-4, -0x1.6p-2, 0x1.70db438p-2},
+                                                   {-0x1.785043p-6, -0x1.c23ab2p-4, -0x1.99ffdap-4},
+                                                   {-0x1.74p-3, -0x1.8p-4, 0x1.ap-3},
+                                                   {0x1.8p-2, 0x1p-2, -0x1p-4},
+                                                   {0x1.4p-2, -0x1p-10, -0x1p-3},
+                                                   {-0x1.3p-3, 0x1.34p-4, 0x1.f8p-3},
+                                                   {0x1.cp-2, -0x1p-5, 0x1.52p-2},
+                                                   {0x1.7p-2, -0x1.8p-4, -0x1.5p-4},
+                                                   {-0x1.ap-3, 0x1.dp-2, -0x1p-4},
+                                                   {-0x1.74p-3, -0x1p-3, 0x1.cp-3},
+                                                   {0x1.6ep-2, 0x1.4p-2, 0x1.94p-3},
+                                                   {-0x1.28p-2, -0x1.6p-2, -0x1.1p-2}};
+        nk::vector<scalar_t> row_cloud[1] = {make_vector<scalar_t>(12 * 3)};
+        nk::vector<scalar_t> column_cloud[1] = {make_vector<scalar_t>(22 * 3)};
+        for (std::size_t i = 0; i != 12 * 3; ++i) row_cloud[0][i] = narrow<scalar_t>(points[i / 3][i % 3]);
+        for (std::size_t i = 0; i != 22 * 3; ++i) column_cloud[0][i] = narrow<scalar_t>(points[12 + i / 3][i % 3]);
+        auto const rows = pack_clouds(row_cloud, pack_size, pack, stats);
+        auto const columns = pack_clouds(column_cloud, pack_size, pack, stats);
+        if (run(rows, columns, results, rotations)) {
+            reference_cloud_t const row = shapes_pack_reference<scalar_t, reference_t, pack_k>(
+                row_cloud[0].raw_values_data(), 12);
+            reference_cloud_t const column = shapes_pack_reference<scalar_t, reference_t, pack_k>(
+                column_cloud[0].raw_values_data(), 22);
+            nk_f64_t const entry_bound = shapes_rotation_bound<scalar_t, kind_>(0);
+            bool finite = std::isfinite(to_double(results[0]));
+            for (std::size_t entry = 0; entry != 9; ++entry) finite &= std::isfinite(rotations[entry]);
+            stats.expect_true(finite && orthogonality(&rotations[0]) <= 4 * entry_bound,
+                              "finite clouds gave a non-finite distance or a non-orthogonal rotation");
+            // Wasserstein-Procrustes may settle in another optimum, so judge it at its rotation
+            constexpr bool own_rotation_k = kind_ == wassersteinprocrustes_k;
+            reference_t expected {};
+            if constexpr (own_rotation_k)
+                expected = reference_t(rotation_fit<kind_>(row, column, &rotations[0], scalar_t::dtype()));
+            else
+                stats.expect_status(shapes_transport_reference<scalar_t, kind_, pack_k, reference_t, reference_t>(
+                    cloud_spans(row_cloud), cloud_spans(column_cloud), &expected, sizeof(reference_t), nullptr));
+            nk_f64_t const column_radius = to_double(column.max_radius);
+            nk_f64_t const displacement = shapes_storage_bound<scalar_t, kind_>(row) +
+                                          shapes_storage_bound<scalar_t, kind_>(column);
+            nk_f64_t const bound = shapes_distance_bound<scalar_t, kind_>(12, 22, to_double(row.max_radius),
+                                                                          column_radius, to_double(expected),
+                                                                          displacement) +
+                                   (own_rotation_k ? 3 * entry_bound * column_radius : 0);
+            stats.accumulate_bounded(distance_t::from_raw(results[0]), expected, bound);
+        }
     }
 
     // A NaN or infinite coordinate makes every distance and rotation it touches NaN, against finite

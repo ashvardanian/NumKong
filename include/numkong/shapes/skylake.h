@@ -952,29 +952,32 @@ NUMKONG_INLINE void nk_shapes_price_tile_compensated_f64_skylake_(nk_shapes_work
 }
 
 /** Like @c nk_shapes_network_simplex_f64_skylake_ with the plan certified in compensated sums, for
- *  @c f64 clouds: the first sweep pivots on plain reduced costs, and each later one walks the
- *  potentials and prices compensated, until one pivots nothing. */
+ *  @c f64 clouds: the first sweep pivots on plain reduced costs, and the certifying sweep prices
+ *  compensated from potentials walked afresh after every pivot. */
 NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_compensated_f64_skylake_(
     nk_shapes_workspace_f64_serial_t const *views, nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
     nk_f64_t tolerance) {
     nk_shapes_simplex_f64_serial_t simplex;
     nk_shapes_simplex_start_f64_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
                                         tolerance);
-    nk_shapes_simplex_next_sweep_f64_serial_(&simplex);
     nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
     nk_shapes_tree_potentials_f64_serial_(views->tree, views->tree_stride, views->potential, rows);
     while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
         nk_shapes_price_tile_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
                                           &simplex.entering_cost, &simplex.entering_row, &simplex.entering_column);
     // The certifying sweep runs even when plain pricing kept the plan
-    simplex.pivots = 1;
-    while (nk_shapes_simplex_next_sweep_f64_serial_(&simplex)) {
-        nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
-        nk_shapes_tree_potentials_compensated_serial_(views->tree, views->tree_stride, views->potential, rows, columns);
-        while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
-            nk_shapes_price_tile_compensated_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column,
-                                                          simplex.tile, &simplex.entering_cost, &simplex.entering_row,
-                                                          &simplex.entering_column);
+    simplex.scanned = 0, simplex.tile = 0, simplex.pivots = 1;
+    while (nk_shapes_simplex_next_tile_f64_serial_(&simplex)) {
+        // A pivot shifts only the high parts, which absorb a shift below half their ulp
+        if (simplex.pivots) {
+            simplex.pivots = 0;
+            nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
+            nk_shapes_tree_potentials_compensated_serial_(views->tree, views->tree_stride, views->potential, rows,
+                                                          columns);
+        }
+        nk_shapes_price_tile_compensated_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column,
+                                                      simplex.tile, &simplex.entering_cost, &simplex.entering_row,
+                                                      &simplex.entering_column);
     }
     return simplex.shipped;
 }
