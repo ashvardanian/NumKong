@@ -60,7 +60,8 @@ parallel = ["dep:forkunion", "std"]
 std = ["alloc"]
 
 [dependencies]
-forkunion = { version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", optional = true }
+# The rev USearch, UStore, UCall and UForm pin, so a crate depending on both resolves one ForkUnion source.
+forkunion = { version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", rev = "77e367475a12d8895ffcbd73e2ec63fde7ad4eb7", optional = true }
 
 [dev-dependencies]
 half = { version = "2.6.0" }
