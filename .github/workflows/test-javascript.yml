@@ -12,7 +12,7 @@ env:
   WASMER_VERSION: v7.5.0
   WASMTIME_VERSION: v50.0.1
   # wasi-threads runs on Wasmtime 46 and older, so the threaded rows take the 36 LTS line.
-  WASMTIME_THREADS_VERSION: v36.0.20
+  WASMTIME_THREADS_VERSION: v36.0.23
 
 jobs:
   test_nodejs:
@@ -161,6 +161,9 @@ jobs:
           command: |
             curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version "${{ matrix.runtime == 'standalone-threads' && env.WASMTIME_THREADS_VERSION || env.WASMTIME_VERSION }}"
             "$HOME/.wasmtime/bin/wasmtime" --version
+            if [ "${{ matrix.runtime }}" = standalone-threads ]; then
+              ln -sf wasmtime "$HOME/.wasmtime/bin/wasmtime-threads"
+            fi
 
       # `test/wasm.mjs` and the browser pages load the modules from each preset's build directory by name.
       - name: Build Emscripten Module

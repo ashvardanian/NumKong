@@ -815,7 +815,7 @@ if (NUMKONG_BUILD_PYTHON)
     set_target_properties(numkong_python PROPERTIES C_VISIBILITY_PRESET hidden)
     if (APPLE)
         target_link_options(numkong_python PRIVATE "LINKER:-exported_symbol,_PyInit__numkong")
-    elseif (NOT MSVC)
+    elseif (NOT WIN32) # ? PE exports only what `dllexport` marks, and MinGW `lld` rejects the flag
         target_link_options(numkong_python PRIVATE "LINKER:--exclude-libs,ALL")
     endif ()
     install(TARGETS numkong_python DESTINATION numkong COMPONENT numkong_python)

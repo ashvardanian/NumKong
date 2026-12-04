@@ -96,22 +96,21 @@ if (DEFINED LLVM_ROOT)
     set(CMAKE_CXX_COMPILER "${numkong_llvm_bin_}/clang++")
     set(CMAKE_AR "${numkong_llvm_bin_}/llvm-ar")
     set(CMAKE_RANLIB "${numkong_llvm_bin_}/llvm-ranlib")
-    if (EXISTS "${numkong_llvm_bin_}/ld.lld")
-        set(CMAKE_LINKER "${numkong_llvm_bin_}/ld.lld")
-    endif ()
 else ()
     find_program(CMAKE_C_COMPILER clang REQUIRED)
     find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
     find_program(CMAKE_AR llvm-ar REQUIRED)
     find_program(CMAKE_RANLIB llvm-ranlib REQUIRED)
-    find_program(CMAKE_LINKER ld.lld)
 endif ()
+# The host's GNU linker reads no LLVM bitcode for another architecture, which link-time optimization leaves.
+set(CMAKE_LINKER_TYPE LLD)
 
 if (DEFINED RISCV_SYSROOT)
     set(CMAKE_SYSROOT "${RISCV_SYSROOT}")
 endif ()
 set(CMAKE_C_COMPILER_TARGET "${RISCV_TARGET}")
 set(CMAKE_CXX_COMPILER_TARGET "${RISCV_TARGET}")
+set(CMAKE_ASM_COMPILER_TARGET "${RISCV_TARGET}")
 
 # No `-march` here: `CMakeLists.txt` pins the dispatch floor with
 # `add_compile_options(-march=rv64gc)`, which lands after `CMAKE_C_FLAGS` and wins. `-mabi` is the

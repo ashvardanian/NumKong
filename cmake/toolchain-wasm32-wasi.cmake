@@ -50,6 +50,7 @@ set(NUMKONG_MARCH "v128" CACHE STRING "WebAssembly SIMD capability of this modul
 
 set(CMAKE_C_FLAGS_INIT "--target=wasm32-wasip1")
 set(CMAKE_CXX_FLAGS_INIT "--target=wasm32-wasip1 -fno-exceptions")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,-z,stack-size=1048576")
 
 # Optimization flags.
 set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG")

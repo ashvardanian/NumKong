@@ -79,22 +79,21 @@ if (DEFINED LLVM_ROOT)
     set(CMAKE_CXX_COMPILER "${numkong_llvm_bin_}/clang++")
     set(CMAKE_AR "${numkong_llvm_bin_}/llvm-ar")
     set(CMAKE_RANLIB "${numkong_llvm_bin_}/llvm-ranlib")
-    if (EXISTS "${numkong_llvm_bin_}/ld.lld")
-        set(CMAKE_LINKER "${numkong_llvm_bin_}/ld.lld")
-    endif ()
 else ()
     find_program(CMAKE_C_COMPILER clang REQUIRED)
     find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
     find_program(CMAKE_AR llvm-ar REQUIRED)
     find_program(CMAKE_RANLIB llvm-ranlib REQUIRED)
-    find_program(CMAKE_LINKER ld.lld)
 endif ()
+# The host's GNU linker reads no LLVM bitcode for another architecture, which link-time optimization leaves.
+set(CMAKE_LINKER_TYPE LLD)
 
 if (DEFINED AARCH64_SYSROOT)
     set(CMAKE_SYSROOT "${AARCH64_SYSROOT}")
 endif ()
 set(CMAKE_C_COMPILER_TARGET "${AARCH64_TRIPLE}")
 set(CMAKE_CXX_COMPILER_TARGET "${AARCH64_TRIPLE}")
+set(CMAKE_ASM_COMPILER_TARGET "${AARCH64_TRIPLE}")
 
 # No `-march` here: `CMakeLists.txt` pins the dispatch floor with `-march=armv8-a`, and each kit
 # picks its own instructions per function.

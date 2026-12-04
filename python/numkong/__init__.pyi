@@ -5,8 +5,9 @@ Author: Ash Vardanian
 Date: August 3, 2024
 """
 
+from collections.abc import Buffer
 from enum import IntFlag
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack, overload
 
 # Many annotation features depend on the Python version:
 # - `typing.TypeAlias` type aliases are supported in Python 3.10-3.11.
@@ -216,10 +217,10 @@ type _MiniFloatType = (
     type[bfloat16] | type[float16] | type[float8_e4m3] | type[float8_e5m2] | type[float6_e2m3] | type[float6_e3m2]
 )
 
-type _BufferType = NDArray[Any] | memoryview
+type _BufferType = NDArray[Any] | Buffer
 """Buffer-compatible tensor inputs accepted by most functions."""
 
-class Tensor(memoryview):
+class Tensor:
     """N-dimensional tensor type returned by NumKong operations.
 
     Supports NumPy-like properties and buffer protocol for interoperability.
@@ -275,8 +276,16 @@ class Tensor(memoryview):
         """Iterate over the first dimension."""
         ...
 
-    def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> float | Tensor:
+    @overload
+    def __getitem__(self, key: slice, /) -> Tensor: ...
+
+    @overload
+    def __getitem__(self, key: int | tuple[int | slice, ...], /) -> float | Tensor:
         """Get an element or sub-tensor by index or slice."""
+        ...
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        """View the tensor's bytes where its allocation allows host access."""
         ...
 
     def __repr__(self) -> str:

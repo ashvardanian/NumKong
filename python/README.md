@@ -702,7 +702,9 @@ The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` a
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
 Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
-Every kind takes `out=`, a writable `[rows, columns]` buffer of its output dtype.
+Every kind takes `out=`, a writable C-contiguous `[rows, columns]` buffer of its output dtype.
+Float16 packs write `float32` and float32 packs write `float64`.
+To reuse storage across different batch sizes, take the required prefix of a flat buffer and then reshape it to the current result dimensions.
 Every kind takes `threads=`, splitting the cloud pairs into min(threads, rows × columns) windows with a workspace each, so one query against many clouds fills every worker, and both packing functions take it to split the clouds.
 
 Packs need no GPU kernel: the host gathers them, and `copy` places the table and every pack in one block of unified memory on the GPU the mask names.
@@ -726,6 +728,8 @@ distances = nk.zeros((n, n), dtype="float32").copy(capabilities=gpu)
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5)
 nk.synchronize(gpu)
 ```
+
+Keep the output and its operands alive through synchronization, then read or reuse the output.
 
 ## Chain Alignments
 
