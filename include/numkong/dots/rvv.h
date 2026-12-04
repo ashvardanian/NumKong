@@ -2012,6 +2012,17 @@ NUMKONG_INLINE nk_size_t nk_dots_pack_layout_b32_rvv_(void *b_packed, nk_size_t 
     return depth_padded;
 }
 
+/** The BF16 values of packed column @p column, read as the upper halves of the F32 rows the pack
+ *  widens them into, which hold them exactly. */
+NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_rvv_(void const *b_packed, nk_size_t column) {
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_bf16_strided_t const column_values = {(nk_byte_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
+                                                 column * header->depth_padded_values * sizeof(nk_f32_t) +
+                                                 sizeof(nk_bf16_t),
+                                             2 * sizeof(nk_f32_t), sizeof(nk_f32_t)};
+    return column_values;
+}
+
 #if NUMKONG_TARGET_RVV
 #if NUMKONG_FAMILY_DOTS
 
@@ -2679,17 +2690,6 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_rvv(nk_bf16_t const *b, nk_size_t colu
         norms[column] = nk_dots_reduce_sumsq_bf16_rvv_(src, depth, sizeof(nk_bf16_t));
     }
     return nk_success_k;
-}
-
-/** The BF16 values of packed column @p column, read as the upper halves of the F32 rows the pack
- *  widens them into, which hold them exactly. */
-NUMKONG_INLINE nk_bf16_strided_t nk_cross_packed_column_bf16_rvv_(void const *b_packed, nk_size_t column) {
-    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    nk_bf16_strided_t const column_values = {(nk_byte_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
-                                                 column * header->depth_padded_values * sizeof(nk_f32_t) +
-                                                 sizeof(nk_bf16_t),
-                                             2 * sizeof(nk_f32_t), sizeof(nk_f32_t)};
-    return column_values;
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_rvv(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,

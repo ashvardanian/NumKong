@@ -752,10 +752,10 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_refine_f16_serial_(void const *query, void con
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their BF16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                             nk_size_t query_index, nk_size_t document_start,
-                                                             nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                             nk_size_t depth, nk_f32_t *best_cosine) {
+NUMKONG_OUTLINED void nk_maxsim_refine_candidates_bf16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                               nk_size_t query_index, nk_size_t document_start,
+                                                               nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                               nk_size_t depth, nk_f32_t *best_cosine) {
     for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
         nk_size_t const document_index = document_start + candidates[candidate_index];
         nk_f32_t const dot = nk_maxsim_refine_bf16_serial_(
@@ -826,10 +826,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_serial( //
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their F32 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_serial_(nk_maxsim_packed_regions_f64_t const *regions,
-                                                            nk_size_t query_index, nk_size_t document_start,
-                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                            nk_size_t depth, nk_f64_t *best_cosine) {
+NUMKONG_OUTLINED void nk_maxsim_refine_candidates_f32_serial_(nk_maxsim_packed_regions_f64_t const *regions,
+                                                              nk_size_t query_index, nk_size_t document_start,
+                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                              nk_size_t depth, nk_f64_t *best_cosine) {
     for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
         nk_size_t const document_index = document_start + candidates[candidate_index];
         nk_f64_t const dot = nk_maxsim_refine_f32_serial_(
@@ -901,10 +901,10 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_serial( //
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their F16 originals and raises @p best_cosine to the best of them. */
-NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
-                                                            nk_size_t query_index, nk_size_t document_start,
-                                                            nk_u32_t const *candidates, nk_size_t candidate_count,
-                                                            nk_size_t depth, nk_f32_t *best_cosine) {
+NUMKONG_OUTLINED void nk_maxsim_refine_candidates_f16_serial_(nk_maxsim_packed_regions_f32_t const *regions,
+                                                              nk_size_t query_index, nk_size_t document_start,
+                                                              nk_u32_t const *candidates, nk_size_t candidate_count,
+                                                              nk_size_t depth, nk_f32_t *best_cosine) {
     for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
         nk_size_t const document_index = document_start + candidates[candidate_index];
         nk_f32_t const dot = nk_maxsim_refine_f16_serial_(

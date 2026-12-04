@@ -45,6 +45,7 @@
 #include <cctype>  // `std::tolower`
 #include <cmath>   // `std::fabs`, `std::isnan`, `std::ldexp`, `std::ilogb`
 #include <cstddef> // `std::ptrdiff_t`
+#include <cfenv>   // `std::feclearexcept`, `std::fetestexcept`
 #include <cstdint> // `std::uint64_t`, `std::int32_t`, `std::int64_t`
 #include <cstdio>  // `std::FILE`, `std::fflush`, `stdout`, `stderr`
 #include <cstdlib> // `std::abort`, `std::exit`, `std::getenv`, `std::strtod`
@@ -2178,6 +2179,22 @@ inline void report_special_failure(char const *operation, special_case_t const &
                                    double observed, double expected) noexcept {
     expect_true(false, "sweep {}: {} {} at a {} position, element {}: observed {} expected {}", operation, sweep.value,
                 sweep.placement, sweep.position, index, observed, expected);
+}
+
+/** Clears @c FE_INVALID before a kernel call, where WebAssembly keeps no exception flags. */
+inline void clear_invalid_flag() noexcept {
+#if defined(FE_INVALID)
+    std::feclearexcept(FE_INVALID);
+#endif
+}
+
+/** Whether a kernel raised @c FE_INVALID since @ref clear_invalid_flag; never without flags. */
+inline bool raised_invalid_flag() noexcept {
+#if defined(FE_INVALID)
+    return std::fetestexcept(FE_INVALID) != 0;
+#else
+    return false;
+#endif
 }
 
 #pragma endregion Special Values

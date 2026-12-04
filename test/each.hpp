@@ -11,7 +11,6 @@
 #ifndef NUMKONG_TEST_EACH_HPP
 #define NUMKONG_TEST_EACH_HPP
 
-#include <cfenv>   // `std::fetestexcept`
 #include <cmath>   // `std::sqrt`, `std::exp`, `std::fabs`, `std::isnan`
 #include <cstring> // `std::memcmp`
 
@@ -531,14 +530,14 @@ error_stats_t test_swiglu(swiglu_kernel_type_ swiglu_fn) {
                  y = make_vector<scalar_t>(backend, width);
             for (std::size_t index = 0; index < width; index++)
                 gate[index] = narrow<scalar_t>(gate_value), up[index] = narrow<scalar_t>(up_value);
-            std::feclearexcept(FE_INVALID);
+            clear_invalid_flag();
             backend.call(swiglu_fn, gate.raw_values_data(), up.raw_values_data(), y.raw_values_data(), std::size_t(1),
                          width, width * sizeof(scalar_t), width * sizeof(scalar_t), width * sizeof(scalar_t),
                          case_gate_scale, case_output_scale);
             if (!stats.expect_status(backend.synchronize())) return false;
             if constexpr (std::is_same_v<backend_type_, host_backend_t>)
                 if (std::isfinite(gate_value * up_value * case_gate_scale * case_output_scale) &&
-                    !stats.expect_true(!std::fetestexcept(FE_INVALID), "SwiGLU raises FE_INVALID on finite factors"))
+                    !stats.expect_true(!raised_invalid_flag(), "SwiGLU raises FE_INVALID on finite factors"))
                     return false;
             double const expected = !std::isnan(exact) ? exact
                                                        : silu_reference(to_double(gate[0]) * case_gate_scale) *
@@ -1260,13 +1259,13 @@ error_stats_t test_crossentropy(kernel_type_ kernel) {
             auto outputs = gradient.raw_values_data();
             if constexpr (std::is_same_v<scalar_t, f32_t>)
                 if (in_place) outputs = logits.raw_values_data();
-            std::feclearexcept(FE_INVALID);
+            clear_invalid_flag();
             backend.call(kernel, logits.raw_values_data(), targets.raw_values_data(), losses.raw_values_data(), nullptr,
                          outputs, std::size_t(1), wide, wide * sizeof(scalar_t), wide * sizeof(nk_f32_t), row_scale);
             if (!stats.expect_status(backend.synchronize())) return;
             if constexpr (std::is_same_v<backend_type_, host_backend_t>)
                 if (std::isfinite(row_scale) &&
-                    !stats.expect_true(!std::fetestexcept(FE_INVALID), "cross-entropy raises FE_INVALID"))
+                    !stats.expect_true(!raised_invalid_flag(), "cross-entropy raises FE_INVALID"))
                     return;
             double maximum = -infinity, sum = 0, others = 0, gap = 0;
             for (std::size_t col = 0; col < wide; col++) maximum = nk::max_of(maximum, inputs[col]);
