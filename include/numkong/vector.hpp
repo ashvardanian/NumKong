@@ -611,11 +611,15 @@ struct vector_span {
 #pragma region Byte Views
 
 /** The bytes a contiguous typed @p view spans, one byte apart, as @c std::as_bytes takes a span;
- *  empty when the view is strided or ends mid-value. */
+ *  empty when the view is strided, ends mid-value, or spans more bytes than the largest
+ *  @c std::ptrdiff_t can count. */
 template <typename value_type_>
 constexpr vector_view<std::byte> as_bytes(vector_view<value_type_> view) noexcept {
     if (!view.is_contiguous() || !fills_whole_values_<value_type_>(view.size())) return {};
-    return {view.byte_data(), view.size() / dimensions_per_value<value_type_>() * sizeof(value_type_), 1};
+    std::size_t const values = view.size() / dimensions_per_value<value_type_>();
+    if (values > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(value_type_))
+        return {};
+    return {view.byte_data(), values * sizeof(value_type_), 1};
 }
 
 /** The read-only bytes a contiguous typed @p span spans, as @ref as_bytes of its view. */

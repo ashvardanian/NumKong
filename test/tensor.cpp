@@ -1394,6 +1394,17 @@ error_stats_t test_byte_views() {
     stats.expect_true(bytes.byte_data() == matrix.byte_data(), "matrix bytes alias the matrix");
     stats.expect_true(nk::as_bytes(matrix).byte_data() == matrix.byte_data(), "read-only bytes of a span");
 
+    constexpr std::size_t matrix_row_bytes = 2 * sizeof(nk::f32_t);
+    std::size_t const oversized_rows =
+        static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / matrix_row_bytes + 1;
+    nk::tensor_view<nk::f32_t, 2> const oversized_matrix(
+        values, std::array<std::size_t, 2> {oversized_rows, 2},
+        std::array<std::ptrdiff_t, 2> {matrix_row_bytes, sizeof(nk::f32_t)});
+    auto const oversized_matrix_bytes = nk::as_bytes(oversized_matrix);
+    stats.expect_true(oversized_matrix_bytes.extent(1) == matrix_row_bytes &&
+                          oversized_matrix_bytes.values().status == nk::status_t::unexpected_dimensions_k,
+                      "byte values refuse overflow across the outer axis");
+
     // The bytes read back as the same values, and as another dtype of the same width.
     nk::tensor_span<nk::f32_t, 2> const again = nk::as_writable_values<nk::f32_t>(bytes);
     stats.expect_true(again.extent(0) == 4 && again.extent(1) == 6 && again.stride_bytes(0) == 24, "values round trip");
@@ -1433,6 +1444,14 @@ error_stats_t test_byte_views() {
     stats.expect_true(nk::as_values<nk::f32_t>(row_bytes).size() == 6, "vector values round trip");
     stats.expect_true(nk::as_writable_values<nk::f32_t>(row_bytes).data() == values, "vector values alias");
     stats.expect_true(nk::as_bytes(nk::vector_view<nk::f32_t>(values, 6u)).size() == 24, "vector view bytes");
+
+    std::size_t const oversized =
+        static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(nk::f32_t) + 1;
+    nk::tensor_view<nk::f32_t, 1> const oversized_tensor(values, std::array<std::size_t, 1> {oversized},
+                                                         std::array<std::ptrdiff_t, 1> {sizeof(nk::f32_t)});
+    stats.expect_true(nk::as_bytes(oversized_tensor).empty(), "oversized tensor bytes fail closed");
+    stats.expect_true(nk::as_bytes(nk::vector_view<nk::f32_t>(values, oversized)).empty(),
+                      "oversized vector bytes fail closed");
     return stats;
 }
 

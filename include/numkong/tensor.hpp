@@ -181,12 +181,14 @@ constexpr shape_storage_<max_rank_> make_contiguous_shape_(std::size_t const *ex
 template <typename value_type_, std::size_t max_rank_>
 constexpr bool is_tensor_contiguous_(shape_storage_<max_rank_> const &shape) noexcept {
     if (shape.rank == 0) return true;
-    auto expected = static_cast<std::ptrdiff_t>(sizeof(value_type_));
+    constexpr std::size_t max_stride = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
+    std::size_t stride_bytes = sizeof(value_type_);
     for (std::size_t i = shape.rank; i > 0; --i) {
-        if (shape.strides[i - 1] != expected) return false;
+        if (shape.strides[i - 1] != static_cast<std::ptrdiff_t>(stride_bytes)) return false;
         auto const extent_factor = i == shape.rank ? dimensions_to_values_<value_type_>(shape.extents[i - 1])
-                                                   : static_cast<std::size_t>(shape.extents[i - 1]);
-        expected *= static_cast<std::ptrdiff_t>(extent_factor);
+                                                   : shape.extents[i - 1];
+        if (stride_bytes && extent_factor > max_stride / stride_bytes) return false;
+        stride_bytes *= extent_factor;
     }
     return true;
 }
@@ -453,8 +455,8 @@ struct tensor_view {
     /** Check if the tensor is contiguous in memory. */
     constexpr bool is_contiguous() const noexcept { return is_tensor_contiguous_<value_type>(shape_); }
 
-    /** Storage values as a contiguous span; @c unexpected_dimensions_k for a strided view or one
-     *  whose last extent ends mid-value. */
+    /** Storage values as a contiguous span; @c unexpected_dimensions_k for a strided view, one
+     *  whose last extent ends mid-value, or one past the largest @c std::ptrdiff_t in bytes. */
     constexpr expected<std::span<value_type const>> values() const noexcept {
         if (!is_contiguous() || !shape_fills_whole_values_<value_type>(shape_))
             return {{}, status_t::unexpected_dimensions_k};
@@ -772,8 +774,8 @@ struct tensor_span {
     /** Check if contiguous in memory. */
     constexpr bool is_contiguous() const noexcept { return is_tensor_contiguous_<value_type>(shape_); }
 
-    /** Storage values as a contiguous span; @c unexpected_dimensions_k for a strided span or one
-     *  whose last extent ends mid-value. */
+    /** Storage values as a contiguous span; @c unexpected_dimensions_k for a strided span, one
+     *  whose last extent ends mid-value, or one past the largest @c std::ptrdiff_t in bytes. */
     constexpr expected<std::span<value_type>> values() const noexcept {
         if (!is_contiguous() || !shape_fills_whole_values_<value_type>(shape_))
             return {{}, status_t::unexpected_dimensions_k};
@@ -882,8 +884,8 @@ struct tensor_span {
  *  @brief The bytes a typed @p view spans, as @c std::as_bytes takes a span: the same rank and
  *      outer byte strides, the last extent counting its storage bytes one byte apart.
  *
- *  Empty when the last dimension is strided or ends mid-value, as @c tensor_view::reshape fails
- *  closed, since its bytes would then not lie end to end.
+ *  Empty if the last dimension is strided, ends mid-value, or spans more bytes than the largest
+ *  @c std::ptrdiff_t can count.
  */
 template <typename value_type_, std::size_t max_rank_>
 constexpr tensor_view<std::byte, max_rank_> as_bytes(tensor_view<value_type_, max_rank_> view) noexcept {
@@ -892,7 +894,10 @@ constexpr tensor_view<std::byte, max_rank_> as_bytes(tensor_view<value_type_, ma
     std::size_t const last = shape.rank - 1;
     if (shape.strides[last] != static_cast<std::ptrdiff_t>(sizeof(value_type_))) return {};
     if (!shape_fills_whole_values_<value_type_>(shape)) return {};
-    shape.extents[last] = dimensions_to_values_<value_type_>(shape.extents[last]) * sizeof(value_type_);
+    std::size_t const values = dimensions_to_values_<value_type_>(shape.extents[last]);
+    if (values > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(value_type_))
+        return {};
+    shape.extents[last] = values * sizeof(value_type_);
     shape.strides[last] = 1;
     return {view.byte_data(), shape};
 }
