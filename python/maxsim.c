@@ -15,7 +15,10 @@
 
 #include <numkong/maxsim.h>
 
-static void MaxSimPackedMatrix_dealloc(PyObject *self) { Py_TYPE(self)->tp_free(self); }
+static void MaxSimPackedMatrix_dealloc(PyObject *self) {
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
+}
 
 static size_t maxsim_packed_matrix_nbytes(MaxSimPackedMatrix *mm) {
     nk_dots_pack_size_punned_t size_fn = NULL;
@@ -104,7 +107,7 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
     if (nargs >= 3) dtype_obj = args[2];
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (dtype_obj) {
@@ -155,16 +158,23 @@ static PyMethodDef MaxSimPackedMatrix_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject MaxSimPackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.MaxSimPackedMatrix",
-    .tp_doc = "Opaque pre-packed matrix for MaxSim late-interaction scoring",
-    .tp_basicsize = sizeof(MaxSimPackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_dealloc = MaxSimPackedMatrix_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_getset = MaxSimPackedMatrix_getset,
-    .tp_methods = MaxSimPackedMatrix_methods,
-    .tp_repr = MaxSimPackedMatrix_repr,
+PyTypeObject *MaxSimPackedMatrixType;
+
+static PyType_Slot MaxSimPackedMatrix_slots[] = {
+    {Py_tp_doc, (void *)"Opaque pre-packed matrix for MaxSim late-interaction scoring"},
+    {Py_tp_dealloc, (void *)MaxSimPackedMatrix_dealloc},
+    {Py_tp_getset, MaxSimPackedMatrix_getset},
+    {Py_tp_methods, MaxSimPackedMatrix_methods},
+    {Py_tp_repr, (void *)MaxSimPackedMatrix_repr},
+    {0, NULL},
+};
+
+PyType_Spec MaxSimPackedMatrix_spec = {
+    .name = "numkong.MaxSimPackedMatrix",
+    .basicsize = sizeof(MaxSimPackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = MaxSimPackedMatrix_slots,
 };
 
 char const doc_maxsim_pack[] =                                                //
@@ -200,7 +210,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
     b_obj = args[0];
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (nargs >= 2) {
                 PyErr_SetString(PyExc_TypeError, "maxsim_pack() got multiple values for argument 'dtype'");
@@ -289,7 +299,7 @@ PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t narg
         return NULL;
     }
 
-    MaxSimPackedMatrix *packed = PyObject_NewVar(MaxSimPackedMatrix, &MaxSimPackedMatrixType, packed_size);
+    MaxSimPackedMatrix *packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, packed_size);
     if (!packed) {
         PyBuffer_Release(&b_buffer);
         PyErr_NoMemory();
@@ -364,11 +374,11 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
         return NULL;
     }
 
-    if (!PyObject_TypeCheck(args[0], &MaxSimPackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[0], MaxSimPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "queries must be a MaxSimPackedMatrix (use maxsim_pack() first)");
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[1], &MaxSimPackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[1], MaxSimPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "documents must be a MaxSimPackedMatrix (use maxsim_pack() first)");
         return NULL;
     }
@@ -379,7 +389,7 @@ PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t na
     nk_stream_t stream = NULL;
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
-        if (!parse_dispatch_keyword(PyTuple_GET_ITEM(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
 
     if (queries->dtype != documents->dtype) {
         PyErr_Format(PyExc_TypeError, "dtype mismatch: queries is '%s' but documents is '%s'",
@@ -438,7 +448,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
     documents_obj = args[1];
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (nargs >= 3) {
                 PyErr_SetString(PyExc_TypeError, "maxsim() got multiple values for argument 'dtype'");
@@ -568,7 +578,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
             !check_status(size_fn(document_count, document_depth, &d_pack_size)))
             goto cleanup;
 
-        query_packed = PyObject_NewVar(MaxSimPackedMatrix, &MaxSimPackedMatrixType, q_pack_size);
+        query_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, q_pack_size);
         if (!query_packed) {
             PyErr_NoMemory();
             goto cleanup;
@@ -578,7 +588,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
         query_packed->depth = query_depth;
         query_packed->capabilities = capabilities;
 
-        document_packed = PyObject_NewVar(MaxSimPackedMatrix, &MaxSimPackedMatrixType, d_pack_size);
+        document_packed = PyObject_NewVar(MaxSimPackedMatrix, MaxSimPackedMatrixType, d_pack_size);
         if (!document_packed) {
             PyErr_NoMemory();
             goto cleanup;
@@ -604,7 +614,7 @@ PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, Py
 cleanup:
     if (have_queries) PyBuffer_Release(&queries_buffer);
     if (have_documents) PyBuffer_Release(&documents_buffer);
-    Py_XDECREF(query_packed);
-    Py_XDECREF(document_packed);
+    Py_XDECREF((PyObject *)query_packed);
+    Py_XDECREF((PyObject *)document_packed);
     return return_obj;
 }

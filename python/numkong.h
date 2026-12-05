@@ -14,7 +14,9 @@
  *  as its configuration fixes the feature macros they read. */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+
 #include <math.h>
+#include <string.h>
 
 #include <numkong/numkong.h>
 

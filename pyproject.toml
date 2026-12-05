@@ -46,6 +46,8 @@ requires-python = ">=3.12"
 Homepage = "https://github.com/ashvardanian/NumKong"
 
 [tool.cibuildwheel]
+# One stable-ABI wheel serves every GIL interpreter; free-threaded ones keep their own.
+build = ["cp312-*", "cp314t-*", "cp315t-*"]
 # Every CI job narrows this with `CIBW_ARCHS`; the full set stays for local runs.
 # https://cibuildwheel.readthedocs.io/en/stable/options/#archs
 archs = ["all"]
@@ -244,6 +246,7 @@ build-dir = "build_python/{wheel_tag}"
 install.components = ["numkong_python"]
 sdist.exclude = ["bench", "build*", "node_modules", "target", "test"]
 wheel.packages = ["python/numkong"]
+wheel.py-api = "cp312"
 
 # CUDA builds need CMake 4.4, the first to pass CUDA_STANDARD 23 to nvcc
 [[tool.scikit-build.overrides]]

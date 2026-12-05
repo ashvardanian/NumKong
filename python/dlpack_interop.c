@@ -362,7 +362,7 @@ static PyObject *nk_build_capsule(Tensor *tensor, int versioned, uint64_t flags)
     }
 
     ctx->owner = (PyObject *)tensor;
-    Py_INCREF(tensor);
+    Py_INCREF((PyObject *)tensor);
 
     void *managed_ptr = versioned ? (void *)&ctx->managed.versioned : (void *)&ctx->managed.legacy;
     PyObject *capsule = PyCapsule_New(managed_ptr, capsule_name, nk_dlpack_capsule_destructor);
@@ -415,9 +415,9 @@ PyObject *Tensor_dlpack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
         return NULL;
     }
     PyObject *stream = Py_None, *max_version = Py_None, *dl_device = Py_None, *copy = Py_None;
-    Py_ssize_t const nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject **slot = PyUnicode_CompareWithASCIIString(name, "stream") == 0        ? &stream
                           : PyUnicode_CompareWithASCIIString(name, "max_version") == 0 ? &max_version
                           : PyUnicode_CompareWithASCIIString(name, "dl_device") == 0   ? &dl_device
@@ -442,12 +442,12 @@ PyObject *Tensor_dlpack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     }
 
     if (dl_device != Py_None) {
-        if (!PyTuple_Check(dl_device) || PyTuple_GET_SIZE(dl_device) != 2) {
+        if (!PyTuple_Check(dl_device) || PyTuple_Size(dl_device) != 2) {
             PyErr_SetString(PyExc_TypeError, "dl_device must be a (device_type, device_id) tuple");
             return NULL;
         }
-        long requested_device_type = PyLong_AsLong(PyTuple_GET_ITEM(dl_device, 0));
-        long requested_device_id = PyLong_AsLong(PyTuple_GET_ITEM(dl_device, 1));
+        long requested_device_type = PyLong_AsLong(PyTuple_GetItem(dl_device, 0));
+        long requested_device_id = PyLong_AsLong(PyTuple_GetItem(dl_device, 1));
         if (PyErr_Occurred()) return NULL;
         if (requested_device_type != kDLCPU || requested_device_id != 0) {
             PyErr_SetString(PyExc_BufferError, "NumKong DLPack exporter only supports (kDLCPU, 0)");
@@ -457,11 +457,11 @@ PyObject *Tensor_dlpack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
 
     int want_versioned = 0;
     if (max_version != Py_None) {
-        if (!PyTuple_Check(max_version) || PyTuple_GET_SIZE(max_version) < 1) {
+        if (!PyTuple_Check(max_version) || PyTuple_Size(max_version) < 1) {
             PyErr_SetString(PyExc_TypeError, "max_version must be a (major, minor) tuple");
             return NULL;
         }
-        long major = PyLong_AsLong(PyTuple_GET_ITEM(max_version, 0));
+        long major = PyLong_AsLong(PyTuple_GetItem(max_version, 0));
         if (PyErr_Occurred()) return NULL;
         if (major >= 1) want_versioned = 1;
     }
@@ -507,20 +507,28 @@ static void nk_dlpack_owner_dealloc(PyObject *self) {
         }
         owner->managed = NULL;
     }
-    Py_TYPE(self)->tp_free(self);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
-static PyTypeObject DLPackOwnerType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong._DLPackOwner",
-    .tp_doc = "Internal owner for imported DLPack capsules. Not constructible from Python.",
-    .tp_basicsize = sizeof(nk_dlpack_owner_t),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_dealloc = nk_dlpack_owner_dealloc,
+static PyTypeObject *DLPackOwnerType;
+
+static PyType_Slot DLPackOwner_slots[] = {
+    {Py_tp_doc, (void *)"Internal owner for imported DLPack capsules. Not constructible from Python."},
+    {Py_tp_dealloc, (void *)nk_dlpack_owner_dealloc},
+    {0, NULL},
+};
+
+static PyType_Spec DLPackOwner_spec = {
+    .name = "numkong._DLPackOwner",
+    .basicsize = sizeof(nk_dlpack_owner_t),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = DLPackOwner_slots,
 };
 
 int nk_dlpack_init(PyObject *module) {
     nk_unused_(module); // DLPackOwner is internal - not added to the module namespace.
-    if (PyType_Ready(&DLPackOwnerType) < 0) return -1;
+    if (!(DLPackOwnerType = (PyTypeObject *)PyType_FromSpec(&DLPackOwner_spec))) return -1;
     return 0;
 }
 
@@ -696,7 +704,7 @@ PyObject *api_from_dlpack(PyObject *self, PyObject *obj) {
 
     // Translate the capsule into a NumKong view. The owner object holds the
     // DLManagedTensor(Versioned) and invokes its deleter on finalization.
-    nk_dlpack_owner_t *owner = PyObject_New(nk_dlpack_owner_t, &DLPackOwnerType);
+    nk_dlpack_owner_t *owner = PyObject_New(nk_dlpack_owner_t, DLPackOwnerType);
     if (!owner) goto fail;
     owner->is_versioned = is_versioned;
     // Rename the capsule so the producer's destructor becomes a no-op and ownership transfers to `owner`.
@@ -721,7 +729,7 @@ PyObject *api_from_dlpack(PyObject *self, PyObject *obj) {
 
     // Build the Tensor view directly (parallels Tensor_view_object in tensor.c,
     // which is static; duplicating the 10-line body avoids a cross-TU public).
-    Tensor *view = PyObject_New(Tensor, &TensorType);
+    Tensor *view = PyObject_New(Tensor, TensorType);
     if (!view) {
         Py_DECREF(owner);
         goto fail;

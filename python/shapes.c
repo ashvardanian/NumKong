@@ -86,7 +86,7 @@ static size_t shapes_packed_nbytes(ShapesPackedMatrix const *packed) {
  *  in steps holds its own host table, which a GPU cannot read; the rest share the source's. */
 static PyObject *shapes_packed_view(ShapesPackedMatrix *source, Py_ssize_t start, Py_ssize_t step, Py_ssize_t count) {
     Py_ssize_t const table_bytes = step == 1 ? 0 : count * (Py_ssize_t)sizeof(void const *);
-    ShapesPackedMatrix *view = PyObject_NewVar(ShapesPackedMatrix, &ShapesPackedMatrixType, table_bytes);
+    ShapesPackedMatrix *view = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, table_bytes);
     if (!view) return NULL;
     view->dtype = source->dtype;
     view->clouds = (nk_size_t)count;
@@ -121,7 +121,8 @@ static void ShapesPackedMatrix_dealloc(PyObject *self) {
     if (packed->unified)
         nk_unused_(nk_memory_free_unified_best(packed->unified, packed->unified_bytes, packed->capabilities, NULL));
     Py_XDECREF(packed->owner);
-    Py_TYPE(self)->tp_free(self);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
 static PyObject *ShapesPackedMatrix_repr(PyObject *self) {
@@ -145,15 +146,6 @@ static PyObject *ShapesPackedMatrix_subscript(PyObject *self, PyObject *key) {
     if (!shapes_packed_index(packed, key, &index)) return NULL;
     return shapes_packed_view(packed, (Py_ssize_t)index, 1, 1);
 }
-
-static PyMappingMethods ShapesPackedMatrix_as_mapping = {
-    .mp_length = ShapesPackedMatrix_length,
-    .mp_subscript = ShapesPackedMatrix_subscript,
-};
-
-static PySequenceMethods ShapesPackedMatrix_as_sequence = {
-    .sq_length = ShapesPackedMatrix_length,
-};
 
 static PyObject *ShapesPackedMatrix_get_clouds(PyObject *self, void *closure) {
     nk_unused_(closure);
@@ -271,7 +263,7 @@ static PyObject *ShapesPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
         return NULL;
     }
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (dtype_argument) {
                 PyErr_SetString(PyExc_TypeError, "pack_size() got multiple values for argument 'dtype'");
@@ -352,7 +344,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     }
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object)
             capabilities_object = args[nargs + i];
         else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
@@ -385,7 +377,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
         block_bytes += nk_size_round_up_to_multiple_(bytes, nk_default_alignment_k);
     }
 
-    ShapesPackedMatrix *copy = PyObject_NewVar(ShapesPackedMatrix, &ShapesPackedMatrixType, 0);
+    ShapesPackedMatrix *copy = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, 0);
     if (!copy) return NULL;
     copy->dtype = source->dtype;
     copy->clouds = source->clouds;
@@ -424,18 +416,27 @@ static PyMethodDef ShapesPackedMatrix_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject ShapesPackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.ShapesPackedMatrix",
-    .tp_doc = "Point clouds packed onto their principal axes; indexing and slicing return views sharing the packs",
-    .tp_basicsize = sizeof(ShapesPackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_dealloc = ShapesPackedMatrix_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_getset = ShapesPackedMatrix_getset,
-    .tp_methods = ShapesPackedMatrix_methods,
-    .tp_repr = ShapesPackedMatrix_repr,
-    .tp_as_sequence = &ShapesPackedMatrix_as_sequence,
-    .tp_as_mapping = &ShapesPackedMatrix_as_mapping,
+PyTypeObject *ShapesPackedMatrixType;
+
+static PyType_Slot ShapesPackedMatrix_slots[] = {
+    {Py_tp_doc,
+     (void *)"Point clouds packed onto their principal axes; indexing and slicing return views sharing the packs"},
+    {Py_tp_dealloc, (void *)ShapesPackedMatrix_dealloc},
+    {Py_tp_getset, ShapesPackedMatrix_getset},
+    {Py_tp_methods, ShapesPackedMatrix_methods},
+    {Py_tp_repr, (void *)ShapesPackedMatrix_repr},
+    {Py_sq_length, (void *)ShapesPackedMatrix_length},
+    {Py_mp_length, (void *)ShapesPackedMatrix_length},
+    {Py_mp_subscript, (void *)ShapesPackedMatrix_subscript},
+    {0, NULL},
+};
+
+PyType_Spec ShapesPackedMatrix_spec = {
+    .name = "numkong.ShapesPackedMatrix",
+    .basicsize = sizeof(ShapesPackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = ShapesPackedMatrix_slots,
 };
 
 /** Acquires @p cloud as a @b [points,3] buffer of a known dtype, or sets a Python error. */
@@ -494,7 +495,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) {
             if (nargs == 2) {
                 PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument 'dtype'", name);
@@ -522,8 +523,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     int const many = PyList_Check(args[0]) || PyTuple_Check(args[0]);
     PyObject *sequence = many ? PySequence_Tuple(args[0]) : NULL;
     if (many && !sequence) return NULL;
-    PyObject *const *clouds = sequence ? PySequence_Fast_ITEMS(sequence) : &args[0];
-    Py_ssize_t const count = sequence ? PyTuple_GET_SIZE(sequence) : 1;
+    Py_ssize_t const count = sequence ? PyTuple_Size(sequence) : 1;
 
     ShapesPackedMatrix *packed = NULL;
     nk_shapes_pack_size_punned_t size_fn = NULL;
@@ -542,7 +542,8 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     nk_size_t total_bytes = 0;
     for (Py_ssize_t index = 0; index != count; ++index) {
         shapes_pack_source_t *source = &sources[index];
-        if (!shapes_cloud_buffer(clouds[index], &source->buffer, &backing, &source_dtype)) goto cleanup;
+        PyObject *cloud = sequence ? PyTuple_GetItem(sequence, index) : args[0];
+        if (!shapes_cloud_buffer(cloud, &source->buffer, &backing, &source_dtype)) goto cleanup;
         acquired = index + 1;
         source->count = (nk_size_t)source->buffer.shape[0];
         if (dtype == nk_dtype_unknown_k) dtype = source_dtype == nk_f16_k ? nk_f16_k : nk_f32_k;
@@ -567,7 +568,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     if (dtype == nk_dtype_unknown_k) dtype = nk_f32_k;
 
     nk_size_t const pointers_bytes = (nk_size_t)count * sizeof(void const *);
-    packed = PyObject_NewVar(ShapesPackedMatrix, &ShapesPackedMatrixType,
+    packed = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType,
                              (Py_ssize_t)(pointers_bytes + nk_default_alignment_k - 1 + total_bytes));
     if (!packed) goto cleanup;
     packed->dtype = dtype;
@@ -774,8 +775,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         PyErr_Format(PyExc_TypeError, "%s() requires exactly 2 positional arguments: a, b", name);
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[0], &ShapesPackedMatrixType) ||
-        !PyObject_TypeCheck(args[1], &ShapesPackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[0], ShapesPackedMatrixType) || !PyObject_TypeCheck(args[1], ShapesPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix (use shapes_pack() first)");
         return NULL;
     }
@@ -791,7 +791,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (takes_rotations && PyUnicode_CompareWithASCIIString(key, "rotations") == 0) {
             if (args[nargs + i] != Py_None) rotations_object = args[nargs + i];
         }
@@ -937,7 +937,7 @@ cleanup:
     PyBuffer_Release(&rotations);
     PyBuffer_Release(&out);
     PyBuffer_Release(&workspace_view);
-    Py_XDECREF(distances);
+    Py_XDECREF((PyObject *)distances);
     return returned;
 }
 
@@ -950,8 +950,7 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
                      nk_kernel_name(workspace_kind));
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[0], &ShapesPackedMatrixType) ||
-        !PyObject_TypeCheck(args[1], &ShapesPackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[0], ShapesPackedMatrixType) || !PyObject_TypeCheck(args[1], ShapesPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix (use shapes_pack() first)");
         return NULL;
     }
@@ -963,7 +962,7 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
             Py_ssize_t t = PyLong_AsSsize_t(args[nargs + i]);
             if (t == -1 && PyErr_Occurred()) return NULL;

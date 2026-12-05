@@ -111,7 +111,8 @@ static nk_status_t attention_gradients_tile_(nk_size_t tile_index, nk_size_t wor
 
 static void AttentionPackedMatrix_dealloc(PyObject *self) {
     Py_XDECREF(((AttentionPackedMatrix *)self)->storage);
-    Py_TYPE(self)->tp_free(self);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
 /** @c nk_get_buffer that also describes a GPU Tensor, for the GPU kernels that alone read it. */
@@ -209,7 +210,7 @@ static PyObject *AttentionPackedMatrix_pack_size(PyObject *cls, PyObject *const 
     PyObject *dtype_object = nargs == 5 ? args[4] : NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     for (Py_ssize_t keyword_index = 0; keyword_index < keyword_count; keyword_index++) {
-        PyObject *keyword = PyTuple_GET_ITEM(kwnames, keyword_index);
+        PyObject *keyword = PyTuple_GetItem(kwnames, keyword_index);
         PyObject *value = args[nargs + keyword_index];
         if (PyUnicode_CompareWithASCIIString(keyword, "dtype") == 0 && !dtype_object) dtype_object = value;
         // Sizes are computed on the host, so unlike `parse_dispatch_keyword` it keeps GPU bits
@@ -253,16 +254,23 @@ static PyMethodDef AttentionPackedMatrix_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject AttentionPackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.AttentionPackedMatrix",
-    .tp_doc = "Opaque pre-packed ragged KV-cache for scaled-dot-product attention",
-    .tp_basicsize = sizeof(AttentionPackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_dealloc = AttentionPackedMatrix_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_methods = AttentionPackedMatrix_methods,
-    .tp_getset = AttentionPackedMatrix_getset,
-    .tp_repr = AttentionPackedMatrix_repr,
+PyTypeObject *AttentionPackedMatrixType;
+
+static PyType_Slot AttentionPackedMatrix_slots[] = {
+    {Py_tp_doc, (void *)"Opaque pre-packed ragged KV-cache for scaled-dot-product attention"},
+    {Py_tp_dealloc, (void *)AttentionPackedMatrix_dealloc},
+    {Py_tp_methods, AttentionPackedMatrix_methods},
+    {Py_tp_getset, AttentionPackedMatrix_getset},
+    {Py_tp_repr, (void *)AttentionPackedMatrix_repr},
+    {0, NULL},
+};
+
+PyType_Spec AttentionPackedMatrix_spec = {
+    .name = "numkong.AttentionPackedMatrix",
+    .basicsize = sizeof(AttentionPackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = AttentionPackedMatrix_slots,
 };
 
 /** Parses a 1-D contiguous @c u32 buffer, releasing it on failure. */
@@ -370,7 +378,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     k_obj = args[0], v_obj = args[1];
     if (nargs >= 3) offsets_obj = args[2];
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "key_offsets") == 0) offsets_obj = value;
         else if (PyUnicode_CompareWithASCIIString(name, "key_lengths") == 0) lengths_obj = value;
@@ -403,7 +411,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
     // A GPU pack runs the GPU bits of the mask, from the device of k or from `capabilities=`
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     if (on_gpu) capabilities &= nk_cap_gpus_k;
-    if (out_object && (!PyObject_TypeCheck(out_object, &TensorType) || !on_gpu ||
+    if (out_object && (!PyObject_TypeCheck(out_object, TensorType) || !on_gpu ||
                        !same_device(((Tensor *)out_object)->device, device))) {
         PyErr_SetString(PyExc_ValueError, "out must be a Tensor on the device of k, as packing on the host allocates");
         return NULL;
@@ -513,7 +521,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
             goto cleanup;
         }
     }
-    packed = PyObject_NewVar(AttentionPackedMatrix, &AttentionPackedMatrixType, out ? 0 : (Py_ssize_t)packed_bytes);
+    packed = PyObject_NewVar(AttentionPackedMatrix, AttentionPackedMatrixType, out ? 0 : (Py_ssize_t)packed_bytes);
     if (!packed) {
         PyErr_NoMemory();
         goto cleanup;
@@ -560,7 +568,7 @@ cleanup:
     PyBuffer_Release(&v_buffer);
     PyBuffer_Release(&k_buffer);
     if (PyErr_Occurred()) {
-        Py_XDECREF(packed);
+        Py_XDECREF((PyObject *)packed);
         return NULL;
     }
     return (PyObject *)packed;
@@ -648,7 +656,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
         PyErr_Format(PyExc_TypeError, "%s() requires 'query_offsets'", name);
         return 0;
     }
-    if (!PyObject_TypeCheck(packed_object, &AttentionPackedMatrixType)) {
+    if (!PyObject_TypeCheck(packed_object, AttentionPackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "kv must be an AttentionPackedMatrix from attention_pack()");
         return 0;
     }
@@ -700,7 +708,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
 
     nk_size_t const row_values = head_count * packed->depth;
     if (output_object) {
-        if (!PyObject_TypeCheck(output_object, &TensorType)) {
+        if (!PyObject_TypeCheck(output_object, TensorType)) {
             PyErr_SetString(PyExc_TypeError, "out must be a numkong.Tensor");
             goto release_query_offsets;
         }
@@ -715,7 +723,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
             PyErr_SetString(PyExc_ValueError, "out must be an f32 Tensor of shape (tokens, heads*depth)");
             goto release_query_offsets;
         }
-        Py_INCREF(output);
+        Py_INCREF((PyObject *)output);
         buffers->output = output;
     }
     else if (packed->capabilities & nk_cap_gpus_k) {
@@ -780,13 +788,13 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
         return NULL;
     }
     // A KV-cache is read with the mask that packed it, unless `capabilities=` says otherwise.
-    nk_capability_t capabilities = PyObject_TypeCheck(args[1], &AttentionPackedMatrixType)
+    nk_capability_t capabilities = PyObject_TypeCheck(args[1], AttentionPackedMatrixType)
                                        ? ((AttentionPackedMatrix *)args[1])->capabilities
                                        : nk_cap_cpus_k;
     nk_stream_t stream = NULL;
     if (nargs >= 3) query_offsets_object = args[2];
     for (Py_ssize_t keyword_index = 0; keyword_index < keyword_count; keyword_index++) {
-        PyObject *keyword = PyTuple_GET_ITEM(kwnames, keyword_index);
+        PyObject *keyword = PyTuple_GetItem(kwnames, keyword_index);
         PyObject *value = args[nargs + keyword_index];
         if (PyUnicode_CompareWithASCIIString(keyword, "query_offsets") == 0) query_offsets_object = value;
         else if (PyUnicode_CompareWithASCIIString(keyword, "out") == 0) output_object = value;
@@ -894,12 +902,12 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
         return NULL;
     }
     // A KV-cache is read with the mask that packed it, unless `capabilities=` says otherwise.
-    nk_capability_t capabilities = PyObject_TypeCheck(args[1], &AttentionPackedMatrixType)
+    nk_capability_t capabilities = PyObject_TypeCheck(args[1], AttentionPackedMatrixType)
                                        ? ((AttentionPackedMatrix *)args[1])->capabilities
                                        : nk_cap_cpus_k;
     nk_stream_t stream = NULL;
     for (Py_ssize_t keyword_index = 0; keyword_index < keyword_count; keyword_index++) {
-        PyObject *keyword = PyTuple_GET_ITEM(kwnames, keyword_index);
+        PyObject *keyword = PyTuple_GetItem(kwnames, keyword_index);
         PyObject *value = args[nargs + keyword_index];
         if (PyUnicode_CompareWithASCIIString(keyword, "query_offsets") == 0) query_offsets_object = value;
         else if (PyUnicode_CompareWithASCIIString(keyword, "output") == 0) output_object = value;
@@ -997,8 +1005,8 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
 release:
     PyBuffer_Release(&output_gradient_buffer);
     PyBuffer_Release(&output_buffer);
-    Py_XDECREF(key_gradient);
-    Py_XDECREF(value_gradient);
+    Py_XDECREF((PyObject *)key_gradient);
+    Py_XDECREF((PyObject *)value_gradient);
     PyObject *query_gradient = attention_buffers_release_(&buffers);
     if (!query_gradient) return NULL;
     Py_DECREF(query_gradient);

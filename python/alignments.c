@@ -44,7 +44,7 @@ static PyObject *alignments_program_common(PyObject *const *args, Py_ssize_t nar
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (kind == nk_kernel_alignment_k && PyUnicode_CompareWithASCIIString(key, "gap_open") == 0) {
             gap_open = PyFloat_AsDouble(args[nargs + i]);
             if (PyErr_Occurred()) return NULL;
@@ -111,7 +111,7 @@ cleanup:
     PyMem_Free(workspace);
     PyMem_Free(pairs);
     Py_XDECREF(score);
-    Py_XDECREF(path);
+    Py_XDECREF((PyObject *)path);
     PyBuffer_Release(&matrix);
     return returned;
 }
@@ -174,7 +174,7 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
-        if (!parse_dispatch_keyword(PyTuple_GET_ITEM(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
     Py_buffer a, b, path;
     nk_dtype_t a_dtype, b_dtype;
     nk_buffer_backing_t a_backing, b_backing, path_backing;
@@ -232,8 +232,8 @@ PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t na
 cleanup:
     PyMem_Free(pairs);
     Py_XDECREF(deviation);
-    Py_XDECREF(rotation);
-    Py_XDECREF(translation);
+    Py_XDECREF((PyObject *)rotation);
+    Py_XDECREF((PyObject *)translation);
     if (path.obj) PyBuffer_Release(&path);
     PyBuffer_Release(&a);
     PyBuffer_Release(&b);

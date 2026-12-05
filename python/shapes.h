@@ -49,7 +49,8 @@ typedef struct ShapesPackedMatrix {
     void const *table[];
 } ShapesPackedMatrix;
 
-extern PyTypeObject ShapesPackedMatrixType;
+extern PyTypeObject *ShapesPackedMatrixType;
+extern PyType_Spec ShapesPackedMatrix_spec;
 
 PyObject *api_shapes_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_shapes_pack_normalized(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);

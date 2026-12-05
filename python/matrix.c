@@ -23,7 +23,8 @@
 
 static void PackedMatrix_dealloc(PyObject *self) {
     Py_XDECREF(((PackedMatrix *)self)->storage);
-    Py_TYPE(self)->tp_free(self);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
 /** @c nk_get_buffer that also describes a GPU Tensor, for the GPU kernels that alone read it. */
@@ -120,7 +121,7 @@ static PyObject *PackedMatrix_pack_size(PyObject *cls, PyObject *const *args, Py
     if (nargs >= 3) dtype_obj = args[2];
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (dtype_obj) {
@@ -176,24 +177,31 @@ static PyMethodDef PackedMatrix_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject PackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.PackedMatrix",
-    .tp_doc = "Opaque pre-packed matrix for repeated cross operations",
-    .tp_basicsize = sizeof(PackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_dealloc = PackedMatrix_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_getset = PackedMatrix_getset,
-    .tp_methods = PackedMatrix_methods,
-    .tp_repr = PackedMatrix_repr,
+PyTypeObject *PackedMatrixType;
+
+static PyType_Slot PackedMatrix_slots[] = {
+    {Py_tp_doc, (void *)"Opaque pre-packed matrix for repeated cross operations"},
+    {Py_tp_dealloc, (void *)PackedMatrix_dealloc},
+    {Py_tp_getset, PackedMatrix_getset},
+    {Py_tp_methods, PackedMatrix_methods},
+    {Py_tp_repr, (void *)PackedMatrix_repr},
+    {0, NULL},
+};
+
+PyType_Spec PackedMatrix_spec = {
+    .name = "numkong.PackedMatrix",
+    .basicsize = sizeof(PackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = PackedMatrix_slots,
 };
 
 /** Matrix multiplication operator for Tensor @ PackedMatrix. */
 PyObject *Tensor_matmul(PyObject *self, PyObject *other) {
-    if (!PyObject_TypeCheck(self, &TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
+    if (!PyObject_TypeCheck(self, TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
     Tensor *a = (Tensor *)self;
 
-    if (!PyObject_TypeCheck(other, &PackedMatrixType)) {
+    if (!PyObject_TypeCheck(other, PackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "matmul requires PackedMatrix as right operand (use nk.dots_pack() first)");
         return NULL;
     }
@@ -352,7 +360,7 @@ static int resolve_output_tensor(                                               
     Tensor **result, char **out_data, nk_size_t *row_stride, int *owns_result) {
 
     if (out_obj && out_obj != Py_None) {
-        if (!PyObject_TypeCheck(out_obj, &TensorType)) {
+        if (!PyObject_TypeCheck(out_obj, TensorType)) {
             PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
             return 0;
         }
@@ -412,7 +420,7 @@ static PyObject *api_packed_common( //
 
     a_obj = args[0];
     b_obj = args[1];
-    if (!PyObject_TypeCheck(b_obj, &PackedMatrixType)) {
+    if (!PyObject_TypeCheck(b_obj, PackedMatrixType)) {
         PyErr_Format(PyExc_TypeError, "b must be a PackedMatrix (use %s() first)", spec->pack_name);
         return NULL;
     }
@@ -421,7 +429,7 @@ static PyObject *api_packed_common( //
     nk_stream_t stream = NULL;
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) { out_obj = args[nargs + i]; }
         else if (PyUnicode_CompareWithASCIIString(name, "workspace") == 0) { workspace_object = args[nargs + i]; }
         else if (PyUnicode_CompareWithASCIIString(name, "rows_begin") == 0) {
@@ -582,7 +590,7 @@ static PyObject *api_packed_common( //
         if (!check_status(status)) goto cleanup;
     }
     return_obj = (PyObject *)result;
-    if (!owns_result) Py_INCREF(result);
+    if (!owns_result) Py_INCREF((PyObject *)result);
 
 cleanup:
     PyBuffer_Release(&workspace_buffer);
@@ -758,7 +766,7 @@ static PyObject *api_symmetric_common( //
 
     if (owns_result) return_obj = (PyObject *)result;
     else {
-        Py_INCREF(result);
+        Py_INCREF((PyObject *)result);
         return_obj = (PyObject *)result;
     }
 
@@ -776,7 +784,7 @@ static PyObject *packed_workspace_common( //
                      spec->name);
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[1], &PackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[1], PackedMatrixType)) {
         PyErr_Format(PyExc_TypeError, "b must be a PackedMatrix (use %s() first)", spec->pack_name);
         return NULL;
     }
@@ -788,7 +796,7 @@ static PyObject *packed_workspace_common( //
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "rows_begin") == 0) {
             if (args[nargs + i] != Py_None) rows_begin = PyLong_AsSsize_t(args[nargs + i]);
             if (rows_begin == -1 && PyErr_Occurred()) return NULL;
@@ -853,7 +861,7 @@ static PyObject *symmetric_workspace_common( //
 
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (args[nargs + i] != Py_None) dtype_obj = args[nargs + i];
         }
@@ -971,7 +979,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     b_obj = args[0];
 
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) {
             if (nargs >= 2) {
                 PyErr_SetString(PyExc_TypeError, "got multiple values for argument 'dtype'");
@@ -1007,7 +1015,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
     // A GPU pack runs the GPU bits of the mask, from the device of b or from `capabilities=`
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     if (on_gpu) capabilities &= nk_cap_gpus_k;
-    if (out_obj && !PyObject_TypeCheck(out_obj, &TensorType)) {
+    if (out_obj && !PyObject_TypeCheck(out_obj, TensorType)) {
         PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
         return NULL;
     }
@@ -1098,7 +1106,7 @@ static PyObject *api_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObje
         }
     }
 
-    PackedMatrix *packed = PyObject_NewVar(PackedMatrix, &PackedMatrixType, out ? 0 : (Py_ssize_t)packed_size);
+    PackedMatrix *packed = PyObject_NewVar(PackedMatrix, PackedMatrixType, out ? 0 : (Py_ssize_t)packed_size);
     if (!packed) {
         PyBuffer_Release(&b_buffer);
         PyErr_NoMemory();
@@ -1339,10 +1347,10 @@ static nk_status_t dots_gradients_rescue_block_(dots_gradients_task_t const *tas
         nk_f32_t *a_gradient = (nk_f32_t *)(task->a_gradient + (begin + row) * task->a_gradient_stride);
         if (dots_gradients_finite_(a_gradient, task->depth)) continue;
         if (!rescue->narrowed) {
-            rescue->narrowed = (nk_byte_t *)PyMem_RawMalloc(task->columns * nk_dtype_bytes_per_value(task->dtype));
-            rescue->products = (nk_f32_t *)PyMem_RawMalloc(task->depth * sizeof(nk_f32_t));
-            rescue->probes = (nk_f32_t *)PyMem_RawMalloc(task->depth * sizeof(nk_f32_t));
-            rescue->sums = (nk_f64_t *)PyMem_RawMalloc(task->depth * sizeof(nk_f64_t));
+            rescue->narrowed = (nk_byte_t *)malloc(task->columns * nk_dtype_bytes_per_value(task->dtype));
+            rescue->products = (nk_f32_t *)malloc(task->depth * sizeof(nk_f32_t));
+            rescue->probes = (nk_f32_t *)malloc(task->depth * sizeof(nk_f32_t));
+            rescue->sums = (nk_f64_t *)malloc(task->depth * sizeof(nk_f64_t));
             if (!rescue->narrowed || !rescue->products || !rescue->probes || !rescue->sums) return nk_bad_alloc_k;
         }
         nk_status_t const status = dots_gradients_rescue_row_(task, gradients, a_gradient, rescue);
@@ -1386,8 +1394,7 @@ static nk_status_t dots_gradients_tile_(nk_size_t tile_index, nk_size_t worker_i
                                         task->columns, narrowed_stride, task->a_gradient_stride, NULL, 0, task->stream);
             if (status == nk_success_k) status = dots_gradients_rescue_block_(task, begin, count, &rescue);
         }
-        PyMem_RawFree(rescue.narrowed), PyMem_RawFree(rescue.products), PyMem_RawFree(rescue.probes),
-            PyMem_RawFree(rescue.sums);
+        free(rescue.narrowed), free(rescue.products), free(rescue.probes), free(rescue.sums);
         return status;
     }
     nk_size_t const column_begin = (tile_index % task->b_column_tiles) * task->b_tile_columns;
@@ -1504,7 +1511,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
         PyErr_SetString(PyExc_TypeError, "dots_packed_gradients() takes a, b_transposed and c_gradient positionally");
         return NULL;
     }
-    if (!PyObject_TypeCheck(args[1], &PackedMatrixType)) {
+    if (!PyObject_TypeCheck(args[1], PackedMatrixType)) {
         PyErr_SetString(PyExc_TypeError, "b_transposed must be a PackedMatrix from dots_pack(b, transposed=True)");
         return NULL;
     }
@@ -1512,7 +1519,7 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     nk_capability_t capabilities = nk_cap_cpus_k;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "a_gradient") == 0) a_gradient_given = value;
         else if (PyUnicode_CompareWithASCIIString(name, "b_gradient") == 0) b_gradient_given = value;

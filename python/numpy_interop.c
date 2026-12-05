@@ -373,24 +373,9 @@ static int nk_register_casts(nk_PyArray_DescrProto *proto,                      
     return 0;
 }
 
-/** Set the `.dtype` attribute on a scalar type to its registered NumPy descriptor. */
-static int nk_set_dtype_attr(PyTypeObject *scalar_type, int type_num) {
-    nk_PyArray_Descr *d = nk_descr_from_type(type_num);
-    if (!d) return -1;
-    PyObject *dict = scalar_type->tp_dict;
-    if (!dict) {
-        Py_DECREF((PyObject *)d);
-        return -1;
-    }
-    int rc = PyDict_SetItemString(dict, "dtype", (PyObject *)d);
-    Py_DECREF((PyObject *)d);
-    PyType_Modified(scalar_type);
-    return rc;
-}
-
 /** Registration descriptor for one custom dtype. */
 typedef struct {
-    PyTypeObject *scalar_type;
+    PyTypeObject **scalar_type;
     char kind, type_char;
     int elsize;
     PyObject *(*getitem)(void *, void *);
@@ -428,13 +413,21 @@ int nk_register_numpy_dtypes(PyObject *module) {
     for (size_t i = 0; i < nk_np_num_dtypes_k; i++) {
         nk_np_registration_t const *reg = &nk_np_registrations[i];
         nk_init_arrfuncs(&nk_arrfuncs[i], reg->getitem, reg->setitem, reg->copyswap, reg->copyswapn, reg->nonzero);
-        nk_init_proto(&nk_protos[i], &nk_arrfuncs[i], reg->scalar_type, reg->kind, reg->type_char, reg->elsize);
+        nk_init_proto(&nk_protos[i], &nk_arrfuncs[i], *reg->scalar_type, reg->kind, reg->type_char, reg->elsize);
         if (nk_register_data_type(&nk_protos[i]) < 0) return -1;
         if (nk_register_casts(&nk_protos[i], reg->cast_to_f32, reg->cast_from_f32, reg->cast_to_f64,
                               reg->cast_from_f64) < 0)
             return -1;
-        if (nk_set_dtype_attr(reg->scalar_type, nk_protos[i].type_num) < 0) return -1;
     }
 
     return 0;
+}
+
+PyObject *nk_scalar_dtype(PyTypeObject *scalar_type) {
+    // NumPy numbers user dtypes from `NPY_USERDEF`, so zero means this one never registered.
+    for (size_t i = 0; i < nk_np_num_dtypes_k; i++)
+        if (*nk_np_registrations[i].scalar_type == scalar_type && nk_protos[i].type_num)
+            return (PyObject *)nk_descr_from_type(nk_protos[i].type_num);
+    PyErr_SetString(PyExc_AttributeError, "dtype");
+    return NULL;
 }

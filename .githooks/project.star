@@ -22,7 +22,7 @@ settings(
     # or ending in `*` for a prefix.
     identifier_words_exempt = [],
     # Name prefixes of third-party APIs the code calls, whose abbreviations are not this project's to spell out.
-    third_party_identifier_prefixes = ["__builtin_"],
+    third_party_identifier_prefixes = ["__builtin_", "Py_"],
     rustfmt_command = "cargo +stable fmt",
     std_collections_baseline_paths = [],
     # Uppercase non-cache CMake names this project publishes, and the third-party and toolchain inputs it sets.

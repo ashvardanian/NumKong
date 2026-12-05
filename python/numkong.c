@@ -83,6 +83,10 @@
  */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+
+#include <ctype.h>
+#include <stdio.h>
+
 #include <structmember.h>
 
 #include <numkong/numkong.h>
@@ -176,7 +180,7 @@ char const *nk_dtype_to_pybuffer_typestr(nk_dtype_t dtype) {
 }
 
 nk_dtype_t resolve_nk_dtype_in_py_buffer(Py_buffer const *buffer) {
-    if (buffer->obj && PyObject_TypeCheck(buffer->obj, &TensorType)) return ((Tensor *)buffer->obj)->dtype;
+    if (buffer->obj && PyObject_TypeCheck(buffer->obj, TensorType)) return ((Tensor *)buffer->obj)->dtype;
     return buffer->format ? py_string_to_nk_dtype(buffer->format, (Py_ssize_t)strlen(buffer->format))
                           : nk_dtype_unknown_k;
 }
@@ -482,16 +486,39 @@ nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t len) {
     return nk_dtype_named(name, (nk_size_t)len);
 }
 
+/**
+ *  @brief A type's fully qualified name, as Python 3.13's <tt>%T</tt> format prints it.
+ *
+ *  That is <tt>module.qualname</tt>, or the bare @c __qualname__ for @c builtins and @c __main__.
+ */
+static PyObject *nk_type_name(PyTypeObject *type) {
+    PyObject *qualname = PyType_GetQualName(type);
+    if (!qualname) return NULL;
+    PyObject *module = PyObject_GetAttrString((PyObject *)type, "__module__");
+    if (!module) PyErr_Clear();
+    if (!module || !PyUnicode_Check(module) || PyUnicode_CompareWithASCIIString(module, "builtins") == 0 ||
+        PyUnicode_CompareWithASCIIString(module, "__main__") == 0) {
+        Py_XDECREF(module);
+        return qualname;
+    }
+    PyObject *name = PyUnicode_FromFormat("%U.%U", module, qualname);
+    Py_DECREF(module);
+    Py_DECREF(qualname);
+    return name;
+}
+
 nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
     if (PyType_Check(obj)) {
         PyTypeObject *type = (PyTypeObject *)obj;
-        if (type == &NkBFloat16Scalar_Type) return nk_bf16_k;
-        if (type == &NkFloat16Scalar_Type) return nk_f16_k;
-        if (type == &NkFloat8E4M3Scalar_Type) return nk_e4m3_k;
-        if (type == &NkFloat8E5M2Scalar_Type) return nk_e5m2_k;
-        if (type == &NkFloat6E2M3Scalar_Type) return nk_e2m3_k;
-        if (type == &NkFloat6E3M2Scalar_Type) return nk_e3m2_k;
-        PyErr_Format(PyExc_ValueError, "Unsupported dtype type: %s", type->tp_name);
+        if (type == NkBFloat16Scalar_Type) return nk_bf16_k;
+        if (type == NkFloat16Scalar_Type) return nk_f16_k;
+        if (type == NkFloat8E4M3Scalar_Type) return nk_e4m3_k;
+        if (type == NkFloat8E5M2Scalar_Type) return nk_e5m2_k;
+        if (type == NkFloat6E2M3Scalar_Type) return nk_e2m3_k;
+        if (type == NkFloat6E3M2Scalar_Type) return nk_e3m2_k;
+        PyObject *name = nk_type_name(type);
+        if (name) PyErr_Format(PyExc_ValueError, "Unsupported dtype type: %U", name);
+        Py_XDECREF(name);
         return nk_dtype_unknown_k;
     }
     if (PyUnicode_Check(obj)) {
@@ -501,7 +528,9 @@ nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
         if (dtype == nk_dtype_unknown_k) PyErr_Format(PyExc_ValueError, "Unsupported dtype: '%s'", s ? s : "");
         return dtype;
     }
-    PyErr_Format(PyExc_TypeError, "Expected a string or type for 'dtype', got %s", Py_TYPE(obj)->tp_name);
+    PyObject *name = nk_type_name(Py_TYPE(obj));
+    if (name) PyErr_Format(PyExc_TypeError, "Expected a string or type for 'dtype', got %U", name);
+    Py_XDECREF(name);
     return nk_dtype_unknown_k;
 }
 
@@ -573,15 +602,15 @@ int py_number_to_f64(PyObject *obj, nk_f64_t *value); // forward declaration
 int py_number_to_nk_scalar_buffer(PyObject *obj, nk_scalar_buffer_t *buf, nk_dtype_t dtype) {
     memset(buf, 0, sizeof(*buf));
     if ((nk_dtype_family(dtype) == nk_dtype_family_complex_float_k) && PyComplex_Check(obj)) {
-        Py_complex py_complex = PyComplex_AsCComplex(obj);
+        double const real = PyComplex_RealAsDouble(obj), imag = PyComplex_ImagAsDouble(obj);
         switch (dtype) {
         case nk_f64c_k:
-            buf->f64c.real = py_complex.real;
-            buf->f64c.imag = py_complex.imag;
+            buf->f64c.real = real;
+            buf->f64c.imag = imag;
             return 1;
         case nk_f32c_k:
-            buf->f32c.real = (float)py_complex.real;
-            buf->f32c.imag = (float)py_complex.imag;
+            buf->f32c.real = (float)real;
+            buf->f32c.imag = (float)imag;
             return 1;
         default: break;
         }
@@ -654,12 +683,12 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
 
     // Extract data pointer from dict["data"][0].
     PyObject *data_tuple = PyDict_GetItemString(iface, "data");
-    if (!data_tuple || !PyTuple_Check(data_tuple) || PyTuple_GET_SIZE(data_tuple) < 1) {
+    if (!data_tuple || !PyTuple_Check(data_tuple) || PyTuple_Size(data_tuple) < 1) {
         Py_DECREF(iface);
         PyErr_SetString(PyExc_TypeError, "__array_interface__['data'] must be a tuple of (ptr, readonly)");
         return 0;
     }
-    void *data_ptr = PyLong_AsVoidPtr(PyTuple_GET_ITEM(data_tuple, 0));
+    void *data_ptr = PyLong_AsVoidPtr(PyTuple_GetItem(data_tuple, 0));
     if (!data_ptr && PyErr_Occurred()) {
         Py_DECREF(iface);
         return 0;
@@ -667,8 +696,8 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
 
     // The second element of the tuple, when present, marks the buffer as read-only.
     int readonly = 0;
-    if (PyTuple_GET_SIZE(data_tuple) > 1) {
-        readonly = PyObject_IsTrue(PyTuple_GET_ITEM(data_tuple, 1));
+    if (PyTuple_Size(data_tuple) > 1) {
+        readonly = PyObject_IsTrue(PyTuple_GetItem(data_tuple, 1));
         if (readonly < 0) {
             Py_DECREF(iface);
             return 0;
@@ -682,7 +711,7 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
         PyErr_SetString(PyExc_TypeError, "__array_interface__['shape'] must be a tuple");
         return 0;
     }
-    Py_ssize_t rank = PyTuple_GET_SIZE(shape_obj);
+    Py_ssize_t rank = PyTuple_Size(shape_obj);
     if (rank < 1 || rank > NUMKONG_TENSOR_MAX_RANK) {
         Py_DECREF(iface);
         PyErr_Format(PyExc_ValueError, "Tensor rank %zd exceeds maximum supported rank %d", rank,
@@ -690,7 +719,7 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
         return 0;
     }
     for (Py_ssize_t i = 0; i < rank; i++) {
-        backing->shape[i] = PyLong_AsSsize_t(PyTuple_GET_ITEM(shape_obj, i));
+        backing->shape[i] = PyLong_AsSsize_t(PyTuple_GetItem(shape_obj, i));
         if (backing->shape[i] == -1 && PyErr_Occurred()) {
             Py_DECREF(iface);
             return 0;
@@ -742,9 +771,9 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
 
     // Extract strides (may be None for C-contiguous arrays).
     PyObject *strides_obj = PyDict_GetItemString(iface, "strides");
-    if (strides_obj && PyTuple_Check(strides_obj) && PyTuple_GET_SIZE(strides_obj) == rank) {
+    if (strides_obj && PyTuple_Check(strides_obj) && PyTuple_Size(strides_obj) == rank) {
         for (Py_ssize_t i = 0; i < rank; i++) {
-            backing->strides[i] = PyLong_AsSsize_t(PyTuple_GET_ITEM(strides_obj, i));
+            backing->strides[i] = PyLong_AsSsize_t(PyTuple_GetItem(strides_obj, i));
             if (backing->strides[i] == -1 && PyErr_Occurred()) {
                 Py_DECREF(iface);
                 return 0;
@@ -793,7 +822,7 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
 
 int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing) {
     // Checked first, as the `__array_interface__` fallback below would blur the refusal
-    if (PyObject_TypeCheck(obj, &TensorType) && !tensor_on_host((Tensor *)obj)) return 0;
+    if (PyObject_TypeCheck(obj, TensorType) && !tensor_on_host((Tensor *)obj)) return 0;
     if (PyObject_GetBuffer(obj, buffer, flags) == 0) return 1;
     PyErr_Clear();
     if (nk_get_buffer_via_array_interface(obj, buffer, backing)) {
@@ -990,7 +1019,7 @@ PyObject *workspace_from_record(nk_workspace_t const *record) {
 static PyObject *capability_from_mask(nk_capability_t capabilities) {
     PyObject *bits = PyLong_FromUnsignedLongLong((unsigned long long)capabilities);
     if (!bits) return NULL;
-    PyObject *capability = PyObject_CallOneArg(capability_type, bits);
+    PyObject *capability = PyObject_CallFunctionObjArgs(capability_type, bits, NULL);
     Py_DECREF(bits);
     return capability;
 }
@@ -1246,9 +1275,9 @@ static char const doc_synchronize[] =                                           
 static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
                                  PyObject *keywords) {
     nk_unused_(self);
-    Py_ssize_t const keywords_count = keywords ? PyTuple_GET_SIZE(keywords) : 0;
+    Py_ssize_t const keywords_count = keywords ? PyTuple_Size(keywords) : 0;
     int const stream_named = keywords_count == 1 &&
-                             PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(keywords, 0), "stream") == 0;
+                             PyUnicode_CompareWithASCIIString(PyTuple_GetItem(keywords, 0), "stream") == 0;
     if (positional_count < 1 || positional_count + keywords_count > 2 || (keywords_count && !stream_named)) {
         PyErr_SetString(PyExc_TypeError, "synchronize() takes `capabilities` and an optional `stream`");
         return NULL;
@@ -1516,15 +1545,15 @@ static PyModuleDef nk_module = {
 PyMODINIT_FUNC PyInit__numkong(void) {
     PyObject *m;
 
-    if (PyType_Ready(&TensorType) < 0) return NULL;
-    if (PyType_Ready(&ScaledTensorType) < 0) return NULL;
-    if (PyType_Ready(&TensorIterType) < 0) return NULL;
-    if (PyType_Ready(&PackedMatrixType) < 0) return NULL;
-    if (PyType_Ready(&MaxSimPackedMatrixType) < 0) return NULL;
-    if (PyType_Ready(&AttentionPackedMatrixType) < 0) return NULL;
-    if (PyType_Ready(&ShapesPackedMatrixType) < 0) return NULL;
-    if (PyType_Ready(&HaversinesPackedMatrixType) < 0) return NULL;
-    if (PyType_Ready(&VincentysPackedMatrixType) < 0) return NULL;
+    if (!(TensorType = (PyTypeObject *)PyType_FromSpec(&Tensor_spec))) return NULL;
+    if (!(ScaledTensorType = (PyTypeObject *)PyType_FromSpec(&ScaledTensor_spec))) return NULL;
+    if (!(TensorIterType = (PyTypeObject *)PyType_FromSpec(&TensorIter_spec))) return NULL;
+    if (!(PackedMatrixType = (PyTypeObject *)PyType_FromSpec(&PackedMatrix_spec))) return NULL;
+    if (!(MaxSimPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&MaxSimPackedMatrix_spec))) return NULL;
+    if (!(AttentionPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&AttentionPackedMatrix_spec))) return NULL;
+    if (!(ShapesPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&ShapesPackedMatrix_spec))) return NULL;
+    if (!(HaversinesPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&HaversinesPackedMatrix_spec))) return NULL;
+    if (!(VincentysPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&VincentysPackedMatrix_spec))) return NULL;
 
     m = PyModule_Create(&nk_module);
     if (m == NULL) return NULL;
@@ -1547,65 +1576,65 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     }
 
     // Register Tensor type
-    Py_INCREF(&TensorType);
-    if (PyModule_AddObject(m, "Tensor", (PyObject *)&TensorType) < 0) {
-        Py_XDECREF(&TensorType);
+    Py_INCREF((PyObject *)TensorType);
+    if (PyModule_AddObject(m, "Tensor", (PyObject *)TensorType) < 0) {
+        Py_XDECREF((PyObject *)TensorType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register ScaledTensor type
-    Py_INCREF(&ScaledTensorType);
-    if (PyModule_AddObject(m, "ScaledTensor", (PyObject *)&ScaledTensorType) < 0) {
-        Py_XDECREF(&ScaledTensorType);
+    Py_INCREF((PyObject *)ScaledTensorType);
+    if (PyModule_AddObject(m, "ScaledTensor", (PyObject *)ScaledTensorType) < 0) {
+        Py_XDECREF((PyObject *)ScaledTensorType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register PackedMatrix type
-    Py_INCREF(&PackedMatrixType);
-    if (PyModule_AddObject(m, "PackedMatrix", (PyObject *)&PackedMatrixType) < 0) {
-        Py_XDECREF(&PackedMatrixType);
+    Py_INCREF((PyObject *)PackedMatrixType);
+    if (PyModule_AddObject(m, "PackedMatrix", (PyObject *)PackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)PackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register MaxSimPackedMatrix type
-    Py_INCREF(&MaxSimPackedMatrixType);
-    if (PyModule_AddObject(m, "MaxSimPackedMatrix", (PyObject *)&MaxSimPackedMatrixType) < 0) {
-        Py_XDECREF(&MaxSimPackedMatrixType);
+    Py_INCREF((PyObject *)MaxSimPackedMatrixType);
+    if (PyModule_AddObject(m, "MaxSimPackedMatrix", (PyObject *)MaxSimPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)MaxSimPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register AttentionPackedMatrix type
-    Py_INCREF(&AttentionPackedMatrixType);
-    if (PyModule_AddObject(m, "AttentionPackedMatrix", (PyObject *)&AttentionPackedMatrixType) < 0) {
-        Py_XDECREF(&AttentionPackedMatrixType);
+    Py_INCREF((PyObject *)AttentionPackedMatrixType);
+    if (PyModule_AddObject(m, "AttentionPackedMatrix", (PyObject *)AttentionPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)AttentionPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register ShapesPackedMatrix type
-    Py_INCREF(&ShapesPackedMatrixType);
-    if (PyModule_AddObject(m, "ShapesPackedMatrix", (PyObject *)&ShapesPackedMatrixType) < 0) {
-        Py_XDECREF(&ShapesPackedMatrixType);
+    Py_INCREF((PyObject *)ShapesPackedMatrixType);
+    if (PyModule_AddObject(m, "ShapesPackedMatrix", (PyObject *)ShapesPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)ShapesPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register HaversinesPackedMatrix type
-    Py_INCREF(&HaversinesPackedMatrixType);
-    if (PyModule_AddObject(m, "HaversinesPackedMatrix", (PyObject *)&HaversinesPackedMatrixType) < 0) {
-        Py_XDECREF(&HaversinesPackedMatrixType);
+    Py_INCREF((PyObject *)HaversinesPackedMatrixType);
+    if (PyModule_AddObject(m, "HaversinesPackedMatrix", (PyObject *)HaversinesPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)HaversinesPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
 
     // Register VincentysPackedMatrix type
-    Py_INCREF(&VincentysPackedMatrixType);
-    if (PyModule_AddObject(m, "VincentysPackedMatrix", (PyObject *)&VincentysPackedMatrixType) < 0) {
-        Py_XDECREF(&VincentysPackedMatrixType);
+    Py_INCREF((PyObject *)VincentysPackedMatrixType);
+    if (PyModule_AddObject(m, "VincentysPackedMatrix", (PyObject *)VincentysPackedMatrixType) < 0) {
+        Py_XDECREF((PyObject *)VincentysPackedMatrixType);
         Py_XDECREF(m);
         return NULL;
     }
@@ -1616,7 +1645,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         nk_capability_t const flag = (nk_capability_t)1 << bit;
         char name[NUMKONG_CAPABILITIES_NAME_CAPACITY];
         if ((flag & nk_cap_gpus_k) || !nk_capabilities_name(flag, name, sizeof(name))) continue;
-        for (char *letter = name; *letter; ++letter) *letter = (char)Py_TOUPPER(*letter);
+        for (char *letter = name; *letter; ++letter) *letter = (char)toupper((unsigned char)*letter);
         PyObject *value = PyLong_FromUnsignedLongLong(flag);
         if (!value || PyDict_SetItemString(capability_members, name, value) < 0) Py_CLEAR(capability_members);
         Py_XDECREF(value);
@@ -1646,9 +1675,9 @@ PyMODINIT_FUNC PyInit__numkong(void) {
 
     // Register the Workspace record that every workspace query returns
     WorkspaceType = PyStructSequence_NewType(&workspace_description);
-    Py_XINCREF(WorkspaceType);
+    Py_XINCREF((PyObject *)WorkspaceType);
     if (!WorkspaceType || PyModule_AddObject(m, "Workspace", (PyObject *)WorkspaceType) < 0) {
-        Py_XDECREF(WorkspaceType);
+        Py_XDECREF((PyObject *)WorkspaceType);
         Py_XDECREF(m);
         return NULL;
     }

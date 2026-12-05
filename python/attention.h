@@ -60,7 +60,8 @@ typedef struct AttentionPackedMatrix {
 } AttentionPackedMatrix;
 
 /** AttentionPackedMatrix Python type object. */
-extern PyTypeObject AttentionPackedMatrixType;
+extern PyTypeObject *AttentionPackedMatrixType;
+extern PyType_Spec AttentionPackedMatrix_spec;
 
 /** Pack ragged K/V token matrices into a backend-opaque KV-cache blob. */
 PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);

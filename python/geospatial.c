@@ -24,17 +24,17 @@
 
 static PyObject *GeospatialPackedMatrix_repr(PyObject *self) {
     GeospatialPackedMatrix *packed = (GeospatialPackedMatrix *)self;
-    return PyUnicode_FromFormat("<%s points=%zu nbytes=%zu>", Py_TYPE(self)->tp_name, (size_t)packed->points,
-                                (size_t)packed->bytes);
+    PyObject *name = PyType_GetName(Py_TYPE(self));
+    if (!name) return NULL;
+    PyObject *repr = PyUnicode_FromFormat("<numkong.%U points=%zu nbytes=%zu>", name, (size_t)packed->points,
+                                          (size_t)packed->bytes);
+    Py_DECREF(name);
+    return repr;
 }
 
 static Py_ssize_t GeospatialPackedMatrix_length(PyObject *self) {
     return (Py_ssize_t)((GeospatialPackedMatrix *)self)->points;
 }
-
-static PySequenceMethods GeospatialPackedMatrix_as_sequence = {
-    .sq_length = GeospatialPackedMatrix_length,
-};
 
 static PyObject *GeospatialPackedMatrix_get_points(PyObject *self, void *closure) {
     nk_unused_(closure);
@@ -65,8 +65,8 @@ static PyGetSetDef GeospatialPackedMatrix_getset[] = {
 };
 
 static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *points_argument) {
-    nk_kernel_kind_t const size_kind = cls == (PyObject *)&VincentysPackedMatrixType ? nk_kernel_vincentys_pack_size_k
-                                                                                     : nk_kernel_haversines_pack_size_k;
+    nk_kernel_kind_t const size_kind = cls == (PyObject *)VincentysPackedMatrixType ? nk_kernel_vincentys_pack_size_k
+                                                                                    : nk_kernel_haversines_pack_size_k;
     nk_size_t const points = (nk_size_t)PyLong_AsSize_t(points_argument);
     if (points == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
 
@@ -88,28 +88,43 @@ static PyMethodDef GeospatialPackedMatrix_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject HaversinesPackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.HaversinesPackedMatrix",
-    .tp_doc = "Points packed as unit vectors on the mean sphere, for haversines_packed()",
-    .tp_basicsize = sizeof(GeospatialPackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_getset = GeospatialPackedMatrix_getset,
-    .tp_methods = GeospatialPackedMatrix_methods,
-    .tp_repr = GeospatialPackedMatrix_repr,
-    .tp_as_sequence = &GeospatialPackedMatrix_as_sequence,
+PyTypeObject *HaversinesPackedMatrixType;
+
+static PyType_Slot HaversinesPackedMatrix_slots[] = {
+    {Py_tp_doc, (void *)"Points packed as unit vectors on the mean sphere, for haversines_packed()"},
+    {Py_tp_getset, GeospatialPackedMatrix_getset},
+    {Py_tp_methods, GeospatialPackedMatrix_methods},
+    {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
+    {Py_sq_length, (void *)GeospatialPackedMatrix_length},
+    {0, NULL},
 };
 
-PyTypeObject VincentysPackedMatrixType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.VincentysPackedMatrix",
-    .tp_doc = "Points packed as longitudes and reduced latitudes on the WGS-84 ellipsoid, for vincentys_packed()",
-    .tp_basicsize = sizeof(GeospatialPackedMatrix),
-    .tp_itemsize = sizeof(char),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_getset = GeospatialPackedMatrix_getset,
-    .tp_methods = GeospatialPackedMatrix_methods,
-    .tp_repr = GeospatialPackedMatrix_repr,
-    .tp_as_sequence = &GeospatialPackedMatrix_as_sequence,
+PyType_Spec HaversinesPackedMatrix_spec = {
+    .name = "numkong.HaversinesPackedMatrix",
+    .basicsize = sizeof(GeospatialPackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = HaversinesPackedMatrix_slots,
+};
+
+PyTypeObject *VincentysPackedMatrixType;
+
+static PyType_Slot VincentysPackedMatrix_slots[] = {
+    {Py_tp_doc,
+     (void *)"Points packed as longitudes and reduced latitudes on the WGS-84 ellipsoid, for vincentys_packed()"},
+    {Py_tp_getset, GeospatialPackedMatrix_getset},
+    {Py_tp_methods, GeospatialPackedMatrix_methods},
+    {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
+    {Py_sq_length, (void *)GeospatialPackedMatrix_length},
+    {0, NULL},
+};
+
+PyType_Spec VincentysPackedMatrix_spec = {
+    .name = "numkong.VincentysPackedMatrix",
+    .basicsize = sizeof(GeospatialPackedMatrix),
+    .itemsize = sizeof(char),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = VincentysPackedMatrix_slots,
 };
 
 /** Acquires @p object as a @b [points] buffer when @p rank is 1, or a @b [points,3] one when it is
@@ -144,7 +159,7 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
-        if (!parse_dispatch_keyword(PyTuple_GET_ITEM(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
 
     nk_geospatial_pack_size_punned_t size_fn = NULL;
     nk_geospatial_pack_punned_t pack_fn = NULL;
@@ -218,7 +233,7 @@ char const doc_haversines_pack[] =                                              
 
 PyObject *api_haversines_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return geospatial_pack_common(args, nargs, kwnames, &HaversinesPackedMatrixType, nk_kernel_haversines_pack_size_k,
+    return geospatial_pack_common(args, nargs, kwnames, HaversinesPackedMatrixType, nk_kernel_haversines_pack_size_k,
                                   nk_kernel_haversines_pack_k);
 }
 
@@ -239,7 +254,7 @@ char const doc_vincentys_pack[] =                                               
 
 PyObject *api_vincentys_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return geospatial_pack_common(args, nargs, kwnames, &VincentysPackedMatrixType, nk_kernel_vincentys_pack_size_k,
+    return geospatial_pack_common(args, nargs, kwnames, VincentysPackedMatrixType, nk_kernel_vincentys_pack_size_k,
                                   nk_kernel_vincentys_pack_k);
 }
 
@@ -253,7 +268,9 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
         return NULL;
     }
     if (!PyObject_TypeCheck(args[0], type) || !PyObject_TypeCheck(args[1], type)) {
-        PyErr_Format(PyExc_TypeError, "%s() takes a and b as %s", name, type->tp_name);
+        PyObject *type_name = PyType_GetName(type);
+        if (type_name) PyErr_Format(PyExc_TypeError, "%s() takes a and b as numkong.%U", name, type_name);
+        Py_XDECREF(type_name);
         return NULL;
     }
     GeospatialPackedMatrix *a = (GeospatialPackedMatrix *)args[0];
@@ -263,7 +280,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++)
-        if (!parse_dispatch_keyword(PyTuple_GET_ITEM(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+        if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
 
     nk_geospatial_packed_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -305,7 +322,7 @@ char const doc_haversines_packed[] =                                            
 
 PyObject *api_haversines_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return geospatial_packed_common(args, nargs, kwnames, &HaversinesPackedMatrixType, nk_kernel_haversines_packed_k);
+    return geospatial_packed_common(args, nargs, kwnames, HaversinesPackedMatrixType, nk_kernel_haversines_packed_k);
 }
 
 char const doc_vincentys_packed[] =                                                       //
@@ -325,7 +342,7 @@ char const doc_vincentys_packed[] =                                             
 
 PyObject *api_vincentys_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
-    return geospatial_packed_common(args, nargs, kwnames, &VincentysPackedMatrixType, nk_kernel_vincentys_packed_k);
+    return geospatial_packed_common(args, nargs, kwnames, VincentysPackedMatrixType, nk_kernel_vincentys_packed_k);
 }
 
 /** Squared distances in tiles of @c NUMKONG_PARALLEL_PACKED_TILE rows of @c a, named as in
@@ -378,7 +395,7 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "threads") == 0) {
             Py_ssize_t t = PyLong_AsSsize_t(args[nargs + i]);
             if (t == -1 && PyErr_Occurred()) return NULL;

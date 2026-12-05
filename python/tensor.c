@@ -344,7 +344,7 @@ static PyObject *tensor_read_packed_scalar(Tensor *tensor, size_t byte_offset, s
  *  index, `.T`, @c flatten, and iteration step mints a fixed-size header torn down moments later.
  *  Rather than round-trip each header through the allocator, @c Tensor_dealloc parks a dead view on
  *  this intrusive list — the @c parent field doubles as the next-link — and the view constructors
- *  pop one back, reviving it with @c _Py_NewReference. Legal because Tensor is a non-GC,
+ *  pop one back, reviving it with @c PyObject_Init. Legal because Tensor is a non-GC,
  *  fixed-basicsize type. Owning tensors are never pooled: their `parent == NULL` sentinel would
  *  collide with the link, and their @c data buffer must be freed.
  */
@@ -395,7 +395,7 @@ static Tensor *tensor_view_freelist_pop(void) {
         g_view_freelist_count--;
     }
     tensor_view_freelist_unlock();
-    if (view) _Py_NewReference((PyObject *)view); // dead header → live, refcount 1
+    if (view) PyObject_Init((PyObject *)view, TensorType); // dead header → live, refcount 1
     return view;
 }
 
@@ -403,7 +403,7 @@ static Tensor *tensor_view_freelist_pop(void) {
 static Tensor *tensor_view_header_new(void) {
     Tensor *view = tensor_view_freelist_pop();
     if (view) return view;
-    return PyObject_New(Tensor, &TensorType);
+    return PyObject_New(Tensor, TensorType);
 }
 
 /** Drain the view free-list at interpreter teardown, wired as the module's m_free. */
@@ -422,6 +422,7 @@ void nk_tensor_view_freelist_clear(void) {
 
 static void Tensor_dealloc(PyObject *self) {
     Tensor *tensor = (Tensor *)self;
+    Py_DECREF(Py_TYPE(self)); // also for pooled headers, as `PyObject_Init` takes the reference again
     if (tensor->parent == NULL) {
         // The stream it was made on may be freed by now, so it returns on the default one
         if (tensor->capabilities) {
@@ -430,13 +431,13 @@ static void Tensor_dealloc(PyObject *self) {
             nk_unused_(nk_memory_free_unified_best(tensor->data, bytes, tensor->capabilities, NULL));
         }
         else PyMem_Free(tensor->data); // owns the buffer; PyMem_Free(NULL) is a no-op
-        Py_TYPE(self)->tp_free(self);
+        PyObject_Free(self);
         return;
     }
     // View: drop the borrowed parent reference, then park the header for reuse.
     Py_DECREF(tensor->parent);
     if (tensor_view_freelist_push(tensor)) return;
-    Py_TYPE(self)->tp_free(self);
+    PyObject_Free(self);
 }
 
 /** An owning Tensor of @p shape with no storage yet, @c capacity elements of @p total_bytes. */
@@ -464,7 +465,7 @@ static Tensor *tensor_header_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const
     }
     *total_bytes = total_values * item_size;
 
-    Tensor *tensor = PyObject_New(Tensor, &TensorType);
+    Tensor *tensor = PyObject_New(Tensor, TensorType);
     if (!tensor) {
         PyErr_NoMemory();
         return NULL;
@@ -539,7 +540,7 @@ Tensor *Tensor_view(Tensor *source, char *data_ptr, nk_dtype_t dtype, size_t ran
 }
 
 DLDevice py_object_device(PyObject *object) {
-    return PyObject_TypeCheck(object, &TensorType) ? ((Tensor *)object)->device : (DLDevice) {kDLCPU, 0};
+    return PyObject_TypeCheck(object, TensorType) ? ((Tensor *)object)->device : (DLDevice) {kDLCPU, 0};
 }
 
 int tensor_on_host(Tensor const *tensor) {
@@ -554,7 +555,7 @@ int tensor_on_host(Tensor const *tensor) {
 /** Create a 0D scalar tensor. */
 static Tensor *Tensor_scalar(nk_dtype_t dtype, void const *value) {
     size_t const item_size = nk_dtype_bytes_per_value(dtype);
-    Tensor *tensor = PyObject_New(Tensor, &TensorType);
+    Tensor *tensor = PyObject_New(Tensor, TensorType);
     if (!tensor) {
         PyErr_NoMemory();
         return NULL;
@@ -766,11 +767,11 @@ static PyObject *tensor_elementwise_scalar(Tensor *a, double alpha_value, double
 static PyObject *Tensor_negative(PyObject *self) { return tensor_elementwise_scalar((Tensor *)self, -1.0, -0.0); }
 
 static PyObject *Tensor_add(PyObject *self, PyObject *other) {
-    if (!PyObject_TypeCheck(self, &TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
+    if (!PyObject_TypeCheck(self, TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
     Tensor *a = (Tensor *)self;
 
     // Tensor([1,2,3]) + Tensor([4,5,6]) → element-wise sum via sum kernel
-    if (PyObject_TypeCheck(other, &TensorType)) {
+    if (PyObject_TypeCheck(other, TensorType)) {
         Tensor *b = (Tensor *)other;
         if (!tensor_on_host(a) || !tensor_on_host(b)) return NULL;
         if (a->rank != b->rank || a->dtype != b->dtype) {
@@ -832,11 +833,11 @@ static PyObject *Tensor_add(PyObject *self, PyObject *other) {
 }
 
 static PyObject *Tensor_subtract(PyObject *self, PyObject *other) {
-    if (!PyObject_TypeCheck(self, &TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
+    if (!PyObject_TypeCheck(self, TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
     Tensor *a = (Tensor *)self;
 
     // Tensor([4,5,6]) - Tensor([1,2,3]) → element-wise difference via blend kernel (α=1, β=−1)
-    if (PyObject_TypeCheck(other, &TensorType)) {
+    if (PyObject_TypeCheck(other, TensorType)) {
         Tensor *b = (Tensor *)other;
         if (!tensor_on_host(a) || !tensor_on_host(b)) return NULL;
         if (a->rank != b->rank || a->dtype != b->dtype) {
@@ -905,11 +906,11 @@ static PyObject *Tensor_subtract(PyObject *self, PyObject *other) {
 }
 
 static PyObject *Tensor_multiply(PyObject *self, PyObject *other) {
-    if (!PyObject_TypeCheck(self, &TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
+    if (!PyObject_TypeCheck(self, TensorType)) { Py_RETURN_NOTIMPLEMENTED; }
     Tensor *a = (Tensor *)self;
 
     // Tensor([1,2,3]) × Tensor([4,5,6]) → element-wise product via fma kernel (α=1, β=0)
-    if (PyObject_TypeCheck(other, &TensorType)) {
+    if (PyObject_TypeCheck(other, TensorType)) {
         Tensor *b = (Tensor *)other;
         if (!tensor_on_host(a) || !tensor_on_host(b)) return NULL;
         if (a->rank != b->rank || a->dtype != b->dtype) {
@@ -981,25 +982,12 @@ static PyObject *Tensor_multiply(PyObject *self, PyObject *other) {
     Py_RETURN_NOTIMPLEMENTED;
 }
 
-static PyNumberMethods Tensor_as_number = {
-    .nb_add = Tensor_add,
-    .nb_subtract = Tensor_subtract,
-    .nb_multiply = Tensor_multiply,
-    .nb_matrix_multiply = Tensor_matmul,
-    .nb_negative = Tensor_negative,
-    .nb_positive = Tensor_positive,
-    .nb_float = Tensor_float,
-    .nb_int = Tensor_int,
-};
-
 static PyObject *Tensor_get_shape(PyObject *self, void *closure) {
     nk_unused_(closure);
     Tensor *tensor = (Tensor *)self;
     PyObject *shape_tuple = PyTuple_New(tensor->rank);
     if (!shape_tuple) return NULL;
-    for (size_t i = 0; i < tensor->rank; i++) {
-        PyTuple_SET_ITEM(shape_tuple, i, PyLong_FromSsize_t(tensor->shape[i]));
-    }
+    for (size_t i = 0; i < tensor->rank; i++) { PyTuple_SetItem(shape_tuple, i, PyLong_FromSsize_t(tensor->shape[i])); }
     return shape_tuple;
 }
 
@@ -1037,7 +1025,7 @@ static PyObject *Tensor_get_strides(PyObject *self, void *closure) {
     PyObject *strides_tuple = PyTuple_New(tensor->rank);
     if (!strides_tuple) return NULL;
     for (size_t i = 0; i < tensor->rank; i++) {
-        PyTuple_SET_ITEM(strides_tuple, i, PyLong_FromSsize_t(tensor->strides[i]));
+        PyTuple_SetItem(strides_tuple, i, PyLong_FromSsize_t(tensor->strides[i]));
     }
     return strides_tuple;
 }
@@ -1089,7 +1077,7 @@ static PyObject *Tensor_get_array_interface(PyObject *self, void *closure) {
         return NULL;
     }
     for (size_t i = 0; i < tensor->rank; i++)
-        PyTuple_SET_ITEM(shape, i, PyLong_FromSsize_t(storage_extent(tensor->dtype, tensor->rank, tensor->shape, i)));
+        PyTuple_SetItem(shape, i, PyLong_FromSsize_t(storage_extent(tensor->dtype, tensor->rank, tensor->shape, i)));
     PyDict_SetItemString(dict, "shape", shape);
     Py_DECREF(shape);
 
@@ -1171,13 +1159,13 @@ static void tensor_set_contiguous_shape_(Tensor *tensor, size_t rank, Py_ssize_t
 /** Parse a `*ints` or single-shape-tuple argument list into an extents array. Returns 0 / -1. */
 static int parse_shape_args_(PyObject *const *args, Py_ssize_t nargs, Py_ssize_t *out_shape, size_t *out_rank) {
     int const from_tuple = (nargs == 1 && PyTuple_Check(args[0]));
-    size_t const rank = from_tuple ? (size_t)PyTuple_GET_SIZE(args[0]) : (size_t)nargs;
+    size_t const rank = from_tuple ? (size_t)PyTuple_Size(args[0]) : (size_t)nargs;
     if (rank > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "too many dimensions (%zu > %d)", rank, NUMKONG_TENSOR_MAX_RANK);
         return -1;
     }
     for (size_t i = 0; i < rank; i++) {
-        PyObject *item = from_tuple ? PyTuple_GET_ITEM(args[0], (Py_ssize_t)i) : args[i];
+        PyObject *item = from_tuple ? PyTuple_GetItem(args[0], (Py_ssize_t)i) : args[i];
         if (!PyLong_Check(item)) {
             PyErr_SetString(PyExc_TypeError, "shape dimensions must be integers");
             return -1;
@@ -1372,7 +1360,7 @@ static PyGetSetDef Tensor_getset[] = {
  *  any mismatch. Shared by @c astype, @c copy, and @c flatten.
  */
 static char *validate_out_buffer(PyObject *out_obj, nk_dtype_t out_dtype, size_t rank, Py_ssize_t const *shape) {
-    if (!PyObject_TypeCheck(out_obj, &TensorType)) {
+    if (!PyObject_TypeCheck(out_obj, TensorType)) {
         PyErr_SetString(PyExc_TypeError, "out must be a Tensor");
         return NULL;
     }
@@ -1429,7 +1417,7 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
         return NULL;
     }
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else if (PyUnicode_CompareWithASCIIString(name, "capabilities") == 0) {
             if (!parse_capabilities_keyword(args[nargs + i], &capabilities)) return NULL;
@@ -1500,14 +1488,14 @@ PyObject *Tensor_reshape(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 
     if (nargs == 1 && PyTuple_Check(args[0])) {
         PyObject *shape_tuple = args[0];
-        new_rank = PyTuple_GET_SIZE(shape_tuple);
+        new_rank = PyTuple_Size(shape_tuple);
         if (new_rank > NUMKONG_TENSOR_MAX_RANK) {
             PyErr_Format(PyExc_ValueError, "reshape: too many dimensions (%zu > %d)", new_rank,
                          NUMKONG_TENSOR_MAX_RANK);
             return NULL;
         }
         for (size_t i = 0; i < new_rank; i++) {
-            PyObject *item = PyTuple_GET_ITEM(shape_tuple, i);
+            PyObject *item = PyTuple_GetItem(shape_tuple, i);
             if (!PyLong_Check(item)) {
                 PyErr_SetString(PyExc_TypeError, "reshape: shape dimensions must be integers");
                 return NULL;
@@ -1592,7 +1580,7 @@ PyObject *Tensor_flatten(PyObject *self, PyObject *const *args, Py_ssize_t nargs
         return NULL;
     }
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else {
             PyErr_Format(PyExc_TypeError, "flatten() got unexpected keyword argument '%S'", name);
@@ -2123,11 +2111,11 @@ static int parse_axis_value(PyObject *value, reduce_args_t *parsed) {
         return 0;
     }
     if (PyTuple_Check(value)) {
-        Py_ssize_t const len = PyTuple_GET_SIZE(value);
+        Py_ssize_t const len = PyTuple_Size(value);
         if (len == 0) return (PyErr_SetString(PyExc_ValueError, "empty axis tuple"), -1);
         if ((size_t)len > NUMKONG_TENSOR_MAX_RANK) return (PyErr_SetString(PyExc_ValueError, "too many axes"), -1);
         for (Py_ssize_t i = 0; i < len; i++) {
-            PyObject *item = PyTuple_GET_ITEM(value, i);
+            PyObject *item = PyTuple_GetItem(value, i);
             if (!PyLong_Check(item))
                 return (PyErr_SetString(PyExc_TypeError, "axis tuple elements must be integers"), -1);
             parsed->axes[i] = PyLong_AsSsize_t(item);
@@ -2184,7 +2172,7 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
 
     Py_ssize_t const keyword_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < keyword_count; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "axis") == 0) {
             if (parse_axis_value(value, parsed) < 0) return -1;
@@ -2194,13 +2182,13 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
             if (parsed->keepdims < 0) return -1;
         }
         else if (PyUnicode_CompareWithASCIIString(name, "out") == 0) {
-            Py_ssize_t const tuple_size = PyTuple_Check(value) ? PyTuple_GET_SIZE(value) : 0;
+            Py_ssize_t const tuple_size = PyTuple_Check(value) ? PyTuple_Size(value) : 0;
             if (tuple_size > reduce_outputs_max_k)
                 return (PyErr_SetString(PyExc_TypeError, "out holds too many Tensors"), -1);
             parsed->out_count = value == Py_None ? 0 : tuple_size ? (size_t)tuple_size : 1;
             for (size_t j = 0; j < parsed->out_count; ++j) {
-                PyObject *item = tuple_size ? PyTuple_GET_ITEM(value, j) : value;
-                if (!PyObject_TypeCheck(item, &TensorType))
+                PyObject *item = tuple_size ? PyTuple_GetItem(value, j) : value;
+                if (!PyObject_TypeCheck(item, TensorType))
                     return (PyErr_SetString(PyExc_TypeError, "out must be a Tensor or a tuple of Tensors"), -1);
                 if (!tensor_on_host((Tensor *)item)) return -1;
                 parsed->out[j] = (Tensor *)item;
@@ -2325,7 +2313,7 @@ static PyObject *reduce_axis_dispatch(nk_tensor_view_t const *view, reduce_args_
     for (size_t i = 0; i < out_count && !failed; ++i) {
         if (!parsed->out_count) failed = !(results[i] = Tensor_new(out_dtypes[i], out_rank, out_shape));
         else if (!(failed = validate_reduce_out(parsed->out[i], out_shape, out_rank, out_dtypes[i]) < 0))
-            Py_INCREF(results[i] = parsed->out[i]);
+            Py_INCREF((PyObject *)(results[i] = parsed->out[i]));
     }
     if (failed) goto finish;
 
@@ -2368,13 +2356,13 @@ static PyObject *reduce_axis_dispatch(nk_tensor_view_t const *view, reduce_args_
                                out_count, on_slice, &out_index) < 0;
 finish:
     if (failed) {
-        for (size_t i = 0; i < out_count; ++i) Py_XDECREF(results[i]);
+        for (size_t i = 0; i < out_count; ++i) Py_XDECREF((PyObject *)results[i]);
         return NULL;
     }
     if (out_count == 1) return (PyObject *)results[0];
     PyObject *tuple = PyTuple_New((Py_ssize_t)out_count);
     for (size_t i = 0; i < out_count; ++i) {
-        if (tuple) PyTuple_SET_ITEM(tuple, (Py_ssize_t)i, (PyObject *)results[i]);
+        if (tuple) PyTuple_SetItem(tuple, (Py_ssize_t)i, (PyObject *)results[i]);
         else Py_DECREF(results[i]);
     }
     return tuple;
@@ -2809,10 +2797,10 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
 
     Tensor *elements = Tensor_new(to_format.element_dtype, tensor->rank, tensor->shape);
     Tensor *block_scales = Tensor_new(to_format.scale_dtype, tensor->rank, scales_shape);
-    ScaledTensor *result = elements && block_scales ? PyObject_New(ScaledTensor, &ScaledTensorType) : NULL;
+    ScaledTensor *result = elements && block_scales ? PyObject_New(ScaledTensor, ScaledTensorType) : NULL;
     if (!result) {
-        Py_XDECREF(elements);
-        Py_XDECREF(block_scales);
+        Py_XDECREF((PyObject *)elements);
+        Py_XDECREF((PyObject *)block_scales);
         if (staging_free) PyMem_Free(staging);
         return NULL;
     }
@@ -2870,7 +2858,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     }
     dtype_arg = args[0];
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else {
             PyErr_Format(PyExc_TypeError, "astype() got unexpected keyword argument '%S'", name);
@@ -2945,7 +2933,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     PyObject *out_obj = NULL;
     Py_ssize_t const keyword_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < keyword_count; ++i) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else {
             PyErr_Format(PyExc_TypeError, "astype() got an unexpected keyword argument '%S'", name);
@@ -3031,7 +3019,7 @@ static PyObject *Tensor___array__(PyObject *self_obj, PyObject *const *args, Py_
     }
     if (nargs >= 1) dtype_arg = args[0];
     for (Py_ssize_t i = 0; i < nkw; i++) {
-        PyObject *name = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *name = PyTuple_GetItem(kwnames, i);
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "dtype") == 0) dtype_arg = value;
         else if (PyUnicode_CompareWithASCIIString(name, "copy") == 0) { /* ignored */ }
@@ -3074,7 +3062,7 @@ static PyObject *Tensor___array__(PyObject *self_obj, PyObject *const *args, Py_
     PyObject *result;
     if (dtype_arg && dtype_arg != Py_None)
         result = PyObject_CallFunctionObjArgs(cached_asarray, self_obj, dtype_arg, NULL);
-    else result = PyObject_CallOneArg(cached_asarray, self_obj);
+    else result = PyObject_CallFunctionObjArgs(cached_asarray, self_obj, NULL);
     return result;
 }
 
@@ -3181,7 +3169,7 @@ int tensor_export_buffer(Tensor *tensor, Py_buffer *view, int flags) {
     view->suboffsets = NULL;
     view->internal = storage_shape;
 
-    Py_INCREF(tensor);
+    Py_INCREF((PyObject *)tensor);
     tensor->exports++; // block resize/reserve while this buffer is live (see Tensor_resize)
     return 0;
 }
@@ -3197,11 +3185,6 @@ static void Tensor_releasebuffer(PyObject *export_from, Py_buffer *view) {
     ((Tensor *)export_from)->exports--;
 }
 
-static PyBufferProcs Tensor_as_buffer = {
-    .bf_getbuffer = Tensor_getbuffer,
-    .bf_releasebuffer = Tensor_releasebuffer,
-};
-
 static Py_ssize_t Tensor_length(PyObject *self) {
     Tensor *tensor = (Tensor *)self;
     if (tensor->rank == 0) {
@@ -3210,10 +3193,6 @@ static Py_ssize_t Tensor_length(PyObject *self) {
     }
     return tensor->shape[0];
 }
-
-static PySequenceMethods Tensor_as_sequence = {
-    .sq_length = Tensor_length,
-};
 
 static int parse_slice(PyObject *slice, Py_ssize_t dim_size, Py_ssize_t *start, Py_ssize_t *stop, Py_ssize_t *step,
                        Py_ssize_t *slice_length) {
@@ -3385,11 +3364,6 @@ static PyObject *Tensor_subscript(PyObject *self, PyObject *key) {
     return NULL;
 }
 
-static PyMappingMethods Tensor_as_mapping = {
-    .mp_length = Tensor_length,
-    .mp_subscript = Tensor_subscript,
-};
-
 static PyObject *Tensor_repr(PyObject *self) {
     Tensor *tensor = (Tensor *)self;
 
@@ -3417,7 +3391,7 @@ static PyObject *Tensor_str(PyObject *self) {
 
 static PyObject *Tensor_richcompare(PyObject *self, PyObject *other, int op) {
     if (op != Py_EQ && op != Py_NE) Py_RETURN_NOTIMPLEMENTED;
-    if (!PyObject_TypeCheck(other, &TensorType)) Py_RETURN_NOTIMPLEMENTED;
+    if (!PyObject_TypeCheck(other, TensorType)) Py_RETURN_NOTIMPLEMENTED;
     Tensor *a = (Tensor *)self, *b = (Tensor *)other;
 
     // Check dtype and rank match
@@ -3479,17 +3453,25 @@ static PyObject *TensorIter_next(PyObject *self) {
 
 static void TensorIter_dealloc(PyObject *self) {
     TensorIter *iter = (TensorIter *)self;
-    Py_XDECREF(iter->array);
-    Py_TYPE(self)->tp_free(self);
+    Py_XDECREF((PyObject *)iter->array);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
-PyTypeObject TensorIterType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.TensorIter",
-    .tp_basicsize = sizeof(TensorIter),
-    .tp_dealloc = TensorIter_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = TensorIter_next,
+PyTypeObject *TensorIterType;
+
+static PyType_Slot TensorIter_slots[] = {
+    {Py_tp_dealloc, (void *)TensorIter_dealloc},
+    {Py_tp_iter, (void *)PyObject_SelfIter},
+    {Py_tp_iternext, (void *)TensorIter_next},
+    {0, NULL},
+};
+
+PyType_Spec TensorIter_spec = {
+    .name = "numkong.TensorIter",
+    .basicsize = sizeof(TensorIter),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = TensorIter_slots,
 };
 
 static PyObject *Tensor_iter(PyObject *self) {
@@ -3499,11 +3481,11 @@ static PyObject *Tensor_iter(PyObject *self) {
         return NULL;
     }
 
-    TensorIter *iter = PyObject_New(TensorIter, &TensorIterType);
+    TensorIter *iter = PyObject_New(TensorIter, TensorIterType);
     if (!iter) return NULL;
 
     iter->array = array;
-    Py_INCREF(array);
+    Py_INCREF((PyObject *)array);
     iter->index = 0;
 
     return (PyObject *)iter;
@@ -3511,11 +3493,11 @@ static PyObject *Tensor_iter(PyObject *self) {
 
 static PyObject *Tensor_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     nk_unused_(type);
-    if (PyTuple_GET_SIZE(args) != 1) {
-        PyErr_Format(PyExc_TypeError, "Tensor() takes exactly 1 positional argument, got %zd", PyTuple_GET_SIZE(args));
+    if (PyTuple_Size(args) != 1) {
+        PyErr_Format(PyExc_TypeError, "Tensor() takes exactly 1 positional argument, got %zd", PyTuple_Size(args));
         return NULL;
     }
-    PyObject *source = PyTuple_GET_ITEM(args, 0);
+    PyObject *source = PyTuple_GetItem(args, 0);
     PyObject *dtype_obj = NULL;
     Py_ssize_t position = 0;
     PyObject *key, *value;
@@ -3584,45 +3566,62 @@ static PyObject *Tensor_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwd
     return (PyObject *)tensor;
 }
 
-PyTypeObject TensorType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.Tensor",
-    .tp_doc = "N-dimensional tensor with full NumPy-like API, supporting NumKong's type system",
-    .tp_basicsize = sizeof(Tensor),
-    .tp_dealloc = Tensor_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Tensor_tp_new,
-    .tp_as_buffer = &Tensor_as_buffer,
-    .tp_as_number = &Tensor_as_number,
-    .tp_as_sequence = &Tensor_as_sequence,
-    .tp_as_mapping = &Tensor_as_mapping,
-    .tp_getset = Tensor_getset,
-    .tp_methods = Tensor_methods,
-    .tp_repr = Tensor_repr,
-    .tp_str = Tensor_str,
-    .tp_richcompare = Tensor_richcompare,
-    .tp_iter = Tensor_iter,
+PyTypeObject *TensorType;
+
+static PyType_Slot Tensor_slots[] = {
+    {Py_tp_doc, (void *)"N-dimensional tensor with full NumPy-like API, supporting NumKong's type system"},
+    {Py_tp_dealloc, (void *)Tensor_dealloc},
+    {Py_tp_new, (void *)Tensor_tp_new},
+    {Py_bf_getbuffer, (void *)Tensor_getbuffer},
+    {Py_bf_releasebuffer, (void *)Tensor_releasebuffer},
+    {Py_nb_add, (void *)Tensor_add},
+    {Py_nb_subtract, (void *)Tensor_subtract},
+    {Py_nb_multiply, (void *)Tensor_multiply},
+    {Py_nb_matrix_multiply, (void *)Tensor_matmul},
+    {Py_nb_negative, (void *)Tensor_negative},
+    {Py_nb_positive, (void *)Tensor_positive},
+    {Py_nb_float, (void *)Tensor_float},
+    {Py_nb_int, (void *)Tensor_int},
+    {Py_sq_length, (void *)Tensor_length},
+    {Py_mp_length, (void *)Tensor_length},
+    {Py_mp_subscript, (void *)Tensor_subscript},
+    {Py_tp_getset, Tensor_getset},
+    {Py_tp_methods, Tensor_methods},
+    {Py_tp_repr, (void *)Tensor_repr},
+    {Py_tp_str, (void *)Tensor_str},
+    {Py_tp_richcompare, (void *)Tensor_richcompare},
+    {Py_tp_iter, (void *)Tensor_iter},
+    {0, NULL},
+};
+
+PyType_Spec Tensor_spec = {
+    .name = "numkong.Tensor",
+    .basicsize = sizeof(Tensor),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Tensor_slots,
 };
 
 #pragma region Block Scaled Tensor
 
 static void ScaledTensor_dealloc(PyObject *self) {
     ScaledTensor *scaled = (ScaledTensor *)self;
-    Py_XDECREF(scaled->elements);
-    Py_XDECREF(scaled->block_scales);
-    Py_TYPE(self)->tp_free(self);
+    Py_XDECREF((PyObject *)scaled->elements);
+    Py_XDECREF((PyObject *)scaled->block_scales);
+    Py_DECREF(Py_TYPE(self));
+    PyObject_Free(self);
 }
 
 static PyObject *ScaledTensor_get_elements(PyObject *self, void *closure) {
     nk_unused_(closure);
     ScaledTensor *scaled = (ScaledTensor *)self;
-    Py_INCREF(scaled->elements);
+    Py_INCREF((PyObject *)scaled->elements);
     return (PyObject *)scaled->elements;
 }
 
 static PyObject *ScaledTensor_get_block_scales(PyObject *self, void *closure) {
     nk_unused_(closure);
     ScaledTensor *scaled = (ScaledTensor *)self;
-    Py_INCREF(scaled->block_scales);
+    Py_INCREF((PyObject *)scaled->block_scales);
     return (PyObject *)scaled->block_scales;
 }
 
@@ -3667,7 +3666,7 @@ static PyObject *ScaledTensor_get_shape(PyObject *self, void *closure) {
     for (size_t i = 0; i < block_scales->rank; i++) {
         Py_ssize_t dim = block_scales->shape[i];
         if (i + 1 == block_scales->rank) dim *= (Py_ssize_t)scaled->block_size;
-        PyTuple_SET_ITEM(shape_tuple, i, PyLong_FromSsize_t(dim));
+        PyTuple_SetItem(shape_tuple, i, PyLong_FromSsize_t(dim));
     }
     return shape_tuple;
 }
@@ -3797,10 +3796,10 @@ static PyObject *ScaledTensor_transcode(ScaledTensor *scaled, nk_dtype_t target_
 
     Tensor *dst_elements = Tensor_new(to_format.element_dtype, rank, out_shape);
     Tensor *dst_scales = Tensor_new(to_format.scale_dtype, rank, dst_scales_shape);
-    ScaledTensor *result = dst_elements && dst_scales ? PyObject_New(ScaledTensor, &ScaledTensorType) : NULL;
+    ScaledTensor *result = dst_elements && dst_scales ? PyObject_New(ScaledTensor, ScaledTensorType) : NULL;
     if (!result) {
-        Py_XDECREF(dst_elements);
-        Py_XDECREF(dst_scales);
+        Py_XDECREF((PyObject *)dst_elements);
+        Py_XDECREF((PyObject *)dst_scales);
         if (elem_free) PyMem_Free(elem_buf);
         if (scale_free) PyMem_Free(scale_buf);
         return NULL;
@@ -3921,10 +3920,10 @@ static PyObject *ScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
 
 /** Build a sliced @c ScaledTensor view sharing @p source's metadata. */
 static PyObject *ScaledTensor_view_from(ScaledTensor *source, Tensor *elements_view, Tensor *block_scales_view) {
-    ScaledTensor *view = PyObject_New(ScaledTensor, &ScaledTensorType);
+    ScaledTensor *view = PyObject_New(ScaledTensor, ScaledTensorType);
     if (!view) {
-        Py_XDECREF(elements_view);
-        Py_XDECREF(block_scales_view);
+        Py_XDECREF((PyObject *)elements_view);
+        Py_XDECREF((PyObject *)block_scales_view);
         return NULL;
     }
     view->elements = elements_view;         // reference stolen
@@ -3958,7 +3957,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
     if (PyTuple_Check(key)) {
         owned_tuple = key;
         Py_INCREF(owned_tuple);
-        nkeys = PyTuple_GET_SIZE(owned_tuple);
+        nkeys = PyTuple_Size(owned_tuple);
         items = owned_tuple;
     }
     else {
@@ -3983,7 +3982,7 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
 
     for (size_t d = 0; d < rank; d++) {
         int is_last = (d + 1 == rank);
-        PyObject *idx = (Py_ssize_t)d < nkeys ? PyTuple_GET_ITEM(items, (Py_ssize_t)d) : NULL;
+        PyObject *idx = (Py_ssize_t)d < nkeys ? PyTuple_GetItem(items, (Py_ssize_t)d) : NULL;
 
         if (idx == NULL) {
             // Dimension not addressed by the key: keep whole.
@@ -4078,10 +4077,6 @@ static PyObject *ScaledTensor_subscript(PyObject *self, PyObject *key) {
     return ScaledTensor_view_from(scaled, elem_view, scale_view);
 }
 
-static PyMappingMethods ScaledTensor_as_mapping = {
-    .mp_subscript = ScaledTensor_subscript,
-};
-
 static PyObject *ScaledTensor_repr(PyObject *self) {
     ScaledTensor *scaled = (ScaledTensor *)self;
     PyObject *shape = ScaledTensor_get_shape(self, NULL);
@@ -4104,17 +4099,24 @@ static PyMethodDef ScaledTensor_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject ScaledTensorType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "numkong.ScaledTensor",
-    .tp_doc = "Block-scaled tensor (OCP MX family + NVIDIA NVFP4): packed elements, per-block scales, " //
-              "optional per-tensor scale. Produced by Tensor.astype('nvfp4'/'mxfp4'/...).",
-    .tp_basicsize = sizeof(ScaledTensor),
-    .tp_dealloc = ScaledTensor_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_as_mapping = &ScaledTensor_as_mapping,
-    .tp_getset = ScaledTensor_getset,
-    .tp_methods = ScaledTensor_methods,
-    .tp_repr = ScaledTensor_repr,
+PyTypeObject *ScaledTensorType;
+
+static PyType_Slot ScaledTensor_slots[] = {
+    {Py_tp_doc, (void *)"Block-scaled tensor (OCP MX family + NVIDIA NVFP4): packed elements, per-block scales, " //
+                        "optional per-tensor scale. Produced by Tensor.astype('nvfp4'/'mxfp4'/...)."},
+    {Py_tp_dealloc, (void *)ScaledTensor_dealloc},
+    {Py_mp_subscript, (void *)ScaledTensor_subscript},
+    {Py_tp_getset, ScaledTensor_getset},
+    {Py_tp_methods, ScaledTensor_methods},
+    {Py_tp_repr, (void *)ScaledTensor_repr},
+    {0, NULL},
+};
+
+PyType_Spec ScaledTensor_spec = {
+    .name = "numkong.ScaledTensor",
+    .basicsize = sizeof(ScaledTensor),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = ScaledTensor_slots,
 };
 
 #pragma endregion Block Scaled Tensor
@@ -4703,7 +4705,7 @@ char const doc_reduce_moments[] =                                               
 PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "moments() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_moments(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_moments(args[0], args + 1, nargs - 1, kwnames);
 
     reduce_args_t parsed;
     if (parse_reduce_options(args + 1, nargs - 1, kwnames, &parsed) < 0) return NULL;
@@ -4742,7 +4744,7 @@ char const doc_reduce_minmax[] =                                                
 PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "minmax() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_minmax(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_minmax(args[0], args + 1, nargs - 1, kwnames);
 
     reduce_args_t parsed;
     if (parse_reduce_options(args + 1, nargs - 1, kwnames, &parsed) < 0) return NULL;
@@ -4848,7 +4850,7 @@ char const doc_reduce_argmax[] =                                                
 PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "sum() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_sum(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_sum(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;
@@ -4879,7 +4881,7 @@ PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
 PyObject *api_norm(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "norm() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_norm(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_norm(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;
@@ -4913,7 +4915,7 @@ PyObject *api_norm(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
 PyObject *api_min(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "min() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_min(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_min(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;
@@ -4949,7 +4951,7 @@ PyObject *api_min(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
 PyObject *api_max(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "max() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_max(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_max(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;
@@ -4985,7 +4987,7 @@ PyObject *api_max(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
 PyObject *api_argmin(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "argmin() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_argmin(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_argmin(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;
@@ -5025,7 +5027,7 @@ PyObject *api_argmin(PyObject *self, PyObject *const *args, Py_ssize_t const nar
 PyObject *api_argmax(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs < 1) return (PyErr_SetString(PyExc_TypeError, "argmax() requires at least 1 argument"), NULL);
-    if (PyObject_TypeCheck(args[0], &TensorType)) return Tensor_argmax(args[0], args + 1, nargs - 1, kwnames);
+    if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_argmax(args[0], args + 1, nargs - 1, kwnames);
 
     Py_buffer buffer;
     nk_buffer_backing_t backing;

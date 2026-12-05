@@ -75,7 +75,8 @@ typedef struct PackedMatrix {
 } PackedMatrix;
 
 /** PackedMatrix Python type object. */
-extern PyTypeObject PackedMatrixType;
+extern PyTypeObject *PackedMatrixType;
+extern PyType_Spec PackedMatrix_spec;
 
 /** Pack a matrix into hardware-optimized layout for dot-product matmul. */
 PyObject *api_dots_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);

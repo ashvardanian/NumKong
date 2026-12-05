@@ -135,13 +135,16 @@ typedef struct ScaledTensor {
 } ScaledTensor;
 
 /** Tensor Python type object. */
-extern PyTypeObject TensorType;
+extern PyTypeObject *TensorType;
+extern PyType_Spec Tensor_spec;
 
 /** Block-scaled tensor Python type object. */
-extern PyTypeObject ScaledTensorType;
+extern PyTypeObject *ScaledTensorType;
+extern PyType_Spec ScaledTensor_spec;
 
 /** Tensor iterator Python type object. */
-extern PyTypeObject TensorIterType;
+extern PyTypeObject *TensorIterType;
+extern PyType_Spec TensorIter_spec;
 
 /**
  *  @brief Allocate a new Tensor with uninitialized data.

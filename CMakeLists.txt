@@ -796,13 +796,18 @@ add_subdirectory(cpp)
 
 # The `numkong._numkong` extension, which scikit-build-core builds and packages from `pyproject.toml`.
 if (NUMKONG_BUILD_PYTHON)
-    find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
+    # scikit-build-core names the stable-ABI component for GIL interpreters and leaves it empty for free-threaded ones.
+    find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT})
+    if (SKBUILD_SABI_VERSION)
+        set(numkong_python_sabi_ USE_SABI ${SKBUILD_SABI_VERSION})
+    endif ()
     find_package(OpenMP COMPONENTS C)
     find_package(Threads REQUIRED)
     python_add_library(
-        numkong_python MODULE WITH_SOABI python/numkong.c python/tensor.c python/matrix.c python/types.c
-        python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c python/alignments.c
-        python/attention.c python/maxsim.c python/numpy_interop.c python/dlpack_interop.c src/parallel.c
+        numkong_python MODULE WITH_SOABI ${numkong_python_sabi_} python/numkong.c python/tensor.c python/matrix.c
+        python/types.c python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c
+        python/alignments.c python/attention.c python/maxsim.c python/numpy_interop.c python/dlpack_interop.c
+        src/parallel.c
     )
     set_target_properties(numkong_python PROPERTIES OUTPUT_NAME "_numkong")
     target_compile_features(numkong_python PRIVATE c_std_11)

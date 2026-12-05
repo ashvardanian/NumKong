@@ -23,9 +23,12 @@ endif ()
 # nvcc hands the host compiler line markers that `-pedantic` flags on every line.
 add_library(numkong_warnings INTERFACE)
 if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|IntelLLVM)$")
+    # CPython's slot tables store functions as `void *`, which POSIX guarantees and ISO C's pedantic mode rejects.
+    set(numkong_not_module_ "$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,MODULE_LIBRARY>>")
     target_compile_options(
         numkong_warnings
-        INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-pedantic;-Wundef>"
+        INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,${numkong_not_module_}>:-pedantic>"
+                  "$<$<COMPILE_LANGUAGE:C,CXX>:-Wundef>"
                   "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CXX_COMPILER_ID:Clang,AppleClang>>:-Wdocumentation>"
     )
     if (NUMKONG_WERROR)

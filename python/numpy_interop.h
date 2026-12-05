@@ -29,12 +29,15 @@ extern "C" {
  *     copyswapn, nonzero.
  *  2. Registers the dtype via PyArray_RegisterDataType.
  *  3. Registers cast functions to/from float32 and float64.
- *  4. Sets a `.dtype` attribute on each scalar type so `dtype=nk.bfloat16` works.
+ *  4. Records the registered type number each scalar type's @c dtype reports.
  *
  *  If NumPy is not installed or < 2.0, this function silently succeeds, returning 0, without
  *  registering anything.
  */
 int nk_register_numpy_dtypes(PyObject *module);
+
+/** The NumPy descriptor registered for a scalar type, or an @c AttributeError before that. */
+PyObject *nk_scalar_dtype(PyTypeObject *scalar_type);
 
 #ifdef __cplusplus
 }

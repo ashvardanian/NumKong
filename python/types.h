@@ -70,12 +70,12 @@ typedef struct {
     nk_e3m2_t value;
 } NkFloat6E3M2ScalarObject;
 
-extern PyTypeObject NkFloat16Scalar_Type;
-extern PyTypeObject NkBFloat16Scalar_Type;
-extern PyTypeObject NkFloat8E4M3Scalar_Type;
-extern PyTypeObject NkFloat8E5M2Scalar_Type;
-extern PyTypeObject NkFloat6E2M3Scalar_Type;
-extern PyTypeObject NkFloat6E3M2Scalar_Type;
+extern PyTypeObject *NkFloat16Scalar_Type;
+extern PyTypeObject *NkBFloat16Scalar_Type;
+extern PyTypeObject *NkFloat8E4M3Scalar_Type;
+extern PyTypeObject *NkFloat8E5M2Scalar_Type;
+extern PyTypeObject *NkFloat6E2M3Scalar_Type;
+extern PyTypeObject *NkFloat6E3M2Scalar_Type;
 
 /**
  *  @brief Register NumKong scalar types with Python.
