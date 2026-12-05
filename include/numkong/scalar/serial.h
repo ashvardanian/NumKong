@@ -134,23 +134,28 @@ NUMKONG_CONSTEXPR nk_f64_t nk_fma_f64_serial_(nk_f64_t multiplicand, nk_f64_t mu
     return result + (product_error + addition_error);
 }
 
-/** @p value, hidden from cross-statement contraction and fast-math reassociation on GCC and Clang
- *  alike, so a rounded step stays the rounded step wherever an error term relies on it. */
-#if defined(__GNUC__) && NUMKONG_ARCH_ARM64_
+/** @p value, hidden from cross-statement contraction and fast-math reassociation, so a rounded step
+ *  stays the rounded step wherever an error term relies on it. GCC and Clang pin it with an empty
+ *  asm. MSVC reorders intrinsics too wherever it defines @c _M_FP_CONTRACT , under @c /fp:fast and
+ *  @c /fp:contract, so there a call it never inlines hides the value. Other compilers and MSVC's
+ *  precise modes take the value as written. */
+#if (defined(__GNUC__) || defined(__clang__)) && NUMKONG_ARCH_ARM64_
 NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
     __asm__("" : "+w"(value));
     return value;
 }
-#elif defined(__GNUC__) && defined(__SSE2__)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__SSE2__)
 NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
     __asm__("" : "+x"(value));
     return value;
 }
-#elif defined(__GNUC__)
+#elif defined(__GNUC__) || defined(__clang__)
 NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
     __asm__("" : "+g"(value));
     return value;
 }
+#elif defined(_MSC_VER) && defined(_M_FP_CONTRACT)
+NUMKONG_OUTLINED nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ { return value; }
 #else
 NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ { return value; }
 #endif

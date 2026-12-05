@@ -343,10 +343,16 @@ NUMKONG_INLINE __m512 nk_exp2_compensated_f32x16_skylake_(__m512 reduced_f32x16,
 }
 
 /** @p value_f32x16 behind a register barrier, as @c nk_f32_opaque_serial_ hides a scalar. */
+#if defined(__GNUC__) || defined(__clang__)
 NUMKONG_INLINE __m512 nk_f32x16_opaque_skylake_(__m512 value_f32x16) {
     __asm__("" : "+v"(value_f32x16));
     return value_f32x16;
 }
+#elif defined(_MSC_VER) && defined(_M_FP_CONTRACT)
+NUMKONG_OUTLINED __m512 nk_f32x16_opaque_skylake_(__m512 value_f32x16) { return value_f32x16; }
+#else
+NUMKONG_INLINE __m512 nk_f32x16_opaque_skylake_(__m512 value_f32x16) { return value_f32x16; }
+#endif
 
 /** SwiGLU's lanes at F32's edges, as the tail of @c nk_f32_swiglu_scaled_serial_ : eᶻ, the products
  *  and the quotient run error-free, then classify against FLT_MAX and against half the smallest
