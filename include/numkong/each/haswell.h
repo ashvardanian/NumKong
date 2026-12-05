@@ -560,10 +560,16 @@ NUMKONG_INLINE __m256 nk_exp2_compensated_f32x8_haswell_(__m256 reduced_f32x8, _
 }
 
 /** @p value_f32x8 behind a register barrier, as @c nk_f32_opaque_serial_ hides a scalar. */
+#if defined(__GNUC__) || defined(__clang__)
 NUMKONG_INLINE __m256 nk_f32x8_opaque_haswell_(__m256 value_f32x8) {
     __asm__("" : "+x"(value_f32x8));
     return value_f32x8;
 }
+#elif defined(_MSC_VER) && defined(_M_FP_CONTRACT)
+NUMKONG_OUTLINED __m256 nk_f32x8_opaque_haswell_(__m256 value_f32x8) { return value_f32x8; }
+#else
+NUMKONG_INLINE __m256 nk_f32x8_opaque_haswell_(__m256 value_f32x8) { return value_f32x8; }
+#endif
 
 /** SwiGLU's lanes at F32's edges, as the tail of @c nk_f32_swiglu_scaled_serial_ : eᶻ, the products
  *  and the quotient run error-free, then classify against FLT_MAX and against half the smallest

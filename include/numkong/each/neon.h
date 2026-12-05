@@ -279,10 +279,16 @@ NUMKONG_INLINE float32x4_t nk_exp2_compensated_f32x4_neon_(float32x4_t reduced_f
 }
 
 /** @p value_f32x4 behind a register barrier, as @c nk_f32_opaque_serial_ hides a scalar. */
+#if defined(__GNUC__) || defined(__clang__)
 NUMKONG_INLINE float32x4_t nk_f32x4_opaque_neon_(float32x4_t value_f32x4) {
     __asm__("" : "+w"(value_f32x4));
     return value_f32x4;
 }
+#elif defined(_MSC_VER) && defined(_M_FP_CONTRACT)
+NUMKONG_OUTLINED float32x4_t nk_f32x4_opaque_neon_(float32x4_t value_f32x4) { return value_f32x4; }
+#else
+NUMKONG_INLINE float32x4_t nk_f32x4_opaque_neon_(float32x4_t value_f32x4) { return value_f32x4; }
+#endif
 
 /** SwiGLU's lanes at F32's edges, as the tail of @c nk_f32_swiglu_scaled_serial_ : eᶻ, the products
  *  and the quotient run error-free, then classify against FLT_MAX and against half the smallest
