@@ -420,10 +420,14 @@ class Tensor:
         """Reset to an empty shape (size 0) while keeping the allocated capacity."""
         ...
 
-    def moments(self) -> tuple[float, float]:
-        """Return the sum and the sum of squares of all elements."""
-        ...
-
+    @overload
+    def moments(
+        self, axis: None = None, *, keepdims: bool = False, **dispatch: Unpack[_Dispatch]
+    ) -> tuple[float | int, float | int]: ...
+    @overload
+    def moments(
+        self, axis: int | tuple[int, ...], *, keepdims: bool = False, **dispatch: Unpack[_Dispatch]
+    ) -> tuple[Tensor, Tensor]: ...
     def minmax(self) -> tuple[float, int, float, int] | None:
         """Return `(min_value, min_index, max_value, max_index)`, or None when every element is NaN."""
         ...
@@ -1565,16 +1569,26 @@ def astype(
 
 # region Reductions
 
+@overload
 def moments(
     a: _BufferType,
     /,
     *,
+    axis: None = None,
+    keepdims: bool = False,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[float, float]:
-    """Compute the sum and the sum of squares of all elements, returned as a pair."""
-    ...
-
+) -> tuple[float | int, float | int]: ...
+@overload
+def moments(
+    a: _BufferType,
+    /,
+    *,
+    axis: int | tuple[int, ...],
+    keepdims: bool = False,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor]: ...
 def minmax(
     a: _BufferType,
     /,
