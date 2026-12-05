@@ -34,8 +34,7 @@
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"  // `nk_partial_load_b16x4_serial_`
-#include "numkong/reduce/neon.h"  // `nk_partial_load_b16x8_serial_`
+#include "numkong/cast/neon.h"    // `nk_partial_load_b16x4_neon_`, `nk_partial_load_b16x8_neon_`
 #include "numkong/spatial/neon.h" // `nk_angular_normalize_f32_neon_`
 
 #if defined(__cplusplus)
@@ -105,8 +104,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t 
 nk_angular_bf16_neonbfdot_cycle:
     if (n < 8) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b16x8_serial_(a, &a_vec, n);
-        nk_partial_load_b16x8_serial_(b, &b_vec, n);
+        nk_partial_load_b16x8_neon_(a, &a_vec, n);
+        nk_partial_load_b16x8_neon_(b, &b_vec, n);
         a_bf16x8 = vreinterpretq_bf16_u16(a_vec.u16x8);
         b_bf16x8 = vreinterpretq_bf16_u16(b_vec.u16x8);
         n = 0;
@@ -140,8 +139,8 @@ NUMKONG_INLINE void nk_squared_distance_bf16_neonbfdot_(nk_bf16_t const *a, nk_b
 nk_sqeuclidean_bf16_neonbfdot_cycle:
     if (n < 4) {
         nk_b64_vec_t a_tail, b_tail;
-        nk_partial_load_b16x4_serial_(a, &a_tail, n);
-        nk_partial_load_b16x4_serial_(b, &b_tail, n);
+        nk_partial_load_b16x4_neon_(a, &a_tail, n);
+        nk_partial_load_b16x4_neon_(b, &b_tail, n);
         a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
         b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
         n = 0;

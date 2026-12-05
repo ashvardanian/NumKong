@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_X8664_HASWELL_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b16x16_serial_`
+#include "numkong/cast/serial.h" // `nk_cast_elementwise_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -107,62 +107,100 @@ NUMKONG_INLINE void nk_partial_store_b32x8_haswell_(nk_b256_vec_t const *source,
     _mm256_maskstore_epi32((int *)destination, mask_i32x8, source->ymm);
 }
 
-/** Loads @p count of at most 8 16-bit values: whole dwords with AVX maskload, an odd last one
- *  alone. */
-NUMKONG_INLINE void nk_partial_load_b16x8_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
-    nk_partial_load_b32x4_haswell_(source, destination, count / 2);
-    if (count & 1)
-        nk_copy_bytes_(destination->u16s + count - 1, (nk_byte_t const *)source + (count - 1) * sizeof(nk_u16_t),
-                       sizeof(nk_u16_t));
-}
-
-/** Loads @p count of at most 16 16-bit values: whole dwords with AVX2 maskload, an odd last one
- *  alone. */
-NUMKONG_INLINE void nk_partial_load_b16x16_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
-    nk_partial_load_b32x8_haswell_(source, destination, count / 2);
-    if (count & 1)
-        nk_copy_bytes_(destination->u16s + count - 1, (nk_byte_t const *)source + (count - 1) * sizeof(nk_u16_t),
-                       sizeof(nk_u16_t));
-}
-
-/** Stores @p count of at most 16 16-bit values: whole dwords with AVX2 maskstore, an odd last one
- *  alone. */
-NUMKONG_INLINE void nk_partial_store_b16x16_haswell_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
-    nk_partial_store_b32x8_haswell_(source, destination, count / 2);
-    nk_u16_t *destination_words = (nk_u16_t *)destination;
-    if (count & 1) destination_words[count - 1] = source->u16s[count - 1];
-}
-
-/** Loads @p count of at most 16 bytes: whole dwords with AVX maskload, the last 1 to 3 bytes
- *  alone. */
+/** Loads @p count of at most 16 bytes: whole dwords by maskload, the last 1 to 3 blended in from
+ *  a register. */
 NUMKONG_INLINE void nk_partial_load_b8x16_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
-    nk_partial_load_b32x4_haswell_(source, destination, count / 4);
-    nk_u8_t const *source_bytes = (nk_u8_t const *)source;
-    for (nk_size_t index = count & ~(nk_size_t)3; index < count; ++index) destination->u8s[index] = source_bytes[index];
+    nk_byte_t const *bytes = (nk_byte_t const *)source;
+    nk_size_t const dwords = count / 4, tail = count % 4;
+    nk_byte_t const *last = bytes + 4 * dwords;
+    __m128i const lanes_i32x4 = _mm_setr_epi32(0, 1, 2, 3);
+    __m128i const dwords_i32x4 = _mm_set1_epi32((int)dwords);
+    __m128i const values_i32x4 = _mm_maskload_epi32((int const *)bytes, _mm_cmpgt_epi32(dwords_i32x4, lanes_i32x4));
+    int word = 0;
+    if (tail & 2) word = _mm_extract_epi16(_mm_loadu_si16(last), 0);
+    if (tail & 1) word |= last[tail & 2] << (8 * (tail & 2));
+    __m128i const word_i32x4 = _mm_and_si128(_mm_set1_epi32(word), _mm_cmpeq_epi32(dwords_i32x4, lanes_i32x4));
+    destination->xmm = _mm_or_si128(values_i32x4, word_i32x4);
 }
 
-/** Stores @p count of at most 16 bytes: whole dwords with AVX maskstore, the last 1 to 3 bytes
- *  alone. */
+/** Stores @p count of at most 16 bytes: whole dwords by maskstore, the last 1 to 3 permuted out
+ *  to a register. */
 NUMKONG_INLINE void nk_partial_store_b8x16_haswell_(nk_b128_vec_t const *source, void *destination, nk_size_t count) {
-    nk_partial_store_b32x4_haswell_(source, destination, count / 4);
-    nk_u8_t *destination_bytes = (nk_u8_t *)destination;
-    for (nk_size_t index = count & ~(nk_size_t)3; index < count; ++index) destination_bytes[index] = source->u8s[index];
+    nk_byte_t *bytes = (nk_byte_t *)destination;
+    nk_size_t const dwords = count / 4, tail = count % 4;
+    nk_byte_t *last = bytes + 4 * dwords;
+    __m128i const lanes_i32x4 = _mm_setr_epi32(0, 1, 2, 3);
+    __m128i const dwords_i32x4 = _mm_set1_epi32((int)dwords);
+    _mm_maskstore_epi32((int *)bytes, _mm_cmpgt_epi32(dwords_i32x4, lanes_i32x4), source->xmm);
+    __m128i const word_i32x4 = _mm_castps_si128(_mm_permutevar_ps(source->xmm_ps, dwords_i32x4));
+    if (tail & 2) _mm_storeu_si16(last, word_i32x4);
+    if (tail & 1) last[tail & 2] = (nk_byte_t)(_mm_cvtsi128_si32(word_i32x4) >> (8 * (tail & 2)));
 }
 
-/** Loads @p count of at most 32 bytes: whole dwords with AVX2 maskload, the last 1 to 3 bytes
- *  alone. */
+/** Loads @p count of at most 32 bytes: whole dwords by maskload, the last 1 to 3 blended in from
+ *  a register. */
 NUMKONG_INLINE void nk_partial_load_b8x32_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
-    nk_partial_load_b32x8_haswell_(source, destination, count / 4);
-    nk_u8_t const *source_bytes = (nk_u8_t const *)source;
-    for (nk_size_t index = count & ~(nk_size_t)3; index < count; ++index) destination->u8s[index] = source_bytes[index];
+    nk_byte_t const *bytes = (nk_byte_t const *)source;
+    nk_size_t const dwords = count / 4, tail = count % 4;
+    nk_byte_t const *last = bytes + 4 * dwords;
+    __m256i const lanes_i32x8 = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    __m256i const dwords_i32x8 = _mm256_set1_epi32((int)dwords);
+    __m256i const values_i32x8 = _mm256_maskload_epi32((int const *)bytes,
+                                                       _mm256_cmpgt_epi32(dwords_i32x8, lanes_i32x8));
+    int word = 0;
+    if (tail & 2) word = _mm_extract_epi16(_mm_loadu_si16(last), 0);
+    if (tail & 1) word |= last[tail & 2] << (8 * (tail & 2));
+    __m256i const word_i32x8 = _mm256_and_si256(_mm256_set1_epi32(word), _mm256_cmpeq_epi32(dwords_i32x8, lanes_i32x8));
+    destination->ymm = _mm256_or_si256(values_i32x8, word_i32x8);
 }
 
-/** Stores @p count of at most 32 bytes: whole dwords with AVX2 maskstore, the last 1 to 3 bytes
- *  alone. */
+/** Stores @p count of at most 32 bytes: whole dwords by maskstore, the last 1 to 3 permuted out
+ *  to a register. */
 NUMKONG_INLINE void nk_partial_store_b8x32_haswell_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
-    nk_partial_store_b32x8_haswell_(source, destination, count / 4);
-    nk_u8_t *destination_bytes = (nk_u8_t *)destination;
-    for (nk_size_t index = count & ~(nk_size_t)3; index < count; ++index) destination_bytes[index] = source->u8s[index];
+    nk_byte_t *bytes = (nk_byte_t *)destination;
+    nk_size_t const dwords = count / 4, tail = count % 4;
+    nk_byte_t *last = bytes + 4 * dwords;
+    __m256i const lanes_i32x8 = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    __m256i const dwords_i32x8 = _mm256_set1_epi32((int)dwords);
+    _mm256_maskstore_epi32((int *)bytes, _mm256_cmpgt_epi32(dwords_i32x8, lanes_i32x8), source->ymm);
+    __m128i const word_i32x4 = _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(source->ymm, dwords_i32x8));
+    if (tail & 2) _mm_storeu_si16(last, word_i32x4);
+    if (tail & 1) last[tail & 2] = (nk_byte_t)(_mm_cvtsi128_si32(word_i32x4) >> (8 * (tail & 2)));
+}
+
+/** Loads @p count of at most 8 16-bit values; the odd-byte branch folds away. */
+NUMKONG_INLINE void nk_partial_load_b16x8_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
+    nk_partial_load_b8x16_haswell_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** Stores @p count of at most 8 16-bit values; the odd-byte branch folds away. */
+NUMKONG_INLINE void nk_partial_store_b16x8_haswell_(nk_b128_vec_t const *source, void *destination, nk_size_t count) {
+    nk_partial_store_b8x16_haswell_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** Loads @p count of at most 16 16-bit values; the odd-byte branch folds away. */
+NUMKONG_INLINE void nk_partial_load_b16x16_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
+    nk_partial_load_b8x32_haswell_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** Stores @p count of at most 16 16-bit values; the odd-byte branch folds away. */
+NUMKONG_INLINE void nk_partial_store_b16x16_haswell_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
+    nk_partial_store_b8x32_haswell_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** Loads @p count of at most 32 4-bit nibbles into a 128-bit vector, in whole bytes. */
+NUMKONG_INLINE void nk_partial_load_b4x32_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
+    nk_partial_load_b8x16_haswell_(source, destination, count / NUMKONG_NIBBLES_PER_BYTE);
+}
+
+/** Loads @p count of at most 64 4-bit nibbles into a 256-bit vector, in whole bytes. */
+NUMKONG_INLINE void nk_partial_load_b4x64_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
+    nk_partial_load_b8x32_haswell_(source, destination, count / NUMKONG_NIBBLES_PER_BYTE);
+}
+
+/** Loads @p count of at most 128 bits into a 128-bit vector, in whole bytes. */
+NUMKONG_INLINE void nk_partial_load_b1x128_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
+    nk_partial_load_b8x16_haswell_(source, destination, count / NUMKONG_BITS_PER_BYTE);
 }
 
 #pragma endregion Type Punned Loads and Stores
@@ -745,71 +783,71 @@ NUMKONG_INLINE void nk_load_e4m3x8_to_f32x8_haswell_(void const *src, nk_b256_ve
 
 /** Partial load for e4m3 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_e4m3x8_to_f32x8_haswell_(nk_e4m3_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_e4m3x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for e5m2 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_e5m2x8_to_f32x8_haswell_(nk_e5m2_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_e5m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_e5m2x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for e2m3 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_e2m3x8_to_f32x8_haswell_(nk_e2m3_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_e2m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_e2m3x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for e3m2 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_e3m2x8_to_f32x8_haswell_(nk_e3m2_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_e3m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_e3m2x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for i8 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_i8x8_to_f32x8_haswell_(nk_i8_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_i8x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_i8x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for u8 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_u8x8_to_f32x8_haswell_(nk_u8_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
-    nk_b64_vec_t vec;
-    nk_partial_load_b8x8_serial_(src, &vec, n);
-    dst->ymm_ps = nk_u8x8_to_f32x8_haswell_(_mm_cvtsi64_si128(vec.u64));
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_haswell_(src, &codes_vec, n);
+    dst->ymm_ps = nk_u8x8_to_f32x8_haswell_(codes_vec.xmm);
 }
 
 /** Partial load for i16 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_i16x8_to_f32x8_haswell_(nk_i16_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b128_vec_t vec;
-    nk_partial_load_b16x8_serial_(src, &vec, n);
+    nk_partial_load_b16x8_haswell_(src, &vec, n);
     dst->ymm_ps = nk_i16x8_to_f32x8_haswell_(vec.xmm);
 }
 
 /** Partial load for u16 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_u16x8_to_f32x8_haswell_(nk_u16_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b128_vec_t vec;
-    nk_partial_load_b16x8_serial_(src, &vec, n);
+    nk_partial_load_b16x8_haswell_(src, &vec, n);
     dst->ymm_ps = nk_u16x8_to_f32x8_haswell_(vec.xmm);
 }
 
 /** Partial load for i32 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_i32x8_to_f32x8_haswell_(nk_i32_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b256_vec_t vec;
-    nk_partial_load_b32x8_serial_(src, &vec, n);
+    nk_partial_load_b32x8_haswell_(src, &vec, n);
     dst->ymm_ps = nk_i32x8_to_f32x8_haswell_(vec.ymm);
 }
 
 /** Partial load for u32 elements (up to 8) with conversion to f32. */
 NUMKONG_INLINE void nk_partial_load_u32x8_to_f32x8_haswell_(nk_u32_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b256_vec_t vec;
-    nk_partial_load_b32x8_serial_(src, &vec, n);
+    nk_partial_load_b32x8_haswell_(src, &vec, n);
     dst->ymm_ps = nk_u32x8_to_f32x8_haswell_(vec.ymm);
 }
 
@@ -943,7 +981,7 @@ NUMKONG_OUTLINED void nk_cast_elementwise_haswell_(void const *from, nk_dtype_t 
     // Handle tail with partial loads/stores
     if (tail) {
         // Upcast tail to f32x8
-        if (from_type == nk_f32_k) nk_partial_load_b32x8_serial_(from_ptr, &hub, tail);
+        if (from_type == nk_f32_k) nk_partial_load_b32x8_haswell_(from_ptr, &hub, tail);
         else if (from_type == nk_f16_k) nk_partial_load_f16x8_to_f32x8_haswell_((nk_f16_t const *)from_ptr, &hub, tail);
         else if (from_type == nk_bf16_k)
             nk_partial_load_bf16x8_to_f32x8_haswell_((nk_bf16_t const *)from_ptr, &hub, tail);
@@ -963,54 +1001,54 @@ NUMKONG_OUTLINED void nk_cast_elementwise_haswell_(void const *from, nk_dtype_t 
         else if (from_type == nk_u32_k) nk_partial_load_u32x8_to_f32x8_haswell_((nk_u32_t const *)from_ptr, &hub, tail);
 
         // Downcast and store tail
-        if (to_type == nk_f32_k) nk_partial_store_b32x8_serial_(&hub, to_ptr, tail);
+        if (to_type == nk_f32_k) nk_partial_store_b32x8_haswell_(&hub, to_ptr, tail);
         else if (to_type == nk_f16_k) {
             hub.xmms[0] = _mm256_cvtps_ph(hub.ymm_ps, _MM_FROUND_TO_NEAREST_INT);
-            nk_partial_store_b16x8_serial_((nk_b128_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b16x8_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_bf16_k) {
             hub.xmms[0] = nk_f32x8_to_bf16x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b16x8_serial_((nk_b128_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b16x8_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_e4m3_k) {
             hub.xmms[0] = nk_f32x8_to_e4m3x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_e5m2_k) {
             hub.xmms[0] = nk_f32x8_to_e5m2x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_e2m3_k) {
             hub.xmms[0] = nk_f32x8_to_e2m3x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_e3m2_k) {
             hub.xmms[0] = nk_f32x8_to_e3m2x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_i8_k) {
             hub.xmms[0] = nk_f32x8_to_i8x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_u8_k) {
             hub.xmms[0] = nk_f32x8_to_u8x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b8x8_serial_((nk_b64_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b8x16_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_i16_k) {
             hub.xmms[0] = nk_f32x8_to_i16x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b16x8_serial_((nk_b128_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b16x8_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_u16_k) {
             hub.xmms[0] = nk_f32x8_to_u16x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b16x8_serial_((nk_b128_vec_t *)&hub, to_ptr, tail);
+            nk_partial_store_b16x8_haswell_((nk_b128_vec_t *)&hub, to_ptr, tail);
         }
         else if (to_type == nk_i32_k) {
             hub.ymm = nk_f32x8_to_i32x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b32x8_serial_(&hub, to_ptr, tail);
+            nk_partial_store_b32x8_haswell_(&hub, to_ptr, tail);
         }
         else if (to_type == nk_u32_k) {
             hub.ymm = nk_f32x8_to_u32x8_haswell_(hub.ymm_ps);
-            nk_partial_store_b32x8_serial_(&hub, to_ptr, tail);
+            nk_partial_store_b32x8_haswell_(&hub, to_ptr, tail);
         }
     }
 }
@@ -1100,7 +1138,7 @@ NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_haswell_(void const *codes, nk_u8_
     if (index < valid) {
         nk_b256_vec_t tail_vec;
         nk_partial_load_e2m3x8_to_f32x8_haswell_(elements + index, &tail_vec, valid - index);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_haswell_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_haswell_(values, valid, scales + start / 32);
 }
@@ -1116,10 +1154,10 @@ NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_haswell_(nk_f32_t const *values, n
                          nk_f32x8_to_e2m3x8_haswell_(_mm256_loadu_ps(saturated + index)));
     if (index < valid) {
         nk_b256_vec_t tail_vec;
-        nk_b64_vec_t codes_vec;
-        nk_partial_load_b32x8_serial_(saturated + index, &tail_vec, valid - index);
-        codes_vec.u64 = (nk_u64_t)_mm_cvtsi128_si64(nk_f32x8_to_e2m3x8_haswell_(tail_vec.ymm_ps));
-        nk_partial_store_b8x8_serial_(&codes_vec, elements + index, valid - index);
+        nk_b128_vec_t codes_vec;
+        nk_partial_load_b32x8_haswell_(saturated + index, &tail_vec, valid - index);
+        codes_vec.xmm = nk_f32x8_to_e2m3x8_haswell_(tail_vec.ymm_ps);
+        nk_partial_store_b8x16_haswell_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1133,7 +1171,7 @@ NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_haswell_(void const *codes, nk_u8_
     if (index < valid) {
         nk_b256_vec_t tail_vec;
         nk_partial_load_e3m2x8_to_f32x8_haswell_(elements + index, &tail_vec, valid - index);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_haswell_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_haswell_(values, valid, scales + start / 32);
 }
@@ -1149,10 +1187,10 @@ NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_haswell_(nk_f32_t const *values, n
                          nk_f32x8_to_e3m2x8_haswell_(_mm256_loadu_ps(saturated + index)));
     if (index < valid) {
         nk_b256_vec_t tail_vec;
-        nk_b64_vec_t codes_vec;
-        nk_partial_load_b32x8_serial_(saturated + index, &tail_vec, valid - index);
-        codes_vec.u64 = (nk_u64_t)_mm_cvtsi128_si64(nk_f32x8_to_e3m2x8_haswell_(tail_vec.ymm_ps));
-        nk_partial_store_b8x8_serial_(&codes_vec, elements + index, valid - index);
+        nk_b128_vec_t codes_vec;
+        nk_partial_load_b32x8_haswell_(saturated + index, &tail_vec, valid - index);
+        codes_vec.xmm = nk_f32x8_to_e3m2x8_haswell_(tail_vec.ymm_ps);
+        nk_partial_store_b8x16_haswell_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1166,7 +1204,7 @@ NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_haswell_(void const *codes, nk_u8_
     if (index < valid) {
         nk_b256_vec_t tail_vec;
         nk_partial_load_e4m3x8_to_f32x8_haswell_(elements + index, &tail_vec, valid - index);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_haswell_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_haswell_(values, valid, scales + start / 32);
 }
@@ -1182,10 +1220,10 @@ NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_haswell_(nk_f32_t const *values, n
                          nk_f32x8_to_e4m3x8_haswell_(_mm256_loadu_ps(saturated + index)));
     if (index < valid) {
         nk_b256_vec_t tail_vec;
-        nk_b64_vec_t codes_vec;
-        nk_partial_load_b32x8_serial_(saturated + index, &tail_vec, valid - index);
-        codes_vec.u64 = (nk_u64_t)_mm_cvtsi128_si64(nk_f32x8_to_e4m3x8_haswell_(tail_vec.ymm_ps));
-        nk_partial_store_b8x8_serial_(&codes_vec, elements + index, valid - index);
+        nk_b128_vec_t codes_vec;
+        nk_partial_load_b32x8_haswell_(saturated + index, &tail_vec, valid - index);
+        codes_vec.xmm = nk_f32x8_to_e4m3x8_haswell_(tail_vec.ymm_ps);
+        nk_partial_store_b8x16_haswell_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1199,7 +1237,7 @@ NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_haswell_(void const *codes, nk_u8_
     if (index < valid) {
         nk_b256_vec_t tail_vec;
         nk_partial_load_e5m2x8_to_f32x8_haswell_(elements + index, &tail_vec, valid - index);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_haswell_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_haswell_(values, valid, scales + start / 32);
 }
@@ -1215,10 +1253,10 @@ NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_haswell_(nk_f32_t const *values, n
                          nk_f32x8_to_e5m2x8_haswell_(_mm256_loadu_ps(saturated + index)));
     if (index < valid) {
         nk_b256_vec_t tail_vec;
-        nk_b64_vec_t codes_vec;
-        nk_partial_load_b32x8_serial_(saturated + index, &tail_vec, valid - index);
-        codes_vec.u64 = (nk_u64_t)_mm_cvtsi128_si64(nk_f32x8_to_e5m2x8_haswell_(tail_vec.ymm_ps));
-        nk_partial_store_b8x8_serial_(&codes_vec, elements + index, valid - index);
+        nk_b128_vec_t codes_vec;
+        nk_partial_load_b32x8_haswell_(saturated + index, &tail_vec, valid - index);
+        codes_vec.xmm = nk_f32x8_to_e5m2x8_haswell_(tail_vec.ymm_ps);
+        nk_partial_store_b8x16_haswell_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1232,7 +1270,7 @@ NUMKONG_INLINE void nk_mxint8_codes_to_f32_haswell_(void const *codes, nk_u8_t c
     if (index < valid) {
         nk_b256_vec_t tail_vec;
         nk_partial_load_i8x8_to_f32x8_haswell_(elements + index, &tail_vec, valid - index);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_haswell_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_haswell_(values, valid, scales + start / 32);
 }
@@ -1247,10 +1285,10 @@ NUMKONG_INLINE void nk_f32_to_mxint8_codes_haswell_(nk_f32_t const *values, nk_s
         _mm_storel_epi64((__m128i *)(elements + index), nk_f32x8_to_i8x8_haswell_(_mm256_loadu_ps(saturated + index)));
     if (index < valid) {
         nk_b256_vec_t tail_vec;
-        nk_b64_vec_t codes_vec;
-        nk_partial_load_b32x8_serial_(saturated + index, &tail_vec, valid - index);
-        codes_vec.u64 = (nk_u64_t)_mm_cvtsi128_si64(nk_f32x8_to_i8x8_haswell_(tail_vec.ymm_ps));
-        nk_partial_store_b8x8_serial_(&codes_vec, elements + index, valid - index);
+        nk_b128_vec_t codes_vec;
+        nk_partial_load_b32x8_haswell_(saturated + index, &tail_vec, valid - index);
+        codes_vec.xmm = nk_f32x8_to_i8x8_haswell_(tail_vec.ymm_ps);
+        nk_partial_store_b8x16_haswell_(&codes_vec, elements + index, valid - index);
     }
 }
 

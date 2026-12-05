@@ -48,7 +48,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i8_sierra_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_i8x32 = tail_vec.ymm;
         __m256i tail_sum_i32x8 = _mm256_dpbssd_epi32(_mm256_setzero_si256(), data_i8x32, ones_i8x32);
         __m256i tail_sumsq_i32x8 = _mm256_dpbssd_epi32(_mm256_setzero_si256(), data_i8x32, data_i8x32);
@@ -110,7 +110,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u8_sierra_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u8x32 = tail_vec.ymm;
         __m256i tail_sum_i32x8 = _mm256_dpbuud_epi32(_mm256_setzero_si256(), data_u8x32, ones_u8x32);
         __m256i tail_sumsq_i32x8 = _mm256_dpbuud_epi32(_mm256_setzero_si256(), data_u8x32, data_u8x32);
@@ -163,7 +163,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e2m3_sierra_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u8x32 = tail_vec.ymm;
         __m256i magnitude_u8x32 = _mm256_and_si256(data_u8x32, magnitude_mask_u8x32);
         __m256i shuffle_idx_u8x32 = _mm256_and_si256(magnitude_u8x32, nibble_mask_u8x32);

@@ -111,8 +111,8 @@
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
-#include "numkong/dot/neon.h"    // `nk_dot_scaled_f32_state_neon_t`, `nk_dot_scaled_i8x64_operand_neon_t`
+#include "numkong/cast/neon.h" // `nk_partial_load_b8x16_neon_`
+#include "numkong/dot/neon.h"  // `nk_dot_scaled_f32_state_neon_t`, `nk_dot_scaled_i8x64_operand_neon_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -418,8 +418,8 @@ NUMKONG_API nk_status_t nk_dot_e2m3_neonsdot(nk_e2m3_t const *a_scalars, nk_e2m3
 nk_dot_e2m3_neonsdot_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_e2m3_u8x16 = a_vec.u8x16;
         b_e2m3_u8x16 = b_vec.u8x16;
         count_scalars = 0;
@@ -475,8 +475,8 @@ NUMKONG_API nk_status_t nk_dot_e3m2_neonsdot(nk_e3m2_t const *a_scalars, nk_e3m2
 nk_dot_e3m2_neonsdot_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_e3m2_u8x16 = a_vec.u8x16;
         b_e3m2_u8x16 = b_vec.u8x16;
         count_scalars = 0;
@@ -544,7 +544,7 @@ NUMKONG_INLINE void nk_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_
 }
 
 NUMKONG_INLINE void nk_partial_load_e2m3x16_to_i8x16_neonsdot_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b8x16_serial_(src, dst, n);
+    nk_partial_load_b8x16_neon_(src, dst, n);
     dst->i8x16 = nk_e2m3x16_to_i8x16_neon_(dst->u8x16);
 }
 
@@ -583,8 +583,8 @@ NUMKONG_API nk_status_t nk_dot_e2m1_neonsdot(nk_e2m1x2_t const *a_pairs, nk_e2m1
 nk_dot_e2m1_neonsdot_cycle:
     if (count_dimensions < 32) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b4x32_serial_(a_pairs, &a_vec, count_dimensions);
-        nk_partial_load_b4x32_serial_(b_pairs, &b_vec, count_dimensions);
+        nk_partial_load_b4x32_neon_(a_pairs, &a_vec, count_dimensions);
+        nk_partial_load_b4x32_neon_(b_pairs, &b_vec, count_dimensions);
         a_e2m1_u8x16 = a_vec.u8x16;
         b_e2m1_u8x16 = b_vec.u8x16;
         count_dimensions = 0;
@@ -690,7 +690,7 @@ NUMKONG_INLINE void nk_load_e3m2x16_to_i16x16_neonsdot_(void const *src, nk_b256
 
 NUMKONG_INLINE void nk_partial_load_e3m2x16_to_i16x16_neonsdot_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b128_vec_t codes_vec;
-    nk_partial_load_b8x16_serial_(src, &codes_vec, n);
+    nk_partial_load_b8x16_neon_(src, &codes_vec, n);
     nk_e3m2x16_to_i16x8x2_neonsdot_(codes_vec.u8x16, &dst->i16x8s[0], &dst->i16x8s[1]);
 }
 

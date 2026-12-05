@@ -30,7 +30,7 @@
 #include "numkong/types.h"
 #include "numkong/reduce/haswell.h"  // `nk_reduce_add_i32x8_haswell_`
 #include "numkong/spatial/haswell.h" // `nk_angular_normalize_f32_haswell_`
-#include "numkong/cast/serial.h"     // `nk_partial_load_b8x32_serial_`
+#include "numkong/cast/haswell.h"    // `nk_partial_load_b8x32_haswell_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -239,8 +239,8 @@ NUMKONG_API nk_status_t nk_angular_e2m3_sierra(nk_e2m3_t const *a_scalars, nk_e2
 nk_angular_e2m3_sierra_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e2m3_u8x32 = a_vec.ymm;
         b_e2m3_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -312,8 +312,8 @@ NUMKONG_INLINE void nk_squared_distance_e2m3_sierra_(nk_e2m3_t const *a_scalars,
 nk_sqeuclidean_e2m3_sierra_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e2m3_u8x32 = a_vec.ymm;
         b_e2m3_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -402,8 +402,8 @@ NUMKONG_INLINE void nk_squared_distance_e3m2_sierra_(nk_e3m2_t const *a_scalars,
 nk_sqeuclidean_e3m2_sierra_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e3m2_u8x32 = a_vec.ymm;
         b_e3m2_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -509,8 +509,8 @@ NUMKONG_API nk_status_t nk_angular_e3m2_sierra(nk_e3m2_t const *a_scalars, nk_e3
 nk_angular_e3m2_sierra_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e3m2_u8x32 = a_vec.ymm;
         b_e3m2_u8x32 = b_vec.ymm;
         count_scalars = 0;

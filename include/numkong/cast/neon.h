@@ -121,32 +121,246 @@ NUMKONG_INLINE uint16x8_t nk_splat_u16x8_neon_(nk_u16_t bits) {
     return vdupq_n_u16(bits);
 }
 
-/** The 8 bytes of a @p length -byte buffer from @p cursor on, zeros past its end, never read
- *  outside it: 8 bytes or more load the 8 ending at its end once the cursor nears it, and shift out
- *  the ones already passed. */
-NUMKONG_INLINE nk_u64_t nk_partial_load_octet_neon_(void const *pointer, nk_size_t length, nk_size_t cursor) {
-    nk_u8_t const *bytes = (nk_u8_t const *)pointer;
-    if (length < 8) {
-        nk_u64_t octet = 0;
-        for (nk_size_t byte = cursor; byte < length; ++byte) octet |= (nk_u64_t)bytes[byte] << ((byte - cursor) * 8);
-        return octet;
+/** Type-agnostic partial load of @p n bytes, up to 8, as two overlapping words, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b8x8_neon_(void const *src, nk_b64_vec_t *dst, nk_size_t n) {
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    nk_u64_t word = 0;
+    if (n < 2) {
+        if (n) word = bytes[0];
     }
-    nk_size_t const start = cursor < length - 8 ? cursor : length - 8;
-    nk_size_t const passed = (cursor < length ? cursor : length) - start;
-    // Two half shifts, as 8 bytes passed shift a whole word out
-    nk_u64_t const octet = vget_lane_u64(vreinterpret_u64_u8(vld1_u8(bytes + start)), 0);
-    return (octet >> (passed * 4)) >> (passed * 4);
+    else if (n < 4) {
+        nk_u64_t const first = *(nk_u16_unaligned_t const *)bytes, last = *(nk_u16_unaligned_t const *)(bytes + n - 2);
+        word = first | last << (8 * (n - 2));
+    }
+    else if (n < 8) {
+        nk_u64_t const first = *(nk_u32_unaligned_t const *)bytes, last = *(nk_u32_unaligned_t const *)(bytes + n - 4);
+        word = first | last << (8 * (n - 4));
+    }
+    else word = *(nk_u64_unaligned_t const *)bytes;
+    dst->u8x8 = vcreate_u8(word);
 }
 
-/** Type-agnostic partial load of @p n bytes, up to 16, zeros past them, without byte stores. */
+/** Type-agnostic partial store of @p n bytes, up to 8, as two overlapping words. */
+NUMKONG_INLINE void nk_partial_store_b8x8_neon_(nk_b64_vec_t const *src, void *dst, nk_size_t n) {
+    nk_byte_t *bytes = (nk_byte_t *)dst;
+    nk_u64_t const word = vget_lane_u64(vreinterpret_u64_u8(src->u8x8), 0);
+    if (n < 2) {
+        if (n) bytes[0] = (nk_byte_t)word;
+    }
+    else if (n < 4) {
+        *(nk_u16_unaligned_t *)bytes = (nk_u16_t)word;
+        *(nk_u16_unaligned_t *)(bytes + n - 2) = (nk_u16_t)(word >> (8 * (n - 2)));
+    }
+    else if (n < 8) {
+        *(nk_u32_unaligned_t *)bytes = (nk_u32_t)word;
+        *(nk_u32_unaligned_t *)(bytes + n - 4) = (nk_u32_t)(word >> (8 * (n - 4)));
+    }
+    else vst1_u8(bytes, src->u8x8);
+}
+
+/** Type-agnostic partial load of @p n bytes, up to 16: past 8, the first 8 plus the 8 ending at
+ *  @p n shifted past the bytes the first already holds. */
 NUMKONG_INLINE void nk_partial_load_b8x16_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    dst->u8x16 = vcombine_u8(vcreate_u8(nk_partial_load_octet_neon_(src, n, 0)),
-                             vcreate_u8(nk_partial_load_octet_neon_(src, n, 8)));
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    if (n <= 8) {
+        nk_b64_vec_t low_vec;
+        nk_partial_load_b8x8_neon_(bytes, &low_vec, n);
+        dst->u8x16 = vcombine_u8(low_vec.u8x8, vdup_n_u8(0));
+    }
+    else if (n < 16) {
+        uint64x1_t const last_u64x1 = vreinterpret_u64_u8(vld1_u8(bytes + n - 8));
+        uint64x1_t const high_u64x1 = vshl_u64(last_u64x1, vdup_n_s64(-8 * (nk_i64_t)(16 - n)));
+        dst->u8x16 = vcombine_u8(vld1_u8(bytes), vreinterpret_u8_u64(high_u64x1));
+    }
+    else dst->u8x16 = vld1q_u8(bytes);
+}
+
+/** Type-agnostic partial store of @p n bytes, up to 16: past 8, the first 8 plus the 8 ending at
+ *  @p n picked by <tt>TBL</tt>, whose overlap rewrites equal bytes. */
+NUMKONG_INLINE void nk_partial_store_b8x16_neon_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
+    nk_byte_t *bytes = (nk_byte_t *)dst;
+    uint8x16_t const values_u8x16 = src->u8x16;
+    if (n <= 8) {
+        nk_b64_vec_t low_vec;
+        low_vec.u8x8 = vget_low_u8(values_u8x16);
+        nk_partial_store_b8x8_neon_(&low_vec, bytes, n);
+    }
+    else if (n < 16) {
+        uint8x8_t const last_u8x8 = vadd_u8(vcreate_u8(0x0706050403020100ull), vdup_n_u8((nk_u8_t)(n - 8)));
+        vst1_u8(bytes, vget_low_u8(values_u8x16));
+        vst1_u8(bytes + n - 8, vqtbl1_u8(values_u8x16, last_u8x8));
+    }
+    else vst1q_u8(bytes, values_u8x16);
+}
+
+/** Type-agnostic partial load of @p n bytes, up to 32, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b8x32_neon_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    nk_size_t const count = n < 32 ? n : 32;
+    nk_b128_vec_t low_vec, high_vec;
+    if (count <= 16) nk_partial_load_b8x16_neon_(bytes, &low_vec, count), high_vec.u8x16 = vdupq_n_u8(0);
+    else low_vec.u8x16 = vld1q_u8(bytes), nk_partial_load_b8x16_neon_(bytes + 16, &high_vec, count - 16);
+    dst->u8x16s[0] = low_vec.u8x16, dst->u8x16s[1] = high_vec.u8x16;
+}
+
+/** Type-agnostic partial store of @p n bytes, up to 32. */
+NUMKONG_INLINE void nk_partial_store_b8x32_neon_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
+    nk_byte_t *bytes = (nk_byte_t *)dst;
+    nk_size_t const count = n < 32 ? n : 32;
+    nk_b128_vec_t half_vec;
+    if (count <= 16) {
+        half_vec.u8x16 = src->u8x16s[0];
+        nk_partial_store_b8x16_neon_(&half_vec, bytes, count);
+    }
+    else {
+        vst1q_u8(bytes, src->u8x16s[0]);
+        half_vec.u8x16 = src->u8x16s[1];
+        nk_partial_store_b8x16_neon_(&half_vec, bytes + 16, count - 16);
+    }
+}
+
+/** Type-agnostic partial load of @p n bytes, up to 4, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b8x4_neon_(void const *src, nk_b32_vec_t *dst, nk_size_t n) {
+    nk_b64_vec_t word_vec;
+    nk_partial_load_b8x8_neon_(src, &word_vec, n < 4 ? n : 4);
+    dst->u32 = vget_lane_u32(word_vec.u32x2, 0);
+}
+
+/** Type-agnostic partial store of @p n bytes, up to 4. */
+NUMKONG_INLINE void nk_partial_store_b8x4_neon_(nk_b32_vec_t const *src, void *dst, nk_size_t n) {
+    nk_b64_vec_t word_vec;
+    word_vec.u32x2 = vdup_n_u32(src->u32);
+    nk_partial_store_b8x8_neon_(&word_vec, dst, n < 4 ? n : 4);
 }
 
 /** Type-agnostic partial load of @p n 16-bit elements, up to 8, zeros past them. */
 NUMKONG_INLINE void nk_partial_load_b16x8_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b8x16_neon_(src, dst, n * 2);
+    nk_partial_load_b8x16_neon_(src, dst, (n < 8 ? n : 8) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial store of @p n 16-bit elements, up to 8. */
+NUMKONG_INLINE void nk_partial_store_b16x8_neon_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x16_neon_(src, dst, (n < 8 ? n : 8) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial load of @p n 16-bit elements, up to 16, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b16x16_neon_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x32_neon_(src, dst, (n < 16 ? n : 16) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial store of @p n 16-bit elements, up to 16. */
+NUMKONG_INLINE void nk_partial_store_b16x16_neon_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x32_neon_(src, dst, (n < 16 ? n : 16) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial load of @p n 16-bit elements, up to 4, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b16x4_neon_(void const *src, nk_b64_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x8_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial store of @p n 16-bit elements, up to 4. */
+NUMKONG_INLINE void nk_partial_store_b16x4_neon_(nk_b64_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x8_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u16_t));
+}
+
+/** Type-agnostic partial load of @p n 32-bit elements, up to 4, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b32x4_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial store of @p n 32-bit elements, up to 4. */
+NUMKONG_INLINE void nk_partial_store_b32x4_neon_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x16_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial load of @p n 32-bit elements, up to 8, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b32x8_neon_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x32_neon_(src, dst, (n < 8 ? n : 8) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial store of @p n 32-bit elements, up to 8. */
+NUMKONG_INLINE void nk_partial_store_b32x8_neon_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x32_neon_(src, dst, (n < 8 ? n : 8) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial load of @p n 32-bit elements, up to 2, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b32x2_neon_(void const *src, nk_b64_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x8_neon_(src, dst, (n < 2 ? n : 2) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial store of @p n 32-bit elements, up to 2. */
+NUMKONG_INLINE void nk_partial_store_b32x2_neon_(nk_b64_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x8_neon_(src, dst, (n < 2 ? n : 2) * sizeof(nk_u32_t));
+}
+
+/** Type-agnostic partial load of @p n 64-bit elements, up to 2, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b64x2_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_neon_(src, dst, (n < 2 ? n : 2) * sizeof(nk_u64_t));
+}
+
+/** Type-agnostic partial store of @p n 64-bit elements, up to 2. */
+NUMKONG_INLINE void nk_partial_store_b64x2_neon_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x16_neon_(src, dst, (n < 2 ? n : 2) * sizeof(nk_u64_t));
+}
+
+/** Type-agnostic partial load of @p n 64-bit elements, up to 4, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b64x4_neon_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x32_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u64_t));
+}
+
+/** Type-agnostic partial store of @p n 64-bit elements, up to 4. */
+NUMKONG_INLINE void nk_partial_store_b64x4_neon_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
+    nk_partial_store_b8x32_neon_(src, dst, (n < 4 ? n : 4) * sizeof(nk_u64_t));
+}
+
+/** Partial load of @p n 4-bit values, up to 32, in whole bytes, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b4x32_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
+    nk_partial_load_b8x16_neon_(src, dst, n / NUMKONG_NIBBLES_PER_BYTE);
+}
+
+/** Partial load of @p n_bits 1-bit values, up to 128, in whole bytes, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b1x128_neon_(void const *src, nk_b128_vec_t *dst, nk_size_t n_bits) {
+    nk_partial_load_b8x16_neon_(src, dst, n_bits / NUMKONG_BITS_PER_BYTE);
+}
+
+/** Gathers @p n 8-bit elements, up to 16, @p stride_elements apart, zeros past them. */
+NUMKONG_INLINE void nk_strided_load_b8x16_neon_(void const *src, nk_size_t stride_elements, nk_b128_vec_t *dst,
+                                                nk_size_t n) {
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    nk_size_t const count = n < 16 ? n : 16;
+    nk_u64_t low = 0, high = 0;
+    nk_size_t i = 0;
+    for (; i < count && i < 8; ++i) low |= (nk_u64_t)bytes[i * stride_elements] << (8 * i);
+    for (; i < count; ++i) high |= (nk_u64_t)bytes[i * stride_elements] << (8 * (i - 8));
+    dst->u64x2 = vcombine_u64(vcreate_u64(low), vcreate_u64(high));
+}
+
+/** Gathers @p n 16-bit elements, up to 8, @p stride_elements apart, zeros past them. */
+NUMKONG_INLINE void nk_strided_load_b16x8_neon_(void const *src, nk_size_t stride_elements, nk_b128_vec_t *dst,
+                                                nk_size_t n) {
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    nk_size_t const stride_bytes = stride_elements * sizeof(nk_u16_t), count = n < 8 ? n : 8;
+    nk_u64_t low = 0, high = 0;
+    nk_size_t i = 0;
+    for (; i < count && i < 4; ++i)
+        low |= (nk_u64_t)(*(nk_u16_unaligned_t const *)(bytes + i * stride_bytes)) << (16 * i);
+    for (; i < count; ++i)
+        high |= (nk_u64_t)(*(nk_u16_unaligned_t const *)(bytes + i * stride_bytes)) << (16 * (i - 4));
+    dst->u64x2 = vcombine_u64(vcreate_u64(low), vcreate_u64(high));
+}
+
+/** Gathers @p n 32-bit elements, up to 4, @p stride_elements apart, zeros past them. */
+NUMKONG_INLINE void nk_strided_load_b32x4_neon_(void const *src, nk_size_t stride_elements, nk_b128_vec_t *dst,
+                                                nk_size_t n) {
+    nk_byte_t const *bytes = (nk_byte_t const *)src;
+    nk_size_t const stride_bytes = stride_elements * sizeof(nk_u32_t), count = n < 4 ? n : 4;
+    nk_u64_t low = 0, high = 0;
+    nk_size_t i = 0;
+    for (; i < count && i < 2; ++i)
+        low |= (nk_u64_t)(*(nk_u32_unaligned_t const *)(bytes + i * stride_bytes)) << (32 * i);
+    for (; i < count; ++i)
+        high |= (nk_u64_t)(*(nk_u32_unaligned_t const *)(bytes + i * stride_bytes)) << (32 * (i - 2));
+    dst->u64x2 = vcombine_u64(vcreate_u64(low), vcreate_u64(high));
 }
 
 #pragma endregion Type Punned Loads and Stores
@@ -1367,11 +1581,11 @@ NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_neon_(void const *codes, nk_u8_t c
     if (index < valid) {
         nk_b64_vec_t codes_vec;
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        nk_partial_load_b8x8_neon_(elements + index, &codes_vec, valid - index);
         float16x8_t const tail_f16x8 = nk_e2m3x8_to_f16x8_neon_(codes_vec.u8x8);
         tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
         tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_neon_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
 }
@@ -1388,9 +1602,9 @@ NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_neon_(nk_f32_t const *values, nk_s
     }
     if (index < valid) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_partial_load_b32x4_neon_(saturated + index, &tail_vec, valid - index);
         nk_b32_vec_t const codes_vec = nk_f32x4_to_e2m3x4_neon_(tail_vec.f32x4);
-        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+        nk_partial_store_b8x4_neon_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1406,11 +1620,11 @@ NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_neon_(void const *codes, nk_u8_t c
     if (index < valid) {
         nk_b64_vec_t codes_vec;
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        nk_partial_load_b8x8_neon_(elements + index, &codes_vec, valid - index);
         float16x8_t const tail_f16x8 = nk_e3m2x8_to_f16x8_neon_(codes_vec.u8x8);
         tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
         tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_neon_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
 }
@@ -1427,9 +1641,9 @@ NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_neon_(nk_f32_t const *values, nk_s
     }
     if (index < valid) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_partial_load_b32x4_neon_(saturated + index, &tail_vec, valid - index);
         nk_b32_vec_t const codes_vec = nk_f32x4_to_e3m2x4_neon_(tail_vec.f32x4);
-        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+        nk_partial_store_b8x4_neon_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1445,11 +1659,11 @@ NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_neon_(void const *codes, nk_u8_t c
     if (index < valid) {
         nk_b64_vec_t codes_vec;
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        nk_partial_load_b8x8_neon_(elements + index, &codes_vec, valid - index);
         float16x8_t const tail_f16x8 = nk_e4m3x8_to_f16x8_neon_(codes_vec.u8x8);
         tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
         tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_neon_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
 }
@@ -1466,9 +1680,9 @@ NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_neon_(nk_f32_t const *values, nk_s
     }
     if (index < valid) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_partial_load_b32x4_neon_(saturated + index, &tail_vec, valid - index);
         nk_b32_vec_t const codes_vec = nk_f32x4_to_e4m3x4_neon_(tail_vec.f32x4);
-        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+        nk_partial_store_b8x4_neon_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1484,11 +1698,11 @@ NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_neon_(void const *codes, nk_u8_t c
     if (index < valid) {
         nk_b64_vec_t codes_vec;
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(elements + index, &codes_vec, valid - index);
+        nk_partial_load_b8x8_neon_(elements + index, &codes_vec, valid - index);
         float16x8_t const tail_f16x8 = nk_e5m2x8_to_f16x8_neon_(codes_vec.u8x8);
         tail_vec.f32x4s[0] = vcvt_f32_f16(vget_low_f16(tail_f16x8));
         tail_vec.f32x4s[1] = vcvt_high_f32_f16(tail_f16x8);
-        nk_partial_store_b32x8_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_store_b32x8_neon_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
 }
@@ -1505,9 +1719,9 @@ NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_neon_(nk_f32_t const *values, nk_s
     }
     if (index < valid) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_partial_load_b32x4_neon_(saturated + index, &tail_vec, valid - index);
         nk_b32_vec_t const codes_vec = nk_f32x4_to_e5m2x4_neon_(tail_vec.f32x4);
-        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+        nk_partial_store_b8x4_neon_(&codes_vec, elements + index, valid - index);
     }
 }
 
@@ -1521,9 +1735,11 @@ NUMKONG_INLINE void nk_mxint8_codes_to_f32_neon_(void const *codes, nk_u8_t cons
         vst1q_f32(values + index, nk_i8x4_to_f32x4_neon_(codes_vec));
     }
     if (index < valid) {
+        nk_b32_vec_t codes_vec;
         nk_b128_vec_t tail_vec;
-        tail_vec.f32x4 = nk_i8x4_to_f32x4_neon_(nk_partial_load_b8x4_serial_(elements + index, valid - index));
-        nk_partial_store_b32x4_serial_(&tail_vec, values + index, valid - index);
+        nk_partial_load_b8x4_neon_(elements + index, &codes_vec, valid - index);
+        tail_vec.f32x4 = nk_i8x4_to_f32x4_neon_(codes_vec);
+        nk_partial_store_b32x4_neon_(&tail_vec, values + index, valid - index);
     }
     nk_mx_block_to_f32_neon_(values, valid, scales + start / 32);
 }
@@ -1540,9 +1756,9 @@ NUMKONG_INLINE void nk_f32_to_mxint8_codes_neon_(nk_f32_t const *values, nk_size
     }
     if (index < valid) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(saturated + index, &tail_vec, valid - index);
+        nk_partial_load_b32x4_neon_(saturated + index, &tail_vec, valid - index);
         nk_b32_vec_t const codes_vec = nk_f32x4_to_i8x4_neon_(tail_vec.f32x4);
-        nk_partial_store_b8x4_serial_(&codes_vec, elements + index, valid - index);
+        nk_partial_store_b8x4_neon_(&codes_vec, elements + index, valid - index);
     }
 }
 

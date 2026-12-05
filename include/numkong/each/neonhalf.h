@@ -27,7 +27,7 @@
 #if NUMKONG_ARCH_ARM64_NEONHALF_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b16x8_serial_`, `nk_partial_store_b16x8_serial_`
+#include "numkong/cast/neon.h" // `nk_partial_load_b16x8_neon_`, `nk_partial_store_b16x8_neon_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -58,11 +58,11 @@ NUMKONG_API nk_status_t nk_each_sum_f16_neonhalf(nk_f16_t const *a, nk_f16_t con
     // The tail:
     if (i < n) {
         nk_b128_vec_t a_vec, b_vec, result_vec;
-        nk_partial_load_b16x8_serial_(a + i, &a_vec, n - i);
-        nk_partial_load_b16x8_serial_(b + i, &b_vec, n - i);
+        nk_partial_load_b16x8_neon_(a + i, &a_vec, n - i);
+        nk_partial_load_b16x8_neon_(b + i, &b_vec, n - i);
         float16x8_t sum_vec = vaddq_f16(vreinterpretq_f16_u16(a_vec.u16x8), vreinterpretq_f16_u16(b_vec.u16x8));
         result_vec.u16x8 = vreinterpretq_u16_f16(sum_vec);
-        nk_partial_store_b16x8_serial_(&result_vec, result + i, n - i);
+        nk_partial_store_b16x8_neon_(&result_vec, result + i, n - i);
     }
     return nk_success_k;
 }

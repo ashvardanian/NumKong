@@ -37,7 +37,7 @@
 #if NUMKONG_ARCH_ARM64_NEONFP8_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
+#include "numkong/cast/neon.h" // `nk_partial_load_b8x16_neon_`
 
 /** FPM immediate for E4M3 × E4M3 dot products: src1=E4M3(1), src2=E4M3(1). */
 #define NUMKONG_FPM_E4M3_ ((fpm_t)((1ull << 0) | (1ull << 3)))
@@ -123,8 +123,8 @@ NUMKONG_API nk_status_t nk_dot_e4m3_neonfp8(nk_e4m3_t const *a_scalars, nk_e4m3_
 nk_dot_e4m3_neonfp8_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_mf8x16 = vreinterpretq_mf8_u8(a_vec.u8x16);
         b_mf8x16 = vreinterpretq_mf8_u8(b_vec.u8x16);
         count_scalars = 0;
@@ -149,8 +149,8 @@ NUMKONG_API nk_status_t nk_dot_e5m2_neonfp8(nk_e5m2_t const *a_scalars, nk_e5m2_
 nk_dot_e5m2_neonfp8_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_mf8x16 = vreinterpretq_mf8_u8(a_vec.u8x16);
         b_mf8x16 = vreinterpretq_mf8_u8(b_vec.u8x16);
         count_scalars = 0;
@@ -175,8 +175,8 @@ NUMKONG_API nk_status_t nk_dot_e2m3_neonfp8(nk_e2m3_t const *a_scalars, nk_e2m3_
 nk_dot_e2m3_neonfp8_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_mf8x16 = vreinterpretq_mf8_u8(nk_e2m3x16_to_e4m3x16_neonfp8_(a_vec.u8x16));
         b_mf8x16 = vreinterpretq_mf8_u8(nk_e2m3x16_to_e4m3x16_neonfp8_(b_vec.u8x16));
         count_scalars = 0;
@@ -201,8 +201,8 @@ NUMKONG_API nk_status_t nk_dot_e3m2_neonfp8(nk_e3m2_t const *a_scalars, nk_e3m2_
 nk_dot_e3m2_neonfp8_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_neon_(b_scalars, &b_vec, count_scalars);
         a_mf8x16 = vreinterpretq_mf8_u8(nk_e3m2x16_to_e5m2x16_neonfp8_(a_vec.u8x16));
         b_mf8x16 = vreinterpretq_mf8_u8(nk_e3m2x16_to_e5m2x16_neonfp8_(b_vec.u8x16));
         count_scalars = 0;

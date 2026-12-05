@@ -125,7 +125,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
         for (nk_size_t index = 0; index < depth; index += 8) {
             nk_b128_vec_t raw_vec;
             if (index + 8 <= depth) nk_load_b128_neon_(source + index, &raw_vec);
-            else nk_partial_load_b16x8_serial_(source + index, &raw_vec, depth - index);
+            else nk_partial_load_b16x8_neon_(source + index, &raw_vec, depth - index);
             vst1q_u16(original + index, raw_vec.u16x8);
             float32x4_t const low_f32x4 = vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(raw_vec.u16x8), 16));
             float32x4_t const high_f32x4 = vreinterpretq_f32_u32(vshll_high_n_u16(raw_vec.u16x8, 16));
@@ -182,7 +182,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_neonsdot( //
         for (nk_size_t index = 0; index < depth; index += 4) {
             nk_b128_vec_t raw_vec;
             if (index + 4 <= depth) nk_load_b128_neon_(source + index, &raw_vec);
-            else nk_partial_load_b32x4_serial_(source + index, &raw_vec, depth - index);
+            else nk_partial_load_b32x4_neon_(source + index, &raw_vec, depth - index);
             vst1q_f32(original + index, raw_vec.f32x4);
             absmax_f32x4 = vmaxnmq_f32(absmax_f32x4, vabsq_f32(raw_vec.f32x4));
             float64x2_t const low_f64x2 = vcvt_f64_f32(vget_low_f32(raw_vec.f32x4));
@@ -234,7 +234,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
         for (nk_size_t index = 0; index < depth; index += 8) {
             nk_b128_vec_t raw_vec;
             if (index + 8 <= depth) nk_load_b128_neon_(source + index, &raw_vec);
-            else nk_partial_load_b16x8_serial_(source + index, &raw_vec, depth - index);
+            else nk_partial_load_b16x8_neon_(source + index, &raw_vec, depth - index);
             vst1q_u16(original + index, raw_vec.u16x8);
             float32x4_t const low_f32x4 = vcvt_f32_f16(vget_low_f16(raw_vec.f16x8));
             float32x4_t const high_f32x4 = vcvt_high_f32_f16(raw_vec.f16x8);

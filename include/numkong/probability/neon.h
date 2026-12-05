@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEON_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"        // `nk_partial_load_b64x2_serial_`, `nk_partial_load_b32x4_serial_`
+#include "numkong/cast/neon.h"          // `nk_partial_load_b64x2_neon_`, `nk_partial_load_b32x4_neon_`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
 
 #if defined(__cplusplus)
@@ -103,8 +103,8 @@ NUMKONG_API nk_status_t nk_kld_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk
 nk_kld_f32_neon_cycle:
     if (n < 4) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b32x4_serial_(a, &a_vec, n);
-        nk_partial_load_b32x4_serial_(b, &b_vec, n);
+        nk_partial_load_b32x4_neon_(a, &a_vec, n);
+        nk_partial_load_b32x4_neon_(b, &b_vec, n);
         a_f32x4 = a_vec.f32x4;
         b_f32x4 = b_vec.f32x4;
         n = 0;
@@ -141,8 +141,8 @@ NUMKONG_API nk_status_t nk_jsd_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk
 nk_jsd_f32_neon_cycle:
     if (n < 4) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b32x4_serial_(a, &a_vec, n);
-        nk_partial_load_b32x4_serial_(b, &b_vec, n);
+        nk_partial_load_b32x4_neon_(a, &a_vec, n);
+        nk_partial_load_b32x4_neon_(b, &b_vec, n);
         a_f32x4 = a_vec.f32x4;
         b_f32x4 = b_vec.f32x4;
         n = 0;
@@ -182,8 +182,8 @@ NUMKONG_API nk_status_t nk_kld_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk
 nk_kld_f64_neon_cycle:
     if (n < 2) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b64x2_serial_(a, &a_vec, n);
-        nk_partial_load_b64x2_serial_(b, &b_vec, n);
+        nk_partial_load_b64x2_neon_(a, &a_vec, n);
+        nk_partial_load_b64x2_neon_(b, &b_vec, n);
         a_f64x2 = a_vec.f64x2;
         b_f64x2 = b_vec.f64x2;
         n = 0;
@@ -218,8 +218,8 @@ NUMKONG_API nk_status_t nk_jsd_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk
 nk_jsd_f64_neon_cycle:
     if (n < 2) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b64x2_serial_(a, &a_vec, n);
-        nk_partial_load_b64x2_serial_(b, &b_vec, n);
+        nk_partial_load_b64x2_neon_(a, &a_vec, n);
+        nk_partial_load_b64x2_neon_(b, &b_vec, n);
         a_f64x2 = a_vec.f64x2;
         b_f64x2 = b_vec.f64x2;
         n = 0;
@@ -264,8 +264,8 @@ NUMKONG_API nk_status_t nk_kld_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk
 nk_kld_f16_neon_cycle:
     if (n < 8) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b16x8_serial_(a, &a_vec, n);
-        nk_partial_load_b16x8_serial_(b, &b_vec, n);
+        nk_partial_load_b16x8_neon_(a, &a_vec, n);
+        nk_partial_load_b16x8_neon_(b, &b_vec, n);
         float16x8_t a_f16x8 = vreinterpretq_f16_u16(a_vec.u16x8);
         float16x8_t b_f16x8 = vreinterpretq_f16_u16(b_vec.u16x8);
         a_low_f32x4 = vcvt_f32_f16(vget_low_f16(a_f16x8));
@@ -312,8 +312,8 @@ NUMKONG_API nk_status_t nk_jsd_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk
 nk_jsd_f16_neon_cycle:
     if (n < 8) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b16x8_serial_(a, &a_vec, n);
-        nk_partial_load_b16x8_serial_(b, &b_vec, n);
+        nk_partial_load_b16x8_neon_(a, &a_vec, n);
+        nk_partial_load_b16x8_neon_(b, &b_vec, n);
         float16x8_t a_f16x8 = vreinterpretq_f16_u16(a_vec.u16x8);
         float16x8_t b_f16x8 = vreinterpretq_f16_u16(b_vec.u16x8);
         a_low_f32x4 = vcvt_f32_f16(vget_low_f16(a_f16x8));

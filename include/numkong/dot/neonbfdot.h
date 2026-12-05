@@ -63,9 +63,8 @@
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b8x8_serial_`
-#include "numkong/cast/neon.h"   // `nk_e4m3x8_to_bf16x8_neon_`
-#include "numkong/dot/serial.h"  // `nk_dot_bf16c_serial_`, `nk_vdot_bf16c_serial_`
+#include "numkong/cast/neon.h"  // `nk_e4m3x8_to_bf16x8_neon_`, `nk_partial_load_b8x8_neon_`
+#include "numkong/dot/serial.h" // `nk_dot_bf16c_serial_`, `nk_vdot_bf16c_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -89,8 +88,8 @@ NUMKONG_API nk_status_t nk_dot_bf16_neonbfdot(nk_bf16_t const *a_scalars, nk_bf1
 nk_dot_bf16_neonbfdot_cycle:
     if (count_scalars < 8) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b16x8_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b16x8_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b16x8_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b16x8_neon_(b_scalars, &b_vec, count_scalars);
         a_bf16x8 = vreinterpretq_bf16_u16(a_vec.u16x8);
         b_bf16x8 = vreinterpretq_bf16_u16(b_vec.u16x8);
         count_scalars = 0;
@@ -175,8 +174,8 @@ NUMKONG_API nk_status_t nk_dot_e4m3_neonbfdot(nk_e4m3_t const *a_scalars, nk_e4m
 nk_dot_e4m3_neonbfdot_cycle:
     if (count_scalars < 8) {
         nk_b64_vec_t a_vec, b_vec;
-        nk_partial_load_b8x8_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x8_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x8_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x8_neon_(b_scalars, &b_vec, count_scalars);
         a_bf16x8 = vreinterpretq_bf16_u16(nk_e4m3x8_to_bf16x8_neon_(a_vec.u8x8));
         b_bf16x8 = vreinterpretq_bf16_u16(nk_e4m3x8_to_bf16x8_neon_(b_vec.u8x8));
         count_scalars = 0;
@@ -201,8 +200,8 @@ NUMKONG_API nk_status_t nk_dot_e5m2_neonbfdot(nk_e5m2_t const *a_scalars, nk_e5m
 nk_dot_e5m2_neonbfdot_cycle:
     if (count_scalars < 8) {
         nk_b64_vec_t a_vec, b_vec;
-        nk_partial_load_b8x8_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x8_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x8_neon_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x8_neon_(b_scalars, &b_vec, count_scalars);
         a_bf16x8 = vreinterpretq_bf16_u16(nk_e5m2x8_to_bf16x8_neon_(a_vec.u8x8));
         b_bf16x8 = vreinterpretq_bf16_u16(nk_e5m2x8_to_bf16x8_neon_(b_vec.u8x8));
         count_scalars = 0;

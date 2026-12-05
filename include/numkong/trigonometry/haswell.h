@@ -29,7 +29,6 @@
 #if NUMKONG_ARCH_X8664_HASWELL_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"  // `nk_partial_load_b32x8_serial_`
 #include "numkong/cast/haswell.h" // `nk_partial_load_b64x4_haswell_`
 #include "numkong/reduce/haswell.h"
 
@@ -557,10 +556,10 @@ NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *ins, nk_size_t n
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b32x8_serial_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b32x8_haswell_(ins + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_sin_f32x8_haswell_(angles_vec.ymm_ps);
-        nk_partial_store_b32x8_serial_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
     }
     return nk_success_k;
 }
@@ -577,10 +576,10 @@ NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *ins, nk_size_t n
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b32x8_serial_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b32x8_haswell_(ins + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_cos_f32x8_haswell_(angles_vec.ymm_ps);
-        nk_partial_store_b32x8_serial_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
     }
     return nk_success_k;
 }
@@ -597,10 +596,10 @@ NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *ins, nk_size_t 
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t values_vec;
-        nk_partial_load_b32x8_serial_(ins + i, &values_vec, remaining);
+        nk_partial_load_b32x8_haswell_(ins + i, &values_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_atan_f32x8_haswell_(values_vec.ymm_ps);
-        nk_partial_store_b32x8_serial_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
     }
     return nk_success_k;
 }

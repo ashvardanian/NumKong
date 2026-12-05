@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"
+#include "numkong/cast/neon.h"
 #include "numkong/reduce/serial.h"
 
 #if defined(__cplusplus)
@@ -363,7 +363,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u4_neonsdot_( //
     for (nk_size_t index = 0; index < bytes_count; index += 16) {
         nk_b128_vec_t bytes_vec;
         if (index + 16 <= bytes_count) bytes_vec.u8x16 = vld1q_u8(bytes + index);
-        else nk_partial_load_b8x16_serial_(bytes + index, &bytes_vec, bytes_count - index);
+        else nk_partial_load_b8x16_neon_(bytes + index, &bytes_vec, bytes_count - index);
         uint8x16_t const low_u8x16 = vandq_u8(bytes_vec.u8x16, mask_u8x16);
         uint8x16_t const high_u8x16 = vshrq_n_u8(bytes_vec.u8x16, 4);
         sum_u64x2 = vpadalq_u32(sum_u64x2,
@@ -386,7 +386,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i4_neonsdot_( //
     for (nk_size_t index = 0; index < bytes_count; index += 16) {
         nk_b128_vec_t bytes_vec;
         if (index + 16 <= bytes_count) bytes_vec.u8x16 = vld1q_u8(bytes + index);
-        else nk_partial_load_b8x16_serial_(bytes + index, &bytes_vec, bytes_count - index);
+        else nk_partial_load_b8x16_neon_(bytes + index, &bytes_vec, bytes_count - index);
         int8x16_t const packed_i8x16 = vreinterpretq_s8_u8(bytes_vec.u8x16);
         int8x16_t const low_i8x16 = vshrq_n_s8(vshlq_n_s8(packed_i8x16, 4), 4);
         int8x16_t const high_i8x16 = vshrq_n_s8(packed_i8x16, 4);

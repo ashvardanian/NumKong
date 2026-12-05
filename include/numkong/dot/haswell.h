@@ -290,8 +290,8 @@ NUMKONG_INLINE void nk_dot_bf16_through_f32_haswell_(nk_bf16_t const *a_scalars,
 nk_dot_bf16_haswell_cycle:
     if (count_scalars < 16) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b16x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b16x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b16x16_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b16x16_haswell_(b_scalars, &b_vec, count_scalars);
         a_bf16_i16x16 = a_vec.ymm;
         b_bf16_i16x16 = b_vec.ymm;
         count_scalars = 0;
@@ -1247,12 +1247,11 @@ NUMKONG_API nk_status_t nk_dot_bf16c_haswell(nk_bf16c_t const *a_pairs, nk_bf16c
 
 nk_dot_bf16c_haswell_cycle:
     if (count_pairs < 4) {
-        // Partial load using serial helper
-        nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b16x16_serial_(a_pairs, &a_vec, count_pairs * 2);
-        nk_partial_load_b16x16_serial_(b_pairs, &b_vec, count_pairs * 2);
-        a_bf16_i16x8 = a_vec.xmms[0];
-        b_bf16_i16x8 = b_vec.xmms[0];
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b32x4_haswell_(a_pairs, &a_vec, count_pairs);
+        nk_partial_load_b32x4_haswell_(b_pairs, &b_vec, count_pairs);
+        a_bf16_i16x8 = a_vec.xmm;
+        b_bf16_i16x8 = b_vec.xmm;
         count_pairs = 0;
     }
     else {
@@ -1295,12 +1294,11 @@ NUMKONG_API nk_status_t nk_vdot_bf16c_haswell(nk_bf16c_t const *a_pairs, nk_bf16
 
 nk_vdot_bf16c_haswell_cycle:
     if (count_pairs < 4) {
-        // Partial load using serial helper
-        nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b16x16_serial_(a_pairs, &a_vec, count_pairs * 2);
-        nk_partial_load_b16x16_serial_(b_pairs, &b_vec, count_pairs * 2);
-        a_bf16_i16x8 = a_vec.xmms[0];
-        b_bf16_i16x8 = b_vec.xmms[0];
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b32x4_haswell_(a_pairs, &a_vec, count_pairs);
+        nk_partial_load_b32x4_haswell_(b_pairs, &b_vec, count_pairs);
+        a_bf16_i16x8 = a_vec.xmm;
+        b_bf16_i16x8 = b_vec.xmm;
         count_pairs = 0;
     }
     else {
@@ -1421,8 +1419,8 @@ NUMKONG_API nk_status_t nk_dot_e5m2_haswell(nk_e5m2_t const *a_scalars, nk_e5m2_
 nk_dot_e5m2_haswell_cycle:
     if (count_scalars < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x16_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x16_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x16_haswell_(b_scalars, &b_vec, count_scalars);
         a_u8x16 = a_vec.xmm;
         b_u8x16 = b_vec.xmm;
         count_scalars = 0;
@@ -1475,8 +1473,8 @@ NUMKONG_API nk_status_t nk_dot_e2m3_haswell(nk_e2m3_t const *a_scalars, nk_e2m3_
 nk_dot_e2m3_haswell_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e2m3_u8x32 = a_vec.ymm;
         b_e2m3_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -1550,8 +1548,8 @@ NUMKONG_API nk_status_t nk_dot_e3m2_haswell(nk_e3m2_t const *a_scalars, nk_e3m2_
 nk_dot_e3m2_haswell_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e3m2_u8x32 = a_vec.ymm;
         b_e3m2_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -1624,8 +1622,8 @@ NUMKONG_API nk_status_t nk_dot_e2m1_haswell(nk_e2m1x2_t const *a, nk_e2m1x2_t co
         nk_dot_e2m1x64_update_haswell(&state, a_vec, b_vec, 0, 64);
     }
     if (n) {
-        nk_partial_load_b4x64_serial_(a, &a_vec, n);
-        nk_partial_load_b4x64_serial_(b, &b_vec, n);
+        nk_partial_load_b4x64_haswell_(a, &a_vec, n);
+        nk_partial_load_b4x64_haswell_(b, &b_vec, n);
         nk_dot_e2m1x64_update_haswell(&state, a_vec, b_vec, 0, n);
     }
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
@@ -1720,8 +1718,8 @@ nk_dot_i4_haswell_cycle:
         // Zero-padded partial load: zero nibbles XOR 8 = 8, which contributes to cd_dot
         // and correction sums. Extend `n` to cover padding so `+64*n` cancels it out.
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a, &a_vec, n_bytes);
-        nk_partial_load_b8x16_serial_(b, &b_vec, n_bytes);
+        nk_partial_load_b8x16_haswell_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_haswell_(b, &b_vec, n_bytes);
         a_i4x32 = a_vec.xmm;
         b_i4x32 = b_vec.xmm;
         n += (16 - n_bytes) * 2;
@@ -1793,10 +1791,9 @@ NUMKONG_API nk_status_t nk_dot_u4_haswell(nk_u4x2_t const *a, nk_u4x2_t const *b
 nk_dot_u4_haswell_cycle:
     // Process 16 bytes (32 nibbles) per iteration
     if (n_bytes < 16) {
-        // Partial load using serial helper
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b8x16_serial_(a, &a_vec, n_bytes);
-        nk_partial_load_b8x16_serial_(b, &b_vec, n_bytes);
+        nk_partial_load_b8x16_haswell_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_haswell_(b, &b_vec, n_bytes);
         a_u4x32 = a_vec.xmm;
         b_u4x32 = b_vec.xmm;
         n_bytes = 0;

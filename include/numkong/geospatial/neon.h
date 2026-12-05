@@ -281,8 +281,8 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_neon(nk_i32_t const *a, nk_size_t 
             if (remaining > 2) b_i32x4x3 = vld3q_lane_s32(b + column * 3 + 6, b_i32x4x3, 2);
             nk_sqeuclidean3d_i32x4_neon_(a_x_i32x4, a_y_i32x4, a_z_i32x4, b_i32x4x3.val[0], b_i32x4x3.val[1],
                                          b_i32x4x3.val[2], &sums_low_vec.u64x2, &sums_high_vec.u64x2);
-            nk_partial_store_b64x2_serial_(&sums_low_vec, output + column, remaining);
-            nk_partial_store_b64x2_serial_(&sums_high_vec, output + column + 2, remaining > 2 ? remaining - 2 : 0);
+            nk_partial_store_b64x2_neon_(&sums_low_vec, output + column, remaining);
+            nk_partial_store_b64x2_neon_(&sums_high_vec, output + column + 2, remaining > 2 ? remaining - 2 : 0);
         }
     }
     return nk_success_k;
@@ -310,7 +310,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_neon(nk_f64_t const *a, nk_size_t 
             nk_b128_vec_t distances_vec;
             distances_vec.f64x2 = nk_sqeuclidean3d_f64x2_neon_(a_x_f64x2, a_y_f64x2, a_z_f64x2, b_f64x2x3.val[0],
                                                                b_f64x2x3.val[1], b_f64x2x3.val[2]);
-            nk_partial_store_b64x2_serial_(&distances_vec, output + column, columns - column);
+            nk_partial_store_b64x2_neon_(&distances_vec, output + column, columns - column);
         }
     }
     return nk_success_k;
@@ -337,12 +337,12 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_neon(void const *a_packed, void
                                                vld1q_f64(b_packed_y + column), vld1q_f64(b_packed_z + column)));
         if (column < columns) {
             nk_b128_vec_t b_x_vec, b_y_vec, b_z_vec, distances_vec;
-            nk_partial_load_b64x2_serial_(b_packed_x + column, &b_x_vec, columns - column);
-            nk_partial_load_b64x2_serial_(b_packed_y + column, &b_y_vec, columns - column);
-            nk_partial_load_b64x2_serial_(b_packed_z + column, &b_z_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_x + column, &b_x_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_y + column, &b_y_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_z + column, &b_z_vec, columns - column);
             distances_vec.f64x2 = nk_haversine_f64x2_neon_(a_x_f64x2, a_y_f64x2, a_z_f64x2, b_x_vec.f64x2,
                                                            b_y_vec.f64x2, b_z_vec.f64x2);
-            nk_partial_store_b64x2_serial_(&distances_vec, output + column, columns - column);
+            nk_partial_store_b64x2_neon_(&distances_vec, output + column, columns - column);
         }
     }
     return nk_success_k;
@@ -370,12 +370,12 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_neon(void const *a_packed, void 
                                                                vld1q_f64(b_packed_cosines + column)));
         if (column < columns) {
             nk_b128_vec_t b_longitude_vec, b_sine_vec, b_cosine_vec, distances_vec;
-            nk_partial_load_b64x2_serial_(b_packed_longitudes + column, &b_longitude_vec, columns - column);
-            nk_partial_load_b64x2_serial_(b_packed_sines + column, &b_sine_vec, columns - column);
-            nk_partial_load_b64x2_serial_(b_packed_cosines + column, &b_cosine_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_longitudes + column, &b_longitude_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_sines + column, &b_sine_vec, columns - column);
+            nk_partial_load_b64x2_neon_(b_packed_cosines + column, &b_cosine_vec, columns - column);
             distances_vec.f64x2 = nk_vincenty_f64x2_neon_(a_longitude_f64x2, a_sine_f64x2, a_cosine_f64x2,
                                                           b_longitude_vec.f64x2, b_sine_vec.f64x2, b_cosine_vec.f64x2);
-            nk_partial_store_b64x2_serial_(&distances_vec, output + column, columns - column);
+            nk_partial_store_b64x2_neon_(&distances_vec, output + column, columns - column);
         }
     }
     return nk_success_k;

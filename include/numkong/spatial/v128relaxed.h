@@ -434,8 +434,8 @@ NUMKONG_INLINE void nk_squared_distance_e4m3_v128relaxed_(nk_e4m3_t const *a, nk
 
 nk_sqeuclidean_e4m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -483,8 +483,8 @@ NUMKONG_API nk_status_t nk_angular_e4m3_v128relaxed(nk_e4m3_t const *a, nk_e4m3_
 
 nk_angular_e4m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -516,8 +516,8 @@ NUMKONG_INLINE void nk_squared_distance_e5m2_v128relaxed_(nk_e5m2_t const *a, nk
 
 nk_sqeuclidean_e5m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -565,8 +565,8 @@ NUMKONG_API nk_status_t nk_angular_e5m2_v128relaxed(nk_e5m2_t const *a, nk_e5m2_
 
 nk_angular_e5m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -598,8 +598,8 @@ NUMKONG_INLINE void nk_squared_distance_e2m3_v128relaxed_(nk_e2m3_t const *a, nk
 
 nk_sqeuclidean_e2m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -647,8 +647,8 @@ NUMKONG_API nk_status_t nk_angular_e2m3_v128relaxed(nk_e2m3_t const *a, nk_e2m3_
 
 nk_angular_e2m3_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -680,8 +680,8 @@ NUMKONG_INLINE void nk_squared_distance_e3m2_v128relaxed_(nk_e3m2_t const *a, nk
 
 nk_sqeuclidean_e3m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {
@@ -729,8 +729,8 @@ NUMKONG_API nk_status_t nk_angular_e3m2_v128relaxed(nk_e3m2_t const *a, nk_e3m2_
 
 nk_angular_e3m2_v128relaxed_cycle:
     if (count_scalars < 4) {
-        a_raw = nk_partial_load_b8x4_serial_(a_scalars, count_scalars);
-        b_raw = nk_partial_load_b8x4_serial_(b_scalars, count_scalars);
+        nk_partial_load_b8x4_serial_(a_scalars, &a_raw, count_scalars);
+        nk_partial_load_b8x4_serial_(b_scalars, &b_raw, count_scalars);
         count_scalars = 0;
     }
     else {

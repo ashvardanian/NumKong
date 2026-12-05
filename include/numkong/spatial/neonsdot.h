@@ -35,7 +35,7 @@
 #if NUMKONG_ARCH_ARM64_NEONSDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"  // `nk_partial_load_b4x32_serial_`
+#include "numkong/cast/neon.h"    // `nk_partial_load_b4x32_neon_`, `nk_partial_load_b8x16_neon_`
 #include "numkong/spatial/neon.h" // `nk_angular_normalize_f32_neon_`
 
 #if defined(__cplusplus)
@@ -301,8 +301,8 @@ NUMKONG_INLINE void nk_squared_distance_i4_neonsdot_(nk_i4x2_t const *a, nk_i4x2
 nk_sqeuclidean_i4_neonsdot_cycle:
     if (n_bytes < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b4x32_serial_(a, &a_vec, n_bytes * 2);
-        nk_partial_load_b4x32_serial_(b, &b_vec, n_bytes * 2);
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_u8x16 = a_vec.u8x16;
         b_u8x16 = b_vec.u8x16;
         n_bytes = 0;
@@ -360,8 +360,8 @@ NUMKONG_API nk_status_t nk_angular_i4_neonsdot(nk_i4x2_t const *a, nk_i4x2_t con
 nk_angular_i4_neonsdot_cycle:
     if (n_bytes < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b4x32_serial_(a, &a_vec, n_bytes * 2);
-        nk_partial_load_b4x32_serial_(b, &b_vec, n_bytes * 2);
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_u8x16 = a_vec.u8x16;
         b_u8x16 = b_vec.u8x16;
         n_bytes = 0;
@@ -403,8 +403,8 @@ NUMKONG_INLINE void nk_squared_distance_u4_neonsdot_(nk_u4x2_t const *a, nk_u4x2
 nk_sqeuclidean_u4_neonsdot_cycle:
     if (n_bytes < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b4x32_serial_(a, &a_vec, n_bytes * 2);
-        nk_partial_load_b4x32_serial_(b, &b_vec, n_bytes * 2);
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_u8x16 = a_vec.u8x16;
         b_u8x16 = b_vec.u8x16;
         n_bytes = 0;
@@ -462,8 +462,8 @@ NUMKONG_API nk_status_t nk_angular_u4_neonsdot(nk_u4x2_t const *a, nk_u4x2_t con
 nk_angular_u4_neonsdot_cycle:
     if (n_bytes < 16) {
         nk_b128_vec_t a_vec, b_vec;
-        nk_partial_load_b4x32_serial_(a, &a_vec, n_bytes * 2);
-        nk_partial_load_b4x32_serial_(b, &b_vec, n_bytes * 2);
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_u8x16 = a_vec.u8x16;
         b_u8x16 = b_vec.u8x16;
         n_bytes = 0;

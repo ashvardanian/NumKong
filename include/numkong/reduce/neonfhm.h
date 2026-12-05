@@ -13,8 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEONFHM_
 
 #include "numkong/types.h"         // `nk_e4m3_t`
-#include "numkong/cast/serial.h"   // `nk_partial_load_b8x8_serial_`
-#include "numkong/cast/neon.h"     // `nk_e4m3x8_to_f16x8_neon_`
+#include "numkong/cast/neon.h"     // `nk_e4m3x8_to_f16x8_neon_`, `nk_partial_load_b8x8_neon_`
 #include "numkong/reduce/serial.h" // `nk_reduce_moments_strided_e4m3_serial_`
 
 #if defined(__cplusplus)
@@ -49,7 +48,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e4m3_neonfhm_( //
     // Tail: partial load for remaining elements (< 8)
     if (idx < count) {
         nk_b64_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(data_ptr + idx, &tail_vec, count - idx);
+        nk_partial_load_b8x8_neon_(data_ptr + idx, &tail_vec, count - idx);
         float16x8_t data_f16x8 = nk_e4m3x8_to_f16x8_neon_(tail_vec.u8x8);
         sum_f32x4 = vfmlalq_low_f16(sum_f32x4, data_f16x8, ones_f16x8);
         sum_f32x4 = vfmlalq_high_f16(sum_f32x4, data_f16x8, ones_f16x8);
@@ -176,7 +175,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e5m2_neonfhm_( //
     // Tail: partial load for remaining elements (< 8)
     if (idx < count) {
         nk_b64_vec_t tail_vec;
-        nk_partial_load_b8x8_serial_(data_ptr + idx, &tail_vec, count - idx);
+        nk_partial_load_b8x8_neon_(data_ptr + idx, &tail_vec, count - idx);
         float16x8_t data_f16x8 = nk_e5m2x8_to_f16x8_neon_(tail_vec.u8x8);
         sum_f32x4 = vfmlalq_low_f16(sum_f32x4, data_f16x8, ones_f16x8);
         sum_f32x4 = vfmlalq_high_f16(sum_f32x4, data_f16x8, ones_f16x8);

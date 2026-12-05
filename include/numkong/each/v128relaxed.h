@@ -166,7 +166,7 @@ NUMKONG_INLINE v128_t nk_each_partial_f32x4_v128relaxed_(nk_f16_t const *values,
 NUMKONG_INLINE void nk_partial_store_f32x4_to_f16x4_v128relaxed_(nk_b128_vec_t values_vec, nk_f16_t *destination,
                                                                  nk_size_t count) {
     nk_b64_vec_t bits_vec = nk_f32x4_to_f16x4_v128relaxed_(values_vec);
-    nk_partial_store_b16x4_serial_(destination, &bits_vec, count);
+    nk_partial_store_b16x4_serial_(&bits_vec, destination, count);
 }
 
 /** Adds @p n F16 values of @p a and @p b into @p result, rounding each F32 sum back to F16. */

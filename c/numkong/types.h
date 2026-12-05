@@ -507,8 +507,8 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
  *  Metal's @c __METAL_VERSION__: a GPU pass compiles no CPU kernels, and a CPU target a host
  *  verdict named turns off there. */
 #if !defined(NUMKONG_ARCH_ARM64_)
-#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && \
-    !defined(__METAL_VERSION__)
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__) && !defined(__CUDA_ARCH__) && \
+    !defined(__HIP_DEVICE_COMPILE__) && !defined(__METAL_VERSION__)
 #define NUMKONG_ARCH_ARM64_ 1
 #else
 #define NUMKONG_ARCH_ARM64_ 0
@@ -1747,6 +1747,18 @@ typedef signed long long nk_i64_t;
 
 /** Unsigned 64-bit integer. Range: [0, 2⁶⁴−1]. */
 typedef unsigned long long nk_u64_t;
+#endif
+
+/** Words at byte alignment, which may alias any type: the serial loads and stores reach rows that
+ *  start mid-word through them. */
+#if defined(_MSC_VER) && !defined(__clang__)
+typedef __unaligned nk_u16_t nk_u16_unaligned_t;
+typedef __unaligned nk_u32_t nk_u32_unaligned_t;
+typedef __unaligned nk_u64_t nk_u64_unaligned_t;
+#else
+typedef nk_u16_t __attribute__((aligned(1), may_alias)) nk_u16_unaligned_t;
+typedef nk_u32_t __attribute__((aligned(1), may_alias)) nk_u32_unaligned_t;
+typedef nk_u64_t __attribute__((aligned(1), may_alias)) nk_u64_unaligned_t;
 #endif
 
 /** Single-precision (32-bit) IEEE 754 float. sign(1) + exponent(8) + mantissa(23), bias=127. */

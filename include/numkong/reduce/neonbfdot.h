@@ -13,8 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
 #include "numkong/types.h"         // `nk_bf16_t`
-#include "numkong/cast/neon.h"     // `nk_e4m3x8_to_f16x8_neon_`
-#include "numkong/cast/serial.h"   // `nk_partial_load_b16x8_serial_`
+#include "numkong/cast/neon.h"     // `nk_e4m3x8_to_f16x8_neon_`, `nk_partial_load_b16x8_neon_`
 #include "numkong/reduce/serial.h" // `nk_reduce_moments_strided_bf16_serial_`
 
 #if defined(__cplusplus)
@@ -52,7 +51,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neonbfdot_( //
     // Handle tail with type-agnostic partial load
     if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b16x8_serial_(data_ptr + idx, &tail_vec, count - idx);
+        nk_partial_load_b16x8_neon_(data_ptr + idx, &tail_vec, count - idx);
         nk_reduce_moments_bf16x8_neonbfdot_(tail_vec.u16x8, &sum_f32x4, &sumsq_f32x4);
     }
 

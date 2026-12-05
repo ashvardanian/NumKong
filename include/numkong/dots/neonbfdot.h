@@ -45,25 +45,24 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_neonbfdot_(nk_bf16_t const *da
 nk_define_cross_pack_size_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/8,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, bf16, neonbfdot)
-nk_define_cross_pack_(dots, bf16, neonbfdot, bf16, bf16, nk_b128_vec_t, nk_load_b128_neon_,
-                      nk_partial_load_b16x8_serial_, nk_store_b128_neon_, nk_partial_store_b16x8_serial_,
+nk_define_cross_pack_(dots, bf16, neonbfdot, bf16, bf16, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
+                      nk_store_b128_neon_, nk_partial_store_b16x8_neon_,
                       /*simd_width=*/8, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_bf16_neonbfdot_,
                       /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
                       /*scale_bytes=*/1)
 nk_define_cross_symmetric_(dots, bf16, neonbfdot, bf16, f32, nk_b128_vec_t, nk_dot_bf16x8_state_neonbfdot_t,
-                           nk_b128_vec_t, nk_dot_bf16x8_init_neonbfdot, nk_load_b128_neon_,
-                           nk_partial_load_b16x8_serial_, nk_dot_bf16x8_update_neonbfdot,
-                           nk_dot_bf16x8_finalize_neonbfdot, nk_store_b128_neon_, nk_partial_store_b32x4_serial_,
+                           nk_b128_vec_t, nk_dot_bf16x8_init_neonbfdot, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
+                           nk_dot_bf16x8_update_neonbfdot, nk_dot_bf16x8_finalize_neonbfdot, nk_store_b128_neon_,
+                           nk_partial_store_b32x4_neon_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
 #endif
 #endif // NUMKONG_FAMILY_DOTS
 
-/** Loads the first @p count of at most 8 BF16 values at @p source, zero past them, copying a tail
- *  as bytes, since native @c __bf16 values can't be read through 16-bit integers. */
+/** Loads the first @p count of at most 8 BF16 values at @p source, zero past them. */
 NUMKONG_INLINE bfloat16x8_t nk_dots_packed_load_bf16x8_neonbfdot_(nk_bf16_t const *source, nk_size_t count) {
     nk_b128_vec_t values_vec;
     if (count == 8) nk_load_b128_neon_(source, &values_vec);
-    else values_vec.u16x8 = vdupq_n_u16(0), nk_copy_bytes_(&values_vec, source, count * sizeof(nk_bf16_t));
+    else nk_partial_load_b16x8_neon_(source, &values_vec, count);
     return vreinterpretq_bf16_u16(values_vec.u16x8);
 }
 
@@ -258,7 +257,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
                                                 depth, &result_vec);
         nk_byte_t *c_row = (nk_byte_t *)c + row * c_stride;
         if (tile_columns == 4) nk_store_b128_neon_(&result_vec, c_row);
-        else nk_partial_store_b32x4_serial_(&result_vec, c_row, tile_columns);
+        else nk_partial_store_b32x4_neon_(&result_vec, c_row, tile_columns);
     }
 }
 

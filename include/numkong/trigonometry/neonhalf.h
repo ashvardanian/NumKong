@@ -28,7 +28,7 @@
 #if NUMKONG_ARCH_ARM64_NEONHALF_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h" // `nk_partial_load_b16x8_serial_`
+#include "numkong/cast/neon.h" // `nk_partial_load_b16x8_neon_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -178,9 +178,9 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_neonhalf(nk_f16_t const *ins, nk_size_t 
     }
     if (i < n) {
         nk_b128_vec_t angles_vec, results_vec;
-        nk_partial_load_b16x8_serial_(ins + i, &angles_vec, n - i);
+        nk_partial_load_b16x8_neon_(ins + i, &angles_vec, n - i);
         results_vec.f16x8 = nk_sin_f16x8_neonhalf_(angles_vec.f16x8);
-        nk_partial_store_b16x8_serial_(&results_vec, outs + i, n - i);
+        nk_partial_store_b16x8_neon_(&results_vec, outs + i, n - i);
     }
     return nk_success_k;
 }
@@ -195,9 +195,9 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_neonhalf(nk_f16_t const *ins, nk_size_t 
     }
     if (i < n) {
         nk_b128_vec_t angles_vec, results_vec;
-        nk_partial_load_b16x8_serial_(ins + i, &angles_vec, n - i);
+        nk_partial_load_b16x8_neon_(ins + i, &angles_vec, n - i);
         results_vec.f16x8 = nk_cos_f16x8_neonhalf_(angles_vec.f16x8);
-        nk_partial_store_b16x8_serial_(&results_vec, outs + i, n - i);
+        nk_partial_store_b16x8_neon_(&results_vec, outs + i, n - i);
     }
     return nk_success_k;
 }
@@ -213,9 +213,9 @@ NUMKONG_API nk_status_t nk_trig_atan_f16_neonhalf(nk_f16_t const *ins, nk_size_t
     }
     if (i < n) {
         nk_b128_vec_t values_vec, results_vec;
-        nk_partial_load_b16x8_serial_(ins + i, &values_vec, n - i);
+        nk_partial_load_b16x8_neon_(ins + i, &values_vec, n - i);
         results_vec.f16x8 = nk_atan_f16x8_neonhalf_(values_vec.f16x8);
-        nk_partial_store_b16x8_serial_(&results_vec, outs + i, n - i);
+        nk_partial_store_b16x8_neon_(&results_vec, outs + i, n - i);
     }
     return nk_success_k;
 }

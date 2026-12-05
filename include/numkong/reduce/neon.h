@@ -13,8 +13,7 @@
 #if NUMKONG_ARCH_ARM64_NEON_
 
 #include "numkong/types.h"         // `nk_size_t`
-#include "numkong/cast/neon.h"     // `nk_e4m3x16_to_f16x8x2_neon_`
-#include "numkong/cast/serial.h"   // `nk_partial_load_b8x16_serial_`
+#include "numkong/cast/neon.h"     // `nk_e4m3x16_to_f16x8x2_neon_`, `nk_partial_load_b8x16_neon_`
 #include "numkong/reduce/serial.h" // `nk_reduce_minmax_strided_u8_serial_`
 
 #if defined(__cplusplus)
@@ -61,7 +60,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_f32_neon_( //
         if (count - i >= 4) data_f32x4 = vld1q_f32(data_ptr + i);
         else {
             nk_b128_vec_t partial_vec;
-            nk_partial_load_b32x4_serial_(data_ptr + i, &partial_vec, count - i);
+            nk_partial_load_b32x4_neon_(data_ptr + i, &partial_vec, count - i);
             data_f32x4 = partial_vec.f32x4;
         }
         float64x2_t data_low_f64x2 = vcvt_f64_f32(vget_low_f32(data_f32x4));
@@ -166,7 +165,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f32_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b32x4_neon_(data_ptr + idx, &tail_vec, remaining);
         uint32x4_t lane_u32x4 = vcombine_u32(vreinterpret_u32_u64(vcreate_u64(0x0000000100000000ULL)),
                                              vreinterpret_u32_u64(vcreate_u64(0x0000000300000002ULL)));
         uint32x4_t valid_u32x4 = vcltq_u32(lane_u32x4, vdupq_n_u32((nk_u32_t)remaining));
@@ -246,7 +245,7 @@ nk_reduce_minmax_f32_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b32x4_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b32x4_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint32x4_t valid_u32x4 = vcltq_u32(lane_indices_u32x4, vdupq_n_u32((nk_u32_t)(count - idx)));
         data_for_min_f32x4 = vbslq_f32(valid_u32x4, tail_vec.f32x4, min_f32x4);
         data_for_max_f32x4 = vbslq_f32(valid_u32x4, tail_vec.f32x4, max_f32x4);
@@ -366,7 +365,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_f64_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b64x2_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b64x2_neon_(data_ptr + idx, &tail_vec, remaining);
         float64x2_t data_f64x2 = tail_vec.f64x2;
         float64x2_t temp_sum_f64x2 = vaddq_f64(sum_f64x2, data_f64x2);
         float64x2_t residual_f64x2 = vsubq_f64(temp_sum_f64x2, sum_f64x2);
@@ -578,7 +577,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i8_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
                                                     vreinterpret_u8_u64(vcreate_u64(0x0F0E0D0C0B0A0908ULL)));
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)remaining));
@@ -647,7 +646,7 @@ nk_reduce_minmax_i8_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)(count - idx)));
         data_for_min_i8x16 = vbslq_s8(valid_u8x16, tail_vec.i8x16, min_i8x16);
         data_for_max_i8x16 = vbslq_s8(valid_u8x16, tail_vec.i8x16, max_i8x16);
@@ -846,7 +845,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u8_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
                                                     vreinterpret_u8_u64(vcreate_u64(0x0F0E0D0C0B0A0908ULL)));
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)remaining));
@@ -915,7 +914,7 @@ nk_reduce_minmax_u8_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)(count - idx)));
         data_for_min_u8x16 = vbslq_u8(valid_u8x16, tail_vec.u8x16, min_u8x16);
         data_for_max_u8x16 = vbslq_u8(valid_u8x16, tail_vec.u8x16, max_u8x16);
@@ -1116,7 +1115,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i16_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b16x8_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b16x8_neon_(data_ptr + idx, &tail_vec, remaining);
         uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
                                                      vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
         uint16x8_t valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)remaining));
@@ -1185,7 +1184,7 @@ nk_reduce_minmax_i16_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b16x8_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b16x8_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint16x8_t valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)(count - idx)));
         data_for_min_i16x8 = vbslq_s16(valid_u16x8, tail_vec.i16x8, min_i16x8);
         data_for_max_i16x8 = vbslq_s16(valid_u16x8, tail_vec.i16x8, max_i16x8);
@@ -1384,7 +1383,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u16_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b16x8_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b16x8_neon_(data_ptr + idx, &tail_vec, remaining);
         uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
                                                      vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
         uint16x8_t valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)remaining));
@@ -1453,7 +1452,7 @@ nk_reduce_minmax_u16_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b16x8_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b16x8_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint16x8_t valid_u16x8 = vcltq_u16(lane_indices_u16x8, vdupq_n_u16((nk_u16_t)(count - idx)));
         data_for_min_u16x8 = vbslq_u16(valid_u16x8, tail_vec.u16x8, min_u16x8);
         data_for_max_u16x8 = vbslq_u16(valid_u16x8, tail_vec.u16x8, max_u16x8);
@@ -1785,7 +1784,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i32_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b32x4_neon_(data_ptr + idx, &tail_vec, remaining);
         uint32x4_t lane_indices_u32x4 = vcombine_u32(vreinterpret_u32_u64(vcreate_u64(0x0000000100000000ULL)),
                                                      vreinterpret_u32_u64(vcreate_u64(0x0000000300000002ULL)));
         uint32x4_t valid_u32x4 = vcltq_u32(lane_indices_u32x4, vdupq_n_u32((nk_u32_t)remaining));
@@ -1856,7 +1855,7 @@ nk_reduce_minmax_i32_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b32x4_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b32x4_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint32x4_t valid_u32x4 = vcltq_u32(lane_indices_u32x4, vdupq_n_u32((nk_u32_t)(count - idx)));
         data_for_min_i32x4 = vbslq_s32(valid_u32x4, tail_vec.i32x4, min_i32x4);
         data_for_max_i32x4 = vbslq_s32(valid_u32x4, tail_vec.i32x4, max_i32x4);
@@ -2063,7 +2062,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u32_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b32x4_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b32x4_neon_(data_ptr + idx, &tail_vec, remaining);
         uint32x4_t lane_indices_u32x4 = vcombine_u32(vreinterpret_u32_u64(vcreate_u64(0x0000000100000000ULL)),
                                                      vreinterpret_u32_u64(vcreate_u64(0x0000000300000002ULL)));
         uint32x4_t valid_u32x4 = vcltq_u32(lane_indices_u32x4, vdupq_n_u32((nk_u32_t)remaining));
@@ -2134,7 +2133,7 @@ nk_reduce_minmax_u32_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b32x4_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b32x4_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint32x4_t valid_u32x4 = vcltq_u32(lane_indices_u32x4, vdupq_n_u32((nk_u32_t)(count - idx)));
         data_for_min_u32x4 = vbslq_u32(valid_u32x4, tail_vec.u32x4, min_u32x4);
         data_for_max_u32x4 = vbslq_u32(valid_u32x4, tail_vec.u32x4, max_u32x4);
@@ -2571,7 +2570,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_neon_( //
     nk_size_t first_count = count < 16 ? count : 16;
     if (count < 16) {
         nk_b128_vec_t first_vec;
-        nk_partial_load_b8x16_serial_(data_ptr, &first_vec, count);
+        nk_partial_load_b8x16_neon_(data_ptr, &first_vec, count);
         first_comparable_u8x16 = nk_fp6x16_to_comparable_neon_(first_vec.u8x16);
         // Mask invalid lanes: min gets 0xFF (won't be selected), max gets 0x00
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
@@ -2607,7 +2606,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t comparable_u8x16 = nk_fp6x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
                                                     vreinterpret_u8_u64(vcreate_u64(0x0F0E0D0C0B0A0908ULL)));
@@ -2680,7 +2679,7 @@ nk_reduce_minmax_e2m3_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t comparable_u8x16 = nk_fp6x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)(count - idx)));
         data_for_min_u8x16 = vbslq_u8(valid_u8x16, comparable_u8x16, vdupq_n_u8(0xFF));
@@ -2977,7 +2976,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_neon_( //
     nk_size_t first_count = count < 16 ? count : 16;
     if (count < 16) {
         nk_b128_vec_t first_vec;
-        nk_partial_load_b8x16_serial_(data_ptr, &first_vec, count);
+        nk_partial_load_b8x16_neon_(data_ptr, &first_vec, count);
         first_comparable_u8x16 = nk_fp6x16_to_comparable_neon_(first_vec.u8x16);
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
                                                     vreinterpret_u8_u64(vcreate_u64(0x0F0E0D0C0B0A0908ULL)));
@@ -3010,7 +3009,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t comparable_u8x16 = nk_fp6x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t lane_indices_u8x16 = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0706050403020100ULL)),
                                                     vreinterpret_u8_u64(vcreate_u64(0x0F0E0D0C0B0A0908ULL)));
@@ -3083,7 +3082,7 @@ nk_reduce_minmax_e3m2_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t comparable_u8x16 = nk_fp6x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t valid_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((nk_u8_t)(count - idx)));
         data_for_min_u8x16 = vbslq_u8(valid_u8x16, comparable_u8x16, vdupq_n_u8(0xFF));
@@ -3169,7 +3168,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e4m3_neon_( //
         if (count - i >= 16) raw_u8x16 = vld1q_u8(data_ptr + i);
         else {
             nk_b128_vec_t partial_vec;
-            nk_partial_load_b8x16_serial_(data_ptr + i, &partial_vec, count - i);
+            nk_partial_load_b8x16_neon_(data_ptr + i, &partial_vec, count - i);
             raw_u8x16 = partial_vec.u8x16;
         }
         float16x8_t half_low_f16x8, half_high_f16x8;
@@ -3303,7 +3302,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e4m3_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t comparable_u8x16 = nk_fp8x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t is_nan_u8x16 = vorrq_u8(vceqq_u8(comparable_u8x16, vdupq_n_u8(0x00)),
                                            vceqq_u8(comparable_u8x16, vdupq_n_u8(0xFF)));
@@ -3392,7 +3391,7 @@ nk_reduce_minmax_e4m3_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t comparable_u8x16 = nk_fp8x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t is_nan_u8x16 = vorrq_u8(vceqq_u8(comparable_u8x16, vdupq_n_u8(0x00)),
                                            vceqq_u8(comparable_u8x16, vdupq_n_u8(0xFF)));
@@ -3599,7 +3598,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_neon_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b128_vec_t tail_vec;
-        nk_partial_load_b8x16_serial_(data_ptr + idx, &tail_vec, remaining);
+        nk_partial_load_b8x16_neon_(data_ptr + idx, &tail_vec, remaining);
         uint8x16_t comparable_u8x16 = nk_fp8x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t is_nan_low_u8x16 = vcleq_u8(comparable_u8x16, vdupq_n_u8(0x02));
         uint8x16_t is_nan_high_u8x16 = vcgeq_u8(comparable_u8x16, vdupq_n_u8(0xFD));
@@ -3689,7 +3688,7 @@ nk_reduce_minmax_e5m2_neon_cycle:
     }
     else if (idx < count) {
         nk_b128_vec_t tail_vec;
-        nk_strided_load_b8x16_serial_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
+        nk_strided_load_b8x16_neon_(data_ptr + idx * stride_elements, stride_elements, &tail_vec, count - idx);
         uint8x16_t comparable_u8x16 = nk_fp8x16_to_comparable_neon_(tail_vec.u8x16);
         uint8x16_t is_nan_u8x16 = vorrq_u8(vcleq_u8(comparable_u8x16, vdupq_n_u8(0x02)),
                                            vcgeq_u8(comparable_u8x16, vdupq_n_u8(0xFD)));
@@ -3790,7 +3789,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_f16_neon_( //
         if (count - i >= 8) data_f16x8 = vreinterpretq_f16_u16(vld1q_u16((nk_u16_t const *)(data_ptr + i)));
         else {
             nk_b128_vec_t partial_vec;
-            nk_partial_load_b16x8_serial_(data_ptr + i, &partial_vec, count - i);
+            nk_partial_load_b16x8_neon_(data_ptr + i, &partial_vec, count - i);
             data_f16x8 = vreinterpretq_f16_u16(partial_vec.u16x8);
         }
         float32x4_t low_f32x4 = vcvt_f32_f16(vget_low_f16(data_f16x8));
@@ -4397,7 +4396,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_neon_( //
     }
     if (index < count) {
         nk_b64_vec_t tail_vec;
-        nk_partial_load_b16x4_serial_(data_ptr + index, &tail_vec, count - index);
+        nk_partial_load_b16x4_neon_(data_ptr + index, &tail_vec, count - index);
         float32x4_t const values_f32x4 = nk_bf16x4_to_f32x4_neon_(vcreate_u16(tail_vec.u64));
         sum_f32x4 = vaddq_f32(sum_f32x4, values_f32x4);
         sumsq_f32x4 = vfmaq_f32(sumsq_f32x4, values_f32x4, values_f32x4);

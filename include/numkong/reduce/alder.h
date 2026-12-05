@@ -54,7 +54,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u8_alder_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u8x32 = tail_vec.ymm;
         sum_u64x4 = _mm256_add_epi64(sum_u64x4, _mm256_sad_epu8(data_u8x32, zero_u8x32));
         __m256i low_u16x16 = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(data_u8x32));
@@ -154,7 +154,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e2m3_alder_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u8x32 = tail_vec.ymm;
         __m256i magnitude_u8x32 = _mm256_and_si256(data_u8x32, magnitude_mask_u8x32);
         __m256i shuffle_idx_u8x32 = _mm256_and_si256(magnitude_u8x32, nibble_mask_u8x32);
@@ -225,7 +225,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i16_alder_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b16x16_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b16x16_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_i16x16 = tail_vec.ymm;
         __m256i sum_i32x8 = _mm256_dpwssd_avx_epi32(_mm256_setzero_si256(), data_i16x16, ones_i16x16);
         sum_i64x4 = _mm256_add_epi64(sum_i64x4, _mm256_cvtepi32_epi64(_mm256_castsi256_si128(sum_i32x8)));
@@ -319,7 +319,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u16_alder_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b16x16_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b16x16_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u32x8 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(tail_vec.ymm));
         sum_u32x8 = _mm256_add_epi32(sum_u32x8, data_u32x8);
         __m256i sq_u32x8 = _mm256_mullo_epi32(data_u32x8, data_u32x8);
@@ -465,7 +465,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e3m2_alder_( //
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
         nk_b256_vec_t tail_vec;
-        nk_partial_load_b8x32_serial_(data + idx, &tail_vec, remaining);
+        nk_partial_load_b8x32_haswell_(data + idx, &tail_vec, remaining);
         __m256i data_u8x32 = tail_vec.ymm;
         __m256i magnitude_u8x32 = _mm256_and_si256(data_u8x32, magnitude_mask_u8x32);
         __m256i shuffle_idx_u8x32 = _mm256_and_si256(magnitude_u8x32, nibble_mask_u8x32);

@@ -37,7 +37,7 @@
 #if NUMKONG_ARCH_ARM64_NEONBFDOT_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"
+#include "numkong/cast/neon.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -64,8 +64,8 @@ NUMKONG_INLINE void nk_add_bf16_neonbfdot_(nk_bf16_t const *a, nk_bf16_t const *
     }
     if (i < n) {
         nk_b64_vec_t a_tail, b_tail;
-        nk_partial_load_b16x4_serial_(a + i, &a_tail, n - i);
-        nk_partial_load_b16x4_serial_(b + i, &b_tail, n - i);
+        nk_partial_load_b16x4_neon_(a + i, &a_tail, n - i);
+        nk_partial_load_b16x4_neon_(b + i, &b_tail, n - i);
         bfloat16x4_t a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
         bfloat16x4_t b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
         float32x4_t a_f32x4 = vcvt_f32_bf16(a_bf16x4);
@@ -74,7 +74,7 @@ NUMKONG_INLINE void nk_add_bf16_neonbfdot_(nk_bf16_t const *a, nk_bf16_t const *
         bfloat16x4_t result_bf16x4 = vcvt_bf16_f32(result_f32x4);
         nk_b64_vec_t result_vec;
         result_vec.u16x4 = vreinterpret_u16_bf16(result_bf16x4);
-        nk_partial_store_b16x4_serial_(result + i, &result_vec, n - i);
+        nk_partial_store_b16x4_neon_(&result_vec, result + i, n - i);
     }
 }
 
@@ -93,14 +93,14 @@ NUMKONG_INLINE void nk_scale_bf16_neonbfdot_(nk_bf16_t const *a, nk_size_t n, nk
     }
     if (i < n) {
         nk_b64_vec_t a_tail;
-        nk_partial_load_b16x4_serial_(a + i, &a_tail, n - i);
+        nk_partial_load_b16x4_neon_(a + i, &a_tail, n - i);
         bfloat16x4_t a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
         float32x4_t a_f32x4 = vcvt_f32_bf16(a_bf16x4);
         float32x4_t result_f32x4 = vfmaq_f32(beta_f32x4, a_f32x4, alpha_f32x4);
         bfloat16x4_t result_bf16x4 = vcvt_bf16_f32(result_f32x4);
         nk_b64_vec_t result_vec;
         result_vec.u16x4 = vreinterpret_u16_bf16(result_bf16x4);
-        nk_partial_store_b16x4_serial_(result + i, &result_vec, n - i);
+        nk_partial_store_b16x4_neon_(&result_vec, result + i, n - i);
     }
 }
 
@@ -160,8 +160,8 @@ NUMKONG_API nk_status_t nk_each_blend_bf16_neonbfdot(    //
     }
     if (i < n) {
         nk_b64_vec_t a_tail, b_tail;
-        nk_partial_load_b16x4_serial_(a + i, &a_tail, n - i);
-        nk_partial_load_b16x4_serial_(b + i, &b_tail, n - i);
+        nk_partial_load_b16x4_neon_(a + i, &a_tail, n - i);
+        nk_partial_load_b16x4_neon_(b + i, &b_tail, n - i);
         bfloat16x4_t a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
         bfloat16x4_t b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
         float32x4_t a_f32x4 = vcvt_f32_bf16(a_bf16x4);
@@ -171,7 +171,7 @@ NUMKONG_API nk_status_t nk_each_blend_bf16_neonbfdot(    //
         bfloat16x4_t result_bf16x4 = vcvt_bf16_f32(result_f32x4);
         nk_b64_vec_t result_vec;
         result_vec.u16x4 = vreinterpret_u16_bf16(result_bf16x4);
-        nk_partial_store_b16x4_serial_(result + i, &result_vec, n - i);
+        nk_partial_store_b16x4_neon_(&result_vec, result + i, n - i);
     }
     return nk_success_k;
 }
@@ -199,9 +199,9 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_neonbfdot(             //
     }
     if (i < n) {
         nk_b64_vec_t a_tail, b_tail, c_tail;
-        nk_partial_load_b16x4_serial_(a + i, &a_tail, n - i);
-        nk_partial_load_b16x4_serial_(b + i, &b_tail, n - i);
-        nk_partial_load_b16x4_serial_(c + i, &c_tail, n - i);
+        nk_partial_load_b16x4_neon_(a + i, &a_tail, n - i);
+        nk_partial_load_b16x4_neon_(b + i, &b_tail, n - i);
+        nk_partial_load_b16x4_neon_(c + i, &c_tail, n - i);
         bfloat16x4_t a_bf16x4 = vreinterpret_bf16_u16(a_tail.u16x4);
         bfloat16x4_t b_bf16x4 = vreinterpret_bf16_u16(b_tail.u16x4);
         bfloat16x4_t c_bf16x4 = vreinterpret_bf16_u16(c_tail.u16x4);
@@ -214,7 +214,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_neonbfdot(             //
         bfloat16x4_t result_bf16x4 = vcvt_bf16_f32(result_f32x4);
         nk_b64_vec_t result_vec;
         result_vec.u16x4 = vreinterpret_u16_bf16(result_bf16x4);
-        nk_partial_store_b16x4_serial_(result + i, &result_vec, n - i);
+        nk_partial_store_b16x4_neon_(&result_vec, result + i, n - i);
     }
     return nk_success_k;
 }

@@ -86,7 +86,7 @@
 #if NUMKONG_ARCH_X8664_ALDER_
 
 #include "numkong/types.h"
-#include "numkong/cast/serial.h"    // `nk_partial_load_b8x32_serial_`
+#include "numkong/cast/haswell.h"   // `nk_partial_load_b8x32_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
 
 #if defined(__cplusplus)
@@ -142,8 +142,8 @@ NUMKONG_API nk_status_t nk_dot_i8_alder(nk_i8_t const *a_scalars, nk_i8_t const 
 nk_dot_i8_alder_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_i8x32 = _mm256_load_si256(&a_vec.ymm);
         b_i8x32 = _mm256_load_si256(&b_vec.ymm);
         count_scalars = 0;
@@ -263,8 +263,8 @@ NUMKONG_API nk_status_t nk_dot_u8_alder(nk_u8_t const *a_scalars, nk_u8_t const 
 nk_dot_u8_alder_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_u8x32 = _mm256_load_si256(&a_vec.ymm);
         b_u8x32 = _mm256_load_si256(&b_vec.ymm);
         count_scalars = 0;
@@ -435,8 +435,8 @@ NUMKONG_API nk_status_t nk_dot_e2m3_alder(nk_e2m3_t const *a_scalars, nk_e2m3_t 
 nk_dot_e2m3_alder_cycle:
     if (count_scalars < 32) {
         nk_b256_vec_t a_vec, b_vec;
-        nk_partial_load_b8x32_serial_(a_scalars, &a_vec, count_scalars);
-        nk_partial_load_b8x32_serial_(b_scalars, &b_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(a_scalars, &a_vec, count_scalars);
+        nk_partial_load_b8x32_haswell_(b_scalars, &b_vec, count_scalars);
         a_e2m3_u8x32 = a_vec.ymm;
         b_e2m3_u8x32 = b_vec.ymm;
         count_scalars = 0;
@@ -637,8 +637,8 @@ NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t cons
         nk_dot_e2m1x64_update_alder(&state, a_vec, b_vec, 0, 64);
     }
     if (n) {
-        nk_partial_load_b4x64_serial_(a, &a_vec, n);
-        nk_partial_load_b4x64_serial_(b, &b_vec, n);
+        nk_partial_load_b4x64_haswell_(a, &a_vec, n);
+        nk_partial_load_b4x64_haswell_(b, &b_vec, n);
         nk_dot_e2m1x64_update_alder(&state, a_vec, b_vec, 0, n);
     }
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;

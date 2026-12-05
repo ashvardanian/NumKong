@@ -172,15 +172,16 @@ nk_define_cross_pack_(dots, e2m1, sierra, e2m1x2, e2m1x2, nk_b256_vec_t, nk_load
                       /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_,
                       /*scale_bytes=*/1)
 nk_define_cross_symmetric_(dots, e2m1, sierra, e2m1x2, f32, nk_b256_vec_t, nk_dot_e2m1x64_state_sierra_t, nk_b128_vec_t,
-                           nk_dot_e2m1x64_init_sierra, nk_load_b256_haswell_, nk_partial_load_b4x64_serial_,
+                           nk_dot_e2m1x64_init_sierra, nk_load_b256_haswell_, nk_partial_load_b4x64_haswell_,
                            nk_dot_e2m1x64_update_sierra, nk_dot_e2m1x64_finalize_sierra, nk_store_b128_haswell_,
                            nk_partial_store_b32x4_haswell_,
                            /*depth_simd_dimensions=*/64,
                            /*dimensions_per_value=*/2)
 nk_define_cross_packed_(dots, e2m1, sierra, e2m1x2, e2m1x2, f32, nk_b256_vec_t, nk_dot_e2m1x64_state_sierra_t,
-                        nk_b128_vec_t, nk_dot_e2m1x64_init_sierra, nk_load_b256_haswell_, nk_partial_load_b4x64_serial_,
-                        nk_load_b256_haswell_, nk_partial_load_b4x64_serial_, nk_dot_e2m1x64_update_sierra,
-                        nk_dot_e2m1x64_finalize_sierra, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
+                        nk_b128_vec_t, nk_dot_e2m1x64_init_sierra, nk_load_b256_haswell_,
+                        nk_partial_load_b4x64_haswell_, nk_load_b256_haswell_, nk_partial_load_b4x64_haswell_,
+                        nk_dot_e2m1x64_update_sierra, nk_dot_e2m1x64_finalize_sierra, nk_store_b128_haswell_,
+                        nk_partial_store_b32x4_haswell_,
                         /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2)
 #endif
 #endif // NUMKONG_FAMILY_DOTS
