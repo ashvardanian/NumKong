@@ -7,6 +7,8 @@
  */
 #include "numkong/numkong.h"
 
+#include "numkong/cpu.h" // `nk_capabilities_detected_cpu_`, `nk_capabilities_enable_amx_`
+
 #include "dispatch.h" // `nk_capability_group_of_`, `nk_capabilities_enabled_cpu_`
 
 #ifdef __cplusplus
@@ -46,7 +48,10 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_each_fma_k:
     case nk_kernel_each_swiglu_k:
     case nk_kernel_each_rmsnorm_k:
-    case nk_kernel_each_rmscast_k: return nk_each_find_kernel(kind, dtype, capabilities, kernel, capability);
+    case nk_kernel_each_rmscast_k:
+    case nk_kernel_each_swiglu_gradients_k:
+    case nk_kernel_each_rmsnorm_gradients_k:
+    case nk_kernel_each_crossentropy_k: return nk_each_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_trig_sin_k:
     case nk_kernel_trig_cos_k:
     case nk_kernel_trig_atan_k: return nk_trigonometry_find_kernel(kind, dtype, capabilities, kernel, capability);
@@ -55,26 +60,28 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_dots_pack_size_k:
     case nk_kernel_dots_pack_k:
     case nk_kernel_dots_packed_k:
+    case nk_kernel_dots_pack_transposed_k:
+    case nk_kernel_dots_packed_gradients_k:
     case nk_kernel_dots_packed_shape_k:
-    case nk_kernel_dots_packed_workspace_size_k:
-    case nk_kernel_dots_symmetric_workspace_size_k:
+    case nk_kernel_dots_packed_workspace_k:
+    case nk_kernel_dots_symmetric_workspace_k:
     case nk_kernel_dots_symmetric_k: return nk_dots_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_hammings_packed_k:
     case nk_kernel_hammings_symmetric_k:
     case nk_kernel_jaccards_packed_k:
-    case nk_kernel_hammings_packed_workspace_size_k:
-    case nk_kernel_hammings_symmetric_workspace_size_k:
-    case nk_kernel_jaccards_packed_workspace_size_k:
-    case nk_kernel_jaccards_symmetric_workspace_size_k:
+    case nk_kernel_hammings_packed_workspace_k:
+    case nk_kernel_hammings_symmetric_workspace_k:
+    case nk_kernel_jaccards_packed_workspace_k:
+    case nk_kernel_jaccards_symmetric_workspace_k:
     case nk_kernel_jaccards_symmetric_k: return nk_sets_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_angulars_packed_k:
     case nk_kernel_angulars_symmetric_k:
     case nk_kernel_euclideans_packed_k:
     case nk_kernel_euclideans_symmetric_k:
-    case nk_kernel_angulars_packed_workspace_size_k:
-    case nk_kernel_angulars_symmetric_workspace_size_k:
-    case nk_kernel_euclideans_packed_workspace_size_k:
-    case nk_kernel_euclideans_symmetric_workspace_size_k:
+    case nk_kernel_angulars_packed_workspace_k:
+    case nk_kernel_angulars_symmetric_workspace_k:
+    case nk_kernel_euclideans_packed_workspace_k:
+    case nk_kernel_euclideans_symmetric_workspace_k:
         return nk_spatials_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_maxsim_pack_size_k:
     case nk_kernel_maxsim_pack_k:
@@ -85,20 +92,26 @@ NUMKONG_API nk_status_t nk_find_kernel_punned(nk_kernel_kind_t kind, nk_dtype_t 
     case nk_kernel_shapes_pack_normalized_k:
     case nk_kernel_shapes_packed_shape_k:
     case nk_kernel_shapes_unpack_k:
-    case nk_kernel_chamfers_workspace_size_k:
+    case nk_kernel_chamfers_packed_workspace_k:
     case nk_kernel_chamfers_packed_k:
-    case nk_kernel_wassersteinprocrustes_workspace_size_k:
+    case nk_kernel_wassersteinprocrustes_packed_workspace_k:
     case nk_kernel_wassersteinprocrustes_packed_k:
-    case nk_kernel_gromovwassersteins_workspace_size_k:
+    case nk_kernel_gromovwassersteins_packed_workspace_k:
     case nk_kernel_gromovwassersteins_packed_k:
     case nk_kernel_hausdorffs_packed_k:
+    case nk_kernel_warpingprocrustes_packed_workspace_k:
+    case nk_kernel_warpingprocrustes_packed_k:
     case nk_kernel_rmsds_packed_k: return nk_shapes_find_kernel(kind, dtype, capabilities, kernel, capability);
+    case nk_kernel_alignment_workspace_k:
+    case nk_kernel_alignment_k:
+    case nk_kernel_warping_k:
+    case nk_kernel_superposition_k: return nk_alignments_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_attention_pack_size_k:
     case nk_kernel_attention_pack_k:
     case nk_kernel_attention_packed_k:
     case nk_kernel_attention_packed_gradients_k:
-    case nk_kernel_attention_packed_workspace_size_k:
-    case nk_kernel_attention_packed_gradients_workspace_size_k:
+    case nk_kernel_attention_packed_workspace_k:
+    case nk_kernel_attention_packed_gradients_workspace_k:
     case nk_kernel_attention_packed_shape_k:
     case nk_kernel_attention_rope_k: return nk_attention_find_kernel(kind, dtype, capabilities, kernel, capability);
     case nk_kernel_cast_k:
@@ -117,12 +130,8 @@ nk_capability_t nk_capabilities_enabled_cpu_ = nk_cap_serial_k;
 __attribute__((constructor(101)))
 #endif
 static void nk_capabilities_enable_cpu_(void) {
-    nk_capability_t enabled = nk_capabilities_detected_cpu_() & nk_capabilities_compiled_cpu_mask();
-#if NUMKONG_ARCH_X8664_
-    if (nk_configure_thread_x86_(enabled) != nk_success_k)
-        enabled &= ~(nk_cap_sapphireamx_k | nk_cap_graniteamx_k | nk_cap_diamondamx_k);
-#endif
-    nk_capabilities_enabled_cpu_ = enabled;
+    nk_capabilities_enabled_cpu_ = nk_capabilities_enable_amx_(nk_capabilities_detected_cpu_() &
+                                                               nk_capabilities_compiled_cpu_mask());
 }
 
 /*  MSVC has no constructor attribute, but runs every pointer in this section as the library loads,
@@ -143,6 +152,18 @@ NUMKONG_API nk_status_t nk_capabilities_compiled_cpu(nk_capability_t *capabiliti
     return nk_success_k;
 }
 
+NUMKONG_API nk_u64_t nk_dtypes_compiled(void) {
+    return nk_f64_k * NUMKONG_DTYPE_F64 | nk_f32_k * NUMKONG_DTYPE_F32 | nk_f16_k * NUMKONG_DTYPE_F16 |
+           nk_bf16_k * NUMKONG_DTYPE_BF16 | nk_e4m3_k * NUMKONG_DTYPE_E4M3 | nk_e5m2_k * NUMKONG_DTYPE_E5M2 |
+           nk_e2m3_k * NUMKONG_DTYPE_E2M3 | nk_e3m2_k * NUMKONG_DTYPE_E3M2 | nk_f64c_k * NUMKONG_DTYPE_F64C |
+           nk_f32c_k * NUMKONG_DTYPE_F32C | nk_f16c_k * NUMKONG_DTYPE_F16C | nk_bf16c_k * NUMKONG_DTYPE_BF16C |
+           nk_i64_k * NUMKONG_DTYPE_I64 | nk_i32_k * NUMKONG_DTYPE_I32 | nk_i16_k * NUMKONG_DTYPE_I16 |
+           nk_i8_k * NUMKONG_DTYPE_I8 | nk_u64_k * NUMKONG_DTYPE_U64 | nk_u32_k * NUMKONG_DTYPE_U32 |
+           nk_u16_k * NUMKONG_DTYPE_U16 | nk_u8_k * NUMKONG_DTYPE_U8 | nk_i4_k * NUMKONG_DTYPE_I4 |
+           nk_u4_k * NUMKONG_DTYPE_U4 | nk_u1_k * NUMKONG_DTYPE_U1 | nk_e2m1_k * NUMKONG_DTYPE_E2M1 |
+           nk_ue8m0_k * NUMKONG_DTYPE_UE8M0 | nk_ue4m3_k * NUMKONG_DTYPE_UE4M3;
+}
+
 NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilities) {
     *capabilities = nk_capabilities_enabled_cpu_;
     return nk_success_k;
@@ -158,34 +179,8 @@ NUMKONG_API nk_size_t nk_capabilities_name(nk_capability_t capabilities, char *b
 
 NUMKONG_API char const *nk_status_name(nk_status_t status) { return nk_status_name_(status); }
 
-/*  With CUDA kernels in the library, `src/capabilities/cuda.cu` counts, queries and opens streams
- *  on the devices instead. */
-#if !NUMKONG_ARCH_CUDA_
-NUMKONG_API nk_status_t nk_count_devices_cuda(nk_size_t *count) {
-    *count = 0;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_detected_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
-    nk_unused_(ordinal);
-    *capabilities = 0;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_stream_init_cuda(nk_size_t ordinal, nk_stream_t *stream) {
-    nk_unused_(ordinal);
-    *stream = NUMKONG_NULL;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_stream_free_cuda(nk_stream_t stream) {
-    nk_unused_(stream);
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_compiled_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
-    nk_unused_(ordinal);
-    *capabilities = 0;
-    return nk_missing_gpu_k;
-}
-#endif
-
+/*  Each vendor's other producers come from `src/capabilities/<vendor>.*` when CMake compiles
+ *  its kernels, or from `src/missing/<vendor>.c`, answering `nk_missing_gpu_k`, when not. */
 NUMKONG_API nk_status_t nk_capabilities_enabled_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
     nk_capability_t compiled = 0;
     nk_status_t const status = nk_capabilities_detected_cuda(ordinal, capabilities);
@@ -194,63 +189,12 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_cuda(nk_size_t ordinal, nk_capab
     return status;
 }
 
-/*  With ROCm kernels in the library, `src/capabilities/rocm.hip` counts, queries and opens streams
- *  on the devices instead. */
-#if !NUMKONG_ARCH_ROCM_
-NUMKONG_API nk_status_t nk_count_devices_rocm(nk_size_t *count) {
-    *count = 0;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_detected_rocm(nk_size_t ordinal, nk_capability_t *capabilities) {
-    nk_unused_(ordinal);
-    *capabilities = 0;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_stream_init_rocm(nk_size_t ordinal, nk_stream_t *stream) {
-    nk_unused_(ordinal);
-    *stream = NUMKONG_NULL;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_stream_free_rocm(nk_stream_t stream) {
-    nk_unused_(stream);
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_compiled_rocm(nk_size_t ordinal, nk_capability_t *capabilities) {
-    nk_unused_(ordinal);
-    *capabilities = 0;
-    return nk_missing_gpu_k;
-}
-#endif
-
 NUMKONG_API nk_status_t nk_capabilities_enabled_rocm(nk_size_t ordinal, nk_capability_t *capabilities) {
     nk_capability_t compiled = 0;
     nk_status_t const status = nk_capabilities_detected_rocm(ordinal, capabilities);
     nk_unused_(nk_capabilities_compiled_rocm(ordinal, &compiled));
     *capabilities &= compiled;
     return status;
-}
-
-/*  With Metal kernels in the library, `src/capabilities/metal.c` counts, probes and opens streams
- *  on the devices instead. */
-#if !NUMKONG_ARCH_METAL_
-NUMKONG_API nk_status_t nk_count_devices_metal(nk_size_t *count) {
-    *count = 0;
-    return nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_detected_metal(nk_size_t ordinal, nk_capability_t *capabilities) {
-    return nk_capabilities_detected_metal_(ordinal, capabilities);
-}
-NUMKONG_API nk_status_t nk_stream_init_metal(nk_size_t ordinal, nk_stream_t *stream) {
-    return nk_stream_init_metal_(ordinal, stream);
-}
-NUMKONG_API nk_status_t nk_stream_free_metal(nk_stream_t stream) { return nk_stream_free_metal_(stream); }
-#endif
-
-NUMKONG_API nk_status_t nk_capabilities_compiled_metal(nk_size_t ordinal, nk_capability_t *capabilities) {
-    *capabilities = 0;
-    if (ordinal >= nk_count_devices_metal_()) return nk_missing_gpu_k;
-    *capabilities = nk_capabilities_compiled_metal_();
-    return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_capabilities_enabled_metal(nk_size_t ordinal, nk_capability_t *capabilities) {
@@ -269,15 +213,9 @@ NUMKONG_API nk_status_t nk_stream_synchronize_serial(nk_stream_t stream) {
 NUMKONG_API nk_status_t nk_allocator_init_unified_best(nk_allocator_t *allocator, nk_capability_t capabilities) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_allocator_init_unified_serial(allocator);
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_allocator_init_unified_cuda(allocator);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_allocator_init_unified_rocm(allocator);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_allocator_init_unified_metal(allocator);
-#endif
     default: return nk_missing_gpu_k;
     }
 }
@@ -285,15 +223,9 @@ NUMKONG_API nk_status_t nk_allocator_init_unified_best(nk_allocator_t *allocator
 NUMKONG_API nk_status_t nk_allocator_init_device_best(nk_allocator_t *allocator, nk_capability_t capabilities) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_missing_kernel_k;
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_allocator_init_device_cuda(allocator);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_allocator_init_device_rocm(allocator);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_allocator_init_unified_metal(allocator);
-#endif
     default: return nk_missing_gpu_k;
     }
 }
@@ -301,15 +233,9 @@ NUMKONG_API nk_status_t nk_allocator_init_device_best(nk_allocator_t *allocator,
 NUMKONG_API nk_status_t nk_allocator_init_pinned_best(nk_allocator_t *allocator, nk_capability_t capabilities) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_missing_kernel_k;
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_allocator_init_pinned_cuda(allocator);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_allocator_init_pinned_rocm(allocator);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_allocator_init_unified_metal(allocator);
-#endif
     default: return nk_missing_gpu_k;
     }
 }
@@ -318,15 +244,9 @@ NUMKONG_API nk_status_t nk_memory_allocate_unified_best(nk_size_t bytes, void **
                                                         nk_stream_t stream) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_memory_allocate_unified_serial(bytes, pointer, stream);
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_memory_allocate_unified_cuda(bytes, pointer, stream);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_memory_allocate_unified_rocm(bytes, pointer, stream);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_memory_allocate_unified_metal(bytes, pointer, stream);
-#endif
     default: *pointer = NUMKONG_NULL; return nk_missing_gpu_k;
     }
 }
@@ -335,15 +255,9 @@ NUMKONG_API nk_status_t nk_memory_free_unified_best(void *pointer, nk_size_t byt
                                                     nk_stream_t stream) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_memory_free_unified_serial(pointer, bytes, stream);
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_memory_free_unified_cuda(pointer, bytes, stream);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_memory_free_unified_rocm(pointer, bytes, stream);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_memory_free_unified_metal(pointer, bytes, stream);
-#endif
     default: return nk_missing_gpu_k;
     }
 }
@@ -351,15 +265,9 @@ NUMKONG_API nk_status_t nk_memory_free_unified_best(void *pointer, nk_size_t byt
 NUMKONG_API nk_status_t nk_stream_synchronize_best(nk_capability_t capabilities, nk_stream_t stream) {
     switch (nk_capability_group_of_(capabilities)) {
     case nk_capability_group_cpu_k: return nk_stream_synchronize_serial(stream);
-#if NUMKONG_ARCH_CUDA_
     case nk_capability_group_cuda_k: return nk_stream_synchronize_cuda(stream);
-#endif
-#if NUMKONG_ARCH_ROCM_
     case nk_capability_group_rocm_k: return nk_stream_synchronize_rocm(stream);
-#endif
-#if NUMKONG_ARCH_METAL_
     case nk_capability_group_metal_k: return nk_stream_synchronize_metal(stream);
-#endif
     default: return nk_missing_gpu_k;
     }
 }

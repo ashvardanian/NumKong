@@ -134,20 +134,28 @@ NUMKONG_INLINE nk_f64_t nk_f64_log_serial_(nk_f64_t x) {
 }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_PROBABILITY
+#if NUMKONG_DTYPE_F32
 nk_define_kld_(f32, f32, f64, nk_f64_t, nk_assign_from_to_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
 nk_define_jsd_(f32, f32, f64, nk_f64_t, nk_assign_from_to_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_,
                nk_sqrt_f64_serial_)
+#endif
 
+#if NUMKONG_DTYPE_F16
 nk_define_kld_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
 nk_define_jsd_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_,
                nk_sqrt_f32_serial_)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 nk_define_kld_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
 nk_define_jsd_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_,
                nk_sqrt_f32_serial_)
+#endif
 
 NUMKONG_API nk_status_t nk_kld_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Use Kahan summation for higher numerical stability in long distributions
     nk_f64_t sum = 0, compensation = 0;
@@ -166,6 +174,7 @@ NUMKONG_API nk_status_t nk_kld_f64_serial(nk_f64_t const *a, nk_f64_t const *b, 
 
 NUMKONG_API nk_status_t nk_jsd_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Use Kahan summation for higher numerical stability in long distributions
     nk_f64_t sum = 0, compensation = 0;
@@ -187,6 +196,7 @@ NUMKONG_API nk_status_t nk_jsd_f64_serial(nk_f64_t const *a, nk_f64_t const *b, 
     *result = nk_sqrt_f64_serial_(sum_half);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_PROBABILITY
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

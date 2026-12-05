@@ -85,6 +85,11 @@ RMSNorm and RMSCast reduce one tier above the narrower of their input and output
 Every type has serial, CUDA and ROCm kernels, Haswell, Skylake and NEON follow their RMSNorm types, Ampere narrows BF16 and Ada narrows E4M3 and E5M2.
 Metal has every kernel but the F32 RMSNorm, which reduces in F64.
 
+`nk_each_swiglu_gradients_*` and `nk_each_rmsnorm_gradients_*` differentiate SwiGLU and RMSNorm for F32, F16 and BF16 inputs, recomputing from the forward's inputs and writing F32 gradients.
+The RMSNorm γ gradient sums over every row of the call, so threads that each take 256 rows into a γ gradient of their own, then fold those in order with `nk_each_sum_f32_best`, get bits that do not depend on the thread count.
+`nk_each_crossentropy_*` takes the softmax cross-entropy of each row of F32 or BF16 logits against its target class in one streaming pass, writing the loss, the log-sum-exp and the scaled F32 gradient.
+The gradient and cross-entropy kernels run on serial, Haswell, Skylake and NEON, and Genoa adds the BF16 RMSNorm gradient.
+
 ## Optimizations
 
 ### Widening-Narrowing Pipeline for Sub-32-bit Types

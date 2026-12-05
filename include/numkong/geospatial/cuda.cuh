@@ -664,7 +664,9 @@ NUMKONG_DEVICE nk_f32_t nk_clearance_f32_cuda_(nk_terrain_grid_cuda_t const *gri
 #pragma endregion Terrain
 
 #if NUMKONG_TARGET_CUDA
+#if NUMKONG_FAMILY_GEOSPATIAL
 
+#if NUMKONG_DTYPE_F64
 static __global__ void __launch_bounds__(nk_geospatial_threads_cuda_k, 1)
     nk_haversines_pack_f64_cuda_kernel_(nk_geodesics_pack_arguments_cuda_t arguments) {
     nk_size_t const count = arguments.count;
@@ -759,7 +761,9 @@ static __global__ void __launch_bounds__(nk_geospatial_threads_cuda_k, 1)
         }
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_geospatial_threads_cuda_k, 1)
     nk_terrain_pack_heights_f32_cuda_kernel_(nk_terrain_pack_arguments_cuda_t arguments) {
     if (blockIdx.x == 0 && threadIdx.x == 0) *(nk_terrain_packed_header_t *)arguments.packed = arguments.header;
@@ -850,7 +854,9 @@ static __global__ void __launch_bounds__(nk_geospatial_threads_cuda_k, nk_cleara
         output[column] = nk_clearance_f32_cuda_(&grid, &arguments, row, column);
     }
 }
+#endif
 
+#if NUMKONG_DTYPE_F64
 NUMKONG_API nk_status_t nk_haversines_pack_size_f64_cuda(nk_size_t points, nk_size_t *bytes) {
     *bytes = nk_default_alignment_k +
              3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
@@ -886,7 +892,9 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_cuda(void const *a_packed, void 
     return nk_geodesics_launch_cuda_((void const *)&nk_vincentys_packed_f64_cuda_kernel_, a_packed, b_packed, results,
                                      results_stride, stream);
 }
+#endif
 
+#if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_terrain_pack_size_f32_cuda(nk_size_t rows, nk_size_t columns, nk_size_t *bytes) {
     nk_size_t const levels = nk_terrain_levels_f32_serial_(rows, columns);
     if (levels > nk_terrain_levels_cuda_k) return nk_unexpected_dimensions_k;
@@ -973,6 +981,8 @@ NUMKONG_API nk_status_t nk_clearances_packed_f32_cuda(nk_f32_t const *heights, v
                            blocks < 0x7FFFFFFF ? blocks : 0x7FFFFFFF, nk_geospatial_threads_cuda_k, launch_arguments, 0,
                            stream);
 }
+#endif
+#endif // NUMKONG_FAMILY_GEOSPATIAL
 
 #endif // NUMKONG_TARGET_CUDA
 

@@ -108,6 +108,19 @@ Sum-of-squares can overflow UInt64 when squaring Int64/UInt64 inputs — only `n
 Narrower inputs cannot overflow the product itself, so they only need the saturating accumulate.
 Haswell emulates UInt64 saturating add via XOR-based unsigned comparison: flip sign bits to convert unsigned overflow detection into a signed comparison, then OR with the overflow mask to produce all-ones on saturation.
 
+### BFloat16 Range Rescan
+
+BFloat16 shares Float32's exponent range, so its Float32 sums can round past `FLT_MAX` although the true total fits, as $2^{127} - 2^{103} + 2^{127} - 2^{103}$ does.
+Its squares can also flush to zero although their sum is representable, as four $2^{-75}$ square to $2^{-150}$ each and sum to $2^{-148}$.
+Every backend keeps its SIMD body, then checks the sum of squares, which bounds every partial sum, against both ends of that range.
+It must be at least $2^{-100}$, so any squares that flushed are lost within the rounding bound.
+Grown by the worst rounding over `count` values, it must stay below $2^{126}$, keeping the true total below $2^{127}$.
+Otherwise one pass rescans the values in fixed point, in 32-bit digits spanning BFloat16's whole range, and rounds both moments once, with IEEE results for NaN and infinite inputs.
+Inputs longer than the Float32 accumulators hold sum in chunks, each checked the same way, and combine in those digits, which add each chunk's Float32 subtotals without rounding.
+A chunk near either end adds its values to the digits one by one instead.
+In-range chunks can still round to subtotals whose sum nears $2^{126}$, so a total that does rescans the whole input once more.
+On GPUs the blocks add plain Float32 sums, and one block launched after them checks the total and rescans when it nears either end, whatever order the blocks added in.
+
 ### Recursive Blocking for Counter Overflow
 
 All SIMD backends use loop iteration counters narrower than `nk_size_t` to save register pressure — UInt8 for Int8 minmax lanes, UInt16 for Float32 moments lanes.

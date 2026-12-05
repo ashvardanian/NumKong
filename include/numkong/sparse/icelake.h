@@ -182,11 +182,13 @@ NUMKONG_INLINE nk_u8_t nk_intersect_u64x8_icelake_(__m512i a, __m512i b) {
 }
 
 #if NUMKONG_TARGET_ICELAKE
+#if NUMKONG_FAMILY_SPARSE
 
 NUMKONG_API nk_status_t nk_sparse_intersect_u16_icelake( //
     nk_u16_t const *a, nk_u16_t const *b,                //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
@@ -252,6 +254,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_icelake( //
     nk_u32_t const *a, nk_u32_t const *b,                //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
@@ -317,6 +320,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_icelake( //
     nk_u64_t const *a, nk_u64_t const *b,                //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
@@ -382,6 +386,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_icelake(     //
     nk_u32_t const *a, nk_u32_t const *b,                 //
     nk_f32_t const *a_weights, nk_f32_t const *b_weights, //
     nk_size_t a_length, nk_size_t b_length, nk_f64_t *product, nk_stream_t stream) {
+    if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
@@ -465,6 +470,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_icelake(     //
     *product = _mm512_reduce_add_pd(product_low_f64x8) + _mm512_reduce_add_pd(product_high_f64x8) + tail_product;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPARSE
 
 #endif // NUMKONG_TARGET_ICELAKE
 

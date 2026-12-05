@@ -100,9 +100,11 @@ NUMKONG_INLINE __m256d nk_log2_f64x4_haswell_(__m256d x) {
 }
 
 #if NUMKONG_TARGET_HASWELL
+#if NUMKONG_FAMILY_PROBABILITY
 
 NUMKONG_API nk_status_t nk_kld_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     __m256 sum_f32x8 = _mm256_setzero_ps();
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -138,6 +140,7 @@ nk_kld_f16_haswell_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
     __m256 epsilon_f32x8 = _mm256_set1_ps(epsilon);
@@ -180,6 +183,7 @@ nk_jsd_f16_haswell_cycle:
 
 NUMKONG_API nk_status_t nk_kld_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     __m256 epsilon_f32x8 = _mm256_set1_ps(NUMKONG_F32_DIVISION_EPSILON);
     __m256d sum_low_f64x4 = _mm256_setzero_pd(), sum_high_f64x4 = _mm256_setzero_pd();
@@ -211,6 +215,7 @@ nk_kld_f32_haswell_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     __m256 epsilon_f32x8 = _mm256_set1_ps(NUMKONG_F32_DIVISION_EPSILON);
     __m256d sum_low_f64x4 = _mm256_setzero_pd(), sum_high_f64x4 = _mm256_setzero_pd();
@@ -248,6 +253,7 @@ nk_jsd_f32_haswell_cycle:
 
 NUMKONG_API nk_status_t nk_kld_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t epsilon = NUMKONG_F64_DIVISION_EPSILON;
     __m256d epsilon_f64x4 = _mm256_set1_pd(epsilon);
@@ -290,6 +296,7 @@ nk_kld_f64_haswell_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t epsilon = NUMKONG_F64_DIVISION_EPSILON;
     __m256d epsilon_f64x4 = _mm256_set1_pd(epsilon);
@@ -346,6 +353,7 @@ nk_jsd_f64_haswell_cycle:
     *result = sum < 0 ? 0 : _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(sum)));
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_PROBABILITY
 
 #endif // NUMKONG_TARGET_HASWELL
 

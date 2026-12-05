@@ -118,13 +118,16 @@ pub enum Status {
     PackMismatch = -21,
     /// `nk_missing_library_k`: a dispatch point called from a build that links no library.
     MissingLibrary = -22,
+    /// `nk_unsupported_k`: the build's `NUMKONG_FAMILIES` or `NUMKONG_DTYPES` leave out
+    /// this kernel.
+    Unsupported = -23,
     /// A code outside this list, which only a library built from another header returns.
     Unrecognized = i32::MIN,
 }
 
 impl Status {
     /// Every variant C defines, which a raw code is matched against.
-    const LISTED: [Status; 10] = [
+    const LISTED: [Status; 11] = [
         Status::Success,
         Status::BadAlloc,
         Status::UnexpectedDimensions,
@@ -135,6 +138,7 @@ impl Status {
         Status::Misaligned,
         Status::PackMismatch,
         Status::MissingLibrary,
+        Status::Unsupported,
     ];
 
     /// The variant holding `code`, or [`Status::Unrecognized`] for a value C does not list.
@@ -1061,8 +1065,9 @@ mod tests {
         assert_eq!(success.check(), Ok(()));
         assert_eq!(missing_kernel.check(), Err(Error::KernelFailed { status: Status::MissingKernel }));
         assert_eq!(Status::PackMismatch.to_string(), "packed by another capability");
+        assert_eq!((-23 as nk_status_t).check(), Err(Error::KernelFailed { status: Status::Unsupported }));
         // A code the header does not list, like a positive caveat, is a failure named as such.
-        let unlisted: [nk_status_t; 3] = [1, -1, -23];
+        let unlisted: [nk_status_t; 2] = [1, -1];
         for code in unlisted {
             assert_eq!(code.check(), Err(Error::KernelFailed { status: Status::Unrecognized }));
         }

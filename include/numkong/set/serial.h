@@ -27,6 +27,7 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_SET
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
  *  See dots/serial.h for rationale. */
@@ -41,6 +42,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_hamming_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_u1_k);
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
@@ -52,6 +54,7 @@ NUMKONG_API nk_status_t nk_hamming_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const
 
 NUMKONG_API nk_status_t nk_jaccard_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_u1_k);
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
@@ -68,6 +71,7 @@ NUMKONG_API nk_status_t nk_jaccard_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const
 
 NUMKONG_API nk_status_t nk_jaccard_u32_serial(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_f32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t intersection_count = 0;
     for (nk_size_t i = 0; i != n; ++i) intersection_count += (a[i] == b[i]);
@@ -77,6 +81,7 @@ NUMKONG_API nk_status_t nk_jaccard_u32_serial(nk_u32_t const *a, nk_u32_t const 
 
 NUMKONG_API nk_status_t nk_hamming_u8_serial(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t differences = 0;
     for (nk_size_t i = 0; i != n; ++i) differences += (a[i] != b[i]);
@@ -86,6 +91,7 @@ NUMKONG_API nk_status_t nk_hamming_u8_serial(nk_u8_t const *a, nk_u8_t const *b,
 
 NUMKONG_API nk_status_t nk_jaccard_u16_serial(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_f32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t matches = 0;
     for (nk_size_t i = 0; i != n; ++i) matches += (a[i] == b[i]);
@@ -100,6 +106,7 @@ NUMKONG_API nk_status_t nk_jaccard_u16_serial(nk_u16_t const *a, nk_u16_t const 
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_SET
 
 #endif // NUMKONG_TARGET_SERIAL
 

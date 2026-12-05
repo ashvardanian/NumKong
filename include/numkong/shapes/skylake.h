@@ -33,9 +33,12 @@
  *  Packing permutes xyz triples out of two masked loads, widens them, and narrows each rotated
  *  register back into its axis, measuring the stored points in the same sweep.
  *
- *  The transport kinds run the serial simplex around tile pricing eight arcs at a time, masking
- *  the lanes past a row. Arc costs round in fused multiply-adds, and the scalar cost behind the
- *  tree's potentials runs the same lanes, so tree arcs keep a zero reduced cost.
+ *  The transport kinds run the serial simplex around tile pricing eight arcs at a time, masking the
+ *  lanes past a row. Arc costs of f16 clouds round in fused multiply-adds, the rest unfused in
+ *  serial's order, and the scalar cost behind the tree's potentials runs the same lanes, so tree
+ *  arcs keep a zero reduced cost.
+ *  Equal clouds run the serial shortest paths around row relaxing in the same lanes, and a
+ *  Gromov-Wasserstein step sums Dx × W in register tiles.
  *
  *  f64 packs load their points directly and sum Chamfer's roots, each plan's cost and every
  *  Gromov-Wasserstein reduction with TwoProd and TwoSum.
@@ -47,12 +50,13 @@
 #if NUMKONG_ARCH_X8664_SKYLAKE_
 
 #include "numkong/types.h"
-#include "numkong/cast/skylake.h"   // `nk_load_f16x16_to_f32x16_skylake_`
-#include "numkong/scalar/haswell.h" // `nk_rsqrt_f32_haswell_`
-#include "numkong/shapes/serial.h"  // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_serial_`
-#include "numkong/reduce/haswell.h" // `nk_reduce_min_f32x8_haswell_`
-#include "numkong/reduce/skylake.h" // `nk_reduce_min_f64x8_skylake_`
-#include "numkong/dot/skylake.h"    // `nk_dot2_f64x8_skylake_`, `nk_dot_stable_sum_f64x8_skylake_`
+#include "numkong/cast/skylake.h"       // `nk_load_f16x16_to_f32x16_skylake_`
+#include "numkong/scalar/haswell.h"     // `nk_rsqrt_f32_haswell_`
+#include "numkong/shapes/serial.h"      // `nk_shapes_best_flip_f32_serial_`, `nk_shapes_simplex_next_tile_f16_serial_`
+#include "numkong/alignments/skylake.h" // `nk_warping_stage_f64_skylake_`
+#include "numkong/reduce/haswell.h"     // `nk_reduce_min_f32x8_haswell_`
+#include "numkong/reduce/skylake.h"     // `nk_reduce_min_f64x8_skylake_`
+#include "numkong/dot/skylake.h"        // `nk_dot2_f64x8_skylake_`, `nk_dot_stable_sum_f64x8_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -62,9 +66,13 @@ extern "C" {
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,f16c,fma,bmi,bmi2"))), \
                              apply_to = function)
+#pragma STDC FP_CONTRACT OFF // float_control is ignored on WebAssembly, LoongArch and GPUs
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "f16c", "fma", "bmi", "bmi2")
+#pragma GCC optimize("fp-contract=off")
+#elif defined(_MSC_VER)
+#pragma fp_contract(off) // MSVC keeps no stack for it, and off is its /fp:precise default
 #endif
 
 NUMKONG_INLINE nk_f32_t nk_shapes_sqrt_f32_skylake_(nk_f32_t x) { return _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(x))); }
@@ -235,96 +243,123 @@ NUMKONG_INLINE void nk_shapes_lower_mutual_f64x8_skylake_(__m512d outer_x_f64x8,
     }
 }
 
-/** One outer point's sweep of @c f16 inner points in f32 lanes, 16 at a time, the last register
- *  of a count off the multiple with an infinite x in the padded lanes past @p tail_m16 . */
+/** One outer point's sweep of @c f16 inner points in f32 lanes, 16 at a time, each times
+ *  @p inner_factor_f32x16 , the last register of a count off the multiple with an infinite x in the
+ *  padded lanes past @p tail_m16 . */
 NUMKONG_INLINE void nk_shapes_sweep_nearest_f16_skylake_(__m512 outer_x_f32x16, __m512 outer_y_f32x16,
                                                          __m512 outer_z_f32x16, nk_f16_t const *inner_axes,
                                                          nk_size_t inner_stride, nk_size_t inner_count,
-                                                         __mmask16 tail_m16, __m512 *nearest_f32x16) {
+                                                         __m512 inner_factor_f32x16, __mmask16 tail_m16,
+                                                         __m512 *nearest_f32x16) {
     nk_size_t const sixteens_end = inner_count & ~(nk_size_t)15;
     nk_b512_vec_t inner_x_vec, inner_y_vec, inner_z_vec;
     for (nk_size_t inner_index = 0; inner_index != sixteens_end; inner_index += 16) {
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_index, &inner_x_vec);
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_stride + inner_index, &inner_y_vec);
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + 2 * inner_stride + inner_index, &inner_z_vec);
-        nk_shapes_lower_nearest_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, inner_x_vec.zmm_ps,
-                                                inner_y_vec.zmm_ps, inner_z_vec.zmm_ps, nearest_f32x16);
+        nk_shapes_lower_nearest_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16,
+                                                _mm512_mul_ps(inner_x_vec.zmm_ps, inner_factor_f32x16),
+                                                _mm512_mul_ps(inner_y_vec.zmm_ps, inner_factor_f32x16),
+                                                _mm512_mul_ps(inner_z_vec.zmm_ps, inner_factor_f32x16), nearest_f32x16);
     }
     if (sixteens_end == inner_count) return;
     nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_stride + sixteens_end, &inner_y_vec);
     nk_load_f16x16_to_f32x16_skylake_(inner_axes + 2 * inner_stride + sixteens_end, &inner_z_vec);
     __m512 const inner_x_f32x16 = _mm512_mask_cvtph_ps(
         _mm512_set1_ps(NUMKONG_F32_INF), tail_m16, _mm256_loadu_si256((__m256i const *)(inner_axes + sixteens_end)));
-    nk_shapes_lower_nearest_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, inner_x_f32x16,
-                                            inner_y_vec.zmm_ps, inner_z_vec.zmm_ps, nearest_f32x16);
+    nk_shapes_lower_nearest_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16,
+                                            _mm512_mul_ps(inner_x_f32x16, inner_factor_f32x16),
+                                            _mm512_mul_ps(inner_y_vec.zmm_ps, inner_factor_f32x16),
+                                            _mm512_mul_ps(inner_z_vec.zmm_ps, inner_factor_f32x16), nearest_f32x16);
 }
 
-/** @ref nk_shapes_sweep_nearest_f16_skylake_ that also lowers the views' reverse minima. */
+/** @ref nk_shapes_sweep_nearest_f16_skylake_ over the views' inner points, that also lowers their
+ *  reverse minima. */
 NUMKONG_INLINE void nk_shapes_sweep_mutual_f16_skylake_(__m512 outer_x_f32x16, __m512 outer_y_f32x16,
                                                         __m512 outer_z_f32x16, nk_shapes_mutual_f16_t const *views,
                                                         __mmask16 tail_m16, __m512 *nearest_f32x16) {
     nk_f16_t const *inner_axes = views->inner_axes;
     nk_size_t const inner_stride = views->inner_stride, inner_count = views->inner_count;
     nk_size_t const sixteens_end = inner_count & ~(nk_size_t)15;
+    __m512 const factor_f32x16 = _mm512_set1_ps(views->inner_factor);
     nk_b512_vec_t inner_x_vec, inner_y_vec, inner_z_vec;
     for (nk_size_t inner_index = 0; inner_index != sixteens_end; inner_index += 16) {
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_index, &inner_x_vec);
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_stride + inner_index, &inner_y_vec);
         nk_load_f16x16_to_f32x16_skylake_(inner_axes + 2 * inner_stride + inner_index, &inner_z_vec);
-        nk_shapes_lower_mutual_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, inner_x_vec.zmm_ps,
-                                               inner_y_vec.zmm_ps, inner_z_vec.zmm_ps, nearest_f32x16,
-                                               views->reverse_minima + inner_index, views->reverse_stride);
+        nk_shapes_lower_mutual_f32x16_skylake_(
+            outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, _mm512_mul_ps(inner_x_vec.zmm_ps, factor_f32x16),
+            _mm512_mul_ps(inner_y_vec.zmm_ps, factor_f32x16), _mm512_mul_ps(inner_z_vec.zmm_ps, factor_f32x16),
+            nearest_f32x16, views->reverse_minima + inner_index, views->reverse_stride);
     }
     if (sixteens_end == inner_count) return;
     nk_load_f16x16_to_f32x16_skylake_(inner_axes + inner_stride + sixteens_end, &inner_y_vec);
     nk_load_f16x16_to_f32x16_skylake_(inner_axes + 2 * inner_stride + sixteens_end, &inner_z_vec);
     __m512 const inner_x_f32x16 = _mm512_mask_cvtph_ps(
         _mm512_set1_ps(NUMKONG_F32_INF), tail_m16, _mm256_loadu_si256((__m256i const *)(inner_axes + sixteens_end)));
-    nk_shapes_lower_mutual_f32x16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, inner_x_f32x16,
-                                           inner_y_vec.zmm_ps, inner_z_vec.zmm_ps, nearest_f32x16,
-                                           views->reverse_minima + sixteens_end, views->reverse_stride);
+    nk_shapes_lower_mutual_f32x16_skylake_(
+        outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, _mm512_mul_ps(inner_x_f32x16, factor_f32x16),
+        _mm512_mul_ps(inner_y_vec.zmm_ps, factor_f32x16), _mm512_mul_ps(inner_z_vec.zmm_ps, factor_f32x16),
+        nearest_f32x16, views->reverse_minima + sixteens_end, views->reverse_stride);
 }
 
-/** One outer point's sweep of @c f32 inner points in f64 lanes, 8 at a time, the last register of a
- *  count off the multiple with an infinite x in the padded lanes past @p tail_m8 . */
+/** Loads 8 @c f32 coordinates into f64 lanes, times @p factor_f64x8 . */
+NUMKONG_INLINE __m512d nk_shapes_load_f32x8_to_f64x8_skylake_(nk_f32_t const *coordinates, __m512d factor_f64x8) {
+    return _mm512_mul_pd(_mm512_cvtps_pd(_mm256_loadu_ps(coordinates)), factor_f64x8);
+}
+
+/** One outer point's sweep of @c f32 inner points in f64 lanes, 8 at a time, each times
+ *  @p inner_factor_f64x8 , the last register of a count off the multiple with an infinite x in the
+ *  padded lanes past @p tail_m8 . */
 NUMKONG_INLINE void nk_shapes_sweep_nearest_f32_skylake_(__m512d outer_x_f64x8, __m512d outer_y_f64x8,
                                                          __m512d outer_z_f64x8, nk_f32_t const *inner_axes,
                                                          nk_size_t inner_stride, nk_size_t inner_count,
-                                                         __mmask8 tail_m8, __m512d *nearest_f64x8) {
+                                                         __m512d inner_factor_f64x8, __mmask8 tail_m8,
+                                                         __m512d *nearest_f64x8) {
     nk_size_t const octuples_end = inner_count & ~(nk_size_t)7;
     for (nk_size_t inner_index = 0; inner_index != octuples_end; inner_index += 8)
         nk_shapes_lower_nearest_f64x8_skylake_(
-            outer_x_f64x8, outer_y_f64x8, outer_z_f64x8, _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_index)),
-            _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_stride + inner_index)),
-            _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + 2 * inner_stride + inner_index)), nearest_f64x8);
+            outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_index, inner_factor_f64x8),
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_stride + inner_index, inner_factor_f64x8),
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + 2 * inner_stride + inner_index, inner_factor_f64x8),
+            nearest_f64x8);
     if (octuples_end == inner_count) return;
     nk_shapes_lower_nearest_f64x8_skylake_(
         outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
-        _mm512_mask_cvtps_pd(_mm512_set1_pd(NUMKONG_F64_INF), tail_m8, _mm256_loadu_ps(inner_axes + octuples_end)),
-        _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_stride + octuples_end)),
-        _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + 2 * inner_stride + octuples_end)), nearest_f64x8);
+        _mm512_mul_pd(
+            _mm512_mask_cvtps_pd(_mm512_set1_pd(NUMKONG_F64_INF), tail_m8, _mm256_loadu_ps(inner_axes + octuples_end)),
+            inner_factor_f64x8),
+        nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_stride + octuples_end, inner_factor_f64x8),
+        nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + 2 * inner_stride + octuples_end, inner_factor_f64x8),
+        nearest_f64x8);
 }
 
-/** @ref nk_shapes_sweep_nearest_f32_skylake_ that also lowers the views' reverse minima. */
+/** @ref nk_shapes_sweep_nearest_f32_skylake_ over the views' inner points, that also lowers their
+ *  reverse minima. */
 NUMKONG_INLINE void nk_shapes_sweep_mutual_f32_skylake_(__m512d outer_x_f64x8, __m512d outer_y_f64x8,
                                                         __m512d outer_z_f64x8, nk_shapes_mutual_f32_t const *views,
                                                         __mmask8 tail_m8, __m512d *nearest_f64x8) {
     nk_f32_t const *inner_axes = views->inner_axes;
     nk_size_t const inner_stride = views->inner_stride, inner_count = views->inner_count;
     nk_size_t const octuples_end = inner_count & ~(nk_size_t)7;
+    __m512d const factor_f64x8 = _mm512_set1_pd(views->inner_factor);
     for (nk_size_t inner_index = 0; inner_index != octuples_end; inner_index += 8)
         nk_shapes_lower_mutual_f64x8_skylake_(
-            outer_x_f64x8, outer_y_f64x8, outer_z_f64x8, _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_index)),
-            _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_stride + inner_index)),
-            _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + 2 * inner_stride + inner_index)), nearest_f64x8,
-            views->reverse_minima + inner_index, views->reverse_stride);
+            outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_index, factor_f64x8),
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_stride + inner_index, factor_f64x8),
+            nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + 2 * inner_stride + inner_index, factor_f64x8),
+            nearest_f64x8, views->reverse_minima + inner_index, views->reverse_stride);
     if (octuples_end == inner_count) return;
     nk_shapes_lower_mutual_f64x8_skylake_(
         outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
-        _mm512_mask_cvtps_pd(_mm512_set1_pd(NUMKONG_F64_INF), tail_m8, _mm256_loadu_ps(inner_axes + octuples_end)),
-        _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + inner_stride + octuples_end)),
-        _mm512_cvtps_pd(_mm256_loadu_ps(inner_axes + 2 * inner_stride + octuples_end)), nearest_f64x8,
-        views->reverse_minima + octuples_end, views->reverse_stride);
+        _mm512_mul_pd(
+            _mm512_mask_cvtps_pd(_mm512_set1_pd(NUMKONG_F64_INF), tail_m8, _mm256_loadu_ps(inner_axes + octuples_end)),
+            factor_f64x8),
+        nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + inner_stride + octuples_end, factor_f64x8),
+        nk_shapes_load_f32x8_to_f64x8_skylake_(inner_axes + 2 * inner_stride + octuples_end, factor_f64x8),
+        nearest_f64x8, views->reverse_minima + octuples_end, views->reverse_stride);
 }
 
 /** The roots of @p count reverse minima summed, leaving out the padded lanes past @p tail_m16 . */
@@ -350,47 +385,48 @@ NUMKONG_INLINE nk_f64_t nk_shapes_reverse_sum_f64_skylake_(nk_f64_t const *rever
     return nk_reduce_add_f64x8_skylake_(sum_f64x8);
 }
 
-/** Fused Chamfer flips of @c f16 packs in f32 lanes: each outer point's sweep lowers its own minima
- *  and the inner points' reverse ones, and the 8 sums stay in one register. */
-NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f16_skylake_(void const *row_packed, void const *column_packed,
-                                                                nk_f32_t limit, void *workspace,
-                                                                nk_size_t workspace_bytes, nk_f32_t *chamfers) {
-    nk_shapes_mutual_f16_t views;
-    nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(row_packed, column_packed, workspace, workspace_bytes,
-                                                                  chamfers, &views);
-    if (status != nk_success_k || !views.outer_count) return status;
+/** Fused Chamfer flips of the @c f16 pair @p views opened, in f32 lanes on the pair's unit: each
+ *  outer point's sweep lowers its own minima and the inner points' reverse ones, and the 8 sums
+ *  stay in one register. */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f16_skylake_(nk_shapes_mutual_f16_t const *views, nk_f32_t limit,
+                                                         nk_f32_t *chamfers) {
     __m512 const infinity_f32x16 = _mm512_set1_ps(NUMKONG_F32_INF);
-    for (nk_size_t index = 0; index < 8 * views.reverse_stride; index += 16)
-        _mm512_storeu_ps(views.reverse_minima + index, infinity_f32x16);
-    __mmask16 const tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(views.inner_count & 15));
-    nk_f32_t const outer_points = (nk_f32_t)views.outer_count, inner_points = (nk_f32_t)views.inner_count;
-    __m256 const threshold_f32x8 = _mm256_set1_ps(2 * limit * outer_points);
+    for (nk_size_t index = 0; index < 8 * views->reverse_stride; index += 16)
+        _mm512_storeu_ps(views->reverse_minima + index, infinity_f32x16);
+    __mmask16 const tail_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(views->inner_count & 15));
+    __m512 const outer_factor_f32x16 = _mm512_set1_ps(views->outer_factor);
+    nk_f32_t const outer_points = (nk_f32_t)views->outer_count, inner_points = (nk_f32_t)views->inner_count;
+    nk_f32_t const unit_limit = limit / views->unit;
+    __m256 const threshold_f32x8 = _mm256_set1_ps(2 * unit_limit * outer_points);
     __m256 sums_f32x8 = _mm256_setzero_ps();
     __m512 nearest_f32x16[8];
     nk_f32_t sums[8], reverse_sums[8];
-    for (nk_size_t outer_index = 0; outer_index != views.outer_count; ++outer_index) {
-        nk_f16_t const *outer_point = views.outer_axes + outer_index;
-        __m512 const outer_x_f32x16 = _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)outer_point));
-        __m512 const outer_y_f32x16 = _mm512_cvtph_ps(
-            _mm256_set1_epi16(*(nk_i16_t const *)(outer_point + views.outer_stride)));
-        __m512 const outer_z_f32x16 = _mm512_cvtph_ps(
-            _mm256_set1_epi16(*(nk_i16_t const *)(outer_point + 2 * views.outer_stride)));
+    for (nk_size_t outer_index = 0; outer_index != views->outer_count; ++outer_index) {
+        nk_f16_t const *outer_point = views->outer_axes + outer_index;
+        __m512 const outer_x_f32x16 = _mm512_mul_ps(_mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)outer_point)),
+                                                    outer_factor_f32x16);
+        __m512 const outer_y_f32x16 = _mm512_mul_ps(
+            _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)(outer_point + views->outer_stride))),
+            outer_factor_f32x16);
+        __m512 const outer_z_f32x16 = _mm512_mul_ps(
+            _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)(outer_point + 2 * views->outer_stride))),
+            outer_factor_f32x16);
         for (int flip = 0; flip != 8; ++flip) nearest_f32x16[flip] = infinity_f32x16;
-        nk_shapes_sweep_mutual_f16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, &views, tail_m16,
+        nk_shapes_sweep_mutual_f16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, views, tail_m16,
                                             nearest_f32x16);
         sums_f32x8 = _mm256_add_ps(sums_f32x8, _mm256_sqrt_ps(nk_shapes_flip_minima_f32x16_skylake_(nearest_f32x16)));
         if (_mm256_cmp_ps_mask(sums_f32x8, threshold_f32x8, _CMP_GT_OQ) == 0xFF) {
             _mm256_storeu_ps(sums, sums_f32x8);
-            if (nk_shapes_mutual_past_limit_f32_serial_(sums, outer_points, limit, chamfers)) return nk_success_k;
+            if (nk_shapes_mutual_past_limit_f32_serial_(sums, outer_points, unit_limit, views->unit, chamfers)) return;
         }
     }
     for (int flip = 0; flip != 8; ++flip)
-        reverse_sums[flip] = nk_shapes_reverse_sum_f32_skylake_(views.reverse_minima + flip * views.reverse_stride,
-                                                                views.inner_count, tail_m16);
+        reverse_sums[flip] = nk_shapes_reverse_sum_f32_skylake_(views->reverse_minima + flip * views->reverse_stride,
+                                                                views->inner_count, tail_m16);
     __m256 const outer_mean_f32x8 = _mm256_div_ps(sums_f32x8, _mm256_set1_ps(outer_points));
     __m256 const inner_mean_f32x8 = _mm256_div_ps(_mm256_loadu_ps(reverse_sums), _mm256_set1_ps(inner_points));
-    _mm256_storeu_ps(chamfers, _mm256_mul_ps(_mm256_add_ps(outer_mean_f32x8, inner_mean_f32x8), _mm256_set1_ps(0.5f)));
-    return nk_success_k;
+    _mm256_storeu_ps(
+        chamfers, _mm256_mul_ps(_mm256_add_ps(outer_mean_f32x8, inner_mean_f32x8), _mm256_set1_ps(0.5f * views->unit)));
 }
 
 /** Hausdorff flips of @c f16 packs in f32 lanes: a pair stops once every flip's farthest square
@@ -403,9 +439,12 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_skylake_(void const *row_packe
         for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = rows == columns ? 0 : NUMKONG_F32_INF;
         return;
     }
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
     nk_f32_t const gap = nk_shapes_radius_gap_f32_serial_(row_packed, column_packed);
+    limit /= unit;
     if (gap > limit) {
-        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap;
+        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap * unit;
         return;
     }
     nk_size_t row_stride, column_stride;
@@ -425,61 +464,63 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f16_skylake_(void const *row_packe
         nk_size_t const inner_stride = direction ? row_stride : column_stride;
         nk_size_t const outer_count = direction ? columns : rows, inner_count = direction ? rows : columns;
         __mmask16 const tail_m16 = direction ? row_tail_m16 : column_tail_m16;
+        __m512 const outer_factor_f32x16 = _mm512_set1_ps(factors[direction]);
+        __m512 const inner_factor_f32x16 = _mm512_set1_ps(factors[!direction]);
         for (nk_size_t outer_index = 0; outer_index != outer_count && !rejected; ++outer_index) {
             nk_f16_t const *outer_point = outer_axes + outer_index;
-            __m512 const outer_x_f32x16 = _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)outer_point));
-            __m512 const outer_y_f32x16 = _mm512_cvtph_ps(
-                _mm256_set1_epi16(*(nk_i16_t const *)(outer_point + outer_stride)));
-            __m512 const outer_z_f32x16 = _mm512_cvtph_ps(
-                _mm256_set1_epi16(*(nk_i16_t const *)(outer_point + 2 * outer_stride)));
+            __m512 const outer_x_f32x16 = _mm512_mul_ps(
+                _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)outer_point)), outer_factor_f32x16);
+            __m512 const outer_y_f32x16 = _mm512_mul_ps(
+                _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)(outer_point + outer_stride))),
+                outer_factor_f32x16);
+            __m512 const outer_z_f32x16 = _mm512_mul_ps(
+                _mm512_cvtph_ps(_mm256_set1_epi16(*(nk_i16_t const *)(outer_point + 2 * outer_stride))),
+                outer_factor_f32x16);
             for (int flip = 0; flip != 8; ++flip) nearest_f32x16[flip] = infinity_f32x16;
             nk_shapes_sweep_nearest_f16_skylake_(outer_x_f32x16, outer_y_f32x16, outer_z_f32x16, inner_axes,
-                                                 inner_stride, inner_count, tail_m16, nearest_f32x16);
+                                                 inner_stride, inner_count, inner_factor_f32x16, tail_m16,
+                                                 nearest_f32x16);
             farthest_f32x8 = _mm256_max_ps(farthest_f32x8, nk_shapes_flip_minima_f32x16_skylake_(nearest_f32x16));
             if (_mm256_cmp_ps_mask(farthest_f32x8, limit_squared_f32x8, _CMP_GT_OQ) == 0xFF)
                 rejected = nk_shapes_sqrt_f32_skylake_(nk_reduce_min_f32x8_haswell_(farthest_f32x8)) > limit;
         }
     }
-    _mm256_storeu_ps(hausdorffs, _mm256_sqrt_ps(farthest_f32x8));
+    _mm256_storeu_ps(hausdorffs, _mm256_mul_ps(_mm256_sqrt_ps(farthest_f32x8), _mm256_set1_ps(unit)));
 }
 
-/** Fused Chamfer flips of @c f32 packs in f64 lanes, the 8 sums in one register. */
-NUMKONG_INLINE nk_status_t nk_shapes_chamfer_flips_f32_skylake_(void const *row_packed, void const *column_packed,
-                                                                nk_f64_t limit, void *workspace,
-                                                                nk_size_t workspace_bytes, nk_f64_t *chamfers) {
-    nk_shapes_mutual_f32_t views;
-    nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(row_packed, column_packed, workspace, workspace_bytes,
-                                                                  chamfers, &views);
-    if (status != nk_success_k || !views.outer_count) return status;
+/** Fused Chamfer flips of the @c f32 pair @p views opened, in f64 lanes on the pair's unit, the 8
+ *  sums in one register. */
+NUMKONG_INLINE void nk_shapes_chamfer_flips_f32_skylake_(nk_shapes_mutual_f32_t const *views, nk_f64_t limit,
+                                                         nk_f64_t *chamfers) {
     __m512d const infinity_f64x8 = _mm512_set1_pd(NUMKONG_F64_INF);
-    for (nk_size_t index = 0; index < 8 * views.reverse_stride; index += 8)
-        _mm512_storeu_pd(views.reverse_minima + index, infinity_f64x8);
-    __mmask8 const tail_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)(views.inner_count & 7));
-    nk_f64_t const outer_points = (nk_f64_t)views.outer_count, inner_points = (nk_f64_t)views.inner_count;
-    __m512d const threshold_f64x8 = _mm512_set1_pd(2 * limit * outer_points);
+    for (nk_size_t index = 0; index < 8 * views->reverse_stride; index += 8)
+        _mm512_storeu_pd(views->reverse_minima + index, infinity_f64x8);
+    __mmask8 const tail_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)(views->inner_count & 7));
+    nk_f64_t const outer_points = (nk_f64_t)views->outer_count, inner_points = (nk_f64_t)views->inner_count;
+    nk_f64_t const unit_limit = limit / views->unit;
+    __m512d const threshold_f64x8 = _mm512_set1_pd(2 * unit_limit * outer_points);
     __m512d sums_f64x8 = _mm512_setzero_pd(), nearest_f64x8[8];
     nk_f64_t sums[8], reverse_sums[8];
-    for (nk_size_t outer_index = 0; outer_index != views.outer_count; ++outer_index) {
-        nk_f32_t const *outer_point = views.outer_axes + outer_index;
-        __m512d const outer_x_f64x8 = _mm512_set1_pd(outer_point[0]);
-        __m512d const outer_y_f64x8 = _mm512_set1_pd(outer_point[views.outer_stride]);
-        __m512d const outer_z_f64x8 = _mm512_set1_pd(outer_point[2 * views.outer_stride]);
+    for (nk_size_t outer_index = 0; outer_index != views->outer_count; ++outer_index) {
+        nk_f32_t const *outer_point = views->outer_axes + outer_index;
+        __m512d const outer_x_f64x8 = _mm512_set1_pd(outer_point[0] * views->outer_factor);
+        __m512d const outer_y_f64x8 = _mm512_set1_pd(outer_point[views->outer_stride] * views->outer_factor);
+        __m512d const outer_z_f64x8 = _mm512_set1_pd(outer_point[2 * views->outer_stride] * views->outer_factor);
         for (int flip = 0; flip != 8; ++flip) nearest_f64x8[flip] = infinity_f64x8;
-        nk_shapes_sweep_mutual_f32_skylake_(outer_x_f64x8, outer_y_f64x8, outer_z_f64x8, &views, tail_m8,
-                                            nearest_f64x8);
+        nk_shapes_sweep_mutual_f32_skylake_(outer_x_f64x8, outer_y_f64x8, outer_z_f64x8, views, tail_m8, nearest_f64x8);
         sums_f64x8 = _mm512_add_pd(sums_f64x8, _mm512_sqrt_pd(nk_shapes_flip_minima_f64x8_skylake_(nearest_f64x8)));
         if (_mm512_cmp_pd_mask(sums_f64x8, threshold_f64x8, _CMP_GT_OQ) == 0xFF) {
             _mm512_storeu_pd(sums, sums_f64x8);
-            if (nk_shapes_mutual_past_limit_f64_serial_(sums, outer_points, limit, chamfers)) return nk_success_k;
+            if (nk_shapes_mutual_past_limit_f64_serial_(sums, outer_points, unit_limit, views->unit, chamfers)) return;
         }
     }
     for (int flip = 0; flip != 8; ++flip)
-        reverse_sums[flip] = nk_shapes_reverse_sum_f64_skylake_(views.reverse_minima + flip * views.reverse_stride,
-                                                                views.inner_count, tail_m8);
+        reverse_sums[flip] = nk_shapes_reverse_sum_f64_skylake_(views->reverse_minima + flip * views->reverse_stride,
+                                                                views->inner_count, tail_m8);
     __m512d const outer_mean_f64x8 = _mm512_div_pd(sums_f64x8, _mm512_set1_pd(outer_points));
     __m512d const inner_mean_f64x8 = _mm512_div_pd(_mm512_loadu_pd(reverse_sums), _mm512_set1_pd(inner_points));
-    _mm512_storeu_pd(chamfers, _mm512_mul_pd(_mm512_add_pd(outer_mean_f64x8, inner_mean_f64x8), _mm512_set1_pd(0.5)));
-    return nk_success_k;
+    _mm512_storeu_pd(
+        chamfers, _mm512_mul_pd(_mm512_add_pd(outer_mean_f64x8, inner_mean_f64x8), _mm512_set1_pd(0.5 * views->unit)));
 }
 
 /** Hausdorff flips of @c f32 packs in f64 lanes, stopping as the @c f16 pair does. */
@@ -491,9 +532,12 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_skylake_(void const *row_packe
         for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = rows == columns ? 0 : NUMKONG_F64_INF;
         return;
     }
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_f64_t const gap = nk_shapes_radius_gap_f64_serial_(row_packed, column_packed);
+    limit /= unit;
     if (gap > limit) {
-        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap;
+        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap * unit;
         return;
     }
     nk_size_t row_stride, column_stride;
@@ -512,51 +556,57 @@ NUMKONG_INLINE void nk_shapes_hausdorff_flips_f32_skylake_(void const *row_packe
         nk_size_t const inner_stride = direction ? row_stride : column_stride;
         nk_size_t const outer_count = direction ? columns : rows, inner_count = direction ? rows : columns;
         __mmask8 const tail_m8 = direction ? row_tail_m8 : column_tail_m8;
+        nk_f64_t const outer_factor = factors[direction];
+        __m512d const inner_factor_f64x8 = _mm512_set1_pd(factors[!direction]);
         for (nk_size_t outer_index = 0; outer_index != outer_count && !rejected; ++outer_index) {
             nk_f32_t const *outer_point = outer_axes + outer_index;
             for (int flip = 0; flip != 8; ++flip) nearest_f64x8[flip] = infinity_f64x8;
-            nk_shapes_sweep_nearest_f32_skylake_(_mm512_set1_pd(outer_point[0]),
-                                                 _mm512_set1_pd(outer_point[outer_stride]),
-                                                 _mm512_set1_pd(outer_point[2 * outer_stride]), inner_axes,
-                                                 inner_stride, inner_count, tail_m8, nearest_f64x8);
+            nk_shapes_sweep_nearest_f32_skylake_(
+                _mm512_set1_pd(outer_point[0] * outer_factor), _mm512_set1_pd(outer_point[outer_stride] * outer_factor),
+                _mm512_set1_pd(outer_point[2 * outer_stride] * outer_factor), inner_axes, inner_stride, inner_count,
+                inner_factor_f64x8, tail_m8, nearest_f64x8);
             farthest_f64x8 = _mm512_max_pd(farthest_f64x8, nk_shapes_flip_minima_f64x8_skylake_(nearest_f64x8));
             if (_mm512_cmp_pd_mask(farthest_f64x8, limit_squared_f64x8, _CMP_GT_OQ) == 0xFF)
                 rejected = nk_shapes_sqrt_f64_skylake_(nk_reduce_min_f64x8_skylake_(farthest_f64x8)) > limit;
         }
     }
-    _mm512_storeu_pd(hausdorffs, _mm512_sqrt_pd(farthest_f64x8));
+    _mm512_storeu_pd(hausdorffs, _mm512_mul_pd(_mm512_sqrt_pd(farthest_f64x8), _mm512_set1_pd(unit)));
 }
 
-/** One directed Chamfer and Hausdorff pass between f64 packs, compensating each flip's sum of
- *  roots, 8 inner points per step, the last step of a count off the multiple with an infinite x in
- *  its padded lanes. */
-NUMKONG_INLINE void nk_shapes_nearest_f64_skylake_(                            //
-    nk_f64_t const *outer_axes, nk_size_t outer_stride, nk_size_t outer_count, //
-    nk_f64_t const *inner_axes, nk_size_t inner_stride, nk_size_t inner_count, //
+/** One directed Chamfer and Hausdorff pass between f64 packs, each times its factor onto the
+ *  pair's unit, compensating each flip's sum of roots, 8 inner points per step, the last step of a
+ *  count off the multiple with an infinite x in its padded lanes. */
+NUMKONG_INLINE void nk_shapes_nearest_f64_skylake_(                                                   //
+    nk_f64_t const *outer_axes, nk_size_t outer_stride, nk_size_t outer_count, nk_f64_t outer_factor, //
+    nk_f64_t const *inner_axes, nk_size_t inner_stride, nk_size_t inner_count, nk_f64_t inner_factor, //
     nk_f64_t *sums, nk_f64_t *maxima) {
     __m512d const infinity_f64x8 = _mm512_set1_pd(NUMKONG_F64_INF), one_f64x8 = _mm512_set1_pd(1);
+    __m512d const factor_f64x8 = _mm512_set1_pd(inner_factor);
     nk_size_t const octuples_end = inner_count & ~(nk_size_t)7;
     __mmask8 const tail_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)(inner_count - octuples_end));
     __m512d sums_f64x8 = _mm512_loadu_pd(sums), compensations_f64x8 = _mm512_setzero_pd();
     __m512d maxima_f64x8 = _mm512_loadu_pd(maxima);
     for (nk_size_t outer_index = 0; outer_index != outer_count; ++outer_index) {
         nk_f64_t const *outer_point = outer_axes + outer_index;
-        __m512d const outer_x_f64x8 = _mm512_set1_pd(outer_point[0]);
-        __m512d const outer_y_f64x8 = _mm512_set1_pd(outer_point[outer_stride]);
-        __m512d const outer_z_f64x8 = _mm512_set1_pd(outer_point[2 * outer_stride]);
+        __m512d const outer_x_f64x8 = _mm512_set1_pd(outer_point[0] * outer_factor);
+        __m512d const outer_y_f64x8 = _mm512_set1_pd(outer_point[outer_stride] * outer_factor);
+        __m512d const outer_z_f64x8 = _mm512_set1_pd(outer_point[2 * outer_stride] * outer_factor);
         __m512d nearest_f64x8[8];
         for (int flip = 0; flip != 8; ++flip) nearest_f64x8[flip] = infinity_f64x8;
         for (nk_size_t inner_index = 0; inner_index != octuples_end; inner_index += 8)
             nk_shapes_lower_nearest_f64x8_skylake_(
-                outer_x_f64x8, outer_y_f64x8, outer_z_f64x8, _mm512_loadu_pd(inner_axes + inner_index),
-                _mm512_loadu_pd(inner_axes + inner_stride + inner_index),
-                _mm512_loadu_pd(inner_axes + 2 * inner_stride + inner_index), nearest_f64x8);
+                outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
+                _mm512_mul_pd(_mm512_loadu_pd(inner_axes + inner_index), factor_f64x8),
+                _mm512_mul_pd(_mm512_loadu_pd(inner_axes + inner_stride + inner_index), factor_f64x8),
+                _mm512_mul_pd(_mm512_loadu_pd(inner_axes + 2 * inner_stride + inner_index), factor_f64x8),
+                nearest_f64x8);
         if (octuples_end != inner_count)
             nk_shapes_lower_nearest_f64x8_skylake_(
                 outer_x_f64x8, outer_y_f64x8, outer_z_f64x8,
-                _mm512_mask_loadu_pd(infinity_f64x8, tail_m8, inner_axes + octuples_end),
-                _mm512_loadu_pd(inner_axes + inner_stride + octuples_end),
-                _mm512_loadu_pd(inner_axes + 2 * inner_stride + octuples_end), nearest_f64x8);
+                _mm512_mul_pd(_mm512_mask_loadu_pd(infinity_f64x8, tail_m8, inner_axes + octuples_end), factor_f64x8),
+                _mm512_mul_pd(_mm512_loadu_pd(inner_axes + inner_stride + octuples_end), factor_f64x8),
+                _mm512_mul_pd(_mm512_loadu_pd(inner_axes + 2 * inner_stride + octuples_end), factor_f64x8),
+                nearest_f64x8);
         __m512d const distances_f64x8 = _mm512_sqrt_pd(nk_shapes_flip_minima_f64x8_skylake_(nearest_f64x8));
         nk_dot2_f64x8_skylake_(&sums_f64x8, &compensations_f64x8, distances_f64x8, one_f64x8);
         maxima_f64x8 = _mm512_max_pd(maxima_f64x8, distances_f64x8);
@@ -577,7 +627,7 @@ NUMKONG_INLINE __m256 nk_shapes_point_costs_f32x8_skylake_(__m256 row_x_f32x8, _
                            _mm256_fmadd_ps(delta_y_f32x8, delta_y_f32x8, _mm256_mul_ps(delta_x_f32x8, delta_x_f32x8)));
 }
 
-NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views, nk_size_t row,
+NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views, nk_size_t row,
                                                           nk_size_t column) {
     nk_size_t const stride = views->points_stride;
     nk_f32_t const *row_points = views->row_points, *rotated_points = views->rotated_points;
@@ -587,81 +637,192 @@ NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f32_skylake_(nk_shapes_workspace_f3
         _mm256_set1_ps(rotated_points[stride + column]), _mm256_set1_ps(rotated_points[2 * stride + column])));
 }
 
-/** The reduced costs (c − πᵢ) + πⱼ of a row's arcs to 8 columns, with matrix costs −G taken as
- *  πⱼ − (G + πᵢ), which rounds the same. */
-NUMKONG_INLINE __m512d nk_shapes_reduced_costs_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views,
-                                                            nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
+/** Eight F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_ moves one: capped,
+ *  scaled by the grid's power of two in two halves and truncated, all exact. */
+NUMKONG_INLINE __m512i nk_shapes_fixed_costs_f32x8_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                            __m256 costs_f32x8) {
+    __m256 const capped_f32x8 = _mm256_min_ps(costs_f32x8, _mm256_set1_ps(views->cost_cap));
+    return _mm512_cvttps_epi64(_mm256_mul_ps(_mm256_mul_ps(capped_f32x8, _mm256_set1_ps(views->cost_scales[0])),
+                                             _mm256_set1_ps(views->cost_scales[1])));
+}
+
+/** Relaxes the valid of 8 of an assignment's columns from @p column through its @c row, given their
+ *  costs on the pair's grid, like @c nk_shapes_relax_row_f16_serial_, keeping the least open
+ *  distance and its column per lane. */
+NUMKONG_INLINE void nk_shapes_relax_i64x8_skylake_(nk_shapes_assignment_f16_serial_t *assignment, nk_size_t column,
+                                                   __mmask8 valid_m8, __m512i costs_i64x8, __m512i *nearest_i64x8,
+                                                   __m512i *nearest_columns_u64x8) {
+    __m512i const reduced_i64x8 = _mm512_sub_epi64(
+        _mm512_sub_epi64(costs_i64x8, _mm512_set1_epi64(assignment->row_potentials[assignment->row])),
+        _mm512_maskz_loadu_epi64(valid_m8, assignment->column_potentials + column));
+    __m512i const closed_i64x8 = _mm512_maskz_loadu_epi64(valid_m8, assignment->closed + column);
+    __m512i const reached_i64x8 = _mm512_add_epi64(
+        _mm512_add_epi64(_mm512_set1_epi64(assignment->base), _mm512_max_epi64(reduced_i64x8, _mm512_setzero_si512())),
+        closed_i64x8);
+    __m512i const last_i64x8 = _mm512_maskz_loadu_epi64(valid_m8, assignment->distances + column);
+    __mmask8 const nearer_m8 = _mm512_mask_cmplt_epi64_mask(valid_m8, reached_i64x8, last_i64x8);
+    _mm512_mask_storeu_epi64(assignment->distances + column, nearer_m8, reached_i64x8);
+    _mm512_mask_storeu_epi64(assignment->reached_from + column, nearer_m8,
+                             _mm512_set1_epi64((long long)assignment->row));
+    __m512i const open_i64x8 = _mm512_add_epi64(_mm512_mask_mov_epi64(last_i64x8, nearer_m8, reached_i64x8),
+                                                closed_i64x8);
+    __mmask8 const least_m8 = _mm512_mask_cmplt_epi64_mask(valid_m8, open_i64x8, *nearest_i64x8);
+    __m512i const columns_u64x8 = _mm512_add_epi64(_mm512_set1_epi64((long long)column),
+                                                   _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7));
+    *nearest_i64x8 = _mm512_mask_mov_epi64(*nearest_i64x8, least_m8, open_i64x8);
+    *nearest_columns_u64x8 = _mm512_mask_mov_epi64(*nearest_columns_u64x8, least_m8, columns_u64x8);
+}
+
+/** Leaves the least of the lanes' open distances and its first column in the assignment. */
+NUMKONG_INLINE void nk_shapes_nearest_i64x8_skylake_(nk_shapes_assignment_f16_serial_t *assignment,
+                                                     __m512i nearest_i64x8, __m512i nearest_columns_u64x8) {
+    assignment->nearest = _mm512_reduce_min_epi64(nearest_i64x8);
+    assignment->nearest_column = (nk_size_t)_mm512_mask_reduce_min_epu64(
+        _mm512_cmpeq_epi64_mask(nearest_i64x8, _mm512_set1_epi64(assignment->nearest)), nearest_columns_u64x8);
+}
+
+/** @p value_u64x8 × @p fraction / 2³² per lane, cut below, with @p fraction under 2³². */
+NUMKONG_INLINE __m512i nk_shapes_mix_u64x8_skylake_(__m512i value_u64x8, __m512i fraction_u64x8) {
+    return _mm512_add_epi64(_mm512_mul_epu32(_mm512_srli_epi64(value_u64x8, 32), fraction_u64x8),
+                            _mm512_srli_epi64(_mm512_mul_epu32(value_u64x8, fraction_u64x8), 32));
+}
+
+/** One Frank-Wolfe step like @c nk_shapes_plan_step_f16_serial_, with Dx × W summed in register
+ *  tiles of 4 rows by 16 columns of 32-bit products. A whole step takes the vertex's gradient as it
+ *  is, as the plan's share is zero or, on a start, its gradient. A tile past the last row repeats
+ *  it, and masks keep lanes past the last column out. */
+NUMKONG_INLINE void nk_shapes_plan_step_f16_skylake_(nk_f32_t *plan, nk_i64_t *gradient, nk_u32_t const *weights,
+                                                     nk_u32_t const *row_distances, nk_size_t rows, nk_size_t columns,
+                                                     nk_u64_t keep, nk_u64_t step, int shift) {
+    int const whole = step >> 32 != 0;
+    __m512i const keep_u64x8 = _mm512_set1_epi64((long long)(keep & 0xFFFFFFFFull));
+    __m512i const step_u64x8 = _mm512_set1_epi64((long long)(step & 0xFFFFFFFFull));
+    __m128i const shift_u64x2 = _mm_cvtsi32_si128(shift);
+    __m512 const plan_keep_f32x16 = _mm512_set1_ps((nk_f32_t)keep * 0x1p-32f);
+    nk_size_t const column_tiles = nk_size_divide_round_up_(columns, 16);
+    for (nk_size_t tile = 0; tile != nk_size_divide_round_up_(rows, 4) * column_tiles; ++tile) {
+        nk_size_t const row = tile / column_tiles * 4, column = tile % column_tiles * 16;
+        nk_size_t const tile_rows = rows - row < 4 ? rows - row : 4;
+        nk_u32_t const *tile_distances[4];
+        for (nk_size_t lane = 0; lane != 4; ++lane)
+            tile_distances[lane] = row_distances + (row + (lane < tile_rows ? lane : tile_rows - 1)) * rows;
+        nk_size_t const remaining = columns - column;
+        __mmask16 const valid_m16 = (__mmask16)_bzhi_u32(0xFFFF, remaining < 16 ? (unsigned int)remaining : 16);
+        __mmask8 const low_m8 = (__mmask8)valid_m16, high_m8 = (__mmask8)(valid_m16 >> 8);
+        __m512i products_u64x8[8];
+        for (nk_size_t lane = 0; lane != 8; ++lane) products_u64x8[lane] = _mm512_setzero_si512();
+        for (nk_size_t other = 0; other != rows; ++other) {
+            nk_u32_t const *weights_row = weights + other * columns + column;
+            __m512i const weights_low_u64x8 = _mm512_cvtepu32_epi64(_mm256_maskz_loadu_epi32(low_m8, weights_row));
+            __m512i const weights_high_u64x8 = _mm512_cvtepu32_epi64(
+                _mm256_maskz_loadu_epi32(high_m8, weights_row + 8));
+            for (nk_size_t lane = 0; lane != 4; ++lane) {
+                __m512i const distance_u64x8 = _mm512_set1_epi64((long long)tile_distances[lane][other]);
+                products_u64x8[2 * lane] = _mm512_add_epi64(products_u64x8[2 * lane],
+                                                            _mm512_mul_epu32(distance_u64x8, weights_low_u64x8));
+                products_u64x8[2 * lane + 1] = _mm512_add_epi64(products_u64x8[2 * lane + 1],
+                                                                _mm512_mul_epu32(distance_u64x8, weights_high_u64x8));
+            }
+        }
+        for (nk_size_t lane = 0; lane != tile_rows; ++lane) {
+            nk_f32_t *plan_cells = plan + (row + lane) * columns + column;
+            nk_i64_t *gradient_cells = gradient + (row + lane) * columns + column;
+            for (int half = 0; half != 2; ++half) {
+                __mmask8 const half_m8 = half ? high_m8 : low_m8;
+                __m512i const stepped_u64x8 = _mm512_srl_epi64(
+                    whole ? products_u64x8[2 * lane + half]
+                          : nk_shapes_mix_u64x8_skylake_(products_u64x8[2 * lane + half], step_u64x8),
+                    shift_u64x2);
+                __m512i const kept_u64x8 = whole ? _mm512_setzero_si512()
+                                                 : nk_shapes_mix_u64x8_skylake_(
+                                                       _mm512_maskz_loadu_epi64(half_m8, gradient_cells + 8 * half),
+                                                       keep_u64x8);
+                _mm512_mask_storeu_epi64(gradient_cells + 8 * half, half_m8,
+                                         _mm512_add_epi64(kept_u64x8, stepped_u64x8));
+            }
+            _mm512_mask_storeu_ps(plan_cells, valid_m16,
+                                  _mm512_mul_ps(plan_keep_f32x16, _mm512_maskz_loadu_ps(valid_m16, plan_cells)));
+        }
+    }
+}
+
+/** The reduced costs c − πᵢ + πⱼ of a row's arcs to the valid of 8 columns, exact on the pair's
+ *  grid. */
+NUMKONG_INLINE __m512i nk_shapes_reduced_costs_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                            nk_i64_t const *gradient, nk_size_t rows, nk_size_t columns,
                                                             nk_size_t row, nk_size_t column, __mmask8 valid_m8) {
     nk_size_t const stride = views->points_stride;
     nk_f32_t const *row_points = views->row_points, *rotated_points = views->rotated_points + column;
-    __m512d const row_potential_f64x8 = _mm512_set1_pd(views->potential[row]);
-    __m512d const column_potentials_f64x8 = _mm512_maskz_loadu_pd(valid_m8, views->potential + rows + column);
-    if (gradient)
-        return _mm512_sub_pd(
-            column_potentials_f64x8,
-            _mm512_add_pd(_mm512_maskz_loadu_pd(valid_m8, gradient + row * columns + column), row_potential_f64x8));
-    __m512d const costs_f64x8 = _mm512_cvtps_pd(nk_shapes_point_costs_f32x8_skylake_(
-        _mm256_set1_ps(row_points[row]), _mm256_set1_ps(row_points[stride + row]),
-        _mm256_set1_ps(row_points[2 * stride + row]), _mm256_maskz_loadu_ps(valid_m8, rotated_points),
-        _mm256_maskz_loadu_ps(valid_m8, rotated_points + stride),
-        _mm256_maskz_loadu_ps(valid_m8, rotated_points + 2 * stride)));
-    return _mm512_add_pd(_mm512_sub_pd(costs_f64x8, row_potential_f64x8), column_potentials_f64x8);
+    __m512i const row_potential_i64x8 = _mm512_set1_epi64(views->potential[row]);
+    __m512i const column_potentials_i64x8 = _mm512_maskz_loadu_epi64(valid_m8, views->potential + rows + column);
+    __m512i const costs_i64x8 =
+        gradient ? _mm512_sub_epi64(_mm512_setzero_si512(),
+                                    _mm512_maskz_loadu_epi64(valid_m8, gradient + row * columns + column))
+                 : nk_shapes_fixed_costs_f32x8_skylake_(
+                       views, nk_shapes_point_costs_f32x8_skylake_(
+                                  _mm256_set1_ps(row_points[row]), _mm256_set1_ps(row_points[stride + row]),
+                                  _mm256_set1_ps(row_points[2 * stride + row]),
+                                  _mm256_maskz_loadu_ps(valid_m8, rotated_points),
+                                  _mm256_maskz_loadu_ps(valid_m8, rotated_points + stride),
+                                  _mm256_maskz_loadu_ps(valid_m8, rotated_points + 2 * stride)));
+    return _mm512_add_epi64(_mm512_sub_epi64(costs_i64x8, row_potential_i64x8), column_potentials_i64x8);
 }
 
-/** Keeps a tile's first least reduced cost below @p entering_cost, 8 columns at a time, branching
- *  only where a register beats it. Masks keep lanes past the tile out of the comparisons. */
-NUMKONG_INLINE void nk_shapes_price_tile_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views,
-                                                      nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
+/** Keeps a tile's first least reduced cost below @p entering_cost, 8 columns at a time, with masks
+ *  keeping lanes past the tile out. */
+NUMKONG_INLINE void nk_shapes_price_tile_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                      nk_i64_t const *gradient, nk_size_t rows, nk_size_t columns,
                                                       nk_size_t row, nk_size_t column, nk_size_t tile,
-                                                      nk_f64_t *entering_cost, nk_size_t *entering_row,
+                                                      nk_i64_t *entering_cost, nk_size_t *entering_row,
                                                       nk_size_t *entering_column) {
-    __m512d const infinity_f64x8 = _mm512_set1_pd(NUMKONG_F64_INF);
-    __m512d least_f64x8 = _mm512_set1_pd(*entering_cost);
+    __m512i least_i64x8 = _mm512_set1_epi64(*entering_cost);
     for (nk_size_t step = 0; step < tile; step += 8) {
         nk_size_t const remaining = tile - step;
         __mmask8 const valid_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
-        __m512d const reduced_f64x8 = nk_shapes_reduced_costs_f32_skylake_(views, gradient, rows, columns, row,
+        __m512i const reduced_i64x8 = nk_shapes_reduced_costs_f16_skylake_(views, gradient, rows, columns, row,
                                                                            column + step, valid_m8);
-        if (!_mm512_mask_cmp_pd_mask(valid_m8, reduced_f64x8, least_f64x8, _CMP_LT_OQ)) continue;
-        *entering_cost = nk_reduce_min_f64x8_skylake_(_mm512_mask_mov_pd(infinity_f64x8, valid_m8, reduced_f64x8));
-        least_f64x8 = _mm512_set1_pd(*entering_cost);
-        __mmask8 const equal_m8 = _mm512_mask_cmp_pd_mask(valid_m8, reduced_f64x8, least_f64x8, _CMP_EQ_OQ);
+        if (!_mm512_mask_cmplt_epi64_mask(valid_m8, reduced_i64x8, least_i64x8)) continue;
+        *entering_cost = _mm512_mask_reduce_min_epi64(valid_m8, reduced_i64x8);
+        least_i64x8 = _mm512_set1_epi64(*entering_cost);
+        __mmask8 const equal_m8 = _mm512_mask_cmpeq_epi64_mask(valid_m8, reduced_i64x8, least_i64x8);
         *entering_row = row, *entering_column = column + step + _tzcnt_u32(equal_m8);
     }
 }
 
-NUMKONG_INLINE void nk_shapes_tree_costs_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views,
-                                                      nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns) {
+NUMKONG_INLINE void nk_shapes_tree_costs_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                      nk_i64_t const *gradient, nk_size_t rows, nk_size_t columns) {
     nk_u32_t const *parent = views->tree;
     for (nk_size_t node = 1; node != rows + columns; ++node) {
         nk_size_t const row = node < rows ? node : parent[node];
         nk_size_t const column = (node < rows ? parent[node] : node) - rows;
         views->potential[node] = gradient ? -gradient[row * columns + column]
-                                          : (nk_f64_t)nk_shapes_point_cost_f32_skylake_(views, row, column);
+                                          : nk_shapes_fixed_cost_f16_serial_(
+                                                views, nk_shapes_point_cost_f16_skylake_(views, row, column));
     }
 }
 
-NUMKONG_INLINE void nk_shapes_network_simplex_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views,
-                                                           nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
-                                                           nk_f64_t cost_scale) {
-    nk_shapes_simplex_serial_t simplex;
-    nk_shapes_tree_costs_f32_skylake_(views, gradient, rows, columns);
-    nk_shapes_tree_potentials_serial_(views->tree, views->tree_stride, views->potential, rows);
-    nk_shapes_simplex_start_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
-                                    cost_scale);
-    while (nk_shapes_simplex_next_tile_serial_(&simplex))
-        nk_shapes_price_tile_f32_skylake_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
+NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                               nk_i64_t const *gradient, nk_size_t rows,
+                                                               nk_size_t columns, nk_i64_t tolerance) {
+    nk_shapes_simplex_f16_serial_t simplex;
+    nk_shapes_simplex_start_f16_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
+                                        tolerance);
+    nk_shapes_tree_costs_f16_skylake_(views, gradient, rows, columns);
+    nk_shapes_tree_potentials_f16_serial_(views->tree, views->tree_stride, views->potential, rows);
+    while (nk_shapes_simplex_next_tile_f16_serial_(&simplex))
+        nk_shapes_price_tile_f16_skylake_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
                                           &simplex.entering_cost, &simplex.entering_row, &simplex.entering_column);
+    return simplex.shipped;
 }
 
-NUMKONG_INLINE nk_f32_t nk_shapes_tree_cost_f32_skylake_(nk_shapes_workspace_f32_serial_t const *views, nk_size_t rows,
+NUMKONG_INLINE nk_f32_t nk_shapes_tree_cost_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views, nk_size_t rows,
                                                          nk_size_t columns) {
     nk_u32_t const *parent = views->tree, *flow = views->tree + views->tree_stride;
     nk_f32_t cost = 0;
     for (nk_size_t node = 1; node != rows + columns; ++node) {
         nk_size_t const row = node < rows ? node : parent[node];
         nk_size_t const column = (node < rows ? parent[node] : node) - rows;
-        cost += (nk_f32_t)flow[node] * nk_shapes_point_cost_f32_skylake_(views, row, column);
+        cost += (nk_f32_t)flow[node] * nk_shapes_point_cost_f16_skylake_(views, row, column);
     }
     return cost / (nk_f32_t)(rows * columns);
 }
@@ -672,8 +833,9 @@ NUMKONG_INLINE __m512d nk_shapes_point_costs_f64x8_skylake_(__m512d row_x_f64x8,
     __m512d const delta_x_f64x8 = _mm512_sub_pd(row_x_f64x8, column_x_f64x8);
     __m512d const delta_y_f64x8 = _mm512_sub_pd(row_y_f64x8, column_y_f64x8);
     __m512d const delta_z_f64x8 = _mm512_sub_pd(row_z_f64x8, column_z_f64x8);
-    return _mm512_fmadd_pd(delta_z_f64x8, delta_z_f64x8,
-                           _mm512_fmadd_pd(delta_y_f64x8, delta_y_f64x8, _mm512_mul_pd(delta_x_f64x8, delta_x_f64x8)));
+    __m512d const planar_f64x8 = _mm512_add_pd(_mm512_mul_pd(delta_x_f64x8, delta_x_f64x8),
+                                               _mm512_mul_pd(delta_y_f64x8, delta_y_f64x8));
+    return _mm512_add_pd(planar_f64x8, _mm512_mul_pd(delta_z_f64x8, delta_z_f64x8));
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_point_cost_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views, nk_size_t row,
@@ -736,17 +898,95 @@ NUMKONG_INLINE void nk_shapes_tree_costs_f64_skylake_(nk_shapes_workspace_f64_se
     }
 }
 
-NUMKONG_INLINE void nk_shapes_network_simplex_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
-                                                           nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
-                                                           nk_f64_t cost_scale) {
-    nk_shapes_simplex_serial_t simplex;
+NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                               nk_f64_t const *gradient, nk_size_t rows,
+                                                               nk_size_t columns, nk_f64_t tolerance) {
+    nk_shapes_simplex_f64_serial_t simplex;
+    nk_shapes_simplex_start_f64_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
+                                        tolerance);
     nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
-    nk_shapes_tree_potentials_serial_(views->tree, views->tree_stride, views->potential, rows);
-    nk_shapes_simplex_start_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
-                                    cost_scale);
-    while (nk_shapes_simplex_next_tile_serial_(&simplex))
+    nk_shapes_tree_potentials_f64_serial_(views->tree, views->tree_stride, views->potential, rows);
+    while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
         nk_shapes_price_tile_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
                                           &simplex.entering_cost, &simplex.entering_row, &simplex.entering_column);
+    return simplex.shipped;
+}
+
+/** Like @c nk_shapes_reduced_costs_f64_skylake_ with the sums compensated, for @c f64 clouds. */
+NUMKONG_INLINE __m512d nk_shapes_reduced_costs_compensated_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                                        nk_f64_t const *gradient, nk_size_t rows,
+                                                                        nk_size_t columns, nk_size_t row,
+                                                                        nk_size_t column, __mmask8 valid_m8) {
+    nk_size_t const stride = views->points_stride;
+    nk_f64_t const *row_points = views->row_points, *rotated_points = views->rotated_points + column;
+    nk_f64_t const *potential = views->potential, *compensation = views->potential + rows + columns;
+    __m512d const ones_f64x8 = _mm512_set1_pd(1);
+    __m512d reduced_f64x8 = gradient ? _mm512_sub_pd(_mm512_setzero_pd(),
+                                                     _mm512_maskz_loadu_pd(valid_m8, gradient + row * columns + column))
+                                     : nk_shapes_point_costs_f64x8_skylake_(
+                                           _mm512_set1_pd(row_points[row]), _mm512_set1_pd(row_points[stride + row]),
+                                           _mm512_set1_pd(row_points[2 * stride + row]),
+                                           _mm512_maskz_loadu_pd(valid_m8, rotated_points),
+                                           _mm512_maskz_loadu_pd(valid_m8, rotated_points + stride),
+                                           _mm512_maskz_loadu_pd(valid_m8, rotated_points + 2 * stride));
+    __m512d compensation_f64x8 = _mm512_sub_pd(_mm512_maskz_loadu_pd(valid_m8, compensation + rows + column),
+                                               _mm512_set1_pd(compensation[row]));
+    // A Dot2 step by one is a TwoSum
+    nk_dot2_f64x8_skylake_(&reduced_f64x8, &compensation_f64x8, _mm512_set1_pd(-potential[row]), ones_f64x8);
+    nk_dot2_f64x8_skylake_(&reduced_f64x8, &compensation_f64x8,
+                           _mm512_maskz_loadu_pd(valid_m8, potential + rows + column), ones_f64x8);
+    return _mm512_add_pd(reduced_f64x8, compensation_f64x8);
+}
+
+NUMKONG_INLINE void nk_shapes_price_tile_compensated_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                                  nk_f64_t const *gradient, nk_size_t rows,
+                                                                  nk_size_t columns, nk_size_t row, nk_size_t column,
+                                                                  nk_size_t tile, nk_f64_t *entering_cost,
+                                                                  nk_size_t *entering_row, nk_size_t *entering_column) {
+    __m512d const infinity_f64x8 = _mm512_set1_pd(NUMKONG_F64_INF);
+    __m512d least_f64x8 = _mm512_set1_pd(*entering_cost);
+    for (nk_size_t step = 0; step < tile; step += 8) {
+        nk_size_t const remaining = tile - step;
+        __mmask8 const valid_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
+        __m512d const reduced_f64x8 = nk_shapes_reduced_costs_compensated_f64_skylake_(views, gradient, rows, columns,
+                                                                                       row, column + step, valid_m8);
+        if (!_mm512_mask_cmp_pd_mask(valid_m8, reduced_f64x8, least_f64x8, _CMP_LT_OQ)) continue;
+        *entering_cost = nk_reduce_min_f64x8_skylake_(_mm512_mask_mov_pd(infinity_f64x8, valid_m8, reduced_f64x8));
+        least_f64x8 = _mm512_set1_pd(*entering_cost);
+        __mmask8 const equal_m8 = _mm512_mask_cmp_pd_mask(valid_m8, reduced_f64x8, least_f64x8, _CMP_EQ_OQ);
+        *entering_row = row, *entering_column = column + step + _tzcnt_u32(equal_m8);
+    }
+}
+
+/** Like @c nk_shapes_network_simplex_f64_skylake_ with the plan certified in compensated sums, for
+ *  @c f64 clouds: the first sweep pivots on plain reduced costs, and the certifying sweep prices
+ *  compensated from potentials walked afresh after every pivot. */
+NUMKONG_INLINE nk_u32_t nk_shapes_network_simplex_compensated_f64_skylake_(
+    nk_shapes_workspace_f64_serial_t const *views, nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
+    nk_f64_t tolerance) {
+    nk_shapes_simplex_f64_serial_t simplex;
+    nk_shapes_simplex_start_f64_serial_(&simplex, views->tree, views->tree_stride, views->potential, rows, columns,
+                                        tolerance);
+    nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
+    nk_shapes_tree_potentials_f64_serial_(views->tree, views->tree_stride, views->potential, rows);
+    while (nk_shapes_simplex_next_tile_f64_serial_(&simplex))
+        nk_shapes_price_tile_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column, simplex.tile,
+                                          &simplex.entering_cost, &simplex.entering_row, &simplex.entering_column);
+    // The certifying sweep runs even when plain pricing kept the plan
+    simplex.scanned = 0, simplex.tile = 0, simplex.pivots = 1;
+    while (nk_shapes_simplex_next_tile_f64_serial_(&simplex)) {
+        // A pivot shifts only the high parts, which absorb a shift below half their ulp
+        if (simplex.pivots) {
+            simplex.pivots = 0;
+            nk_shapes_tree_costs_f64_skylake_(views, gradient, rows, columns);
+            nk_shapes_tree_potentials_compensated_serial_(views->tree, views->tree_stride, views->potential, rows,
+                                                          columns);
+        }
+        nk_shapes_price_tile_compensated_f64_skylake_(views, gradient, rows, columns, simplex.row, simplex.column,
+                                                      simplex.tile, &simplex.entering_cost, &simplex.entering_row,
+                                                      &simplex.entering_column);
+    }
+    return simplex.shipped;
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_tree_cost_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views, nk_size_t rows,
@@ -761,55 +1001,250 @@ NUMKONG_INLINE nk_f64_t nk_shapes_tree_cost_f64_skylake_(nk_shapes_workspace_f64
     return cost / (nk_f64_t)(rows * columns);
 }
 
-NUMKONG_INLINE nk_f32_t nk_shapes_wasserstein_procrustes_f16_skylake_(nk_shapes_workspace_f32_serial_t const *views,
+/** Relaxes 8 of an assignment's columns from @p column through its @c row, given their costs, like
+ *  @c nk_shapes_relax_row_f64_serial_, keeping the least open distance and its column per lane.
+ *  The mask keeps lanes past the last column out of every load, store and comparison. */
+NUMKONG_INLINE void nk_shapes_relax_f64x8_skylake_(nk_shapes_assignment_f64_serial_t *assignment, nk_size_t column,
+                                                   __mmask8 valid_m8, __m512d costs_f64x8, __m512d *nearest_f64x8,
+                                                   __m512i *nearest_columns_u64x8) {
+    __m512d const reduced_f64x8 = _mm512_sub_pd(
+        _mm512_sub_pd(costs_f64x8, _mm512_set1_pd(assignment->row_potentials[assignment->row])),
+        _mm512_maskz_loadu_pd(valid_m8, assignment->column_potentials + column));
+    __m512d const closed_f64x8 = _mm512_maskz_loadu_pd(valid_m8, assignment->closed + column);
+    __m512d const reached_f64x8 = _mm512_add_pd(
+        _mm512_add_pd(_mm512_set1_pd(assignment->base), _mm512_max_pd(reduced_f64x8, _mm512_setzero_pd())),
+        closed_f64x8);
+    __m512d const last_f64x8 = _mm512_maskz_loadu_pd(valid_m8, assignment->distances + column);
+    __mmask8 const nearer_m8 = _mm512_mask_cmp_pd_mask(valid_m8, reached_f64x8, last_f64x8, _CMP_LT_OQ);
+    _mm512_mask_storeu_pd(assignment->distances + column, nearer_m8, reached_f64x8);
+    _mm512_mask_storeu_epi64(assignment->reached_from + column, nearer_m8,
+                             _mm512_set1_epi64((long long)assignment->row));
+    __m512d const open_f64x8 = _mm512_add_pd(_mm512_mask_mov_pd(last_f64x8, nearer_m8, reached_f64x8), closed_f64x8);
+    __mmask8 const least_m8 = _mm512_mask_cmp_pd_mask(valid_m8, open_f64x8, *nearest_f64x8, _CMP_LT_OQ);
+    __m512i const columns_u64x8 = _mm512_add_epi64(_mm512_set1_epi64((long long)column),
+                                                   _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7));
+    *nearest_f64x8 = _mm512_mask_mov_pd(*nearest_f64x8, least_m8, open_f64x8);
+    *nearest_columns_u64x8 = _mm512_mask_mov_epi64(*nearest_columns_u64x8, least_m8, columns_u64x8);
+}
+
+/** Leaves the least of the lanes' open distances and its first column in the assignment. */
+NUMKONG_INLINE void nk_shapes_nearest_f64x8_skylake_(nk_shapes_assignment_f64_serial_t *assignment,
+                                                     __m512d nearest_f64x8, __m512i nearest_columns_u64x8) {
+    assignment->nearest = nk_reduce_min_f64x8_skylake_(nearest_f64x8);
+    assignment->nearest_column = (nk_size_t)_mm512_mask_reduce_min_epu64(
+        _mm512_cmp_pd_mask(nearest_f64x8, _mm512_set1_pd(assignment->nearest), _CMP_EQ_OQ), nearest_columns_u64x8);
+}
+
+NUMKONG_INLINE void nk_shapes_relax_row_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                     nk_i64_t const *gradient,
+                                                     nk_shapes_assignment_f16_serial_t *assignment) {
+    nk_size_t const points = assignment->points, row = assignment->row, stride = views->points_stride;
+    nk_f32_t const *row_points = views->row_points, *rotated_points = views->rotated_points;
+    __m256 const row_x_f32x8 = _mm256_set1_ps(row_points[row]), row_y_f32x8 = _mm256_set1_ps(row_points[stride + row]);
+    __m256 const row_z_f32x8 = _mm256_set1_ps(row_points[2 * stride + row]);
+    __m512i nearest_i64x8 = _mm512_set1_epi64(nk_shapes_infinity_f16_serial_());
+    __m512i nearest_columns_u64x8 = _mm512_setzero_si512();
+    for (nk_size_t column = 0; column < points; column += 8) {
+        nk_size_t const remaining = points - column;
+        __mmask8 const valid_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
+        __m512i const costs_i64x8 =
+            gradient ? _mm512_sub_epi64(_mm512_setzero_si512(),
+                                        _mm512_maskz_loadu_epi64(valid_m8, gradient + row * points + column))
+                     : nk_shapes_fixed_costs_f32x8_skylake_(
+                           views, nk_shapes_point_costs_f32x8_skylake_(
+                                      row_x_f32x8, row_y_f32x8, row_z_f32x8,
+                                      _mm256_maskz_loadu_ps(valid_m8, rotated_points + column),
+                                      _mm256_maskz_loadu_ps(valid_m8, rotated_points + stride + column),
+                                      _mm256_maskz_loadu_ps(valid_m8, rotated_points + 2 * stride + column)));
+        nk_shapes_relax_i64x8_skylake_(assignment, column, valid_m8, costs_i64x8, &nearest_i64x8,
+                                       &nearest_columns_u64x8);
+    }
+    nk_shapes_nearest_i64x8_skylake_(assignment, nearest_i64x8, nearest_columns_u64x8);
+}
+
+NUMKONG_INLINE nk_u32_t nk_shapes_shortest_path_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                             nk_i64_t const *gradient, nk_size_t points,
+                                                             nk_i64_t tolerance) {
+    nk_shapes_assignment_f16_serial_t assignment;
+    nk_shapes_assignment_start_f16_serial_(&assignment, views->tree, views->tree_stride, views->potential,
+                                           views->points_stride, points, tolerance);
+    while (nk_shapes_assignment_next_row_f16_serial_(&assignment))
+        nk_shapes_relax_row_f16_skylake_(views, gradient, &assignment);
+    return assignment.shipped;
+}
+
+NUMKONG_INLINE nk_u32_t nk_shapes_transport_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                         nk_i64_t const *gradient, nk_size_t rows, nk_size_t columns,
+                                                         nk_i64_t tolerance, int solver, nk_f32_t *cost) {
+    if (solver == nk_shapes_solve_simplex_k) {
+        nk_u32_t const shipped = nk_shapes_network_simplex_f16_skylake_(views, gradient, rows, columns, tolerance);
+        if (cost) *cost = nk_shapes_tree_cost_f16_skylake_(views, rows, columns);
+        return shipped;
+    }
+    nk_u32_t const shipped = nk_shapes_shortest_path_f16_skylake_(views, gradient, rows, tolerance);
+    if (cost) *cost = nk_shapes_assignment_cost_f16_serial_(views, rows);
+    return shipped;
+}
+
+/** One Frank-Wolfe step like @c nk_shapes_plan_step_f64_serial_, with Dx × W summed in register
+ *  tiles of 4 rows by 16 columns, each lane's sum in the serial order and unfused, so it rounds as
+ *  every capability does. A tile past the last row repeats it, and masks keep out the lanes past
+ *  the last column. */
+NUMKONG_INLINE void nk_shapes_plan_step_f64_skylake_(nk_f64_t *plan, nk_f64_t *gradient, nk_f64_t const *weights,
+                                                     nk_f64_t const *row_distances, nk_size_t rows, nk_size_t columns,
+                                                     nk_f64_t keep, nk_f64_t step) {
+    __m512d const keep_f64x8 = _mm512_set1_pd(keep), step_f64x8 = _mm512_set1_pd(step);
+    nk_size_t const column_tiles = nk_size_divide_round_up_(columns, 16);
+    for (nk_size_t tile = 0; tile != nk_size_divide_round_up_(rows, 4) * column_tiles; ++tile) {
+        nk_size_t const row = tile / column_tiles * 4, column = tile % column_tiles * 16;
+        nk_size_t const tile_rows = rows - row < 4 ? rows - row : 4;
+        nk_f64_t const *tile_distances[4];
+        for (nk_size_t lane = 0; lane != 4; ++lane)
+            tile_distances[lane] = row_distances + (row + (lane < tile_rows ? lane : tile_rows - 1)) * rows;
+        nk_size_t const remaining = columns - column;
+        __mmask8 const low_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
+        __mmask8 const high_m8 = (__mmask8)(_bzhi_u32(0xFFFF, remaining < 16 ? (unsigned int)remaining : 16) >> 8);
+        __m512d products_f64x8[8];
+        for (nk_size_t lane = 0; lane != 8; ++lane) products_f64x8[lane] = _mm512_setzero_pd();
+        for (nk_size_t other = 0; other != rows; ++other) {
+            nk_f64_t const *weights_row = weights + other * columns + column;
+            __m512d const weights_low_f64x8 = _mm512_maskz_loadu_pd(low_m8, weights_row);
+            __m512d const weights_high_f64x8 = _mm512_maskz_loadu_pd(high_m8, weights_row + 8);
+            for (nk_size_t lane = 0; lane != 4; ++lane) {
+                __m512d const distance_f64x8 = _mm512_set1_pd(tile_distances[lane][other]);
+                // Unfused on purpose, so every capability rounds the product before the sum
+                __m512d const low_f64x8 = _mm512_mul_pd(distance_f64x8, weights_low_f64x8);
+                __m512d const high_f64x8 = _mm512_mul_pd(distance_f64x8, weights_high_f64x8);
+                products_f64x8[2 * lane] = _mm512_add_pd(products_f64x8[2 * lane], low_f64x8);
+                products_f64x8[2 * lane + 1] = _mm512_add_pd(products_f64x8[2 * lane + 1], high_f64x8);
+            }
+        }
+        for (nk_size_t lane = 0; lane != tile_rows; ++lane) {
+            nk_f64_t *plan_cells = plan + (row + lane) * columns + column;
+            nk_f64_t *gradient_cells = gradient + (row + lane) * columns + column;
+            __m512d const plan_low_f64x8 = _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(low_m8, plan_cells));
+            __m512d const plan_high_f64x8 = _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(high_m8, plan_cells + 8));
+            __m512d const gradient_low_f64x8 = _mm512_add_pd(
+                _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(low_m8, gradient_cells)),
+                _mm512_mul_pd(step_f64x8, products_f64x8[2 * lane]));
+            __m512d const gradient_high_f64x8 = _mm512_add_pd(
+                _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(high_m8, gradient_cells + 8)),
+                _mm512_mul_pd(step_f64x8, products_f64x8[2 * lane + 1]));
+            _mm512_mask_storeu_pd(plan_cells, low_m8, plan_low_f64x8);
+            _mm512_mask_storeu_pd(plan_cells + 8, high_m8, plan_high_f64x8);
+            _mm512_mask_storeu_pd(gradient_cells, low_m8, gradient_low_f64x8);
+            _mm512_mask_storeu_pd(gradient_cells + 8, high_m8, gradient_high_f64x8);
+        }
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_shapes_wasserstein_procrustes_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
                                                                       nk_size_t rows, nk_size_t columns,
-                                                                      nk_f64_t cost_scale, nk_f32_t *rotation) {
-    nk_shapes_procrustes_f32_serial_t search;
-    nk_shapes_procrustes_start_f32_serial_(&search, views, rows, columns, rotation);
-    while (nk_shapes_procrustes_next_f32_serial_(&search)) {
-        nk_shapes_network_simplex_f32_skylake_(views, NUMKONG_NULL, rows, columns, cost_scale);
-        search.cost = nk_shapes_tree_cost_f32_skylake_(views, rows, columns);
+                                                                      nk_i64_t tolerance, nk_f32_t *rotation) {
+    nk_shapes_procrustes_f16_serial_t search;
+    nk_shapes_procrustes_start_f16_serial_(&search, views, rows, columns, rotation, tolerance);
+    for (int solver; (solver = nk_shapes_procrustes_next_f16_serial_(&search)) != 0;)
+        search.shipped = nk_shapes_transport_f16_skylake_(views, NUMKONG_NULL, rows, columns, search.tolerance, solver,
+                                                          &search.cost);
+    return search.best;
+}
+
+NUMKONG_INLINE nk_f32_t nk_shapes_gromov_wasserstein_f16_skylake_(nk_shapes_workspace_f16_serial_t const *views,
+                                                                  nk_size_t rows, nk_size_t columns, nk_i64_t tolerance,
+                                                                  nk_f32_t row_radius, nk_f32_t column_radius,
+                                                                  nk_f32_t *rotation) {
+    nk_shapes_gromov_f16_serial_t search;
+    nk_shapes_wasserstein_procrustes_f16_skylake_(views, rows, columns, tolerance, rotation);
+    nk_shapes_gromov_bind_f16_serial_(&search, views, rows, columns, row_radius, column_radius);
+    nk_shapes_gromov_start_f16_serial_(&search, views);
+    for (int request; (request = nk_shapes_gromov_next_f16_serial_(&search, views, rotation)) != 0;) {
+        if (request == nk_shapes_plan_step_k)
+            nk_shapes_plan_step_f16_skylake_(search.plan, search.gradient, search.weights, search.row_distances, rows,
+                                             columns, search.keep, search.step, search.gradient_shift);
+        else
+            nk_shapes_transport_f16_skylake_(views, search.gradient, rows, columns, search.tolerance, request,
+                                             NUMKONG_NULL);
     }
     return search.best;
 }
 
-NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f16_skylake_(nk_shapes_workspace_f32_serial_t const *views,
-                                                                  nk_size_t rows, nk_size_t columns,
-                                                                  nk_f64_t cost_scale, nk_f64_t const *row_distances,
-                                                                  nk_f64_t const *column_distances,
-                                                                  nk_f32_t *rotation) {
-    nk_shapes_gromov_serial_t search;
-    nk_shapes_wasserstein_procrustes_f16_skylake_(views, rows, columns, cost_scale, rotation);
-    nk_shapes_gromov_bind_f32_serial_(&search, views, rows, columns, row_distances, column_distances);
-    nk_shapes_gromov_start_serial_(&search);
-    while (nk_shapes_gromov_next_f32_serial_(&search, views, rotation))
-        nk_shapes_network_simplex_f32_skylake_(views, search.gradient, rows, columns, search.gradient_scale);
-    return search.best;
+NUMKONG_INLINE void nk_shapes_relax_row_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                     nk_f64_t const *gradient,
+                                                     nk_shapes_assignment_f64_serial_t *assignment) {
+    nk_size_t const points = assignment->points, row = assignment->row, stride = views->points_stride;
+    nk_f64_t const *row_points = views->row_points, *rotated_points = views->rotated_points;
+    __m512d const row_x_f64x8 = _mm512_set1_pd(row_points[row]), row_y_f64x8 = _mm512_set1_pd(row_points[stride + row]);
+    __m512d const row_z_f64x8 = _mm512_set1_pd(row_points[2 * stride + row]);
+    __m512d nearest_f64x8 = _mm512_set1_pd(NUMKONG_F64_INF);
+    __m512i nearest_columns_u64x8 = _mm512_setzero_si512();
+    for (nk_size_t column = 0; column < points; column += 8) {
+        nk_size_t const remaining = points - column;
+        __mmask8 const valid_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
+        __m512d const costs_f64x8 =
+            gradient
+                ? _mm512_sub_pd(_mm512_setzero_pd(), _mm512_maskz_loadu_pd(valid_m8, gradient + row * points + column))
+                : nk_shapes_point_costs_f64x8_skylake_(
+                      row_x_f64x8, row_y_f64x8, row_z_f64x8, _mm512_maskz_loadu_pd(valid_m8, rotated_points + column),
+                      _mm512_maskz_loadu_pd(valid_m8, rotated_points + stride + column),
+                      _mm512_maskz_loadu_pd(valid_m8, rotated_points + 2 * stride + column));
+        nk_shapes_relax_f64x8_skylake_(assignment, column, valid_m8, costs_f64x8, &nearest_f64x8,
+                                       &nearest_columns_u64x8);
+    }
+    nk_shapes_nearest_f64x8_skylake_(assignment, nearest_f64x8, nearest_columns_u64x8);
+}
+
+NUMKONG_INLINE nk_u32_t nk_shapes_shortest_path_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                             nk_f64_t const *gradient, nk_size_t points,
+                                                             nk_f64_t tolerance) {
+    nk_shapes_assignment_f64_serial_t assignment;
+    nk_shapes_assignment_start_f64_serial_(&assignment, views->tree, views->tree_stride, views->potential,
+                                           views->points_stride, points, tolerance);
+    while (nk_shapes_assignment_next_row_f64_serial_(&assignment))
+        nk_shapes_relax_row_f64_skylake_(views, gradient, &assignment);
+    return assignment.shipped;
+}
+
+NUMKONG_INLINE nk_u32_t nk_shapes_transport_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                         nk_f64_t const *gradient, nk_size_t rows, nk_size_t columns,
+                                                         nk_f64_t tolerance, int solver, nk_f64_t *cost) {
+    if (solver == nk_shapes_solve_simplex_k) {
+        nk_u32_t const shipped = nk_shapes_network_simplex_f64_skylake_(views, gradient, rows, columns, tolerance);
+        if (cost) *cost = nk_shapes_tree_cost_f64_skylake_(views, rows, columns);
+        return shipped;
+    }
+    nk_u32_t const shipped = nk_shapes_shortest_path_f64_skylake_(views, gradient, rows, tolerance);
+    if (cost) *cost = nk_shapes_assignment_cost_f64_serial_(views, rows);
+    return shipped;
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_wasserstein_procrustes_f32_skylake_(nk_shapes_workspace_f64_serial_t const *views,
                                                                       nk_size_t rows, nk_size_t columns,
-                                                                      nk_f64_t cost_scale, nk_f64_t *rotation) {
+                                                                      nk_f64_t tolerance, nk_f64_t *rotation) {
     nk_shapes_procrustes_f64_serial_t search;
-    nk_shapes_procrustes_start_f64_serial_(&search, views, rows, columns, rotation);
-    while (nk_shapes_procrustes_next_f64_serial_(&search)) {
-        nk_shapes_network_simplex_f64_skylake_(views, NUMKONG_NULL, rows, columns, cost_scale);
-        search.cost = nk_shapes_tree_cost_f64_skylake_(views, rows, columns);
-    }
+    nk_shapes_procrustes_start_f64_serial_(&search, views, rows, columns, rotation, tolerance);
+    for (int solver; (solver = nk_shapes_procrustes_next_f64_serial_(&search)) != 0;)
+        search.shipped = nk_shapes_transport_f64_skylake_(views, NUMKONG_NULL, rows, columns, search.tolerance, solver,
+                                                          &search.cost);
     return search.best;
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f32_skylake_(nk_shapes_workspace_f64_serial_t const *views,
-                                                                  nk_size_t rows, nk_size_t columns,
-                                                                  nk_f64_t cost_scale, nk_f64_t const *row_distances,
+                                                                  nk_size_t rows, nk_size_t columns, nk_f64_t tolerance,
+                                                                  nk_f64_t const *row_distances,
                                                                   nk_f64_t const *column_distances,
                                                                   nk_f64_t *rotation) {
-    nk_shapes_gromov_serial_t search;
-    nk_shapes_wasserstein_procrustes_f32_skylake_(views, rows, columns, cost_scale, rotation);
-    nk_shapes_gromov_bind_f64_serial_(&search, views, rows, columns, row_distances, column_distances);
-    nk_shapes_gromov_start_serial_(&search);
-    while (nk_shapes_gromov_next_f64_serial_(&search, views, rotation))
-        nk_shapes_network_simplex_f64_skylake_(views, search.gradient, rows, columns, search.gradient_scale);
+    nk_shapes_gromov_f64_serial_t search;
+    nk_shapes_wasserstein_procrustes_f32_skylake_(views, rows, columns, tolerance, rotation);
+    nk_shapes_gromov_bind_f64_serial_(&search, views, rows, columns, row_distances, column_distances, tolerance);
+    nk_shapes_gromov_start_f64_serial_(&search);
+    for (int request; (request = nk_shapes_gromov_next_f64_serial_(&search, views, rotation)) != 0;) {
+        if (request == nk_shapes_plan_step_k)
+            nk_shapes_plan_step_f64_skylake_(search.plan, search.gradient, search.weights, row_distances, rows, columns,
+                                             search.keep, search.step);
+        else
+            nk_shapes_transport_f64_skylake_(views, search.gradient, rows, columns, search.tolerance, request,
+                                             NUMKONG_NULL);
+    }
     return search.best;
 }
 
@@ -828,59 +1263,90 @@ NUMKONG_INLINE nk_f64_t nk_shapes_tree_cost_compensated_f64_skylake_(nk_shapes_w
     return (cost + compensation) / (nk_f64_t)(rows * columns);
 }
 
-NUMKONG_INLINE nk_f64_t nk_shapes_wasserstein_procrustes_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
-                                                                      nk_size_t rows, nk_size_t columns,
-                                                                      nk_f64_t cost_scale, nk_f64_t *rotation) {
-    nk_shapes_procrustes_f64_serial_t search;
-    nk_shapes_procrustes_start_f64_serial_(&search, views, rows, columns, rotation);
-    while (nk_shapes_procrustes_next_compensated_f64_serial_(&search)) {
-        nk_shapes_network_simplex_f64_skylake_(views, NUMKONG_NULL, rows, columns, cost_scale);
-        search.cost = nk_shapes_tree_cost_compensated_f64_skylake_(views, rows, columns);
-    }
-    return search.best;
+NUMKONG_INLINE nk_u32_t nk_shapes_shortest_path_compensated_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                                         nk_f64_t const *gradient, nk_size_t points,
+                                                                         nk_f64_t tolerance) {
+    nk_shapes_assignment_f64_serial_t assignment;
+    nk_shapes_assignment_start_f64_serial_(&assignment, views->tree, views->tree_stride, views->potential,
+                                           views->points_stride, points, tolerance);
+    do
+        while (nk_shapes_assignment_next_row_f64_serial_(&assignment))
+            nk_shapes_relax_row_f64_skylake_(views, gradient, &assignment);
+    while (nk_shapes_assignment_next_sweep_f64_serial_(&assignment));
+    return assignment.shipped;
 }
 
-/** Dx × V × Dy with each cell's sum over the arcs compensated, 8 columns per step through a masked
- *  tail, for @c f64 clouds. */
-NUMKONG_INLINE void nk_shapes_distance_gradient_compensated_f64_skylake_(nk_u32_t const *plan, nk_size_t plan_stride,
-                                                                         nk_size_t arcs, nk_f64_t mass,
-                                                                         nk_f64_t const *row_distances, nk_size_t rows,
-                                                                         nk_f64_t const *column_distances,
-                                                                         nk_size_t columns, nk_f64_t *gradient) {
+NUMKONG_INLINE nk_u32_t nk_shapes_transport_compensated_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                                     nk_f64_t const *gradient, nk_size_t rows,
+                                                                     nk_size_t columns, nk_f64_t tolerance, int solver,
+                                                                     nk_f64_t *cost) {
+    if (solver == nk_shapes_solve_simplex_k) {
+        nk_u32_t const shipped = nk_shapes_network_simplex_compensated_f64_skylake_(views, gradient, rows, columns,
+                                                                                    tolerance);
+        if (cost) *cost = nk_shapes_tree_cost_compensated_f64_skylake_(views, rows, columns);
+        return shipped;
+    }
+    nk_u32_t const shipped = nk_shapes_shortest_path_compensated_f64_skylake_(views, gradient, rows, tolerance);
+    if (cost) *cost = nk_shapes_assignment_cost_compensated_f64_serial_(views, rows);
+    return shipped;
+}
+
+/** One Frank-Wolfe step like @c nk_shapes_plan_step_compensated_f64_serial_, 8 columns per step
+ *  through a masked tail, for @c f64 clouds. */
+NUMKONG_INLINE nk_f64_t nk_shapes_plan_step_compensated_f64_skylake_(nk_f64_t *plan, nk_f64_t *gradient,
+                                                                     nk_f64_t const *weights,
+                                                                     nk_f64_t const *row_distances, nk_size_t rows,
+                                                                     nk_size_t columns, nk_f64_t keep, nk_f64_t step) {
+    __m512d const keep_f64x8 = _mm512_set1_pd(keep), step_f64x8 = _mm512_set1_pd(step);
+    __m512d score_f64x8 = _mm512_setzero_pd(), score_compensation_f64x8 = _mm512_setzero_pd();
     for (nk_size_t row = 0; row != rows; ++row)
         for (nk_size_t column = 0; column < columns; column += 8) {
             nk_size_t const remaining = columns - column;
             __mmask8 const valid_m8 = (__mmask8)_bzhi_u32(0xFF, remaining < 8 ? (unsigned int)remaining : 8);
             __m512d sum_f64x8 = _mm512_setzero_pd(), compensation_f64x8 = _mm512_setzero_pd();
-            for (nk_size_t arc = 0; arc != arcs; ++arc) {
-                if (!plan[2 * plan_stride + arc]) continue;
-                nk_f64_t const weighted = (nk_f64_t)plan[2 * plan_stride + arc] / mass *
-                                          row_distances[plan[arc] * rows + row];
-                nk_dot2_f64x8_skylake_(
-                    &sum_f64x8, &compensation_f64x8, _mm512_set1_pd(weighted),
-                    _mm512_maskz_loadu_pd(valid_m8, column_distances + plan[plan_stride + arc] * columns + column));
-            }
-            _mm512_mask_storeu_pd(gradient + row * columns + column, valid_m8,
-                                  _mm512_add_pd(sum_f64x8, compensation_f64x8));
+            for (nk_size_t other = 0; other != rows; ++other)
+                nk_dot2_f64x8_skylake_(&sum_f64x8, &compensation_f64x8,
+                                       _mm512_set1_pd(row_distances[row * rows + other]),
+                                       _mm512_maskz_loadu_pd(valid_m8, weights + other * columns + column));
+            nk_f64_t *plan_cells = plan + row * columns + column, *gradient_cells = gradient + row * columns + column;
+            __m512d const plan_f64x8 = _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(valid_m8, plan_cells));
+            __m512d const gradient_f64x8 = _mm512_fmadd_pd(
+                step_f64x8, _mm512_add_pd(sum_f64x8, compensation_f64x8),
+                _mm512_mul_pd(keep_f64x8, _mm512_maskz_loadu_pd(valid_m8, gradient_cells)));
+            _mm512_mask_storeu_pd(plan_cells, valid_m8, plan_f64x8);
+            _mm512_mask_storeu_pd(gradient_cells, valid_m8, gradient_f64x8);
+            nk_dot2_f64x8_skylake_(&score_f64x8, &score_compensation_f64x8, gradient_f64x8, plan_f64x8);
         }
+    return nk_reduce_add_f64x8_skylake_(_mm512_add_pd(score_f64x8, score_compensation_f64x8));
+}
+
+NUMKONG_INLINE nk_f64_t nk_shapes_wasserstein_procrustes_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
+                                                                      nk_size_t rows, nk_size_t columns,
+                                                                      nk_f64_t tolerance, nk_f64_t *rotation) {
+    nk_shapes_procrustes_f64_serial_t search;
+    nk_shapes_procrustes_start_f64_serial_(&search, views, rows, columns, rotation, tolerance);
+    for (int solver; (solver = nk_shapes_procrustes_next_compensated_f64_serial_(&search)) != 0;)
+        search.shipped = nk_shapes_transport_compensated_f64_skylake_(views, NUMKONG_NULL, rows, columns,
+                                                                      search.tolerance, solver, &search.cost);
+    return search.best;
 }
 
 NUMKONG_INLINE nk_f64_t nk_shapes_gromov_wasserstein_f64_skylake_(nk_shapes_workspace_f64_serial_t const *views,
-                                                                  nk_size_t rows, nk_size_t columns,
-                                                                  nk_f64_t cost_scale, nk_f64_t const *row_distances,
+                                                                  nk_size_t rows, nk_size_t columns, nk_f64_t tolerance,
+                                                                  nk_f64_t const *row_distances,
                                                                   nk_f64_t const *column_distances,
                                                                   nk_f64_t *rotation) {
-    nk_shapes_gromov_serial_t search;
-    nk_shapes_wasserstein_procrustes_f64_skylake_(views, rows, columns, cost_scale, rotation);
-    nk_shapes_gromov_bind_f64_serial_(&search, views, rows, columns, row_distances, column_distances);
+    nk_shapes_gromov_f64_serial_t search;
+    nk_shapes_wasserstein_procrustes_f64_skylake_(views, rows, columns, tolerance, rotation);
+    nk_shapes_gromov_bind_f64_serial_(&search, views, rows, columns, row_distances, column_distances, tolerance);
     nk_shapes_gromov_start_compensated_f64_serial_(&search);
     for (int request; (request = nk_shapes_gromov_next_compensated_f64_serial_(&search, views, rotation)) != 0;) {
-        if (request == 1)
-            nk_shapes_network_simplex_f64_skylake_(views, search.gradient, rows, columns, search.gradient_scale);
+        if (request == nk_shapes_plan_step_k)
+            search.plan_score = nk_shapes_plan_step_compensated_f64_skylake_(
+                search.plan, search.gradient, search.weights, row_distances, rows, columns, search.keep, search.step);
         else
-            nk_shapes_distance_gradient_compensated_f64_skylake_(search.gradient_plan, search.plan_stride, search.arcs,
-                                                                 search.mass, row_distances, rows, column_distances,
-                                                                 columns, search.gradient_output);
+            nk_shapes_transport_compensated_f64_skylake_(views, search.gradient, rows, columns, search.tolerance,
+                                                         request, NUMKONG_NULL);
     }
     return search.best;
 }
@@ -1192,44 +1658,58 @@ NUMKONG_INLINE void nk_shapes_pack_f32_skylake_(nk_f32_t const *points, nk_size_
                                      nk_shapes_sqrt_f64_skylake_(nk_reduce_max_f64x8_skylake_(largest_f64x8)));
 }
 
+#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_shapes_pack_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_shapes_moments_f16_skylake_(points, count, centroid, covariance);
     nk_shapes_pack_f16_skylake_(points, count, centroid, covariance, 1, packed);
+    nk_f32_t const scale = nk_shapes_safe_scale_f16_serial_(points, count, centroid, packed);
+    if (scale != 1) nk_shapes_pack_f16_skylake_(points, count, centroid, covariance, scale, packed);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_f32_t const radius = nk_shapes_moments_f16_skylake_(points, count, centroid, covariance);
-    nk_shapes_pack_f16_skylake_(points, count, centroid, covariance, radius > 0 ? radius : 1, packed);
+    nk_shapes_pack_f16_skylake_(points, count, centroid, covariance, nk_shapes_normalized_scale_f32_serial_(radius),
+                                packed);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_f32_skylake(nk_f32_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t centroid[3], covariance[6];
     nk_shapes_moments_f32_skylake_(points, count, centroid, covariance);
     nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, 1, packed);
+    nk_f64_t const scale = nk_shapes_safe_scale_f32_serial_(points, count, centroid, packed);
+    if (scale != 1) nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, scale, packed);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_skylake(nk_f32_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t centroid[3], covariance[6];
     nk_f64_t const radius = nk_shapes_moments_f32_skylake_(points, count, centroid, covariance);
-    nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, radius > 0 ? radius : 1, packed);
+    nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
+                                packed);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SHAPES
 
-/** Chamfer flips of @c f64 packs through a compensated nearest pass each way; past @p limit after
- *  the first direction it skips the second, leaving per-flip lower bounds. */
+/** Chamfer flips of @c f64 packs through a compensated nearest pass each way on the pair's unit;
+ *  past @p limit after the first direction it skips the second, leaving per-flip lower bounds. */
 NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_skylake_(void const *row_packed, void const *column_packed,
                                                             nk_f64_t limit, nk_f64_t *chamfers) {
     nk_size_t const rows = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
@@ -1238,24 +1718,29 @@ NUMKONG_INLINE void nk_shapes_chamfer_directed_f64_skylake_(void const *row_pack
         for (int flip = 0; flip != 8; ++flip) chamfers[flip] = rows == columns ? 0 : NUMKONG_F64_INF;
         return;
     }
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
+    limit /= unit;
     nk_size_t row_stride, column_stride;
     nk_f64_t const *row_axes = nk_shapes_packed_axes_f64_serial_(row_packed, &row_stride);
     nk_f64_t const *column_axes = nk_shapes_packed_axes_f64_serial_(column_packed, &column_stride);
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t forward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    nk_shapes_nearest_f64_skylake_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                   forward_maxima);
+    nk_shapes_nearest_f64_skylake_(row_axes, row_stride, rows, factors[0], column_axes, column_stride, columns,
+                                   factors[1], forward_sums, forward_maxima);
     nk_f64_t const row_count = (nk_f64_t)rows, column_count = (nk_f64_t)columns;
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) {
         chamfers[flip] = forward_sums[flip] / row_count / 2;
         least = chamfers[flip] < least ? chamfers[flip] : least;
     }
-    if (least > limit) return;
-    nk_shapes_nearest_f64_skylake_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                   backward_maxima);
-    for (int flip = 0; flip != 8; ++flip)
-        chamfers[flip] = (forward_sums[flip] / row_count + backward_sums[flip] / column_count) / 2;
+    if (!(least > limit)) {
+        nk_shapes_nearest_f64_skylake_(column_axes, column_stride, columns, factors[1], row_axes, row_stride, rows,
+                                       factors[0], backward_sums, backward_maxima);
+        for (int flip = 0; flip != 8; ++flip)
+            chamfers[flip] = (forward_sums[flip] / row_count + backward_sums[flip] / column_count) / 2;
+    }
+    for (int flip = 0; flip != 8; ++flip) chamfers[flip] *= unit;
 }
 
 /** Hausdorff flips of @c f64 packs through a nearest pass each way, stopping as the Chamfer one
@@ -1268,9 +1753,12 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f64_skylake_(void const *row_pa
         for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = rows == columns ? 0 : NUMKONG_F64_INF;
         return;
     }
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_f64_t const gap = nk_shapes_radius_gap_f64_serial_(row_packed, column_packed);
+    limit /= unit;
     if (gap > limit) {
-        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap;
+        for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = gap * unit;
         return;
     }
     nk_size_t row_stride, column_stride;
@@ -1279,32 +1767,42 @@ NUMKONG_INLINE void nk_shapes_hausdorff_directed_f64_skylake_(void const *row_pa
     nk_f64_t forward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, backward_sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     nk_f64_t backward_maxima[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] = 0;
-    nk_shapes_nearest_f64_skylake_(row_axes, row_stride, rows, column_axes, column_stride, columns, forward_sums,
-                                   hausdorffs);
+    nk_shapes_nearest_f64_skylake_(row_axes, row_stride, rows, factors[0], column_axes, column_stride, columns,
+                                   factors[1], forward_sums, hausdorffs);
     nk_f64_t least = NUMKONG_F64_INF;
     for (int flip = 0; flip != 8; ++flip) least = hausdorffs[flip] < least ? hausdorffs[flip] : least;
-    if (least > limit) return;
-    nk_shapes_nearest_f64_skylake_(column_axes, column_stride, columns, row_axes, row_stride, rows, backward_sums,
-                                   backward_maxima);
-    for (int flip = 0; flip != 8; ++flip)
-        hausdorffs[flip] = backward_maxima[flip] > hausdorffs[flip] ? backward_maxima[flip] : hausdorffs[flip];
+    if (!(least > limit)) {
+        nk_shapes_nearest_f64_skylake_(column_axes, column_stride, columns, factors[1], row_axes, row_stride, rows,
+                                       factors[0], backward_sums, backward_maxima);
+        for (int flip = 0; flip != 8; ++flip)
+            hausdorffs[flip] = backward_maxima[flip] > hausdorffs[flip] ? backward_maxima[flip] : hausdorffs[flip];
+    }
+    for (int flip = 0; flip != 8; ++flip) hausdorffs[flip] *= unit;
 }
 
+#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_chamfers_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
                                                        void const *const *b_packed, nk_size_t columns,
-                                                       nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                       nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
+                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f64_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    if (!rows || !columns) return nk_success_k;
+    nk_status_t const accepted = nk_chamfers_workspace_check_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                         column_points, workspace, workspace_bytes);
+    if (accepted != nk_success_k) return accepted;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_chamfer_directed_f64_skylake_(a_packed[row], b_packed[column], pair_limit, chamfers);
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -1312,18 +1810,23 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f64_skylake(void const *const *a_pack
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f64_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f64_t const *limit,
                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_hausdorff_directed_f64_skylake_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -1331,20 +1834,30 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_skylake(void const *const *a_pa
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
                                                        void const *const *b_packed, nk_size_t columns,
-                                                       nk_f64_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                       nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
+                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f64_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    if (!rows || !columns) return nk_success_k;
+    nk_status_t const accepted = nk_chamfers_workspace_check_f32_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                         column_points, workspace, workspace_bytes);
+    if (accepted != nk_success_k) return accepted;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t chamfers[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_status_t const status = nk_shapes_chamfer_flips_f32_skylake_(a_packed[row], b_packed[column], pair_limit,
-                                                                            workspace, workspace_bytes, chamfers);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_shapes_mutual_f32_t views;
+            nk_status_t const status = nk_shapes_mutual_begin_f32_serial_(a_packed[row], b_packed[column], workspace,
+                                                                          workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            if (views.outer_count) nk_shapes_chamfer_flips_f32_skylake_(&views, pair_limit, chamfers);
+            nk_shapes_best_flip_f64_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -1352,18 +1865,23 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_skylake(void const *const *a_pack
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f64_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f64_t const *limit,
                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_hausdorff_flips_f32_skylake_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f64_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -1371,20 +1889,30 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_skylake(void const *const *a_pa
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
                                                        void const *const *b_packed, nk_size_t columns,
-                                                       nk_f32_t *results, nk_size_t results_stride, nk_f32_t *rotations,
+                                                       nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
+                                                       nk_size_t results_stride, nk_f32_t *rotations,
                                                        nk_f32_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    if (!rows || !columns) return nk_success_k;
+    nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                         column_points, workspace, workspace_bytes);
+    if (accepted != nk_success_k) return accepted;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t chamfers[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_status_t const status = nk_shapes_chamfer_flips_f16_skylake_(a_packed[row], b_packed[column], pair_limit,
-                                                                            workspace, workspace_bytes, chamfers);
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_shapes_mutual_f16_t views;
+            nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(a_packed[row], b_packed[column], workspace,
+                                                                          workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
-            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            if (views.outer_count) nk_shapes_chamfer_flips_f16_skylake_(&views, pair_limit, chamfers);
+            nk_shapes_best_flip_f32_serial_(chamfers, a_packed[row], b_packed[column], results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -1392,18 +1920,23 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_skylake(void const *const *a_pack
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f32_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f32_t const *limit,
                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_hausdorff_flips_f16_skylake_(a_packed[row], b_packed[column], pair_limit, hausdorffs);
             nk_shapes_best_flip_f32_serial_(hausdorffs, a_packed[row], b_packed[column], results_row + column,
-                                            rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL);
+                                            rotation);
         }
     }
     return nk_success_k;
@@ -1411,24 +1944,29 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_skylake(void const *const *a_pa
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
                                                                     void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
                                                                     nk_f64_t *results, nk_size_t results_stride,
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f64_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 0, &views);
+    nk_status_t const status = nk_shapes_transport_views_f64_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
             if (nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f64_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f64_skylake_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1436,36 +1974,47 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_skylake(void const *
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
                                                                  nk_f64_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f64_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 1, &views);
+    nk_status_t const status = nk_shapes_transport_views_f64_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
     nk_f64_t *cached_distances = views.matrices + 3 * views.matrix_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f64_serial_(a_packed[row], views.row_points, views.points_stride);
+        nk_f64_t cached_factor = 1;
+        nk_shapes_widen_f64_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
+            int const opened = nk_shapes_pair_open_f64_serial_(&pair, a_packed[row], b_packed[column], &views);
+            // The cached matrix is this row's cloud at its factor, on whichever side it is solved
+            if (opened && pair.factors[pair.swapped] != cached_factor)
+                nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
+                                                views.points_stride, cached_distances),
+                    cached_factor = pair.factors[pair.swapped];
+            if (opened) {
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.row_points : views.column_points,
                                                 pair.swapped ? pair.rows : pair.columns, views.points_stride,
                                                 pair_distances);
                 nk_f64_t const loss = nk_shapes_gromov_wasserstein_f64_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.swapped ? pair_distances : cached_distances,
+                    &views, pair.rows, pair.columns, pair.tolerance, pair.swapped ? pair_distances : cached_distances,
                     pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
+                results_row[column] = pair.unit * (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1473,24 +2022,29 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_skylake(void const *con
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
                                                                     void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
                                                                     nk_f64_t *results, nk_size_t results_stride,
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f64_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 0, &views);
+    nk_status_t const status = nk_shapes_transport_views_f64_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
             if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f64_serial_(nk_shapes_wasserstein_procrustes_f32_skylake_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1498,36 +2052,47 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_skylake(void const *
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
                                                                  nk_f64_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f64_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 1, &views);
+    nk_status_t const status = nk_shapes_transport_views_f64_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
     nk_f64_t *cached_distances = views.matrices + 3 * views.matrix_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *results_row = (nk_f64_t *)((char *)results + row * results_stride);
         nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[row])->points;
         nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride);
+        nk_f64_t cached_factor = 1;
+        nk_shapes_widen_f32_serial_(a_packed[row], views.row_points, views.points_stride, cached_factor);
         nk_shapes_distances_f64_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f64_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
             nk_shapes_pair_f64_serial_t pair;
-            if (nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
+            int const opened = nk_shapes_pair_open_f32_serial_(&pair, a_packed[row], b_packed[column], &views);
+            // The cached matrix is this row's cloud at its factor, on whichever side it is solved
+            if (opened && pair.factors[pair.swapped] != cached_factor)
+                nk_shapes_distances_f64_serial_(pair.swapped ? views.column_points : views.row_points, cached_points,
+                                                views.points_stride, cached_distances),
+                    cached_factor = pair.factors[pair.swapped];
+            if (opened) {
                 nk_shapes_distances_f64_serial_(pair.swapped ? views.row_points : views.column_points,
                                                 pair.swapped ? pair.rows : pair.columns, views.points_stride,
                                                 pair_distances);
                 nk_f64_t const loss = nk_shapes_gromov_wasserstein_f32_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.swapped ? pair_distances : cached_distances,
+                    &views, pair.rows, pair.columns, pair.tolerance, pair.swapped ? pair_distances : cached_distances,
                     pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
+                results_row[column] = pair.unit * (nk_f64_t)(nk_sqrt_f64_serial_(loss) / 2);
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F64_INF;
-            if (rotations) nk_shapes_pair_rotation_f64_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f64_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1535,24 +2100,29 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_skylake(void const *con
 
 NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
                                                                     void const *const *b_packed, nk_size_t columns,
+                                                                    nk_size_t row_points, nk_size_t column_points,
                                                                     nk_f32_t *results, nk_size_t results_stride,
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
-    nk_shapes_workspace_f32_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f32_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 0, &views);
+    nk_shapes_workspace_f16_serial_t views;
+    nk_status_t const status = nk_shapes_transport_views_f16_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 0, &views);
     if (status != nk_success_k) return status;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_pair_f32_serial_t pair;
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views))
-                results_row[column] = nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.inner));
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(nk_shapes_wasserstein_procrustes_f16_skylake_(
+                                                      &views, pair.rows, pair.columns, pair.tolerance, pair.inner));
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f32_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
@@ -1560,40 +2130,39 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_skylake(void const *
 
 NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
                                                                  void const *const *b_packed, nk_size_t columns,
+                                                                 nk_size_t row_points, nk_size_t column_points,
                                                                  nk_f32_t *results, nk_size_t results_stride,
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
-    nk_shapes_workspace_f32_serial_t views;
-    nk_status_t const status = nk_shapes_transport_views_f32_serial_(a_packed, rows, b_packed, columns, workspace,
-                                                                     workspace_bytes, 1, &views);
+    nk_shapes_workspace_f16_serial_t views;
+    nk_status_t const status = nk_shapes_transport_views_f16_serial_(
+        a_packed, rows, b_packed, columns, row_points, column_points, workspace, workspace_bytes, 1, &views);
     if (status != nk_success_k) return status;
-    nk_f64_t *cached_distances = views.matrices + 3 * views.matrix_stride;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
-        nk_size_t const cached_points = (nk_size_t)((nk_shapes_packed_header_f32_t const *)a_packed[row])->points;
-        nk_f64_t *pair_distances = cached_distances + cached_points * cached_points;
-        nk_shapes_widen_f16_serial_(a_packed[row], views.row_points, views.points_stride);
-        nk_shapes_distances_f32_serial_(views.row_points, cached_points, views.points_stride, cached_distances);
         for (nk_size_t column = 0; column != columns; ++column) {
-            nk_shapes_pair_f32_serial_t pair;
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            if (!nk_shapes_packs_finite_f32_serial_(a_packed[row], b_packed[column], results_row + column, rotation))
+                continue;
+            nk_shapes_pair_f16_serial_t pair;
             if (nk_shapes_pair_open_f16_serial_(&pair, a_packed[row], b_packed[column], &views)) {
-                // The cached matrix is this row's cloud, on whichever side it is solved
-                nk_shapes_distances_f32_serial_(pair.swapped ? views.row_points : views.column_points,
-                                                pair.swapped ? pair.rows : pair.columns, views.points_stride,
-                                                pair_distances);
-                nk_f64_t const loss = nk_shapes_gromov_wasserstein_f16_skylake_(
-                    &views, pair.rows, pair.columns, pair.cost_scale, pair.swapped ? pair_distances : cached_distances,
-                    pair.swapped ? cached_distances : pair_distances, pair.inner);
-                results_row[column] = (nk_f32_t)(nk_sqrt_f64_serial_(loss) / 2);
+                nk_f32_t const loss = nk_shapes_gromov_wasserstein_f16_skylake_(
+                    &views, pair.rows, pair.columns, pair.tolerance,
+                    ((nk_shapes_packed_header_f32_t const *)pair.row_packed)->max_radius * pair.factors[0],
+                    ((nk_shapes_packed_header_f32_t const *)pair.column_packed)->max_radius * pair.factors[1],
+                    pair.inner);
+                results_row[column] = pair.unit * nk_sqrt_f32_serial_(loss < 0 ? 0 : loss) / 2;
             }
             else results_row[column] = pair.rows == pair.columns ? 0 : NUMKONG_F32_INF;
-            if (rotations) nk_shapes_pair_rotation_f32_serial_(&pair, rotations + (row * columns + column) * 9);
+            if (rotation) nk_shapes_pair_rotation_f16_serial_(&pair, rotation);
         }
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SHAPES
 
 /** Σ‖xᵢ′‖² of a pack of @c f16 points, 16 points per step through the zero padding. */
 NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_skylake_(void const *packed) {
@@ -1611,8 +2180,13 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_skylake_(void const *packed) {
 }
 
 /** Superposed RMSD of one pair of @c f16 packs with Ga + Gb in @p norms_squared, M in @c f32. */
-NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_skylake_(void const *row_packed, void const *column_packed,
-                                                   nk_f32_t norms_squared) {
+NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_skylake_(void const *row_packed, void const *column_packed, nk_f32_t row_norm,
+                                                   nk_f32_t column_norm) {
+    nk_f32_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f32_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f32_t factors[2];
+    nk_f32_t const unit = nk_shapes_pair_unit_f32_serial_(row_packed, column_packed, factors);
     nk_size_t const count = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1633,15 +2207,23 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_skylake_(void const *row_packed, void 
                 sums_f32x16[row * 3 + column] = _mm512_fmadd_ps(a_f32x16[row], b_f32x16[column],
                                                                 sums_f32x16[row * 3 + column]);
     }
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
     nk_f32_t cross_covariance[9];
-    for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = nk_reduce_add_f32x16_skylake_(sums_f32x16[cell]);
+    for (int cell = 0; cell != 9; ++cell)
+        cross_covariance[cell] = nk_reduce_add_f32x16_skylake_(sums_f32x16[cell]) * (factors[0] * factors[1]);
+    nk_f32_t const norms_squared = row_norm * factors[0] * factors[0] + column_norm * factors[1] * factors[1];
     nk_f32_t const residual = nk_rmsds_folded_f32_serial_(cross_covariance, norms_squared);
-    return nk_sqrt_f32_serial_(residual / (nk_f32_t)count);
+    return unit * nk_sqrt_f32_serial_(residual / (nk_f32_t)count);
 }
 
 /** Superposed RMSD of one pair of @c f32 packs: H in @c f64, then the residuals in plain @c f64, 8
  *  points per step through the zero padding. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_skylake_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1660,30 +2242,42 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f32_skylake_(void const *row_packed, void 
                 sums_f64x8[column * 3 + row] = _mm512_fmadd_pd(b_f64x8[column], a_f64x8[row],
                                                                sums_f64x8[column * 3 + row]);
     }
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
     nk_f64_t cross_covariance[9], rotation[9];
-    for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = nk_reduce_add_f64x8_skylake_(sums_f64x8[cell]);
+    for (int cell = 0; cell != 9; ++cell)
+        cross_covariance[cell] = nk_reduce_add_f64x8_skylake_(sums_f64x8[cell]) * (factors[0] * factors[1]);
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
+    // The residuals start from the frame on the unit, R or Rᵀ times the other frame's factor
+    int const transposed = factors[0] != 1;
+    nk_f32_t const *base_axes = transposed ? b_axes : a_axes, *other_axes = transposed ? a_axes : b_axes;
     __m512d rotation_f64x8[9];
-    for (int cell = 0; cell != 9; ++cell) rotation_f64x8[cell] = _mm512_set1_pd(rotation[cell]);
+    for (int cell = 0; cell != 9; ++cell)
+        rotation_f64x8[cell] = _mm512_set1_pd((transposed ? rotation[cell % 3 * 3 + cell / 3] : rotation[cell]) *
+                                              factors[!transposed]);
     __m512d sum_f64x8 = _mm512_setzero_pd();
     for (nk_size_t index = 0; index < count; index += 8) {
         __m512d b_f64x8[3];
         for (int axis = 0; axis != 3; ++axis)
-            b_f64x8[axis] = _mm512_cvtps_pd(_mm256_loadu_ps(b_axes + axis * axis_stride + index));
+            b_f64x8[axis] = _mm512_cvtps_pd(_mm256_loadu_ps(other_axes + axis * axis_stride + index));
         for (int axis = 0; axis != 3; ++axis) {
-            __m512d residual_f64x8 = _mm512_cvtps_pd(_mm256_loadu_ps(a_axes + axis * axis_stride + index));
+            __m512d residual_f64x8 = _mm512_cvtps_pd(_mm256_loadu_ps(base_axes + axis * axis_stride + index));
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 0], b_f64x8[0], residual_f64x8);
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 1], b_f64x8[1], residual_f64x8);
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 2], b_f64x8[2], residual_f64x8);
             sum_f64x8 = _mm512_fmadd_pd(residual_f64x8, residual_f64x8, sum_f64x8);
         }
     }
-    return nk_sqrt_f64_serial_(nk_reduce_add_f64x8_skylake_(sum_f64x8) / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_serial_(nk_reduce_add_f64x8_skylake_(sum_f64x8) / (nk_f64_t)count);
 }
 
 /** Superposed RMSD of one pair of @c f64 packs, like the @c f32 pair with H and the residuals
  *  compensated. */
 NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_skylake_(void const *row_packed, void const *column_packed) {
+    nk_f64_t propagated;
+    // A non-finite coordinate propagates as NaN
+    if (!nk_shapes_packs_finite_f64_serial_(row_packed, column_packed, &propagated, NUMKONG_NULL)) return propagated;
+    nk_f64_t factors[2];
+    nk_f64_t const unit = nk_shapes_pair_unit_f64_serial_(row_packed, column_packed, factors);
     nk_size_t const count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)row_packed)->points;
     if (!count) return 0;
     nk_size_t axis_stride;
@@ -1703,18 +2297,25 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_skylake_(void const *row_packed, void 
                 nk_dot2_f64x8_skylake_(&sums_f64x8[column * 3 + row], &compensations_f64x8[column * 3 + row],
                                        b_f64x8[column], a_f64x8[row]);
     }
+    // The stored points bound every sum, so the powers of two moving them onto the unit come after
     nk_f64_t cross_covariance[9], rotation[9];
     for (int cell = 0; cell != 9; ++cell)
-        cross_covariance[cell] = nk_dot_stable_sum_f64x8_skylake_(sums_f64x8[cell], compensations_f64x8[cell]);
+        cross_covariance[cell] = nk_dot_stable_sum_f64x8_skylake_(sums_f64x8[cell], compensations_f64x8[cell]) *
+                                 (factors[0] * factors[1]);
     nk_rmsds_rotation_f64_serial_(cross_covariance, rotation);
+    // The residuals start from the frame on the unit, R or Rᵀ times the other frame's factor
+    int const transposed = factors[0] != 1;
+    nk_f64_t const *base_axes = transposed ? b_axes : a_axes, *other_axes = transposed ? a_axes : b_axes;
     __m512d rotation_f64x8[9];
-    for (int cell = 0; cell != 9; ++cell) rotation_f64x8[cell] = _mm512_set1_pd(rotation[cell]);
+    for (int cell = 0; cell != 9; ++cell)
+        rotation_f64x8[cell] = _mm512_set1_pd((transposed ? rotation[cell % 3 * 3 + cell / 3] : rotation[cell]) *
+                                              factors[!transposed]);
     __m512d sum_f64x8 = _mm512_setzero_pd(), compensation_f64x8 = _mm512_setzero_pd();
     for (nk_size_t index = 0; index < count; index += 8) {
         __m512d b_f64x8[3];
-        for (int axis = 0; axis != 3; ++axis) b_f64x8[axis] = _mm512_loadu_pd(b_axes + axis * axis_stride + index);
+        for (int axis = 0; axis != 3; ++axis) b_f64x8[axis] = _mm512_loadu_pd(other_axes + axis * axis_stride + index);
         for (int axis = 0; axis != 3; ++axis) {
-            __m512d residual_f64x8 = _mm512_loadu_pd(a_axes + axis * axis_stride + index);
+            __m512d residual_f64x8 = _mm512_loadu_pd(base_axes + axis * axis_stride + index);
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 0], b_f64x8[0], residual_f64x8);
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 1], b_f64x8[1], residual_f64x8);
             residual_f64x8 = _mm512_fnmadd_pd(rotation_f64x8[axis * 3 + 2], b_f64x8[2], residual_f64x8);
@@ -1722,12 +2323,15 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_skylake_(void const *row_packed, void 
         }
     }
     nk_f64_t const residuals = nk_dot_stable_sum_f64x8_skylake_(sum_f64x8, compensation_f64x8);
-    return nk_sqrt_f64_serial_(residuals / (nk_f64_t)count);
+    return unit * nk_sqrt_f64_serial_(residuals / (nk_f64_t)count);
 }
 
+#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
@@ -1743,8 +2347,10 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_skylake(void const *const *a_packed,
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f64_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
@@ -1760,8 +2366,10 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_skylake(void const *const *a_packed,
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
-                                                    void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                    void const *const *b_packed, nk_size_t columns,
+                                                    nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points;
@@ -1779,12 +2387,12 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_skylake(void const *const *a_packed,
                                              : columns;
             for (nk_size_t column = column_begin; column != column_end; ++column)
                 column_norms[column - column_begin] = nk_rmsds_norm_f16_skylake_(b_packed[column]);
-            for (nk_size_t row = row_begin; row != row_end; ++row) {
-                nk_f32_t *results_row = (nk_f32_t *)((char *)results + row * results_stride);
-                for (nk_size_t column = column_begin; column != column_end; ++column)
-                    results_row[column] = nk_rmsds_pair_f16_skylake_(
-                        a_packed[row], b_packed[column],
-                        row_norms[row - row_begin] + column_norms[column - column_begin]);
+            nk_size_t const tile_columns = column_end - column_begin;
+            for (nk_size_t cell = 0; cell != (row_end - row_begin) * tile_columns; ++cell) {
+                nk_size_t const row = row_begin + cell / tile_columns, column = column_begin + cell % tile_columns;
+                nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+                results_row[column] = nk_rmsds_pair_f16_skylake_(
+                    a_packed[row], b_packed[column], row_norms[row - row_begin], column_norms[column - column_begin]);
             }
         }
     }
@@ -1792,70 +2400,255 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_skylake(void const *const *a_packed,
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f16_skylake(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    if (!nk_shapes_pack_fits_f16_serial_(points)) return nk_unexpected_dimensions_k;
     *bytes = nk_shapes_packed_bytes_f16_serial_(points);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_shapes_pack_size_f32_skylake(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     *bytes = nk_shapes_packed_bytes_f32_serial_(points);
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                               nk_size_t *bytes) {
-    *bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_skylake(nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f32_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                               nk_size_t *bytes) {
-    *bytes = nk_chamfers_workspace_bytes_f32_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f32_skylake(nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f64_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                               nk_size_t *bytes) {
-    *bytes = nk_chamfers_workspace_bytes_f64_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f64_skylake(nk_size_t row_points, nk_size_t column_points,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_chamfers_workspace_bytes_f64_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f16_skylake(nk_size_t row_points,
-                                                                            nk_size_t column_points, nk_size_t *bytes) {
-    *bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_skylake(nk_size_t row_points,
+                                                                              nk_size_t column_points,
+                                                                              nk_workspace_t *workspace,
+                                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f32_skylake(nk_size_t row_points,
-                                                                            nk_size_t column_points, nk_size_t *bytes) {
-    *bytes = nk_wassersteinprocrustes_workspace_bytes_f32_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f32_skylake(nk_size_t row_points,
+                                                                              nk_size_t column_points,
+                                                                              nk_workspace_t *workspace,
+                                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_wassersteinprocrustes_workspace_size_f64_skylake(nk_size_t row_points,
-                                                                            nk_size_t column_points, nk_size_t *bytes) {
-    *bytes = nk_wassersteinprocrustes_workspace_bytes_f64_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f64_skylake(nk_size_t row_points,
+                                                                              nk_size_t column_points,
+                                                                              nk_workspace_t *workspace,
+                                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f64_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f16_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_size_t *bytes) {
-    *bytes = nk_gromovwassersteins_workspace_bytes_f16_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f16_skylake(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f16_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f32_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_size_t *bytes) {
-    *bytes = nk_gromovwassersteins_workspace_bytes_f32_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_skylake(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f32_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_gromovwassersteins_workspace_size_f64_skylake(nk_size_t row_points, nk_size_t column_points,
-                                                                         nk_size_t *bytes) {
-    *bytes = nk_gromovwassersteins_workspace_bytes_f64_serial_(row_points, column_points);
+NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f64_skylake(nk_size_t row_points,
+                                                                           nk_size_t column_points,
+                                                                           nk_workspace_t *workspace,
+                                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_unused_(stream);
+    workspace->fastest_bytes = nk_gromovwassersteins_workspace_bytes_f64_serial_(row_points, column_points);
+    workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SHAPES
+
+/** @copydoc nk_warpingprocrustes_stage_f32_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_skylake_(nk_warpingprocrustes_row_f32_t const *row) {
+    __m512 const x_f32x16 = _mm512_set1_ps(row->x), y_f32x16 = _mm512_set1_ps(row->y),
+                 z_f32x16 = _mm512_set1_ps(row->z);
+    for (nk_size_t column = 0; column < row->columns; column += 16) {
+        nk_size_t const count = row->columns - column < 16 ? row->columns - column : 16;
+        __mmask16 const lanes_m16 = (__mmask16)(count < 16 ? (1u << count) - 1 : 0xFFFFu);
+        __m512 const diagonal_f32x16 = _mm512_maskz_loadu_ps(lanes_m16, row->previous + column),
+                     up_f32x16 = _mm512_maskz_loadu_ps(lanes_m16, row->previous + column + 1);
+        __mmask16 const takes_diagonal_m16 = _mm512_cmp_ps_mask(diagonal_f32x16, up_f32x16, _CMP_LE_OQ);
+        __m512 const delta_x_f32x16 = _mm512_sub_ps(x_f32x16, _mm512_maskz_loadu_ps(lanes_m16, row->moved_x + column)),
+                     delta_y_f32x16 = _mm512_sub_ps(y_f32x16, _mm512_maskz_loadu_ps(lanes_m16, row->moved_y + column));
+        __m512 const delta_z_f32x16 = _mm512_sub_ps(z_f32x16, _mm512_maskz_loadu_ps(lanes_m16, row->moved_z + column));
+        _mm512_mask_storeu_ps(row->staged + column, lanes_m16,
+                              _mm512_mask_blend_ps(takes_diagonal_m16, up_f32x16, diagonal_f32x16));
+        _mm512_mask_storeu_ps(row->costs + column, lanes_m16,
+                              _mm512_add_ps(_mm512_add_ps(_mm512_mul_ps(delta_x_f32x16, delta_x_f32x16),
+                                                          _mm512_mul_ps(delta_y_f32x16, delta_y_f32x16)),
+                                            _mm512_mul_ps(delta_z_f32x16, delta_z_f32x16)));
+        unsigned const diagonal_bits = (unsigned)takes_diagonal_m16;
+        for (nk_size_t lane = 0; lane != count; ++lane)
+            row->steps[column + lane] = (diagonal_bits >> lane) & 1 ? nk_alignments_diagonal_k : nk_alignments_up_k;
+    }
+}
+
+/** @copydoc nk_warpingprocrustes_search_f64_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f64_skylake_(nk_warpingprocrustes_views_f64_serial_t const *views,
+                                                             nk_warpingprocrustes_pair_f64_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_alignments_grid_f64_serial_t grid;
+        nk_warpingprocrustes_round_open_f64_serial_(views, pair, round, &grid);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_costs_f64_serial_(views, pair, &grid, row);
+            nk_warping_row_open_f64_serial_(&grid, row, 0, pair->columns);
+            nk_warping_stage_f64_skylake_(&grid, row, 0, pair->columns);
+            nk_warping_sweep_f64_serial_(&grid, row, 0, pair->columns);
+        }
+        nk_warpingprocrustes_round_close_f64_serial_(views, pair, &grid);
+    }
+}
+
+/** @copydoc nk_warpingprocrustes_search_f32_serial_ */
+NUMKONG_INLINE void nk_warpingprocrustes_search_f32_skylake_(nk_warpingprocrustes_views_f32_serial_t *views,
+                                                             nk_warpingprocrustes_pair_f32_serial_t *pair) {
+    for (int round = 0; round != nk_warpingprocrustes_rounds_k; ++round) {
+        nk_warpingprocrustes_round_open_f32_serial_(views, pair, round);
+        for (nk_size_t row = 0; row != pair->rows; ++row) {
+            nk_warpingprocrustes_row_f32_t const staging = nk_warpingprocrustes_row_f32_serial_(views, row);
+            nk_warpingprocrustes_stage_f32_skylake_(&staging);
+            nk_warping_sweep_f32_serial_(&views->grid, row);
+        }
+        nk_warpingprocrustes_round_close_f32_serial_(views, pair);
+    }
+}
+
+#if NUMKONG_FAMILY_SHAPES
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f64_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_skylake_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f64_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f64_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f64_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f64_t *results_row = (nk_f64_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f64_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f32_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f64_skylake_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_skylake(void const *const *a_packed, nk_size_t rows,
+                                                                void const *const *b_packed, nk_size_t columns,
+                                                                nk_size_t row_points, nk_size_t column_points,
+                                                                nk_f32_t *results, nk_size_t results_stride,
+                                                                nk_f32_t *rotations, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(stream);
+    if (!rows || !columns) return nk_success_k;
+    nk_warpingprocrustes_views_f32_serial_t views;
+    nk_status_t const status = nk_warpingprocrustes_open_f32_serial_(a_packed, rows, b_packed, columns, row_points,
+                                                                     column_points, workspace, workspace_bytes, &views);
+    if (status != nk_success_k) return status;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)results + row * results_stride);
+        for (nk_size_t column = 0; column != columns; ++column) {
+            nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
+            nk_warpingprocrustes_pair_f32_serial_t pair;
+            if (!nk_warpingprocrustes_pair_open_f16_serial_(a_packed[row], b_packed[column], &views,
+                                                            results_row + column, rotation, &pair))
+                continue;
+            nk_warpingprocrustes_search_f32_skylake_(&views, &pair);
+            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+        }
+    }
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_SHAPES
 
 #if defined(__clang__)
+#pragma STDC FP_CONTRACT DEFAULT
 #pragma clang attribute pop
 #elif defined(__GNUC__)
 #pragma GCC pop_options

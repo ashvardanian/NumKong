@@ -34,6 +34,7 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_NEONHALF // Kernels only: an empty pragma region would fail under -Werror
+#if NUMKONG_FAMILY_EACH
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+fp16"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -43,6 +44,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_each_sum_f16_neonhalf(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // The main loop:
     nk_size_t i = 0;
@@ -70,6 +72,7 @@ NUMKONG_API nk_status_t nk_each_sum_f16_neonhalf(nk_f16_t const *a, nk_f16_t con
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_NEONHALF
 
 #if defined(__cplusplus)

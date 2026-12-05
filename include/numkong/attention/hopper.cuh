@@ -891,6 +891,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_i8_hopper_(
 #pragma endregion Launch
 
 #if NUMKONG_TARGET_HOPPER
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_pack_directory_cuda_ as the Hopper tier's kernel, which its packs launch. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -904,6 +905,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 
 #pragma region Instantiations
 
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_pack_size_simt_(bf16, hopper, 2)
 nk_define_attention_packed_shape_cuda_(bf16, hopper)
 nk_define_attention_pack_cuda_(bf16, hopper, bf16)
@@ -923,18 +925,24 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 }
 nk_define_attention_backward_cuda_(bf16, hopper, bf16, nk_attention_backward_launch_ampere_,
                                    nk_attention_backward_workspace_size_cuda_)
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_pack_size_simt_(e4m3, hopper, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, hopper)
 nk_define_attention_pack_cuda_(e4m3, hopper, e4m3)
 nk_define_attention_packed_simt_(e4m3, hopper, cuda)
+#endif
 
+#if NUMKONG_DTYPE_I8
 nk_define_attention_pack_size_simt_(i8, hopper, 1)
 nk_define_attention_packed_shape_cuda_(i8, hopper)
 nk_define_attention_pack_cuda_(i8, hopper, i8)
 nk_define_attention_packed_simt_(i8, hopper, cuda)
+#endif
 
 #pragma endregion Instantiations
+#endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_HOPPER
 

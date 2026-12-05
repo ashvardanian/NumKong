@@ -192,16 +192,16 @@ void bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
     run_attention_rope<nk_e4m3_k>(env, "attention_rope_e4m3_cuda", nk_attention_rope_e4m3_cuda, backend);
     run_transport_cuda<nk_f32_k>(
         env, "wassersteinprocrustes_packed_f32_cuda", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f32_cuda, nk_wassersteinprocrustes_workspace_size_f32_cuda));
+        with_workspace(nk_wassersteinprocrustes_packed_f32_cuda, nk_wassersteinprocrustes_packed_workspace_f32_cuda));
     run_transport_cuda<nk_f16_k>(
         env, "wassersteinprocrustes_packed_f16_cuda", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f16_cuda, nk_wassersteinprocrustes_workspace_size_f16_cuda));
+        with_workspace(nk_wassersteinprocrustes_packed_f16_cuda, nk_wassersteinprocrustes_packed_workspace_f16_cuda));
     run_transport_cuda<nk_f32_k>(
         env, "gromovwassersteins_packed_f32_cuda", backend,
-        with_workspace(nk_gromovwassersteins_packed_f32_cuda, nk_gromovwassersteins_workspace_size_f32_cuda));
+        with_workspace(nk_gromovwassersteins_packed_f32_cuda, nk_gromovwassersteins_packed_workspace_f32_cuda));
     run_transport_cuda<nk_f16_k>(
         env, "gromovwassersteins_packed_f16_cuda", backend,
-        with_workspace(nk_gromovwassersteins_packed_f16_cuda, nk_gromovwassersteins_workspace_size_f16_cuda));
+        with_workspace(nk_gromovwassersteins_packed_f16_cuda, nk_gromovwassersteins_packed_workspace_f16_cuda));
     run_shapes_packed<nk_f16_k>(env, "rmsds_packed_f16_cuda", backend, nk_rmsds_packed_f16_cuda, {shapes_rmsds_tile_k});
     run_shapes_packed<nk_f32_k>(env, "rmsds_packed_f32_cuda", backend, nk_rmsds_packed_f32_cuda, {shapes_rmsds_tile_k});
     run_shapes_packed<nk_f64_k>(env, "rmsds_packed_f64_cuda", backend, nk_rmsds_packed_f64_cuda, {shapes_rmsds_tile_k});
@@ -210,10 +210,10 @@ void bench_cross_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unus
     run_shapes_packed<nk_f32_k>(env, "hausdorffs_packed_f32_cuda", backend, nk_hausdorffs_packed_f32_cuda,
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(env, "chamfers_packed_f16_cuda", backend,
-                                with_workspace(nk_chamfers_packed_f16_cuda, nk_chamfers_workspace_size_f16_cuda),
+                                with_workspace(nk_chamfers_packed_f16_cuda, nk_chamfers_packed_workspace_f16_cuda),
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f32_k>(env, "chamfers_packed_f32_cuda", backend,
-                                with_workspace(nk_chamfers_packed_f32_cuda, nk_chamfers_workspace_size_f32_cuda),
+                                with_workspace(nk_chamfers_packed_f32_cuda, nk_chamfers_packed_workspace_f32_cuda),
                                 {shapes_flips_tile_k});
     run_benchmark(env, "haversines_packed_f64_cuda<16384x16384>", measure_geodesics_cuda, backend,
                   nk_haversines_pack_size_f64_cuda, nk_haversines_pack_f64_cuda, nk_haversines_packed_f64_cuda,
@@ -232,8 +232,7 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 #if NUMKONG_TARGET_AMPERE
     if (!(enabled & nk_cap_ampere_k)) return;
     run_dots_packed<nk_f64_k>(env, "dots_packed_f64_ampere", nk_dots_pack_size_f64_ampere, nk_dots_pack_f64_ampere,
-                              with_workspace(nk_dots_packed_f64_ampere, nk_dots_packed_workspace_size_f64_ampere),
-                              backend);
+                              with_workspace(nk_dots_packed_f64_ampere, nk_dots_packed_workspace_f64_ampere), backend);
     run_dots_packed<nk_f32_k>(env, "dots_packed_f32_ampere", nk_dots_pack_size_f32_ampere, nk_dots_pack_f32_ampere,
                               nk_dots_packed_f32_ampere, backend);
     run_dots_packed<nk_bf16_k>(env, "dots_packed_bf16_ampere", nk_dots_pack_size_bf16_ampere, nk_dots_pack_bf16_ampere,
@@ -267,9 +266,9 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
     run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_ampere", nk_dots_pack_size_mxfp8e5m2_ampere,
                                     nk_dots_pack_mxfp8e5m2_ampere, nk_dots_packed_mxfp8e5m2_ampere, backend);
 
-    run_dots_symmetric<nk_f64_k>(
-        env, "dots_symmetric_f64_ampere",
-        with_workspace(nk_dots_symmetric_f64_ampere, nk_dots_symmetric_workspace_size_f64_ampere), backend);
+    run_dots_symmetric<nk_f64_k>(env, "dots_symmetric_f64_ampere",
+                                 with_workspace(nk_dots_symmetric_f64_ampere, nk_dots_symmetric_workspace_f64_ampere),
+                                 backend);
     run_dots_symmetric<nk_f32_k>(env, "dots_symmetric_f32_ampere", nk_dots_symmetric_f32_ampere, backend);
     run_dots_symmetric<nk_bf16_k>(env, "dots_symmetric_bf16_ampere", nk_dots_symmetric_bf16_ampere, backend);
     run_dots_symmetric<nk_f16_k>(env, "dots_symmetric_f16_ampere", nk_dots_symmetric_f16_ampere, backend);
@@ -291,7 +290,7 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 
     run_angulars_packed<nk_f64_k>(
         env, "angulars_packed_f64_ampere", nk_dots_pack_size_f64_ampere, nk_dots_pack_f64_ampere,
-        with_workspace(nk_angulars_packed_f64_ampere, nk_angulars_packed_workspace_size_f64_ampere), backend);
+        with_workspace(nk_angulars_packed_f64_ampere, nk_angulars_packed_workspace_f64_ampere), backend);
     run_angulars_packed<nk_f32_k>(env, "angulars_packed_f32_ampere", nk_dots_pack_size_f32_ampere,
                                   nk_dots_pack_f32_ampere, nk_angulars_packed_f32_ampere, backend);
     run_angulars_packed<nk_bf16_k>(env, "angulars_packed_bf16_ampere", nk_dots_pack_size_bf16_ampere,
@@ -319,7 +318,7 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 
     run_angulars_symmetric<nk_f64_k>(
         env, "angulars_symmetric_f64_ampere",
-        with_workspace(nk_angulars_symmetric_f64_ampere, nk_angulars_symmetric_workspace_size_f64_ampere), backend);
+        with_workspace(nk_angulars_symmetric_f64_ampere, nk_angulars_symmetric_workspace_f64_ampere), backend);
     run_angulars_symmetric<nk_f32_k>(env, "angulars_symmetric_f32_ampere", nk_angulars_symmetric_f32_ampere, backend);
     run_angulars_symmetric<nk_bf16_k>(env, "angulars_symmetric_bf16_ampere", nk_angulars_symmetric_bf16_ampere,
                                       backend);
@@ -341,7 +340,7 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 
     run_euclideans_packed<nk_f64_k>(
         env, "euclideans_packed_f64_ampere", nk_dots_pack_size_f64_ampere, nk_dots_pack_f64_ampere,
-        with_workspace(nk_euclideans_packed_f64_ampere, nk_euclideans_packed_workspace_size_f64_ampere), backend);
+        with_workspace(nk_euclideans_packed_f64_ampere, nk_euclideans_packed_workspace_f64_ampere), backend);
     run_euclideans_packed<nk_f32_k>(env, "euclideans_packed_f32_ampere", nk_dots_pack_size_f32_ampere,
                                     nk_dots_pack_f32_ampere, nk_euclideans_packed_f32_ampere, backend);
     run_euclideans_packed<nk_bf16_k>(env, "euclideans_packed_bf16_ampere", nk_dots_pack_size_bf16_ampere,
@@ -369,7 +368,7 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 
     run_euclideans_symmetric<nk_f64_k>(
         env, "euclideans_symmetric_f64_ampere",
-        with_workspace(nk_euclideans_symmetric_f64_ampere, nk_euclideans_symmetric_workspace_size_f64_ampere), backend);
+        with_workspace(nk_euclideans_symmetric_f64_ampere, nk_euclideans_symmetric_workspace_f64_ampere), backend);
     run_euclideans_symmetric<nk_f32_k>(env, "euclideans_symmetric_f32_ampere", nk_euclideans_symmetric_f32_ampere,
                                        backend);
     run_euclideans_symmetric<nk_bf16_k>(env, "euclideans_symmetric_bf16_ampere", nk_euclideans_symmetric_bf16_ampere,
@@ -538,25 +537,25 @@ void bench_cross_blackwell([[maybe_unused]] bench_settings_t const &env, [[maybe
     if (!(enabled & nk_cap_blackwell_k)) return;
     run_dots_packed<nk_bf16_k>(
         env, "dots_packed_bf16_blackwell", nk_dots_pack_size_bf16_blackwell, nk_dots_pack_bf16_blackwell,
-        with_workspace(nk_dots_packed_bf16_blackwell, nk_dots_packed_workspace_size_bf16_blackwell), backend);
+        with_workspace(nk_dots_packed_bf16_blackwell, nk_dots_packed_workspace_bf16_blackwell), backend);
     run_dots_packed<nk_f16_k>(
         env, "dots_packed_f16_blackwell", nk_dots_pack_size_f16_blackwell, nk_dots_pack_f16_blackwell,
-        with_workspace(nk_dots_packed_f16_blackwell, nk_dots_packed_workspace_size_f16_blackwell), backend);
+        with_workspace(nk_dots_packed_f16_blackwell, nk_dots_packed_workspace_f16_blackwell), backend);
     run_dots_packed<nk_e5m2_k>(
         env, "dots_packed_e5m2_blackwell", nk_dots_pack_size_e5m2_blackwell, nk_dots_pack_e5m2_blackwell,
-        with_workspace(nk_dots_packed_e5m2_blackwell, nk_dots_packed_workspace_size_e5m2_blackwell), backend);
+        with_workspace(nk_dots_packed_e5m2_blackwell, nk_dots_packed_workspace_e5m2_blackwell), backend);
     run_dots_packed<nk_e4m3_k>(
         env, "dots_packed_e4m3_blackwell", nk_dots_pack_size_e4m3_blackwell, nk_dots_pack_e4m3_blackwell,
-        with_workspace(nk_dots_packed_e4m3_blackwell, nk_dots_packed_workspace_size_e4m3_blackwell), backend);
+        with_workspace(nk_dots_packed_e4m3_blackwell, nk_dots_packed_workspace_e4m3_blackwell), backend);
     run_dots_packed<nk_e3m2_k>(
         env, "dots_packed_e3m2_blackwell", nk_dots_pack_size_e3m2_blackwell, nk_dots_pack_e3m2_blackwell,
-        with_workspace(nk_dots_packed_e3m2_blackwell, nk_dots_packed_workspace_size_e3m2_blackwell), backend);
+        with_workspace(nk_dots_packed_e3m2_blackwell, nk_dots_packed_workspace_e3m2_blackwell), backend);
     run_dots_packed<nk_e2m3_k>(
         env, "dots_packed_e2m3_blackwell", nk_dots_pack_size_e2m3_blackwell, nk_dots_pack_e2m3_blackwell,
-        with_workspace(nk_dots_packed_e2m3_blackwell, nk_dots_packed_workspace_size_e2m3_blackwell), backend);
+        with_workspace(nk_dots_packed_e2m3_blackwell, nk_dots_packed_workspace_e2m3_blackwell), backend);
     run_dots_packed<nk_e2m1_k>(
         env, "dots_packed_e2m1_blackwell", nk_dots_pack_size_e2m1_blackwell, nk_dots_pack_e2m1_blackwell,
-        with_workspace(nk_dots_packed_e2m1_blackwell, nk_dots_packed_workspace_size_e2m1_blackwell), backend);
+        with_workspace(nk_dots_packed_e2m1_blackwell, nk_dots_packed_workspace_e2m1_blackwell), backend);
     run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_blackwell", nk_dots_pack_size_nvfp4_blackwell,
                                 nk_dots_pack_nvfp4_blackwell, nk_dots_packed_nvfp4_blackwell, backend);
     run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_blackwell", nk_dots_pack_size_mxfp4_blackwell,
@@ -737,7 +736,7 @@ void bench_cross_blackwell([[maybe_unused]] bench_settings_t const &env, [[maybe
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(
         env, "chamfers_packed_f16_blackwell", backend,
-        with_workspace(nk_chamfers_packed_f16_blackwell, nk_chamfers_workspace_size_f16_blackwell),
+        with_workspace(nk_chamfers_packed_f16_blackwell, nk_chamfers_packed_workspace_f16_blackwell),
         {shapes_flips_tile_k});
 #endif // NUMKONG_TARGET_BLACKWELL
 }

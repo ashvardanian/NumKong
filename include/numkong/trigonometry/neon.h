@@ -525,8 +525,10 @@ NUMKONG_INLINE float64x2_t nk_atan2_f64x2_neon_(float64x2_t const ys_inputs, flo
 }
 
 #if NUMKONG_TARGET_NEON
+#if NUMKONG_FAMILY_TRIGONOMETRY
 
 NUMKONG_API nk_status_t nk_trig_sin_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -546,6 +548,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f32_neon(nk_f32_t const *ins, nk_size_t n, n
 }
 
 NUMKONG_API nk_status_t nk_trig_cos_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -565,6 +568,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f32_neon(nk_f32_t const *ins, nk_size_t n, n
 }
 
 NUMKONG_API nk_status_t nk_trig_atan_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -584,6 +588,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f32_neon(nk_f32_t const *ins, nk_size_t n, 
 }
 
 NUMKONG_API nk_status_t nk_trig_sin_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
@@ -603,6 +608,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f64_neon(nk_f64_t const *ins, nk_size_t n, n
 }
 
 NUMKONG_API nk_status_t nk_trig_cos_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
@@ -622,6 +628,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f64_neon(nk_f64_t const *ins, nk_size_t n, n
 }
 
 NUMKONG_API nk_status_t nk_trig_atan_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
@@ -639,6 +646,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f64_neon(nk_f64_t const *ins, nk_size_t n, 
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_TRIGONOMETRY
 
 #endif // NUMKONG_TARGET_NEON
 

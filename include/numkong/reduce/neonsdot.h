@@ -399,9 +399,11 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i4_neonsdot_( //
 }
 
 #if NUMKONG_TARGET_NEONSDOT
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_i8_neonsdot(          //
     nk_i8_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_i8_neonsdot_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -410,6 +412,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i8_neonsdot(          //
 NUMKONG_API nk_status_t nk_reduce_moments_u8_neonsdot(          //
     nk_u8_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_u8_neonsdot_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -418,6 +421,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u8_neonsdot(          //
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_neonsdot(          //
     nk_e2m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_e2m3_neonsdot_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -426,6 +430,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_neonsdot(          //
 NUMKONG_API nk_status_t nk_reduce_moments_u4_neonsdot(            //
     nk_u4x2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
     else if (stride == 1) nk_reduce_moments_contiguous_u4_neonsdot_(data_ptr, count, sum_ptr, sumsq_ptr);
@@ -436,12 +441,14 @@ NUMKONG_API nk_status_t nk_reduce_moments_u4_neonsdot(            //
 NUMKONG_API nk_status_t nk_reduce_moments_i4_neonsdot(            //
     nk_i4x2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
     else if (stride == 1) nk_reduce_moments_contiguous_i4_neonsdot_(data_ptr, count, sum_ptr, sumsq_ptr);
     else nk_reduce_moments_strided_i4_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_NEONSDOT
 

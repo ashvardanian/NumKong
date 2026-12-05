@@ -45,8 +45,10 @@ NUMKONG_INLINE vuint8m4_t nk_popcount_u8m4_rvvbb_(vuint8m4_t v_u8m4) {
 }
 
 #if NUMKONG_TARGET_RVVBB
+#if NUMKONG_FAMILY_SET
 NUMKONG_API nk_status_t nk_hamming_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t count_bytes = n / NUMKONG_BITS_PER_BYTE;
 
@@ -80,6 +82,7 @@ NUMKONG_API nk_status_t nk_hamming_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const 
 
 NUMKONG_API nk_status_t nk_jaccard_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t count_bytes = n / NUMKONG_BITS_PER_BYTE;
 
@@ -123,6 +126,7 @@ NUMKONG_API nk_status_t nk_jaccard_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const 
     *result = (union_count_u32 != 0) ? 1.0f - (nk_f32_t)intersection_count_u32 / (nk_f32_t)union_count_u32 : 0.0f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SET
 
 #endif // NUMKONG_TARGET_RVVBB
 

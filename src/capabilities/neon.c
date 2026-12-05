@@ -16,6 +16,7 @@
 #include "numkong/probability/neon.h"
 #include "numkong/geospatial/neon.h"
 #include "numkong/shapes/neon.h"
+#include "numkong/alignments/neon.h"
 #include "numkong/sparse/neon.h"
 #include "numkong/each/neon.h"
 #include "numkong/trigonometry/neon.h"

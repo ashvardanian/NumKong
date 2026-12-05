@@ -564,15 +564,22 @@ NUMKONG_INLINE nk_dtype_t nk_clearances_output_dtype(nk_dtype_t dtype) {
     return dtype == nk_f32_k ? nk_f32_k : nk_dtype_unknown_k;
 }
 
-/** Returns the error bound of a Haversine central angle in radians, relative to one plus the angle:
- *  3 sines and cosines per unit vector at 3.5 ULP, the Dot2 norms, 2 roots and the arctangent. */
-NUMKONG_INLINE nk_f64_t nk_haversines_error_bound(nk_dtype_t dtype) { return 16 * nk_accumulation_error_bound(dtype); }
+/** Returns the error bound of a Haversine central angle in radians, relative to the angle and,
+ *  as an absolute floor, to one: 3 sines and cosines per unit vector at 3.5 ULP, the Dot2 norms,
+ *  2 roots and the arctangent. */
+NUMKONG_INLINE nk_error_bound_t nk_haversines_error_bound(nk_dtype_t dtype) {
+    nk_f64_t const unit = nk_accumulation_error_bound(dtype);
+    nk_error_bound_t const bound = {16 * unit, 0, 16 * unit};
+    return bound;
+}
 
-/** Returns the error bound of a Vincenty angular distance, in radians: the longitude the
- *  iteration stops within, and 20 roundings on the longest path from the reduced latitudes
- *  through one iteration and the series. */
-NUMKONG_INLINE nk_f64_t nk_vincentys_error_bound(nk_dtype_t dtype) {
-    return NUMKONG_VINCENTY_CONVERGENCE_THRESHOLD_F64 + 20 * nk_accumulation_error_bound(dtype);
+/** Returns the error bound of a Vincenty angular distance, absolute in radians: the longitude the
+ *  iteration stops within, and 20 roundings on the longest path from the reduced latitudes through
+ *  one iteration and the series. */
+NUMKONG_INLINE nk_error_bound_t nk_vincentys_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const bound = {
+        0, 0, NUMKONG_VINCENTY_CONVERGENCE_THRESHOLD_F64 + 20 * nk_accumulation_error_bound(dtype)};
+    return bound;
 }
 
 /**

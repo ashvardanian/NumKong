@@ -57,6 +57,156 @@ enum {
     nk_each_kept_pieces_simt_k = 8,
 };
 
+/** Splits 2 raised to @p x into a polynomial mantissa in [2^−½, 2^½] and @p whole = round(x), for x
+ *  clamped to ±100000, so 2ˣ = mantissa × 2^whole past F32's range: −∞ gives a zero mantissa, and
+ *  +∞ and NaN return themselves, all with a zero exponent. */
+NUMKONG_DEVICE nk_f32_t nk_exp2_split_simt_(nk_f32_t x, int *whole) {
+    *whole = 0;
+    if (!isfinite(x)) return x == __int_as_float(0xFF800000) ? 0.0f : x;
+    nk_f32_t const clamped = fminf(fmaxf(x, -100000.0f), 100000.0f);
+    nk_f32_t const rounded = rintf(clamped);
+    nk_f32_t const reduced = clamped - rounded;
+    nk_f32_t poly = 1.52527338e-5f;
+    poly = fmaf(poly, reduced, 1.54035304e-4f);
+    poly = fmaf(poly, reduced, 1.33335581e-3f);
+    poly = fmaf(poly, reduced, 9.61812910e-3f);
+    poly = fmaf(poly, reduced, 5.55041087e-2f);
+    poly = fmaf(poly, reduced, 2.40226507e-1f);
+    poly = fmaf(poly, reduced, 6.93147181e-1f);
+    poly = fmaf(poly, reduced, 1.0f);
+    *whole = (int)rounded;
+    return poly;
+}
+
+/** 2 to the power of @p reduced + @p reduced_low, for |reduced| ≤ ½, as a head and a low tail
+ *  within about 2⁻⁴⁴, as @c nk_f32_exp2_compensated_serial_ , in explicitly rounded steps. */
+NUMKONG_DEVICE nk_f32_t nk_exp2_compensated_simt_(nk_f32_t reduced, nk_f32_t reduced_low, nk_f32_t *low) {
+    // (ln 2)ᵏ / k! as heads and tails; past k = 6 the tails fall under 2⁻⁴⁴
+    nk_f32_t const heads[12] = {0x1p0f,          0x1.62e43p-1f,   0x1.ebfbep-3f,   0x1.c6b08ep-5f,
+                                0x1.3b2ab6p-7f,  0x1.5d87fep-10f, 0x1.430912p-13f, 0x1.ffcbfcp-17f,
+                                0x1.62c022p-20f, 0x1.b5253ep-24f, 0x1.e4cf52p-28f, 0x1.e8cac8p-32f};
+    nk_f32_t const tails[7] = {
+        0, -0x1.05c61p-29f, -0x1.f4e9c6p-33f, -0x1.1f6be8p-30f, 0x1.f749cep-32f, 0x1.e299ccp-36f, 0x1.f0d8fp-38f};
+    nk_f32_t sum = heads[11], sum_low = 0;
+    for (int degree = 10; degree >= 0; --degree) {
+        nk_f32_t const product = __fmul_rn(sum, reduced);
+        nk_f32_t const product_low = __fadd_rn(fmaf(sum, reduced, -product),
+                                               __fadd_rn(__fmul_rn(sum, reduced_low), __fmul_rn(sum_low, reduced)));
+        nk_f32_t const next = __fadd_rn(heads[degree], product);
+        nk_f32_t const recovered = __fsub_rn(next, heads[degree]);
+        sum_low = __fadd_rn(
+            __fadd_rn(__fsub_rn(heads[degree], __fsub_rn(next, recovered)), __fsub_rn(product, recovered)),
+            __fadd_rn(degree < 7 ? tails[degree] : 0.0f, product_low));
+        sum = next;
+    }
+    nk_f32_t const head = __fadd_rn(sum, sum_low);
+    *low = __fsub_rn(sum_low, __fsub_rn(head, sum));
+    return head;
+}
+
+/** SwiGLU's element, the SiLU of @p gate × @p gate_scale, times @p up × @p output_scale, as
+ *  @c nk_f32_swiglu_scaled_serial_ : factors well inside F32 take the plain formula on the hardware
+ *  exponential; the rest keep their own exponents until one reconstruction, results past F32 are ±∞
+ *  and those inside it finite, and −∞ gates give −0 times the rest. */
+NUMKONG_DEVICE nk_f32_t nk_swiglu_scaled_simt_(nk_f32_t gate, nk_f32_t gate_scale, nk_f32_t up, nk_f32_t output_scale) {
+    nk_f32_t const log2e_low = 1.925963033500011e-8f; // log₂e − NUMKONG_F32_LOG2E_
+    nk_f32_t const scaled = gate * gate_scale;
+    // Within these limits eᶻ, its argument and every product stay normal and within the error bound
+    nk_f32_t const scaled_magnitude = fabsf(scaled), up_magnitude = fabsf(up), output_magnitude = fabsf(output_scale);
+    if (scaled_magnitude <= 4.0f && (scaled_magnitude >= 0x1p-40f || gate == 0) &&
+        ((up_magnitude >= 0x1p-40f && up_magnitude <= 0x1p40f) || up == 0) &&
+        ((output_magnitude >= 0x1p-40f && output_magnitude <= 0x1p40f) || output_scale == 0))
+        return scaled / (1.0f + expf(-scaled)) * up * output_scale;
+    if (scaled == __int_as_float(0xFF800000))
+        return isfinite(up) && isfinite(output_scale)
+                   ? __uint_as_float((__float_as_uint(up) ^ __float_as_uint(output_scale) ^ 0x80000000u) & 0x80000000u)
+                   : __int_as_float(0x7FC00000);
+    nk_i32_t gate_exponent, scale_exponent, up_exponent, output_exponent;
+    nk_f32_t const gate_mantissa = nk_f32_split_simt_(gate, &gate_exponent),
+                   scale_mantissa = nk_f32_split_simt_(gate_scale, &scale_exponent),
+                   up_mantissa = nk_f32_split_simt_(up, &up_exponent),
+                   output_mantissa = nk_f32_split_simt_(output_scale, &output_exponent);
+    // Low parts matter only while eᶻ does
+    int const moderate = scaled_magnitude < 0x1p64f;
+    nk_f32_t const gated = __fmul_rn(gate_mantissa, scale_mantissa);
+    nk_f32_t const scaled_low = moderate ? nk_f32_scale_simt_(fmaf(gate_mantissa, scale_mantissa, -gated),
+                                                              gate_exponent + scale_exponent)
+                                         : 0.0f;
+    int const negative = scaled < 0;
+    nk_f32_t const falling = negative ? scaled : -scaled, falling_low = negative ? scaled_low : -scaled_low;
+    nk_f32_t const power = __fmul_rn(falling, NUMKONG_F32_LOG2E_);
+    // Below 2⁻¹⁰²⁴ eˣ has left F32, and a correction to a clamped split could flip its sign
+    nk_f32_t const power_low = moderate && power > -1024.0f
+                                   ? fmaf(falling_low, NUMKONG_F32_LOG2E_,
+                                          fmaf(falling, log2e_low, fmaf(falling, NUMKONG_F32_LOG2E_, -power)))
+                                   : 0.0f;
+    int decay_exponent;
+    nk_f32_t decay = nk_exp2_split_simt_(power, &decay_exponent);
+    decay = fmaf(decay, power_low * NUMKONG_F32_LN2_, decay);
+    nk_f32_t const tail = nk_f32_scale_simt_(decay, decay_exponent);
+    nk_f32_t const denominator = 1.0f + tail;
+    nk_f32_t numerator = gated * up_mantissa * output_mantissa;
+    nk_i32_t exponent = gate_exponent + scale_exponent + up_exponent + output_exponent;
+    if (negative) numerator *= decay, exponent += decay_exponent;
+    nk_f32_t const quotient = numerator / denominator;
+    nk_i32_t quotient_exponent;
+    nk_f32_split_simt_(quotient, &quotient_exponent);
+    nk_i32_t total = exponent + quotient_exponent;
+    // A rounded quotient can straddle FLT_MAX or the first subnormal's rounding midpoint
+    int const upper = total == 127 || total == 128, lower = total == -151 || total == -150;
+    if (!(upper || lower) || quotient == 0 || !isfinite(quotient)) return nk_f32_scale_simt_(quotient, exponent);
+    // eᶻ, the numerator and the quotient carry their errors into the classification; below
+    // 2⁻¹⁰²⁴, ±∞ included, eᶻ is too small to move a result at either edge
+    nk_f32_t decay_low = 0;
+    nk_f32_t const decay_head = power > -1024.0f ? nk_exp2_compensated_simt_(__fsub_rn(power, nk_f32_t(decay_exponent)),
+                                                                             power_low, &decay_low)
+                                                 : decay;
+    nk_f32_t const tail_head = nk_f32_scale_simt_(decay_head, decay_exponent),
+                   tail_low = nk_f32_scale_simt_(decay_low, decay_exponent);
+    nk_f32_t const compensated_denominator = __fadd_rn(1.0f, tail_head);
+    nk_f32_t const denominator_low = __fadd_rn(__fadd_rn(__fsub_rn(1.0f, compensated_denominator), tail_head),
+                                               tail_low);
+    nk_f32_t product = gated, product_low = fmaf(gate_mantissa, scale_mantissa, -gated);
+    nk_f32_t const factors[3] = {up_mantissa, output_mantissa, negative ? decay_head : 1.0f};
+    nk_f32_t const factor_lows[3] = {0, 0, negative ? decay_low : 0};
+    for (int index = 0; index != 3; ++index) {
+        nk_f32_t const next = __fmul_rn(product, factors[index]);
+        product_low = fmaf(product, factors[index], -next) +
+                      (product_low * factors[index] + product * factor_lows[index]);
+        product = next;
+    }
+    nk_f32_t const head = product / compensated_denominator;
+    nk_f32_t const residual = fmaf(-head, compensated_denominator, product) + product_low - head * denominator_low;
+    nk_i32_t head_exponent;
+    nk_f32_t quotient_mantissa = nk_f32_split_simt_(head, &head_exponent);
+    nk_f32_t quotient_low = residual / compensated_denominator * __int_as_float((127 - head_exponent) << 23);
+    total = exponent + head_exponent;
+    if (total == 128) total = 127, quotient_mantissa *= 2, quotient_low *= 2;
+    if (total > 127) return quotient_mantissa * __int_as_float(0x7F800000);
+    nk_f32_t const magnitude = fabsf(quotient_mantissa);
+    nk_f32_t const magnitude_low = quotient_mantissa < 0 ? -quotient_low : quotient_low;
+    // Half of 2⁻¹⁴⁹ sits at 2 × 2⁻¹⁵¹ and 1 × 2⁻¹⁵⁰, and its ties go to the even zero
+    if (total == -151 || total == -150)
+        return __uint_as_float((__float_as_uint(quotient_mantissa) & 0x80000000u) |
+                               (__fadd_rn(__fsub_rn(magnitude, total == -151 ? 2.0f : 1.0f), magnitude_low) > 0));
+    if (total < 127) return nk_f32_scale_simt_(quotient_mantissa + quotient_low, total);
+    // The numerator meets the overflow midpoint times the denominator in its own scale, as
+    // @c nk_f32_swiglu_scaled_serial_ does
+    nk_f32_t const midpoint = nk_f32_scale_simt_(1.0f, 128 - exponent),
+                   midpoint_low = nk_f32_scale_simt_(1.0f, 103 - exponent);
+    nk_f32_t const product_magnitude = fabsf(product);
+    nk_f32_t const product_magnitude_low = product < 0 ? -product_low : product_low;
+    nk_f32_t const excess = __fadd_rn(__fadd_rn(fmaf(-midpoint, compensated_denominator, product_magnitude),
+                                                __fmul_rn(midpoint_low, compensated_denominator)),
+                                      product_magnitude_low);
+    nk_f32_t const bound = __fsub_rn(__fmul_rn(midpoint, denominator_low), __fmul_rn(midpoint_low, denominator_low));
+    if (excess > bound || (excess == bound && (bound != 0 || negative)))
+        return quotient_mantissa * __int_as_float(0x7F800000);
+    nk_f32_t const rounded = nk_f32_scale_simt_(quotient_mantissa + quotient_low, 127);
+    return isfinite(rounded) ? rounded
+                             : __uint_as_float((__float_as_uint(quotient_mantissa) & 0x80000000u) | 0x7F7FFFFFu);
+}
+
 /** Everything one SwiGLU launch shares, passed by value as the kernels' only argument. */
 typedef struct {
     unsigned char const *gate;
@@ -133,10 +283,10 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f32_simt_(nk_f32_t sum, nk_size_t count,
 }
 
 /** The unit @p scale and the F32 inverse RMS @p factor of @p count 32-bit integers from the merged
- *  F32 sum of their squares, whose mean rounds once from F64 to F32 before adding @p epsilon. */
+ *  F32 sum of their squares, whose mean divides in F32 before adding @p epsilon. */
 NUMKONG_DEVICE void nk_each_inverse_rms_integer_simt_(nk_f32_t sum, nk_size_t count, nk_f32_t epsilon, nk_f32_t *scale,
                                                       nk_f32_t *factor) {
-    nk_f32_t const mean_square = (nk_f32_t)((nk_f64_t)sum / (nk_f64_t)count);
+    nk_f32_t const mean_square = sum / (nk_f32_t)count;
     *scale = 1.0f, *factor = 1.0f / sqrtf(mean_square + epsilon);
 }
 

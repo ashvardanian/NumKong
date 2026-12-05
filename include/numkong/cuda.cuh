@@ -364,51 +364,31 @@ NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __d
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dmul_rn(a, b); }
 NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fmul_rn(a, b); }
 
-/** 2^x to 2⁻²² relative with @c ex2.approx.ftz , flushing results below 2⁻¹²⁶ to zero, and 0
- *  for −∞. */
+/** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
+NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t compensation) {
+    nk_f64_t const total = nk_f64_add_rn_cuda_(sum, compensation);
+    nk_u64_t const magnitude = (nk_u64_t)__double_as_longlong(total) & 0x7FFFFFFFFFFFFFFFull;
+    return magnitude > 0x7FF0000000000000ull ? sum : total;
+}
+
+/** The device twin of @c nk_f64_non_finite_term_ . */
+NUMKONG_DEVICE void nk_f64_non_finite_term_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) {
+    long long const exponent_mask = 0x7FF0000000000000LL;
+    if ((__double_as_longlong(a) & exponent_mask) == exponent_mask ||
+        (__double_as_longlong(b) & exponent_mask) == exponent_mask)
+        *sum = nk_f64_add_rn_cuda_(*sum, nk_f64_mul_rn_cuda_(a, b));
+}
+
+/** 2^x to 2⁻²² relative with @c ex2.approx.ftz , and below 2⁻¹²⁶, where that instruction flushes to
+ *  zero, through the subnormal-preserving @c exp2f ; 0 for −∞. */
 NUMKONG_DEVICE nk_f32_t nk_f32_exp2_cuda_(nk_f32_t exponent) {
+    if (exponent < -126.0f) return exp2f(exponent);
     nk_f32_t power;
     asm("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(power) : "f"(exponent));
     return power;
 }
 
 #pragma endregion Device Primitives
-
-/*  The library defines these once, in `src/capabilities/cuda.cu`; header-only builds define them
- *  here. */
-#if NUMKONG_HEADER_ONLY
-
-NUMKONG_API nk_status_t nk_allocator_init_unified_cuda(nk_allocator_t *allocator) {
-    return nk_allocator_init_unified_cuda_(allocator);
-}
-NUMKONG_API nk_status_t nk_allocator_init_device_cuda(nk_allocator_t *allocator) {
-    return nk_allocator_init_device_cuda_(allocator);
-}
-NUMKONG_API nk_status_t nk_allocator_init_pinned_cuda(nk_allocator_t *allocator) {
-    return nk_allocator_init_pinned_cuda_(allocator);
-}
-
-NUMKONG_API nk_status_t nk_count_devices_cuda(nk_size_t *count) {
-    *count = nk_count_devices_cuda_();
-    return *count ? nk_success_k : nk_missing_gpu_k;
-}
-NUMKONG_API nk_status_t nk_capabilities_detected_cuda(nk_size_t ordinal, nk_capability_t *capabilities) {
-    return nk_capabilities_detected_cuda_(ordinal, capabilities);
-}
-NUMKONG_API nk_status_t nk_stream_init_cuda(nk_size_t ordinal, nk_stream_t *stream) {
-    return nk_stream_init_cuda_(ordinal, stream);
-}
-NUMKONG_API nk_status_t nk_stream_free_cuda(nk_stream_t stream) { return nk_stream_free_cuda_(stream); }
-NUMKONG_API nk_status_t nk_memory_allocate_unified_cuda(nk_size_t bytes, void **pointer, nk_stream_t stream) {
-    return nk_memory_allocate_unified_cuda_(bytes, pointer, stream);
-}
-NUMKONG_API nk_status_t nk_memory_free_unified_cuda(void *pointer, nk_size_t bytes, nk_stream_t stream) {
-    nk_unused_(bytes);
-    return nk_memory_free_unified_cuda_(pointer, stream);
-}
-NUMKONG_API nk_status_t nk_stream_synchronize_cuda(nk_stream_t stream) { return nk_stream_synchronize_cuda_(stream); }
-
-#endif // NUMKONG_HEADER_ONLY
 
 #if defined(__cplusplus)
 } // extern "C"

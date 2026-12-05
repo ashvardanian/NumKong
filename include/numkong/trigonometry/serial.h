@@ -19,39 +19,47 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_TRIGONOMETRY
 
 NUMKONG_API nk_status_t nk_trig_sin_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_sin_f32_serial_(ins[i]);
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_trig_cos_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_cos_f32_serial_(ins[i]);
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_trig_atan_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_atan_f32_serial_(ins[i]);
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_trig_sin_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_sin_f64_serial_(ins[i]);
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_trig_cos_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_cos_f64_serial_(ins[i]);
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_trig_atan_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) outs[i] = nk_atan_f64_serial_(ins[i]);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_trig_sin_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) {
         nk_f32_t angle_f32;
@@ -63,6 +71,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_serial(nk_f16_t const *ins, nk_size_t n,
 }
 
 NUMKONG_API nk_status_t nk_trig_cos_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) {
         nk_f32_t angle_f32;
@@ -74,6 +83,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_serial(nk_f16_t const *ins, nk_size_t n,
 }
 
 NUMKONG_API nk_status_t nk_trig_atan_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t i = 0; i != n; ++i) {
         nk_f32_t value_f32;
@@ -83,6 +93,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f16_serial(nk_f16_t const *ins, nk_size_t n
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_TRIGONOMETRY
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

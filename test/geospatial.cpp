@@ -28,7 +28,7 @@ static std::vector<geospatial_shape_t> geospatial_shapes() {
 
 /** Exact squares of Earth-fixed centimetres against brute force in 64-bit integers. */
 error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
-    error_stats_t stats(0.0);
+    error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
     // Earth-fixed centimetres reach ±6.4e8 on the surface, so their differences fit 32 bits.
     std::uniform_int_distribution<nk_i32_t> coordinate(-680'000'000, 680'000'000);
@@ -63,7 +63,7 @@ error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
 
 /** Dot2 squares of doubles against the double-double sum of exact differences. */
 error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
-    error_stats_t stats(nk_accumulation_error_bound(nk_f64_k));
+    error_stats_t stats(nk_error_bound_t {3 * nk_accumulation_error_bound(nk_f64_k), 0, 0});
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<double> coordinate(-1e7, 1e7);
     nk::vector<nk_f64_t> a, b, results;
@@ -85,9 +85,9 @@ error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
                         f118_t const difference = f118_t(a[row * 3 + axis]) - f118_t(b[column * 3 + axis]);
                         expected = expected + difference * difference;
                     }
-                    // A difference rounds once, its square doubles that: 2 roundings a term.
+                    // A difference rounds once, its square doubles that, and Dot2 rounds the sum
                     stats.accumulate_bounded(f64_t(results[row * shape.columns + column]), expected,
-                                             3 * stats.term_error_bound * static_cast<double>(expected));
+                                             stats.error_bound.relative * to_double(expected));
                 }
         }
     return stats;
@@ -108,7 +108,6 @@ void run_geospatial_cases() {
                     nk_terrain_pack_size_f32_serial, nk_terrain_pack_f32_serial, nk_terrain_heights_packed_f32_serial,
                     nk_clearances_packed_f32_serial);
 
-#if !NUMKONG_HEADER_ONLY
     run_kernel_case("nk_sqeuclideans3d_i32_best", test_sqeuclideans3d_i32, serial,
                     cpu_best<nk_sqeuclideans3d_i32_best>);
     run_kernel_case("nk_sqeuclideans3d_f64_best", test_sqeuclideans3d_f64, serial,
@@ -116,13 +115,21 @@ void run_geospatial_cases() {
     run_kernel_case("nk_haversines_packed_f64_best", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>,
                     serial, nk_haversines_pack_size_f64_serial, nk_haversines_pack_f64_serial,
                     cpu_best<nk_haversines_packed_f64_best>);
+    run_kernel_case("nk_haversines_pack_f64_best", test_geodesics_packed<f64_t, nk_kernel_haversines_packed_k>, serial,
+                    cpu_best<nk_haversines_pack_size_f64_best>, cpu_best<nk_haversines_pack_f64_best>,
+                    cpu_best<nk_haversines_packed_f64_best>);
     run_kernel_case("nk_vincentys_packed_f64_best", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, serial,
                     nk_vincentys_pack_size_f64_serial, nk_vincentys_pack_f64_serial,
+                    cpu_best<nk_vincentys_packed_f64_best>);
+    run_kernel_case("nk_vincentys_pack_f64_best", test_geodesics_packed<f64_t, nk_kernel_vincentys_packed_k>, serial,
+                    cpu_best<nk_vincentys_pack_size_f64_best>, cpu_best<nk_vincentys_pack_f64_best>,
                     cpu_best<nk_vincentys_packed_f64_best>);
     run_kernel_case("nk_clearances_packed_f32_best", test_terrain_packed<f32_t>, serial,
                     nk_terrain_pack_size_f32_serial, nk_terrain_pack_f32_serial, nk_terrain_heights_packed_f32_serial,
                     cpu_best<nk_clearances_packed_f32_best>);
-#endif
+    run_kernel_case("nk_terrain_pack_f32_best", test_terrain_packed<f32_t>, serial,
+                    cpu_best<nk_terrain_pack_size_f32_best>, cpu_best<nk_terrain_pack_f32_best>,
+                    cpu_best<nk_terrain_heights_packed_f32_best>, cpu_best<nk_clearances_packed_f32_best>);
 
 #if NUMKONG_TARGET_NEON
     auto const neon = nk_cap_neon_k;

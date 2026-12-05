@@ -2,7 +2,8 @@
 
 NumKong compares 3D point clouds of any size, with no correspondence between their points, scoring every cloud of one list against every cloud of another.
 The uses are shape search over molecules and conformers, protein structures, and scanned or sampled surfaces.
-Every kind is invariant to rotation, reflection and translation, and between normalized packs to scale as well.
+Warping-Procrustes compares ordered chains instead, like protein backbones or trajectories, and finds their correspondence itself by warping one chain onto the other.
+Every kind is invariant to rotation and translation, the unordered kinds to reflection too, and between normalized packs to scale as well.
 
 Chamfer charges every point the distance to its nearest partner in the other cloud, in both directions, and Hausdorff keeps the worst of those charges:
 
@@ -80,9 +81,39 @@ Rotations are `f32` for every input type, row-major 3 × 3, taking each column c
 `f64` inputs sum the pack's moments, Chamfer's roots, each plan's cost and cross-covariance, and every Gromov-Wasserstein reduction with TwoProd and TwoSum, as the one-to-one `f64` kernels do.
 The transport solver keeps its duals and Gromov-Wasserstein its line search in `f64` for every input type, since a near-tie between two plans otherwise lands the search in a different local optimum.
 
+## Guarantees
+
+Every capability reduces each input type the same way, so the bounds below hold on all of them, between clouds of n and m points with largest norms rₐ and rᵦ:
+
+| Kernel                 | Inputs | Bound                       | Helper                                 | Relative to          |
+| :--------------------- | :----- | :-------------------------- | :------------------------------------- | :------------------- |
+| Chamfer                | `f64`  | 16 · 2⁻⁵¹                   | `nk_chamfers_error_bound`              | the distance         |
+| Chamfer                | `f32`  | (n + m + 16) · 2⁻⁵¹         | `nk_chamfers_error_bound`              | the distance         |
+| Chamfer                | `f16`  | (n + m + 16) · 2⁻²²         | `nk_chamfers_error_bound`              | the distance         |
+| Hausdorff              | `f64`  | 8 · 2⁻⁵¹                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Hausdorff              | `f32`  | 8 · 2⁻⁵¹                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Hausdorff              | `f16`  | 8 · 2⁻²²                    | `nk_hausdorffs_error_bound`            | the distance         |
+| Wasserstein-Procrustes | `f64`  | 56 · 2⁻⁵¹                   | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Wasserstein-Procrustes | `f32`  | (3 · (n + m) + 40) · 2⁻⁵¹   | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Wasserstein-Procrustes | `f16`  | (n + m + 40) · 2⁻²²         | `nk_wassersteinprocrustes_error_bound` | (rₐ + rᵦ)², squared  |
+| Gromov-Wasserstein     | `f64`  | 384 · 2⁻⁵¹                  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Gromov-Wasserstein     | `f32`  | (16 · (n + m) + 288) · 2⁻⁵¹ | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Gromov-Wasserstein     | `f16`  | (4 · (n + m) + 288) · 2⁻²²  | `nk_gromovwassersteins_error_bound`    | (rₐ + rᵦ)², the loss |
+| Warping-Procrustes     | `f64`  | 40 · 2⁻⁵¹                   | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
+| Warping-Procrustes     | `f32`  | (n + m + 40) · 2⁻⁵¹         | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
+| Warping-Procrustes     | `f16`  | (n + m + 40) · 2⁻²²         | `nk_warpingprocrustes_error_bound`     | (rₐ + rᵦ)², squared  |
+| Superposed RMSD        | `f64`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
+| Superposed RMSD        | `f32`  | (n + 16) · 2⁻⁵¹             | `nk_rmsds_error_bound`                 | n × spread², squared |
+| Superposed RMSD        | `f16`  | (n + 16) · 2⁻²²             | `nk_rmsds_error_bound`                 | n × spread², squared |
+
+The squared bounds become the distance's through its root, as either the bound's own root or its ratio to the distance, whichever is smaller.
+Packing moves each point by up to `nk_shapes_pack_error_bound` of its cloud's radius, which the bounds leave out, as kernels on the same packs move no points.
+A rotation entry holds within `nk_shapes_rotation_error_bound`.
+`f64` inputs keep the transport potentials and reduced costs compensated, and every solve ends on a sweep from potentials walked afresh from its plan, so the pricing tolerance in the transport bounds is 16 · 2⁻⁵¹ for `f64` and 2 · (n + m) · 2⁻⁵¹ otherwise, as the transport state is `f64` for every input, which the `f16` rows leave out as far below their `f32` sums.
+
 ## Superposed RMSD
 
-RMSD is the one kind that needs a correspondence, as between the frames of one molecular dynamics trajectory, where every frame holds the same atoms in the same order.
+RMSD is the one kind that needs a given correspondence, as between the frames of one molecular dynamics trajectory, where every frame holds the same atoms in the same order.
 Clustering such a trajectory takes the RMSD of every pair of frames after the best rotation, which with $G = \sum_i \|x_i\|^2$ over a centered frame and $M = \sum_i a_i b_i^T$ is:
 
 $$
@@ -100,10 +131,24 @@ Each kernel sums every frame's $G$ from its packed points, once per tile of 64 f
 | `f32`      | `f64`     | `f64`         | `f32`         | Kabsch rotation, compensated residual pass |
 | `f16`      | `f32`     | `f32`         | `f16`         | $G_a + G_b - 2\lambda$, clamped at zero    |
 
-These are the rules of the one-to-one Kabsch kernels the shapes family replaced.
+These are the rules of the one-to-one Kabsch kernels the shapes family replaced, while the [alignments family](../alignments/README.md) fits one pair of chains through `nk_superposition_*`.
 Folding into $G_a + G_b - 2 \lambda$ cancels to $\sqrt{\varepsilon}$ of the math type once two frames align, which stays below the rounding of `f16` points but not of `f32` or `f64` ones, so those sum $\|a_i - R b_i\|^2$ directly with TwoProd and TwoSum.
 `nk_shapes_pack_f64` writes `f64` packs with the layout of `f32` ones and `f64` points.
 Packing rounds each rotated point once, which moves an RMSD by at most $\sqrt{3} \, u \, (r_a + r_b)$ for the unit roundoff $u$ of the input type and the largest radii $r$ of the packs.
+
+## Ordered Chains
+
+Warping-Procrustes compares ordered chains, whose points follow one another but need not match one to one, like two protein backbones of different lengths.
+`nk_warpingprocrustes_packed_*` reads the packs of `nk_shapes_pack_*`, which keep the point order, and takes each pair in its canonical order, so the result is symmetric.
+It starts from the 4 proper axis flips of the packed frames, and each start runs 3 rounds of an anchored warping path over the squared residuals $\|a_i - (R b_j + t)\|^2$ and a proper rigid fit over that path:
+
+$$
+\text{WP}(A, B) = \min_{R \in SO(3),\, t,\, W} \sqrt{\sum_{(i, j) \in W} \|a_i - (R b_j + t)\|^2}
+$$
+
+Here $W$ is a warping path from the first pair of points to the last, and the kernel reports the best of its 12 rounds, not a proven minimum.
+Two empty chains are at zero and an empty and a non-empty one at infinity.
+The [alignments family](../alignments/README.md) runs the same warping and superposition one pair at a time over the caller's own matrices.
 
 ## Packing
 
@@ -129,6 +174,7 @@ for m in 1 … 8, the sum Σwᵐ, then its twin Σh·wᵐ while oriented or m is
 
 Normalized packing also divides the centered cloud by its RMS distance from the centroid, $s = \sqrt{\operatorname{tr} C}$ over its covariance $C$, before rounding, and keeps $s$ as the scale, which stays 1 for an empty cloud, a single point or coincident points.
 `nk_shapes_unpack_*` restores every input point as $x = s \, Q^T x' + \bar{x}$, rounded once into the input type, so an absolute pack returns its inputs within one storage rounding and a normalized pack its cloud at the original scale.
+`nk_shapes_unpack_f16_to_f32_*` restores an `f16` pack in `f32` instead, rounded once from the pack's `f32` arithmetic, so points past the `f16` range come back finite.
 A rotation between normalized packs takes column cloud $b$ onto row cloud $a$ as $a_i \approx (s_a / s_b) \, R \, (b_j - \bar{b}) + \bar{a}$.
 Every kind compares the packed coordinates, so it sees only shape between normalized packs, and mixing absolute and normalized packs in one call is the caller's choice.
 
@@ -146,7 +192,7 @@ On 200 pools of real molecules the first skips 65% of random candidates and 16% 
 Hausdorff and Chamfer take a `limit` in their output type, by pointer in the public kernels and by value in device bodies.
 A distance up to the limit is exact, and past it a pair may stop early and report a lower bound that also lies past the limit, so infinity scores every pair.
 On walks of real conformers candidates cluster just past the radius, so Hausdorff, which one far point settles, gains the most, and Chamfer, which averages both directions, gains the least.
-SIMD capabilities score Chamfer's two directions in one sweep, keeping the shorter cloud's running minima in a workspace that `nk_chamfers_workspace_size_*` sizes, since $\|a - S b\| = \|b - S a\|$ for every sign pattern $S$.
+SIMD capabilities score Chamfer's two directions in one sweep, keeping the shorter cloud's running minima in a workspace that `nk_chamfers_packed_workspace_*` sizes, since $\|a - S b\| = \|b - S a\|$ for every sign pattern $S$.
 
 Two clouds rotated onto their own principal axes differ by at most a sign per axis, so Hausdorff and Chamfer compare them under the 8 sign patterns instead of searching rotations.
 4 patterns are rotations and 4 are reflections, and all 8 are kept, so mirror images score as equals and the determinant of the returned rotation tells them apart.
@@ -182,7 +228,10 @@ for each flip:
 ```
 
 Apple GPUs have no `f64`, so the `f16` transport kernels on `metal` keep their potentials and gradients in 64-bit fixed point, where sums are exact and a negative reduced cost is never rounding, and `apple10` falls to them.
-A simdgroup solves each pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and its first lane pivoting.
+A simdgroup solves each flip of a pair by the serial network simplex in its own slot of the workspace, its lanes pricing the arcs and moving each pivot's subtree, and its first lane finding the cycle.
+The batched kernels spread a pair's 8 flips over the simdgroups of every threadgroup, and for Wasserstein-Procrustes the last flip to arrive at the pair's counter finishes it with the least flip.
+Gromov-Wasserstein runs its three Frank-Wolfe starts as the items of a second dispatch, each from its flip's plan, and the last start to arrive finishes the pair.
+The simdgroup entries a graph walk calls, `nk_wassersteinprocrustes_simdgroup_packed_f16_metal_` and `nk_gromovwassersteins_simdgroup_packed_f16_metal_`, run one pair on one simdgroup, or on every simdgroup of the threadgroup, which then meet in threadgroup memory.
 Pack tables, packs and outputs are unified memory, and a shared buffer's host address is never its GPU address, so the launcher resolves the allocations the packs lie in, at most 64 per call, and the kernels translate the tables through them.
 
 ### Exact Transport by Network Simplex
@@ -195,16 +244,22 @@ Each alternation round warm-starts from the previous basis, which stays primal f
 
 ### Transport on CUDA
 
-On `cuda`, every block solves one flip of one pair with the serial math types, and the last of a pair's 8 blocks picks the best flip in the serial order.
+On `cuda` and `rocm`, each queued flip runs on 32 lanes with the serial math types, a whole warp, while clouds past one block's reach still take teams of blocks, and the last of a pair's 8 flips to finish picks the best one in the serial order.
+The batched kernels give each flip to a one-warp block, and the warp entries a graph walk calls, `nk_wassersteinprocrustes_warp_packed_f16_cuda_` and `nk_gromovwassersteins_warp_packed_f16_cuda_`, run one pair on one warp, or on every warp of the block, which then meet in shared memory, so a pair scores alike either way.
 Clouds of equal size make an assignment problem, which successive shortest paths solve: Dijkstra over the reduced costs closes one column per step, each thread scanning its columns, and the potentials stay in `f64` like the serial duals.
-Each later round warm-starts from potentials that leave the last plan tight under the new rotation, and returns only the rows a cheaper column now undercuts.
-Clouds of unequal size make staircases of small flows, where one simplex pivot ships what takes shortest paths dozens of steps, so they run the serial network simplex, the block pricing spread over the team and the pivot on one thread.
-Gromov-Wasserstein runs one block per start of each pair after the flips, with the same solvers on the costs $-G$ and the vertex gradient as a sparse product by $D_y$, then a dense one by $D_x$.
+For `f16`, each later round warm-starts from potentials that leave the last plan tight under the new rotation, and returns only the rows a cheaper column now undercuts.
+For `f32`, every solve takes the serial assignment step for step, pricing every row from zero potentials and then a path from each row left free, so tied clouds land in the serial optimum.
+Clouds of unequal size make staircases of small flows, where one simplex pivot ships what takes shortest paths dozens of steps, so they run the serial network simplex, the block pricing spread over the team.
+`f32` Wasserstein-Procrustes starts it from the serial staircase over both clouds in x order, and the other solves from the northwest corner.
+For `f16`, a team of any width also keeps the tree in preorder, so its first thread finds each pivot's cycle and leaving arc and the whole team moves the subtree as one span, while `f32` teams pivot on one thread.
+Gromov-Wasserstein starts from each flip's plan on the warp that solved it, with the same solvers on the costs $-G$ and the vertex gradient as a sparse product by $D_y$, then a dense one by $D_x$: clouds up to 192 points take a block per pair, 8 warps while the pairs leave the device idle and one warp once they fill it, and larger ones run a block per start after the flips.
 A plan never outgrows $n + m$ arcs, so ties of any kind, as in lattices, repeated points or symmetric shapes, solve like any other input: the simplex keeps a spanning tree, and shortest paths ship whole rows between equal clouds.
-The two solvers share one region of shared memory, as a pair runs only one of them.
-The workspace holds pair slots, each a counter and the records of its flips and starts, plus the dense matrices of Gromov-Wasserstein, and a call walks its pairs in launches of as many pairs as it holds slots.
-No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then launches once per class with the shared memory of its largest cloud, and the bytes of a Gromov-Wasserstein workspace grow with the clouds it was sized for, which bounds its launches.
-Pack tables, packs, outputs and workspace are device memory, and a pair beyond what 227 KiB of shared memory holds, 1448 points per side for `f32` and 1719 for `f16`, or beyond its Gromov-Wasserstein workspace, gets a NaN.
+The two solvers share one region of a warp's state, as a pair runs only one of them.
+The workspace holds pair slots, each a counter and the records of its flips and starts, plus the dense matrices of Gromov-Wasserstein, then the warps' states, and a call walks its pairs in chunks of as many pairs as it holds slots.
+No call waits on the device: Wasserstein-Procrustes lists each chunk's pairs on the device by the class of their larger cloud, then one launch takes their flips from a queue word, the largest clouds first, with each warp's state in the workspace, or in shared memory where that keeps as many warps resident.
+Clouds past one block's shared memory take teams of blocks over the workspace instead.
+A launch sizes its states for the larger of `row_points` and `column_points`, refuses a workspace short of that, and takes as many pair slots as the workspace holds beside them, down to one.
+Pack tables, packs, outputs and workspace are device memory, so the host cannot check a pack against its side's size, and a pair above it gets a NaN.
 
 ### Canonical Pair Order
 

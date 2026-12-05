@@ -26,6 +26,7 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_RVVBB // Kernels only: an empty pragma region would fail under -Werror
+#if NUMKONG_FAMILY_DOT
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=+v,+zvbb"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -35,6 +36,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_dot_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t count_bytes = n_bits / NUMKONG_BITS_PER_BYTE;
 
@@ -66,6 +68,7 @@ NUMKONG_API nk_status_t nk_dot_u1_rvvbb(nk_u1x8_t const *a, nk_u1x8_t const *b, 
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_RVVBB
 
 #if defined(__cplusplus)

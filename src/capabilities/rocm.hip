@@ -14,6 +14,7 @@
 #include "numkong/reduce/rocm.cuh"
 #include "numkong/geospatial/rocm.cuh"
 #include "numkong/shapes/rocm.cuh"
+#include "numkong/alignments/rocm.cuh"
 
 extern "C" NUMKONG_API nk_status_t nk_count_devices_rocm(nk_size_t *count) {
     *count = nk_count_devices_rocm_();
@@ -61,6 +62,12 @@ static bool nk_loads_rocm_(void const *kernel) {
     return loads;
 }
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { nk_probe_threads_rocm_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(nk_probe_threads_rocm_k) nk_probe_rocm_kernel_(void) {}
+
 extern "C" NUMKONG_API nk_status_t nk_capabilities_compiled_rocm(nk_size_t ordinal, nk_capability_t *capabilities) {
     int previous = 0;
     *capabilities = 0;
@@ -69,7 +76,7 @@ extern "C" NUMKONG_API nk_status_t nk_capabilities_compiled_rocm(nk_size_t ordin
         nk_unused_(hipGetLastError());
         return nk_device_code_mismatch_k;
     }
-    nk_capability_t compiled = nk_cap_rocm_k * nk_loads_rocm_((void const *)&nk_dots_pack_f64_rocm_kernel_);
+    nk_capability_t compiled = nk_cap_rocm_k * nk_loads_rocm_((void const *)&nk_probe_rocm_kernel_);
 #if NUMKONG_TARGET_CDNA3
     compiled |= nk_cap_cdna3_k * nk_loads_rocm_(nk_probe_cdna3_());
 #endif

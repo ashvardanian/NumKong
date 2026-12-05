@@ -16,5 +16,11 @@
 #include "numkong/spatials/cdna5.cuh"
 #include "numkong/attention/cdna5.cuh"
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { nk_probe_threads_cdna5_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(nk_probe_threads_cdna5_k) nk_probe_cdna5_kernel_(void) {}
+
 /** One of this unit's kernels, which @c nk_capabilities_compiled_rocm asks the runtime to load. */
-extern "C" void const *nk_probe_cdna5_(void) { return (void const *)&nk_dots_pack_bf16_cdna5_kernel_; }
+extern "C" void const *nk_probe_cdna5_(void) { return (void const *)&nk_probe_cdna5_kernel_; }

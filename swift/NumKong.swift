@@ -327,6 +327,7 @@ public enum Status: Int32, Sendable {
     case misaligned = -20
     case packMismatch = -21
     case missingLibrary = -22
+    case unsupported = -23
 
     /// The C spelling, like "unexpected_dimensions".
     public var name: String { String(cString: nk_status_name(nk_status_t(rawValue: rawValue))) }

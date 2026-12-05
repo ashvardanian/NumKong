@@ -5,6 +5,8 @@ It covers dot products, dense distances, geospatial helpers, packed matrix kerne
 
 ## Quickstart
 
+This program scores two `float32` slices, and every result comes back widened to `float64`:
+
 ```go
 package main
 
@@ -46,15 +48,23 @@ You can inspect the runtime SIMD surface from Go.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                                                    | [GoNum][gonum]                                           |
-| :--------------------------- | :----------------------------------------------------------------------------------------- | :------------------------------------------------------- |
-| Operation families           | dots, distances, binary, probability, geospatial, MaxSim                                   | dots, distances, some statistics                         |
-| Precision                    | BFloat16 through sub-byte; automatic widening; Kahan summation; 0 ULP in Float32/Float64   | Float64 only; standard accuracy                          |
-| Runtime SIMD dispatch        | per call, the highest capability the CPU runs and the build holds, across x86, Arm, RISC-V | no runtime dispatch; some hand-written assembly routines |
-| Packed matrix, GEMM-like     | pack once, reuse across query batches via `DotsPackedMatrix`                               | `mat.Dense.Mul` — no persistent packing                  |
-| Symmetric kernels, SYRK-like | skips duplicate pairs, up to 2x speedup for self-distance                                  | no duplicate-pair skipping                               |
-| Memory model                 | slice-based, caller-owned; cGo zero-copy pointer passing                                   | allocates internally in many functions                   |
-| Host-side parallelism        | reusable `WorkerPool` for packed and symmetric batch ops                                   | partial — gonum/optimize has some parallel support       |
+| Feature                      | NumKong                   | [GoNum][gonum]                          |
+| :--------------------------- | :------------------------ | :-------------------------------------- |
+| Operation families           | dots, distances and more¹ | dots, distances, some statistics        |
+| Precision                    | sub-byte to Float64²      | Float64 only                            |
+| Runtime SIMD dispatch        | per call³                 | none, some hand-written assembly        |
+| Packed matrix, GEMM-like     | `DotsPackedMatrix`⁴       | `mat.Dense.Mul`, no persistent packing  |
+| Symmetric kernels, SYRK-like | skips duplicate pairs⁵    | no duplicate-pair skipping              |
+| Memory model                 | caller-owned slices⁶      | allocates internally, in many functions |
+| Host-side parallelism        | reusable `WorkerPool`⁷    | partial, in `gonum/optimize`            |
+
+> ¹ Dots, distances, binary, probability, geospatial and MaxSim.
+> ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ³ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
+> ⁴ Pack once, then reuse the packed form across query batches.
+> ⁵ Up to 2x faster for self-distances.
+> ⁶ cGo passes pointers without copying.
+> ⁷ For packed and symmetric batch operations.
 
 [gonum]: https://github.com/gonum/gonum
 

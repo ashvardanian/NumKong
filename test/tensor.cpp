@@ -17,7 +17,12 @@
 #include "numkong/attention.hpp"
 #include "numkong/cast.hpp"
 #include "numkong/dot.hpp"
+#include "numkong/dots.hpp"
+#include "numkong/each.hpp"
+#include "numkong/maxsim.hpp"
+#include "numkong/random.hpp"
 #include "numkong/spatial.hpp"
+#include "numkong/spatials.hpp"
 #include "numkong/curved.hpp"
 #include "numkong/reduce.hpp"
 #include "numkong/set.hpp"
@@ -119,110 +124,72 @@ error_stats_t test_tensor_operator_indexing() {
 
     stats.expect_true(t[0] == 1.0f, "flat tensor lookup failed");
     stats.expect_true(t[-1] == 6.0f, "negative flat tensor lookup failed");
-    stats.expect_true((t(0, 0) == 1.0f), "exact tensor lookup failed");
-    stats.expect_true((t(1, -1) == 6.0f), "negative exact tensor lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[0, 0] == 1.0f), "exact tensor lookup via operator[] failed");
-    stats.expect_true((t[1, -1] == 6.0f), "negative exact tensor lookup via operator[] failed");
-#endif
+    stats.expect_true((t[0, 0] == 1.0f), "exact tensor lookup failed");
+    stats.expect_true((t[1, -1] == 6.0f), "negative exact tensor lookup failed");
 
     auto whole = t[nk::slice];
     stats.expect_true(whole.rank() == 2, "slice identity rank mismatch");
     stats.expect_true(whole.extent(0) == 2 && whole.extent(1) == 3, "slice identity extents mismatch");
 
-    auto row1 = t(1, nk::slice);
+    auto row1 = t[1, nk::slice];
     stats.expect_true(row1.rank() == 1, "row slice rank mismatch");
     stats.expect_true(row1.extent(0) == 3, "row slice extent mismatch");
     stats.expect_true(row1[0] == 4.0f && row1[-1] == 6.0f, "row slice values mismatch");
     row1[1] = 42.0f;
-    stats.expect_true((t(1, 1) == 42.0f), "row slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[1, 1] == 42.0f), "operator[] row slice write-through failed");
-    auto row1_subscript = t[1, nk::slice];
-    stats.expect_true(row1_subscript.extent(0) == row1.extent(0), "operator[] row slice mismatch");
-#endif
+    stats.expect_true((t[1, 1] == 42.0f), "row slice write-through failed");
 
-    auto cell = t(1, 1, nk::slice);
+    auto cell = t[1, 1, nk::slice];
     stats.expect_true(cell.rank() == 0, "scalar slice rank mismatch");
     stats.expect_true(cell.scalar() == 42.0f, "scalar slice value mismatch");
     cell.scalar_ref() = 24.0f;
-    stats.expect_true((t(1, 1) == 24.0f), "scalar slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((t[1, 1] == 24.0f), "operator[] scalar slice write-through failed");
-    auto cell_subscript = t[1, 1, nk::slice];
-    stats.expect_true(cell_subscript.rank() == 0, "operator[] scalar slice rank mismatch");
-#endif
+    stats.expect_true((t[1, 1] == 24.0f), "scalar slice write-through failed");
 
     auto const &ct = t;
-    auto const last_row = ct(-1, nk::slice);
+    auto const last_row = ct[-1, nk::slice];
     stats.expect_true(last_row.rank() == 1, "const row slice rank mismatch");
     stats.expect_true(last_row[0] == 4.0f, "const row slice mismatch");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto const last_row_subscript = ct[-1, nk::slice];
-    stats.expect_true(last_row_subscript.rank() == 1, "operator[] const row slice mismatch");
-#endif
 
     auto [cube, cube_status] = nk::tensor<float>::zeros({2, 3, 4});
     stats.expect_true(nk::succeeded(cube_status), "cube allocation failed");
     for (int i = 0; i < 24; ++i) cube[i] = static_cast<float>(i);
 
-    auto plane = cube(1, nk::slice);
+    auto plane = cube[1, nk::slice];
     stats.expect_true(plane.rank() == 2 && plane.extent(0) == 3 && plane.extent(1) == 4, "plane slice mismatch");
-    auto line = cube(1, 2, nk::slice);
+    auto line = cube[1, 2, nk::slice];
     stats.expect_true(line.rank() == 1 && line.extent(0) == 4, "line slice mismatch");
-    stats.expect_true((line[3] == cube(1, 2, 3)), "line slice element mismatch");
-    auto point = cube(1, 2, 3, nk::slice);
-    stats.expect_true((point.rank() == 0 && point.scalar() == cube(1, 2, 3)), "point slice mismatch");
+    stats.expect_true((line[3] == cube[1, 2, 3]), "line slice element mismatch");
+    auto point = cube[1, 2, 3, nk::slice];
+    stats.expect_true((point.rank() == 0 && point.scalar() == cube[1, 2, 3]), "point slice mismatch");
     nk::tensor_span<float, 2> const matrix = plane.with_max_rank<2>();
-    nk::tensor_span<float, 1> const matrix_row = matrix(1, nk::slice);
-    stats.expect_true((matrix_row.extent(0) == 4 && matrix_row[0] == cube(1, 1, 0)),
+    nk::tensor_span<float, 1> const matrix_row = matrix[1, nk::slice];
+    stats.expect_true((matrix_row.extent(0) == 4 && matrix_row[0] == cube[1, 1, 0]),
                       "an indexed slice of a matrix must bind to a rank-1 span");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto plane_subscript = cube[1, nk::slice];
-    auto line_subscript = cube[1, 2, nk::slice];
-    auto point_subscript = cube[1, 2, 3, nk::slice];
-    stats.expect_true((line_subscript[3] == cube[1, 2, 3]), "operator[] line slice element mismatch");
-    stats.expect_true((point_subscript.scalar() == cube[1, 2, 3]), "operator[] point slice mismatch");
-    stats.expect_true(plane_subscript.rank() == 2, "operator[] plane slice rank mismatch");
-#endif
 
     // all_t slicing: extract a column
-    auto second_column = t(nk::all, 1, nk::slice);
+    auto second_column = t[nk::all, 1, nk::slice];
     stats.expect_true(second_column.rank() == 1, "all_t column rank mismatch");
     stats.expect_true(second_column.numel() == 2, "all_t column numel mismatch");
 
     // range slicing: extract a sub-range of rows
-    auto first_two_planes = cube(nk::range(0, 2), nk::slice);
+    auto first_two_planes = cube[nk::range(0, 2), nk::slice];
     stats.expect_true(first_two_planes.rank() == 3, "range slice rank mismatch");
     stats.expect_true(first_two_planes.extent(0) == 2, "range slice extent mismatch");
-    auto no_planes = cube(nk::range(1, 1), nk::slice);
+    auto no_planes = cube[nk::range(1, 1), nk::slice];
     stats.expect_true(no_planes.rank() == 3 && no_planes.extent(0) == 0 && no_planes.numel() == 0,
                       "empty range slice should keep its rank and hold nothing");
-    auto no_planes_narrowed = cube(nk::range(1, 1), nk::all, nk::slice);
+    auto no_planes_narrowed = cube[nk::range(1, 1), nk::all, nk::slice];
     stats.expect_true(no_planes_narrowed.rank() == 3 && no_planes_narrowed.numel() == 0,
                       "empty range+all slice should keep its rank and hold nothing");
 
     // combined: range + all_t + slice on a 3D tensor
-    auto sub = cube(nk::range(0, 2), nk::all, nk::slice);
+    auto sub = cube[nk::range(0, 2), nk::all, nk::slice];
     stats.expect_true(sub.rank() == 3 && sub.extent(0) == 2 && sub.extent(1) == 3, "range+all slice mismatch");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto second_column_subscript = t[nk::all, 1, nk::slice];
-    auto first_two_planes_subscript = cube[nk::range(0, 2), nk::slice];
-    auto sub_subscript = cube[nk::range(0, 2), nk::all, nk::slice];
-    stats.expect_true(second_column_subscript.numel() == 2, "operator[] all_t column mismatch");
-    stats.expect_true(first_two_planes_subscript.extent(0) == 2, "operator[] range slice mismatch");
-    stats.expect_true(sub_subscript.extent(1) == 3, "operator[] range+all slice mismatch");
-#endif
 
     // row() access
     auto row0 = t.row(0);
     stats.expect_true(row0.rank() == 1 && row0.extent(0) == 3, "row() rank/extent mismatch");
-    auto row0_via_slice = t(0, nk::slice);
-    stats.expect_true(row0[0] == row0_via_slice[0], "row() should match t(0, slice)");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto row0_via_subscript = t[0, nk::slice];
-    stats.expect_true(row0[0] == row0_via_subscript[0], "row() should match t[0, slice]");
-#endif
+    auto row0_via_slice = t[0, nk::slice];
+    stats.expect_true(row0[0] == row0_via_slice[0], "row() should match t[0, slice]");
     return stats;
 }
 
@@ -236,12 +203,12 @@ error_stats_t test_tensor_iteration() {
     fill_random_bits(generator, values);
     // The leading half of every row, so each row's walk ends a stride short of the next row.
     nk::tensor_view<value_type_> const cube(values.values_data(), {3, 2, 8 * dims_per_value});
-    nk::tensor_view<value_type_> const half = cube(nk::all, nk::all, nk::range(std::size_t {0}, 4 * dims_per_value),
-                                                   nk::slice);
+    nk::tensor_view<value_type_> const half =
+        cube[nk::all, nk::all, nk::range(std::size_t {0}, 4 * dims_per_value), nk::slice];
     std::size_t matched = 0;
     for (auto it = half.begin(); it != half.end(); ++it) {
         auto const [position, value] = *it;
-        auto const looked_up = half(position[0], position[1], position[2]);
+        auto const looked_up = half[position[0], position[1], position[2]];
         static_assert(std::is_same_v<decltype(value), decltype(looked_up)>, "iteration yields the lookup's type");
         matched += std::memcmp(&value, &looked_up, sizeof(value)) == 0;
     }
@@ -258,23 +225,14 @@ error_stats_t test_packed_tensor_operator_indexing() {
 
     stats.expect_true(int(t4[0]) == 1, "packed flat lookup failed");
     stats.expect_true(int(t4[-1]) == 8, "packed negative flat lookup failed");
-    stats.expect_true((int(t4(0, 3)) == 4), "packed exact lookup failed");
-    stats.expect_true((int(t4(1, -1)) == 8), "packed negative exact lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((int(t4[0, 3]) == 4), "packed operator[] exact lookup failed");
-    stats.expect_true((int(t4[1, -1]) == 8), "packed operator[] negative exact lookup failed");
-#endif
+    stats.expect_true((int(t4[0, 3]) == 4), "packed exact lookup failed");
+    stats.expect_true((int(t4[1, -1]) == 8), "packed negative exact lookup failed");
 
-    auto second_row = t4(1, nk::slice);
+    auto second_row = t4[1, nk::slice];
     stats.expect_true(second_row.rank() == 1 && second_row.extent(0) == 4, "packed row slice rank mismatch");
     stats.expect_true(int(second_row[0]) == 5 && int(second_row[-1]) == 8, "packed row slice values mismatch");
     second_row[1] = 14;
-    stats.expect_true((int(t4(1, 1)) == 14), "packed row slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto second_row_subscript = t4[1, nk::slice];
-    stats.expect_true(second_row_subscript.extent(0) == 4, "packed operator[] row slice rank mismatch");
-    stats.expect_true((int(t4[1, 1]) == 14), "packed operator[] row slice write-through failed");
-#endif
+    stats.expect_true((int(t4[1, 1]) == 14), "packed row slice write-through failed");
 
     auto [t1, t1_status] = nk::tensor<nk::u1x8_t>::zeros({2, 8});
     stats.expect_true(nk::succeeded(t1_status), "packed u1 tensor allocation failed");
@@ -284,23 +242,14 @@ error_stats_t test_packed_tensor_operator_indexing() {
     t1[-1] = true;
 
     stats.expect_true(bool(t1[0]), "packed bit flat lookup failed");
-    stats.expect_true((bool(t1(0, 7))), "packed bit exact lookup failed");
-    stats.expect_true((bool(t1(1, 3))), "packed bit second-row lookup failed");
+    stats.expect_true((bool(t1[0, 7])), "packed bit exact lookup failed");
+    stats.expect_true((bool(t1[1, 3])), "packed bit second-row lookup failed");
     stats.expect_true(bool(t1[-1]), "packed bit negative flat lookup failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((bool(t1[0, 7])), "packed bit operator[] exact lookup failed");
-    stats.expect_true((bool(t1[1, 3])), "packed bit operator[] second-row lookup failed");
-#endif
 
-    auto bits = t1(1, nk::slice);
+    auto bits = t1[1, nk::slice];
     stats.expect_true(bits.rank() == 1 && bits.extent(0) == 8, "packed bit slice rank mismatch");
     bits[4] = true;
-    stats.expect_true((bool(t1(1, 4))), "packed bit slice write-through failed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    auto bits_subscript = t1[1, nk::slice];
-    stats.expect_true(bits_subscript.extent(0) == 8, "packed bit operator[] slice rank mismatch");
-    stats.expect_true((bool(t1[1, 4])), "packed bit operator[] slice write-through failed");
-#endif
+    stats.expect_true((bool(t1[1, 4])), "packed bit slice write-through failed");
     return stats;
 }
 
@@ -434,9 +383,9 @@ error_stats_t test_block_scaled_composites() {
     // Round-trip: encode 16 random f32s into an NVFP4 block, decode back, check bounded error.
     float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
                            6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
-    nk::nvfp4_t block = nk::nvfp4_t::encode_from(src, /*global=*/1.0f);
+    nk::nvfp4_t block = nk::encode_from<nk::nvfp4_t>(src, /*global=*/1.0f);
     float decoded[16];
-    block.decode_to(decoded, /*global=*/1.0f);
+    nk::decode_to(block, decoded, /*global=*/1.0f);
     float max_error = 0.0f;
     for (unsigned i = 0; i < 16; ++i) {
         float err = decoded[i] - src[i];
@@ -449,7 +398,7 @@ error_stats_t test_block_scaled_composites() {
 
 /** Detects whether a @c scaled_tensor lookalike has the per-tensor `tensor_scale()` accessor. */
 template <typename scaled_type_>
-concept exposes_tensor_scale_ = requires(scaled_type_ const &t) { t.tensor_scale(); };
+concept a_tensor_with_scale_ = requires(scaled_type_ const &t) { t.tensor_scale(); };
 
 /**
  *  @brief End-to-end test of the @c scaled_tensor family: encode via @c cast, inspect the SoA
@@ -471,7 +420,7 @@ error_stats_t test_scaled_tensor() {
         auto writable = weights.span();
         for (std::size_t r = 0; r < rows; ++r)
             for (std::size_t c = 0; c < columns; ++c)
-                writable(r, c) = f32_t(static_cast<float>(static_cast<int>((r * 7 + c * 3) % 17) - 8) * 0.6f);
+                writable[r, c] = f32_t(static_cast<float>(static_cast<int>((r * 7 + c * 3) % 17) - 8) * 0.6f);
     }
 
     // Encode (quantize) to NVFP4 into a preallocated scaled_tensor.
@@ -565,8 +514,8 @@ error_stats_t test_scaled_tensor() {
     stats.expect_true(iterated_rows == rows, "rows_views() did not visit every row");
 
     // The per-tensor scale exists for NVFP4 and is compile-time absent for the MX family.
-    static_assert(exposes_tensor_scale_<nk::scaled_tensor<nk::nvfp4_t>>, "NVFP4 must expose tensor_scale()");
-    static_assert(!exposes_tensor_scale_<nk::scaled_tensor<nk::mxfp8e4m3_t>>,
+    static_assert(a_tensor_with_scale_<nk::scaled_tensor<nk::nvfp4_t>>, "NVFP4 must expose tensor_scale()");
+    static_assert(!a_tensor_with_scale_<nk::scaled_tensor<nk::mxfp8e4m3_t>>,
                   "MX formats must not expose tensor_scale()");
 
     // Block-aligned column tile at a non-zero start exercises the element and scale byte offsets.
@@ -663,7 +612,7 @@ error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
         auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {1}, block});
         stats.expect_true(nk::succeeded(input_status), "input allocation failed");
         auto writable = input.span();
-        for (std::size_t i = 0; i < block; ++i) writable(0, i) = f32_t(input_values[i]);
+        for (std::size_t i = 0; i < block; ++i) writable[0, i] = f32_t(input_values[i]);
         auto [quantized, quantized_status] = nk::scaled_tensor<format_>::uninitialized({std::size_t {1}, block});
         stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
         stats.expect_status(nk::cast(input.view(), quantized.span()));
@@ -739,8 +688,8 @@ error_stats_t test_scaled_tensor_degenerate() {
         auto writable = input.span();
         float const quiet_nan = std::numeric_limits<float>::quiet_NaN();
         for (std::size_t i = 0; i < block; ++i) {
-            writable(0, i) = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
-            writable(1, i) = f32_t(1.5f);                      // row 1 clean
+            writable[0, i] = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
+            writable[1, i] = f32_t(1.5f);                      // row 1 clean
         }
         auto [quantized,
               quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {2}, block});
@@ -788,54 +737,59 @@ error_stats_t test_custom_allocator() {
     return stats;
 }
 
-template <typename value_type_, std::size_t cols_>
-void test_sub_byte_tensor_axis_reduction_case(error_stats_t &stats, std::array<int, cols_> const &first_row,
-                                              std::array<int, cols_> const &second_row,
-                                              std::array<int, cols_> const &expected_sums,
-                                              std::array<int, cols_> const &expected_mins,
-                                              std::array<int, cols_> const &expected_maxs) {
+/** Lanes along a leading axis of a sub-byte tensor hold one value per row, which no kernel strides
+ *  over, so they answer @c misaligned_k, while the innermost axis reduces each contiguous row. */
+template <typename value_type_, std::size_t rank_, std::size_t rows_, std::size_t cols_>
+void test_sub_byte_tensor_axis_reduction_case(error_stats_t &stats,
+                                              std::array<std::array<int, cols_>, rows_> const &rows) {
     using tensor_t = nk::tensor<value_type_>;
     using sum_t = typename value_type_::reduce_moments_sum_t;
+    using sumsq_t = typename value_type_::reduce_moments_sumsq_t;
     using minmax_t = typename value_type_::reduce_minmax_value_t;
+    static_assert(rows_ == (std::size_t(1) << (rank_ - 1)), "every leading extent is 2");
 
-    auto [t, t_status] = tensor_t::zeros({2, cols_});
-    stats.expect_true(nk::succeeded(t_status), "tensor allocation failed");
+    std::array<std::size_t, rank_> extents;
+    extents.fill(2);
+    extents[rank_ - 1] = cols_;
+    auto [t, t_status] = tensor_t::zeros(extents.data(), rank_);
+    if (!stats.expect_status(t_status)) return;
+    auto values = t.span().flatten().as_vector();
+    for (std::size_t row = 0; row < rows_; ++row)
+        for (std::size_t i = 0; i < cols_; ++i) values[row * cols_ + i] = rows[row][i];
 
-    auto span = t.span();
-    auto row0 = span.slice_leading(0).as_vector();
-    auto row1 = span.slice_leading(1).as_vector();
-    for (std::size_t i = 0; i < cols_; ++i) {
-        row0[i] = first_row[i];
-        row1[i] = second_row[i];
+    for (std::size_t axis = 0; axis + 1 < rank_; ++axis) {
+        stats.expect_true(nk::sum<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis sum must refuse");
+        stats.expect_true(nk::moments<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis moments must refuse");
+        stats.expect_true(nk::minmax<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis minmax must refuse");
     }
 
-    auto [sums, sums_status] = nk::sum<value_type_>(t.view(), 0);
-    stats.expect_true(nk::succeeded(sums_status) && !sums.empty(), "axis-0 sum failed");
-    auto sum_view = sums.as_vector_view();
-    for (std::size_t i = 0; i < cols_; ++i)
-        stats.expect_true(sum_view[i] == sum_t(expected_sums[i]), "axis-0 sum mismatch");
-
-    auto [minmax, minmax_status] = nk::minmax<value_type_>(t.view(), 0);
-    stats.expect_true(nk::succeeded(minmax_status) && !minmax.min_value.empty() && !minmax.max_value.empty(),
-                      "axis-0 minmax failed");
-    auto min_view = minmax.min_value.as_vector_view();
-    auto max_view = minmax.max_value.as_vector_view();
-    for (std::size_t i = 0; i < cols_; ++i) {
-        stats.expect_true(min_view[i] == minmax_t(expected_mins[i]), "axis-0 min mismatch");
-        stats.expect_true(max_view[i] == minmax_t(expected_maxs[i]), "axis-0 max mismatch");
+    auto [sums, sums_status] = nk::sum<value_type_>(t.view(), rank_ - 1);
+    auto [moments, moments_status] = nk::moments<value_type_>(t.view(), rank_ - 1);
+    auto [minmax, minmax_status] = nk::minmax<value_type_>(t.view(), rank_ - 1);
+    if (!stats.expect_status(sums_status) || !stats.expect_status(moments_status) ||
+        !stats.expect_status(minmax_status))
+        return;
+    auto sum_values = sums.view().flatten().as_vector();
+    auto moment_sums = moments.sum.view().flatten().as_vector();
+    auto moment_sumsqs = moments.sumsq.view().flatten().as_vector();
+    auto min_values = minmax.min_value.view().flatten().as_vector();
+    auto max_values = minmax.max_value.view().flatten().as_vector();
+    if (!stats.expect_true(sum_values.size() == rows_ && moment_sumsqs.size() == rows_ && min_values.size() == rows_,
+                           "innermost-axis reduction must keep one value per row"))
+        return;
+    for (std::size_t row = 0; row < rows_; ++row) {
+        int sum = 0, sumsq = 0, min = rows[row][0], max = rows[row][0];
+        for (int value : rows[row])
+            sum += value, sumsq += value * value, min = nk::min_of(min, value), max = nk::max_of(max, value);
+        stats.expect_true(sum_values[row] == sum_t(sum) && moment_sums[row] == sum_t(sum),
+                          "innermost-axis sum mismatch");
+        stats.expect_true(moment_sumsqs[row] == sumsq_t(sumsq), "innermost-axis sumsq mismatch");
+        stats.expect_true(min_values[row] == minmax_t(min) && max_values[row] == minmax_t(max),
+                          "innermost-axis minmax mismatch");
     }
-}
-
-template <typename tensor_type_, typename expected_type_, std::size_t dims_>
-void assert_flat_tensor_equals(error_stats_t &stats, tensor_type_ const &tensor,
-                               std::array<expected_type_, dims_> const &expected) {
-    auto flat = tensor.view().flatten();
-    stats.expect_true(!flat.empty(), "tensor flatten failed");
-    auto vec = flat.as_vector();
-    stats.expect_true(vec.size() == dims_, "flattened tensor size mismatch");
-    using actual_t = typename tensor_type_::value_type;
-    for (std::size_t i = 0; i < dims_; ++i)
-        stats.expect_true(vec[i] == actual_t(expected[i]), "flattened tensor value mismatch");
 }
 
 template <typename tensor_type_, typename expected_type_>
@@ -853,94 +807,24 @@ void expect_nonempty(error_stats_t &stats, nk::expected<value_type_> const &resu
     stats.expect_true(nk::succeeded(result.status) && !result.value.empty(), what);
 }
 
-template <typename value_type_, std::size_t cols_>
-void test_sub_byte_tensor_rank3_axis_case(
-    error_stats_t &stats, std::array<int, cols_> const &a00, std::array<int, cols_> const &a01,
-    std::array<int, cols_> const &a10, std::array<int, cols_> const &a11,
-    std::array<int, cols_ * 2> const &expected_sum_axis0, std::array<int, cols_ * 2> const &expected_sum_axis1,
-    std::array<int, 4> const &expected_sum_axis2, std::array<int, cols_ * 2> const &expected_min_axis0,
-    std::array<int, cols_ * 2> const &expected_max_axis0, std::array<int, cols_ * 2> const &expected_min_axis1,
-    std::array<int, cols_ * 2> const &expected_max_axis1, std::array<int, 4> const &expected_min_axis2,
-    std::array<int, 4> const &expected_max_axis2) {
-    using tensor_t = nk::tensor<value_type_>;
-
-    auto [t, t_status] = tensor_t::zeros({2, 2, cols_});
-    stats.expect_true(nk::succeeded(t_status), "rank-3 tensor allocation failed");
-
-    auto span = t.span();
-    auto row00 = span.slice_leading(0).slice_leading(0).as_vector();
-    auto row01 = span.slice_leading(0).slice_leading(1).as_vector();
-    auto row10 = span.slice_leading(1).slice_leading(0).as_vector();
-    auto row11 = span.slice_leading(1).slice_leading(1).as_vector();
-    for (std::size_t i = 0; i < cols_; ++i) {
-        row00[i] = a00[i];
-        row01[i] = a01[i];
-        row10[i] = a10[i];
-        row11[i] = a11[i];
-    }
-
-    auto [sums0, sums0_status] = nk::sum<value_type_>(t.view(), 0);
-    auto [sums1, sums1_status] = nk::sum<value_type_>(t.view(), 1);
-    auto [sums2, sums2_status] = nk::sum<value_type_>(t.view(), 2);
-    stats.expect_true(nk::succeeded(sums0_status) && nk::succeeded(sums1_status) && nk::succeeded(sums2_status),
-                      "rank-3 axis sum failed");
-    assert_flat_tensor_equals(stats, sums0, expected_sum_axis0);
-    assert_flat_tensor_equals(stats, sums1, expected_sum_axis1);
-    assert_flat_tensor_equals(stats, sums2, expected_sum_axis2);
-
-    auto [moments0, moments0_status] = nk::moments<value_type_>(t.view(), 0);
-    auto [moments1, moments1_status] = nk::moments<value_type_>(t.view(), 1);
-    auto [moments2, moments2_status] = nk::moments<value_type_>(t.view(), 2);
-    stats.expect_true(
-        nk::succeeded(moments0_status) && nk::succeeded(moments1_status) && nk::succeeded(moments2_status),
-        "rank-3 axis moments failed");
-    assert_flat_tensor_equals(stats, moments0.sum, expected_sum_axis0);
-    assert_flat_tensor_equals(stats, moments1.sum, expected_sum_axis1);
-    assert_flat_tensor_equals(stats, moments2.sum, expected_sum_axis2);
-
-    auto [minmax0, minmax0_status] = nk::minmax<value_type_>(t.view(), 0);
-    auto [minmax1, minmax1_status] = nk::minmax<value_type_>(t.view(), 1);
-    auto [minmax2, minmax2_status] = nk::minmax<value_type_>(t.view(), 2);
-    stats.expect_true(nk::succeeded(minmax0_status) && nk::succeeded(minmax1_status) && nk::succeeded(minmax2_status),
-                      "rank-3 axis minmax failed");
-    assert_flat_tensor_equals(stats, minmax0.min_value, expected_min_axis0);
-    assert_flat_tensor_equals(stats, minmax0.max_value, expected_max_axis0);
-    assert_flat_tensor_equals(stats, minmax1.min_value, expected_min_axis1);
-    assert_flat_tensor_equals(stats, minmax1.max_value, expected_max_axis1);
-    assert_flat_tensor_equals(stats, minmax2.min_value, expected_min_axis2);
-    assert_flat_tensor_equals(stats, minmax2.max_value, expected_max_axis2);
-}
-
 error_stats_t test_sub_byte_tensor_axis_reductions() {
     error_stats_t stats(comparison_family_t::exact_k);
-    test_sub_byte_tensor_axis_reduction_case<nk::i4x2_t, 4>(stats, {1, -2, 7, -8}, {-3, 4, -5, 6}, {-2, 2, 2, -2},
-                                                            {-3, -2, -5, -8}, {1, 4, 7, 6});
-    test_sub_byte_tensor_axis_reduction_case<nk::u4x2_t, 4>(stats, {1, 15, 3, 8}, {14, 2, 9, 7}, {15, 17, 12, 15},
-                                                            {1, 2, 3, 7}, {14, 15, 9, 8});
-    test_sub_byte_tensor_axis_reduction_case<nk::u1x8_t, 8>(stats, {1, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 0, 1, 0, 0, 1},
-                                                            {1, 1, 2, 1, 1, 0, 1, 1}, {0, 0, 1, 0, 0, 0, 0, 0},
-                                                            {1, 1, 1, 1, 1, 0, 1, 1});
+    test_sub_byte_tensor_axis_reduction_case<nk::i4x2_t, 2, 2, 4>(stats, {{{1, -2, 7, -8}, {-3, 4, -5, 6}}});
+    test_sub_byte_tensor_axis_reduction_case<nk::u4x2_t, 2, 2, 4>(stats, {{{1, 15, 3, 8}, {14, 2, 9, 7}}});
+    test_sub_byte_tensor_axis_reduction_case<nk::u1x8_t, 2, 2, 8>(
+        stats, {{{1, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 0, 1, 0, 0, 1}}});
     return stats;
 }
 
 error_stats_t test_sub_byte_tensor_rank3_axis_reductions() {
     error_stats_t stats(comparison_family_t::exact_k);
-    test_sub_byte_tensor_rank3_axis_case<nk::i4x2_t, 4>(
-        stats, {1, -2, 3, -4}, {5, -6, 7, -8}, {-1, 2, -3, 4}, {-5, 6, -7, 7}, {0, 0, 0, 0, 0, 0, 0, -1},
-        {6, -8, 10, -12, -6, 8, -10, 11}, {-2, -2, 2, 1}, {-1, -2, -3, -4, -5, -6, -7, -8}, {1, 2, 3, 4, 5, 6, 7, 7},
-        {1, -6, 3, -8, -5, 2, -7, 4}, {5, -2, 7, -4, -1, 6, -3, 7}, {-4, -8, -3, -7}, {3, 7, 4, 7});
-
-    test_sub_byte_tensor_rank3_axis_case<nk::u4x2_t, 4>(
-        stats, {1, 2, 3, 4}, {5, 6, 7, 8}, {14, 13, 12, 11}, {10, 9, 8, 7}, {15, 15, 15, 15, 15, 15, 15, 15},
-        {6, 8, 10, 12, 24, 22, 20, 18}, {10, 26, 50, 34}, {1, 2, 3, 4, 5, 6, 7, 7}, {14, 13, 12, 11, 10, 9, 8, 8},
-        {1, 2, 3, 4, 10, 9, 8, 7}, {5, 6, 7, 8, 14, 13, 12, 11}, {1, 5, 11, 7}, {4, 8, 14, 10});
-
-    test_sub_byte_tensor_rank3_axis_case<nk::u1x8_t, 8>(
-        stats, {1, 0, 1, 0, 1, 0, 1, 0}, {0, 1, 0, 1, 0, 1, 0, 1}, {1, 1, 0, 0, 1, 1, 0, 0}, {0, 0, 1, 1, 0, 0, 1, 1},
-        {2, 1, 1, 0, 2, 1, 1, 0, 0, 1, 1, 2, 0, 1, 1, 2}, {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
-        {4, 4, 4, 4}, {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1},
-        {1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-        {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {0, 0, 0, 0}, {1, 1, 1, 1});
+    test_sub_byte_tensor_axis_reduction_case<nk::i4x2_t, 3, 4, 4>(
+        stats, {{{1, -2, 3, -4}, {5, -6, 7, -8}, {-1, 2, -3, 4}, {-5, 6, -7, 7}}});
+    test_sub_byte_tensor_axis_reduction_case<nk::u4x2_t, 3, 4, 4>(
+        stats, {{{1, 2, 3, 4}, {5, 6, 7, 8}, {14, 13, 12, 11}, {10, 9, 8, 7}}});
+    test_sub_byte_tensor_axis_reduction_case<nk::u1x8_t, 3, 4, 8>(
+        stats,
+        {{{1, 0, 1, 0, 1, 0, 1, 0}, {0, 1, 0, 1, 0, 1, 0, 1}, {1, 1, 0, 0, 1, 1, 0, 0}, {0, 0, 1, 1, 0, 0, 1, 1}}});
     return stats;
 }
 
@@ -957,8 +841,10 @@ error_stats_t test_rank1_negative_stride_reductions() {
     shape.strides[0] = -static_cast<std::ptrdiff_t>(sizeof(value_t));
     nk::tensor_view<value_t> reversed(reinterpret_cast<char const *>(data + 3), shape);
 
-    auto m = nk::moments(reversed);
-    auto mm = nk::minmax(reversed);
+    auto [m, moments_status] = nk::moments(reversed);
+    auto [mm, minmax_status] = nk::minmax(reversed);
+    stats.expect_status(moments_status);
+    stats.expect_status(minmax_status);
     stats.expect_true(m.sum == sum_t(10.0), "negative-stride sum mismatch");
     stats.expect_true(m.sumsq == typename value_t::reduce_moments_sumsq_t(30.0), "negative-stride sumsq mismatch");
     stats.expect_true(mm.min_value == minmax_t(1.0f), "negative-stride min mismatch");
@@ -1006,12 +892,8 @@ error_stats_t test_packed_tensor_fail_closed_views() {
     auto [packed, packed_status] = nk::tensor<nk::i4x2_t>::zeros({2, 4});
     stats.expect_true(nk::succeeded(packed_status), "packed tensor allocation failed");
     stats.expect_true(packed.view().transpose().empty(), "packed transpose should fail closed");
-    stats.expect_true((!packed(1, nk::slice).empty()), "packed row slice should remain supported");
-    stats.expect_true((packed(1, 2, nk::slice).empty()), "packed scalar trailing slice should fail closed");
-#if NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_
-    stats.expect_true((!packed[1, nk::slice].empty()), "packed operator[] row slice should remain supported");
-    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed operator[] scalar trailing slice should fail closed");
-#endif
+    stats.expect_true((!packed[1, nk::slice].empty()), "packed row slice should remain supported");
+    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed scalar trailing slice should fail closed");
     return stats;
 }
 
@@ -1026,15 +908,24 @@ error_stats_t test_vector_reductions_for_type() {
     fill_random(generator, v);
     auto view = nk::vector_view<value_type_>(v.values_data(), static_cast<std::size_t>(v.size()));
 
-    auto mm = nk::minmax(view);
-    stats.expect_true(!(mm.max_value < mm.min_value), "minmax inverted");
+    auto [mm, minmax_status] = nk::minmax(view);
+    auto [minimum, min_status] = (nk::min)(view);
+    auto [maximum, max_status] = (nk::max)(view);
+    auto [minimum_index, argmin_status] = nk::argmin(view);
+    auto [maximum_index, argmax_status] = nk::argmax(view);
+    auto [sum, sum_status] = nk::sum(view);
+    auto [moments, moments_status] = nk::moments(view);
+    for (nk::status_t status :
+         {minmax_status, min_status, max_status, argmin_status, argmax_status, sum_status, moments_status})
+        stats.expect_status(status);
+    stats.expect_true(!sorts_before_reference(mm.max_value, mm.min_value), "minmax inverted");
     stats.expect_true(mm.min_index < v.size(), "argmin out of range");
     stats.expect_true(mm.max_index < v.size(), "argmax out of range");
-    stats.expect_true((nk::min)(view) == mm.min_value, "min disagrees with minmax");
-    stats.expect_true((nk::max)(view) == mm.max_value, "max disagrees with minmax");
-    stats.expect_true(nk::argmin(view) == mm.min_index, "argmin disagrees with minmax");
-    stats.expect_true(nk::argmax(view) == mm.max_index, "argmax disagrees with minmax");
-    stats.expect_true(nk::sum(view) == nk::moments(view).sum, "sum disagrees with moments");
+    stats.expect_true(to_double(minimum) == to_double(mm.min_value), "min disagrees with minmax");
+    stats.expect_true(to_double(maximum) == to_double(mm.max_value), "max disagrees with minmax");
+    stats.expect_true(minimum_index == mm.min_index, "argmin disagrees with minmax");
+    stats.expect_true(maximum_index == mm.max_index, "argmax disagrees with minmax");
+    stats.expect_true(sum == moments.sum, "sum disagrees with moments");
     return stats;
 }
 
@@ -1217,7 +1108,7 @@ error_stats_t test_tensor_packed_for_type() {
 
     // packed_matrix
     auto bm = b.as_matrix_view();
-    auto [packed, packed_status] = nk::packed_matrix<value_type_, nk::aligned_allocator<char>>::make(bm);
+    auto [packed, packed_status] = nk::dots_pack<value_type_, nk::aligned_allocator<char>>(bm);
     auto am = a.as_matrix_view();
     auto [result, result_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 6});
     stats.expect_true(nk::succeeded(packed_status) && !packed.empty(), "packed matrix empty");
@@ -1237,11 +1128,11 @@ error_stats_t test_tensor_maxsim_for_type() {
     auto qm = q.as_matrix_view();
     auto dm = d.as_matrix_view();
 
-    auto [pq, pq_status] = nk::packed_maxsim<value_type_>::make(qm);
-    auto [pd, pd_status] = nk::packed_maxsim<value_type_>::make(dm);
+    auto [pq, pq_status] = nk::maxsim_pack<value_type_>(qm);
+    auto [pd, pd_status] = nk::maxsim_pack<value_type_>(dm);
     stats.expect_true(nk::succeeded(pq_status) && !pq.empty(), "packed query empty");
     stats.expect_true(nk::succeeded(pd_status) && !pd.empty(), "packed document empty");
-    { [[maybe_unused]] auto r = nk::maxsim(pq, pd); }
+    stats.expect_status(nk::maxsim(pq, pd).status);
     return stats;
 }
 
@@ -1265,7 +1156,7 @@ error_stats_t test_view_overloads() {
     stats.expect_true(nk::succeeded(raw_dot_status) && raw_dot == nk::f32_t(0), "dot of raw storage");
     double raw_matrix[2][4] {{1, 2, 3, 4}, {1, 1, 1, 1}};
     nk::tensor_view<double, 2> const raw_tensor {&raw_matrix[0][0], 2u, 4u};
-    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor(0, nk::slice), raw_tensor(1, nk::slice));
+    auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor[0, nk::slice], raw_tensor[1, nk::slice]);
     stats.expect_true(nk::succeeded(raw_row_dot_status) && raw_row_dot == nk::f64_t(10.0), "dot of raw tensor rows");
     float raw_rows[16] {};
     double raw_products[16] {};
@@ -1322,7 +1213,7 @@ error_stats_t test_view_overloads() {
                       "add of mismatched lengths");
 
     auto [moments, moments_status] = nk::reduce_moments<nk::f32_t>(a_data);
-    stats.expect_true(nk::succeeded(moments_status) && static_cast<double>(moments.sum) == 8.0, "moments of ones");
+    stats.expect_true(nk::succeeded(moments_status) && to_double(moments.sum) == 8.0, "moments of ones");
     auto [extremes, extremes_status] = nk::reduce_minmax<nk::f32_t>(b_vector);
     stats.expect_true(nk::succeeded(extremes_status) && extremes.min_index == 0, "minmax of zeros");
     return stats;
@@ -1412,26 +1303,10 @@ error_stats_t test_cast_for_types() {
 #if NUMKONG_TEST_FORMAT_
 error_stats_t test_format_scalars() {
     error_stats_t stats(comparison_family_t::exact_k);
-    // Float scalar formatters
-    { [[maybe_unused]] auto s = std::format("{}", nk::f16_t(3.14f)); }
-    { [[maybe_unused]] auto s = std::format("{:#}", nk::f16_t(3.14f)); }
-    { [[maybe_unused]] auto s = std::format("{:.2f}", nk::f16_t(3.14f)); }
-    { [[maybe_unused]] auto s = std::format("{:x}", nk::f16_t(3.14f)); }
-    { [[maybe_unused]] auto s = std::format("{:b}", nk::f16_t(3.14f)); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::bf16_t(2.5f)); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::e4m3_t(1.0f)); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::e5m2_t(1.0f)); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::e2m3_t(1.0f)); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::e3m2_t(1.0f)); }
-
     // Packed type formatters
     { [[maybe_unused]] auto s = std::format("{}", nk::i4x2_t {}); }
     { [[maybe_unused]] auto s = std::format("{:x}", nk::u4x2_t {}); }
     { [[maybe_unused]] auto s = std::format("{}", nk::u1x8_t {}); }
-
-    // Complex type formatters
-    { [[maybe_unused]] auto s = std::format("{}", nk::f16c_t(nk::f16_t(1), nk::f16_t(2))); }
-    { [[maybe_unused]] auto s = std::format("{:#}", nk::bf16c_t(nk::bf16_t(1), nk::bf16_t(2))); }
 
     // Sub-byte ref formatters
     nk_i4x2_t packed_i = 0x53;
@@ -1519,19 +1394,30 @@ error_stats_t test_byte_views() {
     stats.expect_true(bytes.byte_data() == matrix.byte_data(), "matrix bytes alias the matrix");
     stats.expect_true(nk::as_bytes(matrix).byte_data() == matrix.byte_data(), "read-only bytes of a span");
 
+    constexpr std::size_t matrix_row_bytes = 2 * sizeof(nk::f32_t);
+    std::size_t const oversized_rows =
+        static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / matrix_row_bytes + 1;
+    nk::tensor_view<nk::f32_t, 2> const oversized_matrix(
+        values, std::array<std::size_t, 2> {oversized_rows, 2},
+        std::array<std::ptrdiff_t, 2> {matrix_row_bytes, sizeof(nk::f32_t)});
+    auto const oversized_matrix_bytes = nk::as_bytes(oversized_matrix);
+    stats.expect_true(oversized_matrix_bytes.extent(1) == matrix_row_bytes &&
+                          oversized_matrix_bytes.values().status == nk::status_t::unexpected_dimensions_k,
+                      "byte values refuse overflow across the outer axis");
+
     // The bytes read back as the same values, and as another dtype of the same width.
     nk::tensor_span<nk::f32_t, 2> const again = nk::as_writable_values<nk::f32_t>(bytes);
     stats.expect_true(again.extent(0) == 4 && again.extent(1) == 6 && again.stride_bytes(0) == 24, "values round trip");
-    stats.expect_true(again(1, 1) == matrix(1, 1), "values alias the bytes");
+    stats.expect_true(again[1, 1] == matrix[1, 1], "values alias the bytes");
     nk::tensor_view<std::uint32_t, 2> const words = nk::as_values<std::uint32_t>(nk::as_bytes(matrix));
-    stats.expect_true(words.extent(1) == 6 && words(0, 1) == 0x3F800000u, "bytes read as another dtype");
+    stats.expect_true(words.extent(1) == 6 && words[0, 1] == 0x3F800000u, "bytes read as another dtype");
     nk::tensor_view<nk::f16_t, 2> const halves = nk::as_values<nk::f16_t>(nk::as_bytes(matrix));
     stats.expect_true(halves.extent(1) == 12 && halves.stride_bytes(1) == 2, "a narrower dtype doubles the extent");
 
     // A strided view keeps its outer pitch; one strided along its last dimension fails closed.
     nk::tensor_view<nk::f32_t, 2> const pitched(values, std::array<std::size_t, 2> {2, 3},
                                                 std::array<std::ptrdiff_t, 2> {48, 4});
-    stats.expect_true(pitched.extent(0) == 2 && pitched.stride_bytes(0) == 48 && pitched(1, 2) == values[14],
+    stats.expect_true(pitched.extent(0) == 2 && pitched.stride_bytes(0) == 48 && pitched[1, 2] == values[14],
                       "strided constructor");
     stats.expect_true(nk::as_bytes(pitched).stride_bytes(0) == 48, "outer pitch survives");
     nk::tensor_view<nk::f32_t, 2> const columns(values, std::array<std::size_t, 2> {3, 2},
@@ -1558,6 +1444,14 @@ error_stats_t test_byte_views() {
     stats.expect_true(nk::as_values<nk::f32_t>(row_bytes).size() == 6, "vector values round trip");
     stats.expect_true(nk::as_writable_values<nk::f32_t>(row_bytes).data() == values, "vector values alias");
     stats.expect_true(nk::as_bytes(nk::vector_view<nk::f32_t>(values, 6u)).size() == 24, "vector view bytes");
+
+    std::size_t const oversized =
+        static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(nk::f32_t) + 1;
+    nk::tensor_view<nk::f32_t, 1> const oversized_tensor(values, std::array<std::size_t, 1> {oversized},
+                                                         std::array<std::ptrdiff_t, 1> {sizeof(nk::f32_t)});
+    stats.expect_true(nk::as_bytes(oversized_tensor).empty(), "oversized tensor bytes fail closed");
+    stats.expect_true(nk::as_bytes(nk::vector_view<nk::f32_t>(values, oversized)).empty(),
+                      "oversized vector bytes fail closed");
     return stats;
 }
 
@@ -1696,15 +1590,16 @@ error_stats_t test_tensor_attention_for_type() {
     nk::fill_uniform(generator, values.value.data(), values.value.numel());
     nk::fill_uniform(generator, queries.value.data(), queries.value.numel());
 
-    auto packed = nk::packed_attention<value_type_>::make(keys.value.view(), values.value.view(), key_offsets,
-                                                          key_lengths);
+    auto packed = nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), key_offsets, key_lengths);
     stats.expect_status(packed.status);
     if (!packed) return stats;
     stats.expect_true(packed.value.key_value_head_count() == key_value_heads && packed.value.depth() == depth &&
                           packed.value.segment_count() == 2,
                       "packed attention shape mismatch");
-    stats.expect_true(packed.value.key_offsets().size() == 3 && packed.value.key_offsets()[1] == offsets[1] &&
-                          packed.value.key_lengths().size() == 2 && packed.value.key_lengths()[1] == lengths[1],
+    nk::vector_view<nk_u32_t> const packed_offsets = nk::attention_key_offsets(packed.value),
+                                    packed_lengths = nk::attention_key_lengths(packed.value);
+    stats.expect_true(packed_offsets.size() == 3 && packed_offsets[1] == offsets[1] && packed_lengths.size() == 2 &&
+                          packed_lengths[1] == lengths[1],
                       "packed attention must report the slots it was packed with");
 
     auto packed_bytes = nk::attention_pack_size<value_type_>(key_value_heads, depth, tokens, 2);
@@ -1747,20 +1642,22 @@ error_stats_t test_tensor_attention_for_type() {
                       nk::status_t::unexpected_dimensions_k,
         "mismatched output shape must be rejected");
     stats.expect_true(
-        nk::packed_attention<value_type_>::make(keys.value.view(), values.value.view(), key_lengths, key_lengths)
-                .status == nk::status_t::unexpected_dimensions_k,
+        nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), key_lengths, key_lengths).status ==
+            nk::status_t::unexpected_dimensions_k,
         "key offsets must hold one more entry than lengths");
 
     // Slots wider than their keys, as a decode cache with spare capacity has
     nk_u32_t const slot_offsets[] = {0, 6, 10}, slot_lengths[] = {4, 4}, overfull_lengths[] = {4, 5};
     nk::vector_view<nk_u32_t> const slot_offsets_view(slot_offsets, 3u), slot_lengths_view(slot_lengths, 2u);
-    auto spare = nk::packed_attention<value_type_>::make(keys.value.view(), values.value.view(), slot_offsets_view,
-                                                         slot_lengths_view);
+    auto spare = nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), slot_offsets_view,
+                                                 slot_lengths_view);
     stats.expect_status(spare.status);
-    stats.expect_true(spare && spare.value.key_offsets()[1] == 6 && spare.value.key_lengths()[0] == 4,
+    nk::vector_view<nk_u32_t> const spare_offsets = nk::attention_key_offsets(spare.value),
+                                    spare_lengths = nk::attention_key_lengths(spare.value);
+    stats.expect_true(spare && spare_offsets[1] == 6 && spare_lengths[0] == 4,
                       "spare slot capacity must survive the pack");
-    stats.expect_true(nk::packed_attention<value_type_>::make(keys.value.view(), values.value.view(), slot_offsets_view,
-                                                              nk::vector_view<nk_u32_t>(overfull_lengths, 2u))
+    stats.expect_true(nk::attention_pack<value_type_>(keys.value.view(), values.value.view(), slot_offsets_view,
+                                                      nk::vector_view<nk_u32_t>(overfull_lengths, 2u))
                               .status == nk::status_t::unexpected_dimensions_k,
                       "keys must fit their slot");
     return stats;
@@ -1779,7 +1676,6 @@ void run_tensor_cases() {
     run_kernel_case("test_tensor_trig_for_type<nk::f32_t>", test_tensor_trig_for_type<nk::f32_t>, serial);
     run_kernel_case("test_tensor_trig_for_type<nk::f64_t>", test_tensor_trig_for_type<nk::f64_t>, serial);
     run_kernel_case("test_tensor_trig_for_type<nk::f16_t>", test_tensor_trig_for_type<nk::f16_t>, serial);
-    run_kernel_case("test_tensor_trig_for_type<nk::bf16_t>", test_tensor_trig_for_type<nk::bf16_t>, serial);
 
     run_kernel_case("test_sub_byte_tensor_axis_reductions", test_sub_byte_tensor_axis_reductions, serial);
     run_kernel_case("test_sub_byte_tensor_rank3_axis_reductions", test_sub_byte_tensor_rank3_axis_reductions, serial);

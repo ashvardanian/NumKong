@@ -196,6 +196,11 @@ error_stats_t test_cast_pairs(cast_t kernel) {
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
         for (nk_dtype_t const from_type : dtypes) {
             fill_random_bits(generator, source);
+            // Signaling NaNs, seldom drawn at random, keep payloads wherever serial does
+            if (from_type == nk_bf16_k || from_type == nk_bf16c_k) {
+                nk_u16_t const signaling[2] = {0x7F81, 0xFFBF};
+                std::memcpy(source.raw_values_data(), signaling, sizeof(signaling));
+            }
             for (nk_dtype_t const to_type : dtypes) {
                 if (from_type == nk_u1_k && nk_dtype_family(to_type) == nk_dtype_family_int_k) continue;
                 std::memset(target.raw_values_data(), 0, capacity);
@@ -207,6 +212,36 @@ error_stats_t test_cast_pairs(cast_t kernel) {
                 if (!stats.expect_status(backend.synchronize())) return stats;
                 std::size_t const to_bytes = count * nk_dtype_bits(to_type) / NUMKONG_BITS_PER_BYTE;
                 for (std::size_t i = 0; i < to_bytes; ++i) stats.accumulate(target[i], reference[i]);
+            }
+        }
+
+    // BF16 widens by a shift to F32, and quieted with its payload to F64: signaling NaNs at both
+    // payload ends and signs, a quiet NaN and infinity, 13 values for tails, aligned and one off
+    nk_u16_t const codes[5] = {0x7F81, 0xFF81, 0x7FBF, 0x7FC1, 0x7F80};
+    nk_u64_t const widened_f64[5] = {0x7FF8200000000000ull, 0xFFF8200000000000ull, 0x7FFFE00000000000ull,
+                                     0x7FF8200000000000ull, 0x7FF0000000000000ull};
+    std::size_t const codes_count = 13;
+    for (std::size_t const shift : {std::size_t(0), std::size_t(1)})
+        for (nk_dtype_t const from_type : {nk_bf16_k, nk_bf16c_k}) {
+            std::size_t const lanes = from_type == nk_bf16c_k ? 2 : 1;
+            nk_dtype_t const wides[2] = {lanes == 2 ? nk_f32c_k : nk_f32_k, lanes == 2 ? nk_f64c_k : nk_f64_k};
+            for (nk_dtype_t const to_type : wides) {
+                std::size_t const lane_bytes = nk_dtype_bits(to_type) / NUMKONG_BITS_PER_BYTE / lanes;
+                std::byte *const from = reinterpret_cast<std::byte *>(source.raw_values_data()) + shift * 2 * lanes;
+                std::byte *const to = reinterpret_cast<std::byte *>(target.raw_values_data()) +
+                                      shift * lane_bytes * lanes;
+                for (std::size_t lane = 0; lane < codes_count * lanes; ++lane)
+                    std::memcpy(from + lane * 2, codes + lane % 5, 2);
+                std::memset(target.raw_values_data(), 0, capacity);
+                backend.call(kernel, static_cast<void const *>(from), from_type, static_cast<void *>(to), to_type,
+                             codes_count);
+                if (!stats.expect_status(backend.synchronize())) return stats;
+                for (std::size_t lane = 0; lane < codes_count * lanes; ++lane) {
+                    nk_u64_t widened = 0;
+                    std::memcpy(&widened, to + lane * lane_bytes, lane_bytes);
+                    nk_u64_t const expected = lane_bytes == 4 ? nk_u64_t(codes[lane % 5]) << 16 : widened_f64[lane % 5];
+                    stats.expect_true(widened == expected, "a BF16 code widened to other bits than its constant");
+                }
             }
         }
     return stats;

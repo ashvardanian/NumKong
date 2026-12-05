@@ -38,7 +38,7 @@ name = "numkong"
 path = "rust/numkong.rs"
 
 [package.metadata.docs.rs]
-features = ["parallel"] # Every feature but `cuda` and `rocm`, which need a GPU toolkit
+features = ["parallel"] # Every feature but `cuda`, `rocm` and `metal`, which need a GPU toolkit
 rustdoc-args = ["--cfg", "docsrs"]
 
 [build-dependencies]
@@ -53,13 +53,15 @@ rpath = false     # On some systems, setting this to false can help with optimiz
 [features]
 default = ["alloc"]
 alloc = []
-cuda = []
-rocm = []
+cuda = ["std"]
+metal = ["std"]
+rocm = ["std"]
 parallel = ["dep:forkunion", "std"]
 std = ["alloc"]
 
 [dependencies]
-forkunion = { version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", optional = true }
+# The rev USearch, UStore, UCall and UForm pin, so a crate depending on both resolves one ForkUnion source.
+forkunion = { version = "4.0.0-rc.1", git = "https://github.com/ashvardanian/ForkUnion", rev = "77e367475a12d8895ffcbd73e2ec63fde7ad4eb7", optional = true }
 
 [dev-dependencies]
 half = { version = "2.6.0" }

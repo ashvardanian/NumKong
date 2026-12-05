@@ -176,16 +176,21 @@
 #endif
 
 #if defined(_MSC_VER)
-#define NUMKONG_INLINE __forceinline static
+#define NUMKONG_INLINE   __forceinline static
 #define NUMKONG_OUTLINED __declspec(noinline) static
 #elif defined(__clang__)
-#define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ __attribute__((always_inline)) NUMKONG_C_INLINE_
+#define NUMKONG_INLINE   NUMKONG_MAYBE_UNUSED_ __attribute__((always_inline)) NUMKONG_C_INLINE_
 #define NUMKONG_OUTLINED NUMKONG_MAYBE_UNUSED_ __attribute__((noinline)) static
 #else
 
 /** GCC checks @c always_inline at the call as written, so a generic caller outside a target region
- *  needs plain inline. */
+ *  needs plain inline. On Arm, @c noclone keeps IPA-CP from cloning a helper around an SME caller's
+ *  vector length, outside the SVE target that constant needs. */
+#if defined(__aarch64__) && !defined(__CUDACC__)
+#define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ __attribute__((noclone)) NUMKONG_C_INLINE_
+#else
 #define NUMKONG_INLINE NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_
+#endif
 #define NUMKONG_OUTLINED NUMKONG_MAYBE_UNUSED_ __attribute__((noinline)) static
 #endif
 
@@ -344,6 +349,139 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 /** 0 folds each dispatch table to its best kernel; 1, the default, keeps every compiled one. */
 #if !defined(NUMKONG_MULTIVERSIONED)
 #define NUMKONG_MULTIVERSIONED 1
+#endif
+
+/** 0 leaves the kernel family out of the library; 1, the default, compiles it. */
+#if !defined(NUMKONG_FAMILY_ALIGNMENTS)
+#define NUMKONG_FAMILY_ALIGNMENTS 1
+#endif
+#if !defined(NUMKONG_FAMILY_DOT)
+#define NUMKONG_FAMILY_DOT 1
+#endif
+#if !defined(NUMKONG_FAMILY_DOTS)
+#define NUMKONG_FAMILY_DOTS 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPATIALS)
+#define NUMKONG_FAMILY_SPATIALS 1
+#endif
+#if !defined(NUMKONG_FAMILY_SETS)
+#define NUMKONG_FAMILY_SETS 1
+#endif
+#if !defined(NUMKONG_FAMILY_MAXSIM)
+#define NUMKONG_FAMILY_MAXSIM 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPATIAL)
+#define NUMKONG_FAMILY_SPATIAL 1
+#endif
+#if !defined(NUMKONG_FAMILY_CURVED)
+#define NUMKONG_FAMILY_CURVED 1
+#endif
+#if !defined(NUMKONG_FAMILY_SET)
+#define NUMKONG_FAMILY_SET 1
+#endif
+#if !defined(NUMKONG_FAMILY_SPARSE)
+#define NUMKONG_FAMILY_SPARSE 1
+#endif
+#if !defined(NUMKONG_FAMILY_PROBABILITY)
+#define NUMKONG_FAMILY_PROBABILITY 1
+#endif
+#if !defined(NUMKONG_FAMILY_ATTENTION)
+#define NUMKONG_FAMILY_ATTENTION 1
+#endif
+#if !defined(NUMKONG_FAMILY_GEOSPATIAL)
+#define NUMKONG_FAMILY_GEOSPATIAL 1
+#endif
+#if !defined(NUMKONG_FAMILY_SHAPES)
+#define NUMKONG_FAMILY_SHAPES 1
+#endif
+#if !defined(NUMKONG_FAMILY_EACH)
+#define NUMKONG_FAMILY_EACH 1
+#endif
+#if !defined(NUMKONG_FAMILY_REDUCE)
+#define NUMKONG_FAMILY_REDUCE 1
+#endif
+#if !defined(NUMKONG_FAMILY_TRIGONOMETRY)
+#define NUMKONG_FAMILY_TRIGONOMETRY 1
+#endif
+
+/** 0 leaves the dtype's kernels out of the library; 1, the default, compiles them. */
+#if !defined(NUMKONG_DTYPE_F64)
+#define NUMKONG_DTYPE_F64 1
+#endif
+#if !defined(NUMKONG_DTYPE_F32)
+#define NUMKONG_DTYPE_F32 1
+#endif
+#if !defined(NUMKONG_DTYPE_F16)
+#define NUMKONG_DTYPE_F16 1
+#endif
+#if !defined(NUMKONG_DTYPE_BF16)
+#define NUMKONG_DTYPE_BF16 1
+#endif
+#if !defined(NUMKONG_DTYPE_E4M3)
+#define NUMKONG_DTYPE_E4M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_E5M2)
+#define NUMKONG_DTYPE_E5M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_E2M3)
+#define NUMKONG_DTYPE_E2M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_E3M2)
+#define NUMKONG_DTYPE_E3M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_F64C)
+#define NUMKONG_DTYPE_F64C 1
+#endif
+#if !defined(NUMKONG_DTYPE_F32C)
+#define NUMKONG_DTYPE_F32C 1
+#endif
+#if !defined(NUMKONG_DTYPE_F16C)
+#define NUMKONG_DTYPE_F16C 1
+#endif
+#if !defined(NUMKONG_DTYPE_BF16C)
+#define NUMKONG_DTYPE_BF16C 1
+#endif
+#if !defined(NUMKONG_DTYPE_I64)
+#define NUMKONG_DTYPE_I64 1
+#endif
+#if !defined(NUMKONG_DTYPE_I32)
+#define NUMKONG_DTYPE_I32 1
+#endif
+#if !defined(NUMKONG_DTYPE_I16)
+#define NUMKONG_DTYPE_I16 1
+#endif
+#if !defined(NUMKONG_DTYPE_I8)
+#define NUMKONG_DTYPE_I8 1
+#endif
+#if !defined(NUMKONG_DTYPE_U64)
+#define NUMKONG_DTYPE_U64 1
+#endif
+#if !defined(NUMKONG_DTYPE_U32)
+#define NUMKONG_DTYPE_U32 1
+#endif
+#if !defined(NUMKONG_DTYPE_U16)
+#define NUMKONG_DTYPE_U16 1
+#endif
+#if !defined(NUMKONG_DTYPE_U8)
+#define NUMKONG_DTYPE_U8 1
+#endif
+#if !defined(NUMKONG_DTYPE_I4)
+#define NUMKONG_DTYPE_I4 1
+#endif
+#if !defined(NUMKONG_DTYPE_U4)
+#define NUMKONG_DTYPE_U4 1
+#endif
+#if !defined(NUMKONG_DTYPE_U1)
+#define NUMKONG_DTYPE_U1 1
+#endif
+#if !defined(NUMKONG_DTYPE_E2M1)
+#define NUMKONG_DTYPE_E2M1 1
+#endif
+#if !defined(NUMKONG_DTYPE_UE8M0)
+#define NUMKONG_DTYPE_UE8M0 1
+#endif
+#if !defined(NUMKONG_DTYPE_UE4M3)
+#define NUMKONG_DTYPE_UE4M3 1
 #endif
 
 /*  Compiling for 64-bit Arm: NUMKONG_ARCH_ARM64_
@@ -1359,6 +1497,16 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #if !defined(__clang__)
 #pragma GCC pop_options
 #endif
+/*  GCC's `altivec.h` defines @c bool, @c vector and @c pixel in every C mode; kernels spell
+ *  @c __vector and @c __bool. Before C23 the undef also drops `stdbool.h`'s @c bool, so it comes
+ *  back when that header came first. */
+#undef bool
+#undef vector
+#undef pixel
+#if !defined(__cplusplus) && defined(__bool_true_false_are_defined) && \
+    (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+#define bool _Bool
+#endif
 #endif
 #if NUMKONG_ARCH_WASM_V128_
 #include <wasm_simd128.h>
@@ -1439,14 +1587,7 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #endif
 #endif
 
-/*  AltiVec defines @c bool, @c vector, and @c pixel as macros, which conflict with C++. We use
- *  @c __vector directly in our code, so undef the problematic macros. */
 #if NUMKONG_ARCH_PPC64_POWERVSX_
-#ifdef __cplusplus
-#undef bool
-#undef vector
-#undef pixel
-#endif
 typedef __vector unsigned char nk_vu8x16_t;
 typedef __vector unsigned short nk_vu16x8_t;
 typedef __vector unsigned int nk_vu32x4_t;
@@ -1487,6 +1628,12 @@ typedef __vector double nk_vf64x2_t;
 #define nk_at_least_(n)
 #else
 #define nk_at_least_(n) static n
+#endif
+
+#if defined(__cplusplus)
+#include <limits> // `std::numeric_limits`
+#else
+#include <math.h> // `NAN`
 #endif
 
 #ifdef __cplusplus
@@ -1552,6 +1699,9 @@ typedef signed char nk_i8_t;
 
 /** Unsigned 8-bit integer. Range: [0, 255]. */
 typedef unsigned char nk_u8_t;
+
+/** A byte of raw memory, the unit pointers into buffers and workspaces step by. */
+typedef unsigned char nk_byte_t;
 
 /** Signed 16-bit integer. Range: [−32 768, +32 767]. */
 typedef signed short nk_i16_t;
@@ -1799,12 +1949,9 @@ typedef enum {
  *  @brief Outcome of every NumKong call that can fail: zero on success, negative when nothing was
  *      written. Positive values are reserved for results written with a caveat.
  *
- *  Statuses fall into three categories, with no interruptions or defects to report. Resources:
- *  @c nk_bad_alloc_k, @c nk_missing_gpu_k, @c nk_device_code_mismatch_k, @c nk_missing_kernel_k
- *  and @c nk_missing_library_k. Input: @c nk_unexpected_dimensions_k,
- *  @c nk_device_memory_mismatch_k and @c nk_misaligned_k. State: @c nk_pack_mismatch_k. Any verb
- *  that allocates, binds a device or touches a file may also return a Resources status. A verb's
- *  own block lists only what its contract adds.
+ *  Statuses fall into three categories, with no interruptions or defects to report: Resources,
+ *  Input and State. Any verb that allocates, binds a device or touches a file may also return a
+ *  Resources status. A verb's own block lists only what its contract adds.
  */
 typedef enum NUMKONG_NODISCARD_ {
 
@@ -1837,6 +1984,9 @@ typedef enum NUMKONG_NODISCARD_ {
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
     nk_missing_library_k = -22,
+
+    /** The build's @c NUMKONG_FAMILIES or @c NUMKONG_DTYPES leave out this kernel. */
+    nk_unsupported_k = -23,
 } nk_status_t;
 
 /** Default alignment in bytes for host allocations. */
@@ -1855,6 +2005,22 @@ typedef struct nk_allocator_t {
     nk_free_t free;
     void *handle;
 } nk_allocator_t;
+
+/** The scratch a call can use. It accepts @c smallest_bytes, any size from @c fastest_bytes up,
+ *  and, when @c bytes_per_slot is not zero, every size between them, running one more unit of
+ *  work at once per @c bytes_per_slot above @c smallest_bytes. Allocating @c fastest_bytes runs
+ *  at full speed. */
+typedef struct nk_workspace_t {
+
+    /** The default to allocate; 0 when the call never takes scratch. */
+    nk_size_t fastest_bytes;
+
+    /** The least accepted; 0 when a slower path runs without scratch. */
+    nk_size_t smallest_bytes;
+
+    /** Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes. */
+    nk_size_t bytes_per_slot;
+} nk_workspace_t;
 
 /** The cells of a rows × columns grid a kernel visits, by their distance from the diagonal: column
  *  c of row r is visible when r − subdiagonals ≤ c ≤ r + superdiagonals, each side unbounded at
@@ -1922,6 +2088,7 @@ NUMKONG_CONSTEXPR char const *nk_status_name_(nk_status_t status) {
     case nk_misaligned_k: return "misaligned operand";
     case nk_pack_mismatch_k: return "packed by another capability";
     case nk_missing_library_k: return "the NumKong library is not linked; call a capability's kernel or link it";
+    case nk_unsupported_k: return "the build leaves out this kernel's family or dtype";
     }
     return "an unrecognized status";
 }
@@ -2279,11 +2446,11 @@ NUMKONG_CONSTEXPR nk_size_t nk_dtype_bits(nk_dtype_t dtype) {
 }
 
 /**
- *  @brief Returns the rounding error each term may add to a sum kept in @p dtype, relative to the
- *      terms' magnitudes: |result − exact| ≤ (roundings + 1) · bound · Σ|terms|.
+ *  @brief Returns the unit roundoff u of arithmetic kept in @p dtype, the relative error of a
+ *      single rounding in it.
  *
- *  Floats get their unit roundoff with two bits of slack for matrix units that truncate; integer
- *  sums are exact. Kernel families derive their bounds from it, like @c nk_dot_error_bound.
+ *  Floats get two bits of slack for matrix units that truncate; integer arithmetic is exact. Kernel
+ *  families derive their bounds from it, like @c nk_dot_error_bound.
  */
 NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
     switch (dtype) {
@@ -2293,6 +2460,35 @@ NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
     case nk_f32c_k: return 0x1p-22;
     default: return 0;
     }
+}
+
+/** The error a correct kernel may make, where M is the magnitude its oracle tracks, Σ|terms| for
+ *  sums: |result − exact| ≤ relative × |exact| + magnitude × M + absolute. */
+typedef struct nk_error_bound_t {
+
+    /** Per |exact|: roundings after the reduction, and a compensated sum's final one. */
+    nk_f64_t relative;
+
+    /** Per tracked magnitude: the reduction's γ(n), or γ(n)² when compensated. */
+    nk_f64_t magnitude;
+
+    /** A floor: function behaviour near zero, solver tolerances. */
+    nk_f64_t absolute;
+} nk_error_bound_t;
+
+/** Higham's γ(n) = n × u / (1 − n × u) bounds n roundings of unit roundoff @p unit up to n × u = ½.
+ *  Past it, 2²ⁿᵘ − 1 bounds their (1 − u)⁻ⁿ − 1, taken linearly between powers of two, which stays
+ *  finite, grows with n and meets γ's 1 at ½. */
+NUMKONG_CONSTEXPR nk_f64_t nk_error_gamma_(nk_f64_t count, nk_f64_t unit) {
+    nk_f64_t const roundings = count * unit;
+    if (roundings <= 0.5) return roundings / (1 - roundings);
+    // (1 − u)⁻ⁿ ≤ 2²ⁿᵘ for u ≤ ½, and 2ᶠ ≤ 1 + f for f in [0, 1]
+    nk_f64_t const exponent = 2 * roundings;
+    if (!(exponent < 1024)) return NUMKONG_F64_INF;
+    nk_u32_t const whole = (nk_u32_t)exponent;
+    nk_f64_t power = 1;
+    for (nk_u32_t doubling = 0; doubling < whole; ++doubling) power *= 2;
+    return power * (1 + (exponent - whole)) - 1;
 }
 
 /** Canonical name of a data type - the spelling bindings parse and interchange formats carry;
@@ -2902,19 +3098,55 @@ NUMKONG_CONSTEXPR int nk_size_span_checked_(nk_size_t count, nk_size_t stride, n
 
 NUMKONG_CONSTEXPR nk_f32_t nk_f32_abs_(nk_f32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_f64_t nk_f64_abs_(nk_f64_t x) { return x < 0 ? -x : x; }
+
+/** Quiet NaNs from each language's standard library, so they stay constant expressions. */
+#if defined(__cplusplus)
+NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return std::numeric_limits<nk_f64_t>::quiet_NaN(); }
+NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return std::numeric_limits<nk_f32_t>::quiet_NaN(); }
+#else
+NUMKONG_CONSTEXPR nk_f64_t nk_f64_nan_(void) { return (nk_f64_t)NAN; }
+NUMKONG_CONSTEXPR nk_f32_t nk_f32_nan_(void) { return NAN; }
+#endif
 NUMKONG_CONSTEXPR nk_i64_t nk_i32_abs_(nk_i32_t x) { return x < 0 ? -x : x; }
 NUMKONG_CONSTEXPR nk_u32_t nk_u32_abs_(nk_u32_t x) { return x; }
 
-/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN. */
-NUMKONG_CONSTEXPR nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compensation) NUMKONG_STREAMABLE_ {
-    nk_f32_t total = sum + compensation;
-    return total == total ? total : sum;
+/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN,
+ *  read from the total's bits, which fast-math flags can't fold. */
+NUMKONG_INLINE nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compensation) NUMKONG_STREAMABLE_ {
+    nk_f32_t const total = sum + compensation;
+    nk_u32_t bits;
+    nk_copy_bytes_(&bits, &total, sizeof(bits));
+    return (bits & 0x7FFFFFFFu) > 0x7F800000u ? sum : total;
 }
 
-/** Adds @p compensation to @p sum, or returns @p sum when overflow turned the compensation NaN. */
-NUMKONG_CONSTEXPR nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compensation) NUMKONG_STREAMABLE_ {
-    nk_f64_t total = sum + compensation;
-    return total == total ? total : sum;
+/** @copydoc nk_f32_compensated_sum_ */
+NUMKONG_INLINE nk_f64_t nk_f64_compensated_sum_(nk_f64_t sum, nk_f64_t compensation) NUMKONG_STREAMABLE_ {
+    nk_f64_t const total = sum + compensation;
+    nk_u64_t bits;
+    nk_copy_bytes_(&bits, &total, sizeof(bits));
+    return (bits & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull ? sum : total;
+}
+
+/** Adds a × b when either is non-finite, the only terms that decide a dot holding one: their exact
+ *  real-number sum, the same on every tier, ignores finite terms. Plain IEEE summation can differ,
+ *  when finite partial sums overflow before the non-finite terms arrive. */
+NUMKONG_INLINE void nk_f64_non_finite_term_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) NUMKONG_STREAMABLE_ {
+    nk_fui64_t a_bits, b_bits;
+    a_bits.f = a, b_bits.f = b;
+    nk_u64_t const exponent_mask = 0x7FF0000000000000ull;
+    if ((a_bits.u & exponent_mask) == exponent_mask || (b_bits.u & exponent_mask) == exponent_mask) *sum += a * b;
+}
+
+/** The transport pricing tolerance relative to (r_a + r_b)², in F64 roundoff, and its count of
+ *  roundings: 16 for compensated F64 potentials, else twice @p points roundings for the path sums
+ *  and one per lift or pivot, as the exit re-walks potentials from the plan. F16 potentials are
+ *  exact 64-bit fixed point, whose grid unit sits under 1/128 of this tolerance, and keep it to
+ *  break ties alike. */
+NUMKONG_CONSTEXPR nk_size_t nk_shapes_transport_roundings_(nk_dtype_t dtype, nk_size_t points) {
+    return dtype == nk_f64_k ? 16 : 2 * points;
+}
+NUMKONG_CONSTEXPR nk_f64_t nk_shapes_transport_tolerance_(nk_dtype_t dtype, nk_size_t points) {
+    return (nk_f64_t)nk_shapes_transport_roundings_(dtype, points) * nk_accumulation_error_bound(nk_f64_k);
 }
 
 /** Extract low (bits 0-3) unsigned nibble from packed u4x2 byte. */

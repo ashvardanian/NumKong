@@ -183,9 +183,11 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e2m3_sierra_( //
 }
 
 #if NUMKONG_TARGET_SIERRA
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_i8_sierra(        //
     nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t stride_elements = stride / sizeof(nk_i8_t);
     int aligned = (stride % sizeof(nk_i8_t) == 0);
@@ -211,6 +213,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i8_sierra(        //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_strided_u8_sierra_(            //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride_elements, //
@@ -239,9 +242,11 @@ NUMKONG_INLINE void nk_reduce_moments_strided_u8_sierra_(            //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_u8_sierra(        //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t stride_elements = stride / sizeof(nk_u8_t);
     int aligned = (stride % sizeof(nk_u8_t) == 0);
@@ -266,6 +271,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u8_sierra(        //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_sierra_(            //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride_elements, //
@@ -316,9 +322,11 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_sierra_(            //
     *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
 }
 
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_sierra(        //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum, nk_f32_t *sumsq, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t stride_elements = stride / sizeof(nk_e2m3_t);
     int aligned = (stride % sizeof(nk_e2m3_t) == 0);
@@ -342,6 +350,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_sierra(        //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_SIERRA
 

@@ -47,6 +47,10 @@ def dots_symmetric(a: np.ndarray) -> np.ndarray:
 | `u4`       | `u32`       | 4-bit unsigned integers, packed nibble pairs     |
 | `u1`       | `u32`       | 1-bit binary packed octets, popcount of AND      |
 
+`nk_dots_pack_transposed_*` packs a B stored as depth rows of columns values, the layout of a plain A × B product, for `f32`, `f16` and `bf16` on every CPU capability that packs them.
+`nk_dots_packed_gradients_*` is the training gradient of the packed B: for `bf16` and `f16` inputs it sums the `f32` gradient of C times A over the rows into an `f32` gradient of B, in row order, on serial, Haswell, Skylake and NEON.
+The gradient of A is then a packed product of C's gradient against B packed through `nk_dots_pack_transposed_*`.
+
 ## Guarantees
 
 Every capability sums each input group the same way, so `nk_dot_error_bound` holds on all of them:
@@ -77,7 +81,8 @@ Row grouping (`group_size=16`) zero-pads partial groups at matrix edges for unif
 
 `nk_dots_packed_f32_haswell`, `nk_dots_packed_f32_skylake`, `nk_dots_packed_f32_neon` use a 4×4 tile kernel with 16 accumulators to handle ~80% of the work.
 A 1×8 tile kernel with 8 accumulators handles edge rows that don't fill a full 4-row tile.
-No depth blocking is used — the kernel relies on hardware prefetch for streaming A/B access patterns.
+The shared tiles use no depth blocking and rely on hardware prefetch for streaming A and B.
+`nk_dots_packed_bf16_neonbfdot` walks depth in 2048-value panels, so four packed B columns stay in L1 across 64 rows, and blocks of up to three rows take 8 columns at a time over the whole depth.
 Row loads are amortized across multiple dot products: each A row is loaded once and multiplied against 4 B columns per tile pass.
 
 ### Folding Block Scales into Operands

@@ -470,6 +470,52 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_best(nk_e4m3_t const *gate, nk_e4m3_
                                                  nk_stream_t stream);
 
 /**
+ *  @brief Gradients of the fused SwiGLU of @c nk_each_swiglu_f32_best, in F32, from its inputs.
+ *
+ *  With z = @p gate_scale × @p gate, σ = 1 / (1 + e⁻ᶻ) and t = @p output_scale × @p y_gradient,
+ *  @p up_gradient receives t × z × σ and @p gate_gradient receives t × up × @p gate_scale × σ ×
+ *  (1 + z × (1 − σ)), where 1 − σ is taken as e⁻ᶻ × σ, so it does not cancel. A NULL @p up is
+ *  plain SiLU with a unit up, and leaves @p up_gradient unwritten.
+ *
+ *  @param[in] gate The gate input matrix of shape @p rows by @p columns.
+ *  @param[in] up The up input matrix, same shape as @p gate; NULL for plain SiLU.
+ *  @param[in] y_gradient The F32 gradient of the forward's output, same shape as @p gate.
+ *  @param[out] gate_gradient The F32 gradient of @p gate, same shape.
+ *  @param[out] up_gradient The F32 gradient of @p up, same shape; NULL when @p up is.
+ *  @param[in] rows The number of rows in each matrix.
+ *  @param[in] columns The number of columns in each matrix.
+ *  @param[in] gate_stride The row stride of @p gate in bytes.
+ *  @param[in] up_stride The row stride of @p up in bytes.
+ *  @param[in] y_gradient_stride The row stride of @p y_gradient in bytes.
+ *  @param[in] gate_gradient_stride The row stride of @p gate_gradient in bytes.
+ *  @param[in] up_gradient_stride The row stride of @p up_gradient in bytes.
+ *  @param[in] gate_scale The gate scale the forward multiplied every gate element by.
+ *  @param[in] output_scale The output scale the forward multiplied every result by.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_best(
+    nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_best(
+    nk_f16_t const *gate, nk_f16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_best(
+    nk_bf16_t const *gate, nk_bf16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream);
+
+/**
  *  @brief Grouped RMSNorm: y = x × rsqrt(mean(x²) + epsilon) × gamma.
  *
  *  Scaling x leaves y unchanged but for @p epsilon, so FP8 codes need no input scale: pass epsilon
@@ -514,6 +560,59 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_best(nk_e4m3_t const *x, nk_f32_t c
                                                   nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                   nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                   nk_capability_t capabilities, nk_stream_t stream);
+
+/**
+ *  @brief Gradients of the grouped RMSNorm of @c nk_each_rmsnorm_f32_best, in F32, from its input.
+ *
+ *  With s = rsqrt(mean(x²) + epsilon) per group and g = gamma ⊙ dy for dy = @p y_gradient, the
+ *  input's gradient @p x_gradient is s × g − x × s³ × Σ(g × x) / columns, and @p gamma_gradient
+ *  receives the sum of dy × x × s over every row and group of the call, overwriting what it held.
+ *  Both sums of a group run in F64 for F32 inputs and in F32 otherwise.
+ *
+ *  Threads that each take 256 rows into a @p gamma_gradient row of their own, then fold those rows
+ *  in order with @c nk_each_sum_f32_best, get bits that do not depend on the thread count.
+ *
+ *  @param[in] x The forward's input; each row holds @p groups separately normalized vectors.
+ *  @param[in] gamma Per-column gain, length @p columns, shared by groups and rows; NULL is unit.
+ *  @param[in] y_gradient The F32 gradient of the forward's output, the shape of @p x.
+ *  @param[out] x_gradient The F32 gradient of @p x, the shape of @p x.
+ *  @param[out] gamma_gradient The F32 gradient of @p gamma over this call's rows, or NULL.
+ *  @param[in] rows Number of rows in the matrices.
+ *  @param[in] groups Number of independent normalization groups per row.
+ *  @param[in] columns Number of columns per group.
+ *  @param[in] x_stride Row stride of @p x in bytes; groups pack @p columns apart.
+ *  @param[in] y_gradient_stride Row stride of @p y_gradient in bytes.
+ *  @param[in] x_gradient_stride Row stride of @p x_gradient in bytes.
+ *  @param[in] epsilon The forward's variance epsilon.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_capability_t capabilities,
+                                                           nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_best(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_capability_t capabilities,
+                                                           nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_best(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                            nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                            nk_size_t columns, nk_size_t x_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                            nk_f32_t epsilon, nk_capability_t capabilities,
+                                                            nk_stream_t stream);
 
 /**
  *  @brief Grouped RMSNorm of dot products back into the type they multiplied:
@@ -590,6 +689,47 @@ NUMKONG_API nk_status_t nk_each_rmscast_u8_best(nk_u32_t const *x, nk_f32_t cons
                                                 nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                 nk_size_t y_stride, nk_f32_t epsilon, nk_capability_t capabilities,
                                                 nk_stream_t stream);
+
+/**
+ *  @brief Softmax cross-entropy of each row of logits against its target class, with the gradient.
+ *
+ *  Each row streams once through chunks of 256 logits, keeping lane-wise running maxima and sums
+ *  rescaled once per chunk, for @p log_sum_exp = log Σ exp(logits) and loss = @p log_sum_exp −
+ *  logits[target]. The gradient, scale × (softmax(logits) − one_hot(target)) for the scale
+ *  @p gradient_scale, is written while the row is still in cache. Targets not below @p classes are
+ *  ignored, with a zero loss and a zero gradient row. Rows whose logits are all −∞ give a loss of
+ *  +∞, a log-sum-exp of −∞ and a gradient of minus the scale at the target alone, and a NaN logit
+ *  makes all three NaN.
+ *
+ *  @param[in] logits The logits matrix of shape @p rows by @p classes.
+ *  @param[in] targets The target class of each row, @p rows of them.
+ *  @param[out] losses The loss of each row, @p rows of them, or NULL.
+ *  @param[out] log_sum_exp The log-sum-exp of each row, @p rows of them, or NULL.
+ *  @param[out] logits_gradient The F32 gradient of @p logits, its shape; may alias F32 @p logits,
+ *      or be NULL.
+ *  @param[in] rows The number of rows.
+ *  @param[in] classes The number of logits in each row.
+ *  @param[in] logits_stride The row stride of @p logits in bytes.
+ *  @param[in] logits_gradient_stride The row stride of @p logits_gradient in bytes.
+ *  @param[in] gradient_scale Multiplies every gradient, like 1 / rows for the mean loss.
+ *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
+ */
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_best(nk_f32_t const *logits, nk_u32_t const *targets, nk_f32_t *losses,
+                                                      nk_f32_t *log_sum_exp, nk_f32_t *logits_gradient, nk_size_t rows,
+                                                      nk_size_t classes, nk_size_t logits_stride,
+                                                      nk_size_t logits_gradient_stride, nk_f32_t gradient_scale,
+                                                      nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_best(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                       nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                       nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                       nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                       nk_f32_t gradient_scale, nk_capability_t capabilities,
+                                                       nk_stream_t stream);
 
 /** @copydoc nk_each_scale_f64_best */
 NUMKONG_API nk_status_t nk_each_scale_f64_serial(nk_f64_t const *a, nk_size_t n, nk_f64_t const *alpha,
@@ -1115,6 +1255,63 @@ NUMKONG_API nk_status_t nk_each_blend_e3m2_neon(nk_e3m2_t const *a, nk_e3m2_t co
 NUMKONG_API nk_status_t nk_each_fma_e3m2_neon(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_e3m2_t const *c, nk_size_t n,
                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e3m2_t *result,
                                               nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_neon(nk_f32_t const *gate, nk_f32_t const *up,
+                                                          nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                          nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t gate_stride, nk_size_t up_stride,
+                                                          nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                          nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                          nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_neon(nk_f16_t const *gate, nk_f16_t const *up,
+                                                          nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                          nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t gate_stride, nk_size_t up_stride,
+                                                          nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                          nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                          nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_neon(nk_bf16_t const *gate, nk_bf16_t const *up,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                           nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t gate_stride, nk_size_t up_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                           nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                           nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_neon(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_neon(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_neon(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                            nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                            nk_size_t columns, nk_size_t x_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                            nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_neon(nk_f32_t const *logits, nk_u32_t const *targets, nk_f32_t *losses,
+                                                      nk_f32_t *log_sum_exp, nk_f32_t *logits_gradient, nk_size_t rows,
+                                                      nk_size_t classes, nk_size_t logits_stride,
+                                                      nk_size_t logits_gradient_stride, nk_f32_t gradient_scale,
+                                                      nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_neon(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                       nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                       nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                       nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                       nk_f32_t gradient_scale, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONFHM
@@ -1320,6 +1517,61 @@ NUMKONG_API nk_status_t nk_each_rmscast_i8_serial(nk_i32_t const *x, nk_f32_t co
 NUMKONG_API nk_status_t nk_each_rmscast_u8_serial(nk_u32_t const *x, nk_f32_t const *gamma, nk_u8_t *y, nk_size_t rows,
                                                   nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                   nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_serial(nk_f32_t const *gate, nk_f32_t const *up,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                            nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                            nk_size_t gate_stride, nk_size_t up_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                            nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                            nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_serial(nk_f16_t const *gate, nk_f16_t const *up,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+                                                            nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns,
+                                                            nk_size_t gate_stride, nk_size_t up_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride,
+                                                            nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+                                                            nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_serial(
+    nk_bf16_t const *gate, nk_bf16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_serial(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                             nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                             nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                             nk_size_t columns, nk_size_t x_stride,
+                                                             nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                             nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_serial(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                             nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                             nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                             nk_size_t columns, nk_size_t x_stride,
+                                                             nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                             nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_serial(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                              nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                              nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, nk_u32_t const *targets,
+                                                        nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                        nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                        nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                        nk_f32_t gradient_scale, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                         nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                         nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                         nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                         nk_f32_t gradient_scale, nk_stream_t stream);
 
 #if NUMKONG_TARGET_HASWELL
 /** @copydoc nk_each_swiglu_f32_best */
@@ -1377,6 +1629,57 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_haswell(nk_f64_t const *x, nk_f32_t 
                                                     nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_haswell(
+    nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_haswell(
+    nk_f16_t const *gate, nk_f16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_haswell(
+    nk_bf16_t const *gate, nk_bf16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_haswell(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                              nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                              nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_haswell(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                              nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                              nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_haswell(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                               nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                               nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                               nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                               nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_haswell(nk_f32_t const *logits, nk_u32_t const *targets,
+                                                         nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                         nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                         nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                         nk_f32_t gradient_scale, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_haswell(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                          nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                          nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                          nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                          nk_f32_t gradient_scale, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
@@ -1435,6 +1738,57 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_skylake(nk_f64_t const *x, nk_f32_t 
                                                     nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_skylake(
+    nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_skylake(
+    nk_f16_t const *gate, nk_f16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_swiglu_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_skylake(
+    nk_bf16_t const *gate, nk_bf16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_skylake(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                              nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                              nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_skylake(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                              nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                              nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                              nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                              nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_skylake(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                               nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                               nk_f32_t *gamma_gradient, nk_size_t rows,
+                                                               nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
+                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                               nk_f32_t epsilon, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_skylake(nk_f32_t const *logits, nk_u32_t const *targets,
+                                                         nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                         nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                         nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                         nk_f32_t gradient_scale, nk_stream_t stream);
+/** @copydoc nk_each_crossentropy_f32_best */
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_skylake(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                          nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                          nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                          nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                          nk_f32_t gradient_scale, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_GENOA
@@ -1448,6 +1802,13 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_genoa(nk_e4m3_t const *x, nk_f32_t 
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream);
+/** @copydoc nk_each_rmsnorm_gradients_f32_best */
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_genoa(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                             nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                             nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                             nk_size_t columns, nk_size_t x_stride,
+                                                             nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                             nk_f32_t epsilon, nk_stream_t stream);
 #endif // NUMKONG_TARGET_GENOA
 
 #if NUMKONG_TARGET_HASWELL
@@ -2607,12 +2968,15 @@ NUMKONG_INLINE nk_dtype_t nk_each_scale_input_dtype(nk_dtype_t dtype) {
 }
 
 /** Returns the error bound of elementwise scale, blend and FMA before their results round into
- *  @p dtype: zero for integers, which match exactly, and else per @c nk_accumulation_error_bound
- *  of their coefficients. */
-NUMKONG_INLINE nk_f64_t nk_each_error_bound(nk_dtype_t dtype) {
+ *  @p dtype, per @c nk_accumulation_error_bound of their coefficients: up to 2 roundings of each
+ *  product they sum, and one of the sum. Integers match exactly. */
+NUMKONG_INLINE nk_error_bound_t nk_each_error_bound(nk_dtype_t dtype) {
     nk_dtype_family_t const family = nk_dtype_family(dtype);
-    if (family == nk_dtype_family_int_k || family == nk_dtype_family_uint_k) return 0;
-    return nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
+    nk_f64_t const unit = family == nk_dtype_family_int_k || family == nk_dtype_family_uint_k
+                              ? 0
+                              : nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
+    nk_error_bound_t const bound = {unit, 2 * unit, 0};
+    return bound;
 }
 
 /** Returns the type RMSNorm and RMSCast reduce in, never compensated: one tier above the narrower
@@ -2624,19 +2988,45 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_each_rmsnorm_reduction_dtype(nk_dtype_t input_dt
     return narrower_bits >= 32 ? nk_f64_k : nk_f32_k;
 }
 
-/** Returns the RMSNorm and RMSCast error bound: @p columns positive squares sum within @p columns
- *  unit roundoffs, halved by the inverse root into eighths of the tier bound, plus 3 per tier. */
-NUMKONG_INLINE nk_f64_t nk_each_rmsnorm_error_bound(nk_dtype_t input_dtype, nk_dtype_t output_dtype,
-                                                    nk_size_t columns) {
+/** Returns the RMSNorm and RMSCast error bound relative to each output: @p columns positive squares
+ *  sum within @p columns unit roundoffs, halved by the inverse root into eighths of the tier bound,
+ *  plus 3 per tier. */
+NUMKONG_INLINE nk_error_bound_t nk_each_rmsnorm_error_bound(nk_dtype_t input_dtype, nk_dtype_t output_dtype,
+                                                            nk_size_t columns) {
     nk_dtype_t const reduction_dtype = nk_each_rmsnorm_reduction_dtype(input_dtype, output_dtype);
-    return (columns / 8.0 + 3) * nk_accumulation_error_bound(reduction_dtype) +
-           3 * nk_accumulation_error_bound(nk_each_scale_input_dtype(input_dtype));
+    nk_error_bound_t const bound = {(columns / 8.0 + 3) * nk_accumulation_error_bound(reduction_dtype) +
+                                        3 * nk_accumulation_error_bound(nk_each_scale_input_dtype(input_dtype)),
+                                    0, 0};
+    return bound;
 }
 
 /** Returns the error bound of SwiGLU outputs before they round into @p dtype: 5 roundings, through
  *  both descales, the exponent, the division and the product with the up value, each per
- *  @c nk_each_error_bound. */
-NUMKONG_INLINE nk_f64_t nk_each_swiglu_error_bound(nk_dtype_t dtype) { return 5 * nk_each_error_bound(dtype); }
+ *  @c nk_accumulation_error_bound of the coefficients. */
+NUMKONG_INLINE nk_error_bound_t nk_each_swiglu_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const bound = {5 * nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype)), 0, 0};
+    return bound;
+}
+
+/** Returns the error bound of the SwiGLU gradients, against the sum of their terms' magnitudes:
+ *  10 roundings, each per @c nk_each_error_bound of @p dtype. */
+NUMKONG_INLINE nk_f64_t nk_each_swiglu_gradients_error_bound(nk_dtype_t dtype) {
+    return 10 * nk_each_error_bound(dtype).relative;
+}
+
+/** Returns the error bound of the RMSNorm gradients of @p dtype inputs, against the sum of their
+ *  terms' magnitudes: @p columns terms per sum within eighths of the reduction's bound, plus 6, and
+ *  4 F32 roundings after. */
+NUMKONG_INLINE nk_f64_t nk_each_rmsnorm_gradients_error_bound(nk_dtype_t dtype, nk_size_t columns) {
+    return (columns / 8.0 + 6) * nk_accumulation_error_bound(nk_each_rmsnorm_reduction_dtype(dtype, nk_f32_k)) +
+           4 * nk_accumulation_error_bound(nk_f32_k);
+}
+
+/** Returns the cross-entropy error bound over @p classes logits, which each gradient scales by
+ *  1 + |logit − log_sum_exp|: 16 F32 lanes summing the exponentials, plus 8 roundings. */
+NUMKONG_INLINE nk_f64_t nk_each_crossentropy_error_bound(nk_size_t classes) {
+    return (classes / 16.0 + 8) * nk_accumulation_error_bound(nk_f32_k);
+}
 
 /**
  *  @brief Finds the each kernel of @p kind for @p dtype, from the best of @p capabilities.
@@ -3376,6 +3766,104 @@ NUMKONG_API nk_status_t nk_each_fma_f32c_best(nk_f32c_t const *a, nk_f32c_t cons
                                               nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(a), nk_unused_(b), nk_unused_(c), nk_unused_(n), nk_unused_(alpha), nk_unused_(beta), nk_unused_(result),
         nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_best(
+    nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(gate), nk_unused_(up), nk_unused_(y_gradient), nk_unused_(gate_gradient), nk_unused_(up_gradient),
+        nk_unused_(rows), nk_unused_(columns), nk_unused_(gate_stride), nk_unused_(up_stride),
+        nk_unused_(y_gradient_stride), nk_unused_(gate_gradient_stride), nk_unused_(up_gradient_stride),
+        nk_unused_(gate_scale), nk_unused_(output_scale), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_best(
+    nk_f16_t const *gate, nk_f16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(gate), nk_unused_(up), nk_unused_(y_gradient), nk_unused_(gate_gradient), nk_unused_(up_gradient),
+        nk_unused_(rows), nk_unused_(columns), nk_unused_(gate_stride), nk_unused_(up_stride),
+        nk_unused_(y_gradient_stride), nk_unused_(gate_gradient_stride), nk_unused_(up_gradient_stride),
+        nk_unused_(gate_scale), nk_unused_(output_scale), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_best(
+    nk_bf16_t const *gate, nk_bf16_t const *up, nk_f32_t const *y_gradient, nk_f32_t *gate_gradient,
+    nk_f32_t *up_gradient, nk_size_t rows, nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
+    nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
+    nk_f32_t output_scale, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(gate), nk_unused_(up), nk_unused_(y_gradient), nk_unused_(gate_gradient), nk_unused_(up_gradient),
+        nk_unused_(rows), nk_unused_(columns), nk_unused_(gate_stride), nk_unused_(up_stride),
+        nk_unused_(y_gradient_stride), nk_unused_(gate_gradient_stride), nk_unused_(up_gradient_stride),
+        nk_unused_(gate_scale), nk_unused_(output_scale), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_capability_t capabilities,
+                                                           nk_stream_t stream) {
+    nk_unused_(x), nk_unused_(gamma), nk_unused_(y_gradient), nk_unused_(x_gradient), nk_unused_(gamma_gradient),
+        nk_unused_(rows), nk_unused_(groups), nk_unused_(columns), nk_unused_(x_stride), nk_unused_(y_gradient_stride),
+        nk_unused_(x_gradient_stride), nk_unused_(epsilon), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_best(nk_f16_t const *x, nk_f32_t const *gamma,
+                                                           nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                           nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                           nk_size_t columns, nk_size_t x_stride,
+                                                           nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                           nk_f32_t epsilon, nk_capability_t capabilities,
+                                                           nk_stream_t stream) {
+    nk_unused_(x), nk_unused_(gamma), nk_unused_(y_gradient), nk_unused_(x_gradient), nk_unused_(gamma_gradient),
+        nk_unused_(rows), nk_unused_(groups), nk_unused_(columns), nk_unused_(x_stride), nk_unused_(y_gradient_stride),
+        nk_unused_(x_gradient_stride), nk_unused_(epsilon), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_best(nk_bf16_t const *x, nk_f32_t const *gamma,
+                                                            nk_f32_t const *y_gradient, nk_f32_t *x_gradient,
+                                                            nk_f32_t *gamma_gradient, nk_size_t rows, nk_size_t groups,
+                                                            nk_size_t columns, nk_size_t x_stride,
+                                                            nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
+                                                            nk_f32_t epsilon, nk_capability_t capabilities,
+                                                            nk_stream_t stream) {
+    nk_unused_(x), nk_unused_(gamma), nk_unused_(y_gradient), nk_unused_(x_gradient), nk_unused_(gamma_gradient),
+        nk_unused_(rows), nk_unused_(groups), nk_unused_(columns), nk_unused_(x_stride), nk_unused_(y_gradient_stride),
+        nk_unused_(x_gradient_stride), nk_unused_(epsilon), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_crossentropy_f32_best(nk_f32_t const *logits, nk_u32_t const *targets, nk_f32_t *losses,
+                                                      nk_f32_t *log_sum_exp, nk_f32_t *logits_gradient, nk_size_t rows,
+                                                      nk_size_t classes, nk_size_t logits_stride,
+                                                      nk_size_t logits_gradient_stride, nk_f32_t gradient_scale,
+                                                      nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(logits), nk_unused_(targets), nk_unused_(losses), nk_unused_(log_sum_exp), nk_unused_(logits_gradient),
+        nk_unused_(rows), nk_unused_(classes), nk_unused_(logits_stride), nk_unused_(logits_gradient_stride),
+        nk_unused_(gradient_scale), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_each_crossentropy_bf16_best(nk_bf16_t const *logits, nk_u32_t const *targets,
+                                                       nk_f32_t *losses, nk_f32_t *log_sum_exp,
+                                                       nk_f32_t *logits_gradient, nk_size_t rows, nk_size_t classes,
+                                                       nk_size_t logits_stride, nk_size_t logits_gradient_stride,
+                                                       nk_f32_t gradient_scale, nk_capability_t capabilities,
+                                                       nk_stream_t stream) {
+    nk_unused_(logits), nk_unused_(targets), nk_unused_(losses), nk_unused_(log_sum_exp), nk_unused_(logits_gradient),
+        nk_unused_(rows), nk_unused_(classes), nk_unused_(logits_stride), nk_unused_(logits_gradient_stride),
+        nk_unused_(gradient_scale), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }
 

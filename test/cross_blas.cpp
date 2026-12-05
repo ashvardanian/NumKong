@@ -6,8 +6,6 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "numkong/dot.hpp" // `nk::dot` for BLAS comparison
-
 #include "harness.hpp"
 #include "cross.hpp"
 
@@ -23,27 +21,25 @@ using dots_unpacked_kernel = void (*)(scalar_type_ const *, scalar_type_ const *
 /**
  *  @brief Unified template to test unpacked GEMM against high-precision reference.
  *
- *  Validates BLAS/MKL/Accelerate GEMM implementations by comparing against @c nk::dots_unpacked
+ *  Validates BLAS/MKL/Accelerate GEMM implementations by comparing against @c dots_reference
  *  with high-precision reference accumulation.
  *
  *  @tparam scalar_type_ Input element type (e.g., f32_t, bf16_t)
  *  @tparam accumulator_type_ Output type from BLAS kernel (e.g., f32_t for bf16 GEMM)
  *
- *  @param[in] term_error_bound What each term may add in the precision the routine sums in
+ *  @param[in] unit The unit roundoff of the precision the routine sums in plainly
  */
 template <typename scalar_type_, typename accumulator_type_>
-error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn,
-                                 nk_f64_t term_error_bound) {
+error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = accumulator_type_;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
-    split_mix_generator_t generator(case_stream_key());
-
     std::size_t m = test_run.settings.matrix_height, n = test_run.settings.matrix_width,
                 k = test_run.settings.matrix_depth;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(k + 1, unit), 0});
+    split_mix_generator_t generator(case_stream_key());
     std::size_t a_stride = k * sizeof(raw_t);
     std::size_t b_stride = k * sizeof(raw_t);
     std::size_t c_stride = n * sizeof(typename result_t::raw_t);
@@ -55,8 +51,8 @@ error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_
         fill_random(generator, a_buf);
         fill_random(generator, b_buf);
 
-        nk::dots_unpacked<scalar_t, reference_t>(a_buf.values_data(), b_buf.values_data(), c_ref.data(), m, n, k,
-                                                 a_stride, b_stride, n * sizeof(reference_t));
+        dots_reference<scalar_t, reference_t>(a_buf.values_data(), b_buf.values_data(), c_ref.data(), m, n, k, a_stride,
+                                              b_stride, n * sizeof(reference_t));
         dots_fn(a_buf.values_data(), b_buf.values_data(), c.values_data(), m, n, k, a_stride, c_stride);
 
         for (std::size_t i = 0; i < m * n; i++) stats.accumulate(c[i], c_ref[i]);
@@ -72,17 +68,16 @@ error_stats_t test_dots_unpacked(dots_unpacked_kernel<scalar_type_, accumulator_
  */
 template <typename scalar_type_, typename accumulator_type_>
 error_stats_t test_dots_unpacked_conjugated(dots_unpacked_kernel<scalar_type_, accumulator_type_> dots_fn,
-                                            nk_f64_t term_error_bound) {
+                                            nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
     using result_t = accumulator_type_;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
-    split_mix_generator_t generator(case_stream_key());
-
     std::size_t m = test_run.settings.matrix_height, n = test_run.settings.matrix_width,
                 k = test_run.settings.matrix_depth;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(2 * k + 1, unit), 0});
+    split_mix_generator_t generator(case_stream_key());
     std::size_t a_stride = k * sizeof(raw_t);
     std::size_t b_stride = k * sizeof(raw_t);
     std::size_t c_stride = n * sizeof(typename result_t::raw_t);
@@ -94,8 +89,8 @@ error_stats_t test_dots_unpacked_conjugated(dots_unpacked_kernel<scalar_type_, a
         fill_random(generator, a_buf);
         fill_random(generator, b_buf);
 
-        nk::dots_unpacked_conjugated<scalar_t, reference_t>(a_buf.values_data(), b_buf.values_data(), c_ref.data(), m,
-                                                            n, k, a_stride, b_stride, n * sizeof(reference_t));
+        dots_conjugated_reference<scalar_t, reference_t>(a_buf.values_data(), b_buf.values_data(), c_ref.data(), m, n,
+                                                         k, a_stride, b_stride, n * sizeof(reference_t));
         dots_fn(a_buf.values_data(), b_buf.values_data(), c.values_data(), m, n, k, a_stride, c_stride);
 
         for (std::size_t i = 0; i < m * n; i++) stats.accumulate(c[i], c_ref[i]);
@@ -237,7 +232,11 @@ nk_status_t dots_symmetric_with_blas(scalar_type_ const *a, nk_size_t n, nk_size
                     size);
     rows_end = nk::min_of(n, rows_end);
     for (nk_size_t row = rows_begin; row < rows_end; row++)
-        std::copy(&full[row * n + row], &full[row * n] + n, c + row * (c_stride / sizeof(nk_f64_t)) + row);
+        for (nk_size_t column = row; column < n; column++) {
+            nk_f64_t const value = full[row * n + column];
+            std::memcpy(reinterpret_cast<nk_byte_t *>(c) + row * c_stride + column * sizeof(value), &value,
+                        sizeof(value));
+        }
     return nk_success_k;
 }
 
@@ -275,15 +274,15 @@ void dots_i16_with_mkl(i16_t const *a, i16_t const *b, i32_t *c, nk_size_t m, nk
 
 #endif // NUMKONG_COMPARE_TO_MKL
 
-/** Single dot product test for BLAS, each term adding up to @p term_error_bound in the precision
- *  the routine sums in. */
+/** Single dot product test for BLAS, summing plainly in a precision of unit roundoff @p unit. */
 template <typename scalar_type_>
-error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t term_error_bound) {
+error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::dot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
+    std::size_t const terms = (nk::is_complex_dtype<scalar_t>() ? 2 : 1) * test_run.settings.dense_dimensions;
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(terms + 1, unit), 0});
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);
@@ -297,8 +296,11 @@ error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t
                                    &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(nk::dot<scalar_t, reference_t>(a.values_data(), b.values_data(),
-                                                           test_run.settings.dense_dimensions, &reference, no_tiers_k));
+        std::size_t const row_bytes = test_run.settings.dense_dimensions / nk::dimensions_per_value<scalar_t>() *
+                                      sizeof(scalar_t);
+        dots_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), &reference, 1, 1,
+                                              test_run.settings.dense_dimensions, row_bytes, row_bytes,
+                                              sizeof(reference_t));
 
         stats.accumulate(result, reference);
     }
@@ -307,12 +309,12 @@ error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t
 
 /** Conjugate dot product test for BLAS (vdot = conj(a) * b). */
 template <typename scalar_type_>
-error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64_t term_error_bound) {
+error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::vdot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(term_error_bound);
+    error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(2 * test_run.settings.dense_dimensions + 1, unit), 0});
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);
@@ -325,9 +327,12 @@ error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), test_run.settings.dense_dimensions,
                                    &result.raw_, nullptr));
 
+        // `dots_conjugated_reference` conjugates its second operand, vdot its first
         reference_t reference;
-        stats.expect_status(nk::vdot<scalar_t, reference_t>(
-            a.values_data(), b.values_data(), test_run.settings.dense_dimensions, &reference, no_tiers_k));
+        std::size_t const row_bytes = test_run.settings.dense_dimensions * sizeof(scalar_t);
+        dots_conjugated_reference<scalar_t, reference_t>(b.values_data(), a.values_data(), &reference, 1, 1,
+                                                         test_run.settings.dense_dimensions, row_bytes, row_bytes,
+                                                         sizeof(reference_t));
 
         stats.accumulate(result, reference);
     }

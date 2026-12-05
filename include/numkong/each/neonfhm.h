@@ -104,9 +104,11 @@ NUMKONG_INLINE uint8x8_t nk_fma_e5m2x8_neonfhm_(uint8x8_t a_e5m2x8, uint8x8_t b_
 }
 
 #if NUMKONG_TARGET_NEONFHM
+#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_fma_f16_neonfhm(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t alpha_f32x4 = vdupq_n_f32(*alpha);
     float32x4_t beta_f32x4 = vdupq_n_f32(*beta);
@@ -134,6 +136,7 @@ NUMKONG_API nk_status_t nk_each_fma_f16_neonfhm(nk_f16_t const *a, nk_f16_t cons
 
 NUMKONG_API nk_status_t nk_each_sum_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) vst1_u8(result + i, nk_sum_e4m3x8_neonfhm_(vld1_u8(a + i), vld1_u8(b + i)));
@@ -150,6 +153,7 @@ NUMKONG_API nk_status_t nk_each_sum_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t c
 NUMKONG_API nk_status_t nk_each_fma_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_e4m3_t const *c,
                                                  nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta,
                                                  nk_e4m3_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t alpha_f32x4 = vdupq_n_f32(*alpha);
     float32x4_t beta_f32x4 = vdupq_n_f32(*beta);
@@ -170,6 +174,7 @@ NUMKONG_API nk_status_t nk_each_fma_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t c
 
 NUMKONG_API nk_status_t nk_each_sum_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) vst1_u8(result + i, nk_sum_e5m2x8_neonfhm_(vld1_u8(a + i), vld1_u8(b + i)));
@@ -186,6 +191,7 @@ NUMKONG_API nk_status_t nk_each_sum_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t c
 NUMKONG_API nk_status_t nk_each_fma_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_e5m2_t const *c,
                                                  nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta,
                                                  nk_e5m2_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t alpha_f32x4 = vdupq_n_f32(*alpha);
     float32x4_t beta_f32x4 = vdupq_n_f32(*beta);
@@ -203,6 +209,7 @@ NUMKONG_API nk_status_t nk_each_fma_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t c
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_EACH
 
 #endif // NUMKONG_TARGET_NEONFHM
 

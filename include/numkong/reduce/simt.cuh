@@ -20,7 +20,9 @@
  *  whose sums stay F64, sum with Neumaier compensation like their serial kernel. Signed integers
  *  sum exactly in 128 bits per block and saturate into the outputs, so their sums match the serial
  *  ones unless a block's partial overflows I64, unsigned sums and all squares saturate in U64 like
- *  the serial ones, and E2M1 sums twice its values as exact integers.
+ *  the serial ones, and E2M1 sums twice its values as exact integers. BF16 sums plain F32 too, and
+ *  one block launched after the grid rescans every value in fixed point when the F32 sum of squares
+ *  nears F32's range, so a finite true result stays finite whatever order the blocks added in.
  *
  *  Min/max orders every value by a signed key: the narrow floats by the sign-magnitude order of
  *  @c nk_*_order_, -0 below +0, and F32 and F64 by value, ±0 tied, both skipping NaNs. Ties go to
@@ -346,11 +348,13 @@ NUMKONG_DEVICE void nk_reduce_compensated_moments_merge_simt_(nk_reduce_compensa
     state->sum_compensation += other->sum_compensation, state->sumsq_compensation += other->sumsq_compensation;
 }
 
-/** Adds the block's compensated sums in @p state to the outputs. */
+/** Adds the block's compensated sums in @p state to the outputs, each without its compensation
+ *  where an overflow left the two summing to NaN, as the serial F64 moments keep them. */
 NUMKONG_DEVICE void nk_reduce_compensated_moments_store_simt_(nk_reduce_compensated_moments_t const *state,
                                                               nk_reduce_arguments_t const *arguments) {
-    atomicAdd((nk_f64_t *)arguments->first, state->sum + state->sum_compensation);
-    atomicAdd((nk_f64_t *)arguments->second, state->sumsq + state->sumsq_compensation);
+    nk_f64_t const sum = state->sum + state->sum_compensation, sumsq = state->sumsq + state->sumsq_compensation;
+    atomicAdd((nk_f64_t *)arguments->first, nk_f64_is_nan_simt_(sum) ? state->sum : sum);
+    atomicAdd((nk_f64_t *)arguments->second, nk_f64_is_nan_simt_(sumsq) ? state->sumsq : sumsq);
 }
 
 /** One thread's or one block's signed sums: a 128-bit sum and a saturating sum of squares. */
@@ -438,13 +442,52 @@ NUMKONG_DEVICE void nk_reduce_e2m1_moments_store_simt_(nk_reduce_e2m1_moments_t 
     atomicAdd((nk_f32_t *)arguments->second, (nk_f32_t)state->quadrupled_sumsq * 0.25f);
 }
 
+/** Rescans the BF16 moments of @p arguments in fixed point as one block, whose threads that read
+ *  values merge them in shared memory, and writes them over the outputs. Outlined, so the finishing
+ *  kernel's early return never reserves the fixed-point digits of every thread. */
+static __device__ __noinline__ void nk_reduce_moments_rescan_bf16_simt_(nk_reduce_arguments_t const *arguments) {
+    __shared__ nk_reduce_bf16_fixed_moments_t merged;
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    if (!threadIdx.x) merged = moments;
+    __syncthreads();
+    if (threadIdx.x < arguments->count) {
+        for (nk_size_t index = threadIdx.x, pass = 0; index < arguments->count; index += blockDim.x, ++pass) {
+            nk_u16_t const bits = (nk_u16_t)nk_reduce_load_simt_(arguments->data + index * arguments->stride,
+                                                                 sizeof(nk_u16_t), arguments->aligned);
+            nk_reduce_fixed_moments_add_bf16_serial_(&moments, bits);
+            if ((pass & 0x3FFFFFFFu) == 0x3FFFFFFFu) nk_reduce_fixed_moments_carry_bf16_serial_(&moments);
+        }
+        // Carried digits stay below 2^32, so a block of them sums in I64 without overflow.
+        nk_reduce_fixed_moments_carry_bf16_serial_(&moments);
+        for (unsigned digit = 0; digit != 11; ++digit)
+            atomicAdd((unsigned long long *)&merged.sum_digits[digit], (unsigned long long)moments.sum_digits[digit]);
+        for (unsigned digit = 0; digit != 19; ++digit)
+            atomicAdd((unsigned long long *)&merged.sumsq_digits[digit],
+                      (unsigned long long)moments.sumsq_digits[digit]);
+        atomicOr(&merged.saw_nan, moments.saw_nan);
+        atomicOr(&merged.saw_positive_infinity, moments.saw_positive_infinity);
+        atomicOr(&merged.saw_negative_infinity, moments.saw_negative_infinity);
+    }
+    __syncthreads();
+    if (threadIdx.x) return;
+    nk_reduce_fixed_moments_round_bf16_serial_(&merged, (nk_f32_t *)arguments->first, (nk_f32_t *)arguments->second);
+}
+
+/** Rescans the BF16 moments of @p arguments in fixed point once every block added its F32 sums,
+ *  when their sum of squares nears F32's range, which BF16 values share. */
+NUMKONG_DEVICE void nk_reduce_moments_finish_bf16_simt_(nk_reduce_arguments_t const *arguments) {
+    if (nk_reduce_moments_in_range_bf16_serial_(*(nk_f32_t const *)arguments->second, arguments->count)) return;
+    nk_reduce_moments_rescan_bf16_simt_(arguments);
+}
+
 /** Generates the moments kernel of @p input_type for @p isa_suffix and its entry point, launched
  *  through the helpers of @p vendor, @c cuda or @c rocm . Each thread loads @p input_value_type
  *  values a grid apart, widens each to @p dimensions_per_value values of @p sum_type through
  *  @p load_and_convert, and adds them to its @c nk_reduce_<accumulator>_moments_t , which the
- *  block merges in shared memory before thread 0 adds it to the outputs. */
+ *  block merges in shared memory before thread 0 adds it to the outputs. A non-null
+ *  @p finish_kernel, BF16's alone, runs as one block after the grid. */
 #define nk_define_reduce_moments_simt_(input_type, input_value_type, dimensions_per_value, accumulator, sum_type, \
-                                       sumsq_type, isa_suffix, vendor, load_and_convert)                          \
+                                       sumsq_type, isa_suffix, vendor, load_and_convert, finish_kernel)           \
     static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                         \
         nk_reduce_moments_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                \
         __shared__ nk_reduce_##accumulator##_moments_t states[nk_reduce_threads_simt_k];                          \
@@ -484,7 +527,7 @@ NUMKONG_DEVICE void nk_reduce_e2m1_moments_store_simt_(nk_reduce_e2m1_moments_t 
         nk_##input_value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##sum_type##_t *sum,         \
         nk_##sumsq_type##_t *sumsq, nk_stream_t stream) {                                                         \
         return nk_reduce_moments_launch_##vendor##_(                                                              \
-            (void const *)&nk_reduce_moments_##input_type##_##isa_suffix##_kernel_,                               \
+            (void const *)&nk_reduce_moments_##input_type##_##isa_suffix##_kernel_, finish_kernel,                \
             nk_reduce_arguments_simt_(sizeof(nk_##input_value_type##_t), data, count, stride, sum, NUMKONG_NULL,  \
                                       sumsq, NUMKONG_NULL),                                                       \
             sizeof(nk_##sum_type##_t), sizeof(nk_##sumsq_type##_t), stream);                                      \

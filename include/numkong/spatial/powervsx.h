@@ -39,6 +39,7 @@
 
 #include "numkong/types.h"
 #include "numkong/dot/powervsx.h" // `nk_hsum_*_powervsx_`, includes cast/powervsx.h
+#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -378,8 +379,10 @@ nk_sqeuclidean_f32_powervsx_cycle:
     *result = nk_hsum_f64x2_powervsx_(total_f64x2);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f32_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -387,6 +390,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t 
 
 NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f32_powervsx_(a, b, n, result);
     *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
@@ -395,6 +399,7 @@ NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t co
 
 NUMKONG_API nk_status_t nk_angular_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Accumulate in f64 for numerical stability using vec_doublee/vec_doubleo
     nk_vf64x2_t ab_even_f64x2 = vec_splats((nk_f64_t)0);
@@ -440,6 +445,7 @@ nk_angular_f32_powervsx_cycle:
     *result = nk_angular_normalize_f64_powervsx_(ab, a2, b2);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 NUMKONG_INLINE void nk_squared_distance_f64_powervsx_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,
                                                       nk_f64_t *result) {
@@ -466,8 +472,10 @@ nk_sqeuclidean_f64_powervsx_cycle:
     *result = nk_dot_stable_sum_f64x2_powervsx_(sum_f64x2, compensation_f64x2);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f64_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -475,14 +483,17 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t 
 
 NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_f64_powervsx_(a, b, n, result);
-    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_powervsx_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_angular_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_vf64x2_t ab_sum_f64x2 = vec_splats((nk_f64_t)0), ab_compensation_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t a2_sum_f64x2 = vec_splats((nk_f64_t)0), a2_compensation_f64x2 = vec_splats((nk_f64_t)0);
@@ -513,6 +524,7 @@ nk_angular_f64_powervsx_cycle:
         nk_dot_stable_sum_f64x2_powervsx_(b2_sum_f64x2, b2_compensation_f64x2));
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion F32 and F64 Floats
 #pragma region F16 and BF16 Floats
@@ -549,8 +561,10 @@ nk_sqeuclidean_bf16_powervsx_cycle:
     *result = nk_hsum_f32x4_powervsx_(sum_f32x4);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                      nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_bf16_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -558,15 +572,20 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16
 
 NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                    nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_powervsx_(a, b, n, result);
-    *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_powervsx_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_angular_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
+    nk_bf16_t const *const a_row = a, *const b_row = b;
+    nk_size_t const depth = n;
     nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
     nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
     nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
@@ -600,9 +619,11 @@ nk_angular_bf16_powervsx_cycle:
     nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
     nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
     nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
-    *result = nk_angular_normalize_f32_powervsx_(ab, a2, b2);
+    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2,
+                                             nk_angular_normalize_f32_powervsx_(ab, a2, b2));
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 NUMKONG_INLINE void nk_squared_distance_f16_powervsx_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
                                                       nk_f32_t *result) {
@@ -635,8 +656,10 @@ nk_sqeuclidean_f16_powervsx_cycle:
     *result = nk_hsum_f32x4_powervsx_(sum_f32x4);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f16_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -644,6 +667,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t 
 
 NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f16_powervsx_(a, b, n, result);
     *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
@@ -652,6 +676,7 @@ NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t co
 
 NUMKONG_API nk_status_t nk_angular_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // f16 → f32 via POWER9 hardware XVCVHPSP
     nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
@@ -689,6 +714,7 @@ nk_angular_f16_powervsx_cycle:
     *result = nk_angular_normalize_f32_powervsx_(ab, a2, b2);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion F16 and BF16 Floats
 #pragma region I8 and U8 Integers
@@ -729,8 +755,10 @@ nk_sqeuclidean_i8_powervsx_cycle:
     *result = (nk_u32_t)nk_hsum_i32x4_powervsx_(accumulator_i32x4);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_i8_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -738,6 +766,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t con
 
 NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t distance_sq_u32;
     nk_squared_distance_i8_powervsx_(a, b, n, &distance_sq_u32);
@@ -747,6 +776,7 @@ NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const
 
 NUMKONG_API nk_status_t nk_angular_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Hybrid approach for 3-accumulator i8 angular distance:
     //   a · b: algebraic transform — VMSUMMBM(a, b⊕0x80) with correction −128 · Σa
@@ -801,6 +831,7 @@ nk_angular_i8_powervsx_cycle:
                                                  (nk_f32_t)b_norm_sq_u32);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 NUMKONG_INLINE void nk_squared_distance_u8_powervsx_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n,
                                                      nk_u32_t *result) {
@@ -830,8 +861,10 @@ nk_sqeuclidean_u8_powervsx_cycle:
     *result = nk_hsum_u32x4_powervsx_(accumulator_u32x4);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_u8_powervsx_(a, b, n, result);
     return nk_success_k;
@@ -839,6 +872,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t con
 
 NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_u32_t distance_sq_u32;
     nk_squared_distance_u8_powervsx_(a, b, n, &distance_sq_u32);
@@ -848,6 +882,7 @@ NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const
 
 NUMKONG_API nk_status_t nk_angular_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Triple accumulator in u32 using vec_msum(u8, u8, u32) → VMSUMUBM
     nk_vu32x4_t ab_u32x4 = vec_splats((nk_u32_t)0);
@@ -880,6 +915,7 @@ nk_angular_u8_powervsx_cycle:
     *result = nk_angular_normalize_f32_powervsx_((nk_f32_t)ab, (nk_f32_t)aa, (nk_f32_t)bb);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion I8 and U8 Integers
 

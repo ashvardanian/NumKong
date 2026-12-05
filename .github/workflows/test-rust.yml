@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only `cuda` and `rocm` change the C library, so every host build links one CMake build of it.
+  # Only `cuda`, `rocm` and `metal` change the C library, so every host build links one CMake build of it.
   test_rust:
     name: Test Rust
     runs-on: ubuntu-26.04
@@ -55,17 +55,16 @@ jobs:
     name: Build Rust for ${{ matrix.target }} with ${{ matrix.features }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     strategy:
       fail-fast: false
       matrix:
         target: [i686-unknown-linux-gnu, armv7-unknown-linux-gnueabihf]
         features: ["--features std", "--no-default-features"]
-        include:
-          - target: i686-unknown-linux-gnu
-            packages: gcc-multilib g++-multilib libc6-dev-i386
-          - target: armv7-unknown-linux-gnueabihf
-            packages: gcc-16-arm-linux-gnueabihf g++-16-arm-linux-gnueabihf
     env:
+      CC_i686_unknown_linux_gnu: i686-linux-gnu-gcc-15
+      CXX_i686_unknown_linux_gnu: i686-linux-gnu-g++-15
+      CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: i686-linux-gnu-gcc-15
       CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc-16
       CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++-16
       CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc-16
@@ -77,8 +76,6 @@ jobs:
         with:
           toolchain: "1.100"
           targets: ${{ matrix.target }}
-      - name: Install Cross-Compiler
-        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
       - name: Build Library
         run: cargo build --target ${{ matrix.target }} ${{ matrix.features }}
 
@@ -160,10 +157,8 @@ jobs:
     name: Build Rust with CUDA
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: nvidia/cuda:13.4.3-devel-ubuntu26.04
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      - name: Install Dependencies
-        run: apt-get update && apt-get install -y cmake make g++ git curl
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Set Up Rust Toolchain
@@ -177,10 +172,8 @@ jobs:
     name: Build Rust with ROCm
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: rocm/dev-ubuntu-26.04:10.0.0-full
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      - name: Install Dependencies
-        run: apt-get update && apt-get install -y cmake make git curl
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Set Up Rust Toolchain
@@ -189,3 +182,17 @@ jobs:
           toolchain: "1.100"
       - name: Link Tests with ROCm
         run: cargo test --features rocm --no-run
+
+  test_rust_metal:
+    name: Test Rust with Metal
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Rust Toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100"
+      - name: Test with Metal
+        run: cargo test --release --features metal

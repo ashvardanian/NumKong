@@ -35,6 +35,32 @@ extern "C" {
 
 #pragma region Conversions
 
+/** Splits @p value into a mantissa in [1, 2) and a power of two, subnormals included; zeros,
+ *  infinities and NaNs return themselves with a zero exponent. */
+NUMKONG_DEVICE nk_f32_t nk_f32_split_simt_(nk_f32_t value, nk_i32_t *exponent) {
+    nk_u32_t bits = __float_as_uint(value);
+    nk_u32_t const biased = (bits >> 23) & 0xFF;
+    *exponent = 0;
+    if (biased == 0xFF || (bits & 0x7FFFFFFFu) == 0) return value;
+    nk_i32_t shift = 0;
+    if (biased == 0) bits = __float_as_uint(__fmul_rn(value, 16777216.0f)), shift = 24;
+    *exponent = (nk_i32_t)((bits >> 23) & 0xFF) - 127 - shift;
+    return __uint_as_float((bits & 0x807FFFFFu) | 0x3F800000u);
+}
+
+/** @p value times two to the power of @p exponent, for any exponent, rounding once: the value's own
+ *  exponent folds in first, so subnormal results never round through an intermediate. */
+NUMKONG_DEVICE nk_f32_t nk_f32_scale_simt_(nk_f32_t value, nk_i32_t exponent) {
+    nk_i32_t own;
+    nk_f32_t const unit = nk_f32_split_simt_(value, &own);
+    if (unit == 0 || !isfinite(unit)) return unit;
+    exponent = (exponent < -378 ? -378 : exponent > 381 ? 381 : exponent) + own;
+    exponent = exponent < -152 ? -152 : exponent > 129 ? 129 : exponent;
+    nk_i32_t const half = exponent / 2;
+    return __fmul_rn(__fmul_rn(unit, __uint_as_float((nk_u32_t)(half + 127) << 23)),
+                     __uint_as_float((nk_u32_t)(exponent - half + 127) << 23));
+}
+
 /** One E4M3 code over 256, its NaN code read as 480. */
 NUMKONG_DEVICE nk_f32_t nk_e4m3_to_scaled_f32_simt_(nk_u32_t code) {
     return __half2float(__ushort_as_half((unsigned short)(((code & 0x7Fu) << 7) | ((code & 0x80u) << 8))));
@@ -549,8 +575,12 @@ NUMKONG_DEVICE void nk_cast_unit_simt_(nk_cast_arguments_t const *arguments, nk_
         }
         return;
     }
-    if (hub == nk_cast_hub_bf16_k) {
+    if (hub == nk_cast_hub_bf16_from_f32_k) {
         nk_f32_to_bf16_simt_((nk_f32_t const *)arguments->from + unit, (nk_bf16_t *)arguments->to + unit);
+        return;
+    }
+    if (hub == nk_cast_hub_f32_from_bf16_k) {
+        nk_bf16_to_f32_simt_((nk_bf16_t const *)arguments->from + unit, (nk_f32_t *)arguments->to + unit);
         return;
     }
     switch (plan->to_dtype) {
@@ -633,8 +663,8 @@ NUMKONG_DEVICE void nk_cast_e4m3x16_to_f32x16_simt_(uint4 const *from, uint4 *to
     for (unsigned quad = 0; quad != 4; ++quad) to[quad] = widened[quad];
 }
 
-/** Widens the 16 bytes of BF16 at @p from into 8 F32 values at @p to, quieting NaNs like the F32
- *  hub. */
+/** Widens the 16 bytes of BF16 at @p from into 8 F32 values at @p to, keeping NaN payloads like
+ *  the serial cast. */
 NUMKONG_DEVICE void nk_cast_bf16x8_to_f32x8_simt_(uint4 const *from, uint4 *to) {
     uint4 const loaded = *from;
     uint4 widened[2];
@@ -644,7 +674,7 @@ NUMKONG_DEVICE void nk_cast_bf16x8_to_f32x8_simt_(uint4 const *from, uint4 *to) 
 #pragma unroll
     for (unsigned offset = 0; offset != 8; ++offset) {
         nk_bf16_to_f32_simt_(halves + offset, &value);
-        values[offset / 4].f32s[offset % 4] = nk_f32_quiet_simt_(value);
+        values[offset / 4].f32s[offset % 4] = value;
     }
     to[0] = widened[0], to[1] = widened[1];
 }
@@ -767,7 +797,7 @@ NUMKONG_DEVICE void nk_cast_encode_f32s_simt_(nk_f32_t const *values, nk_size_t 
     arguments.from = (unsigned char const *)values, arguments.to = bytes + first * bits / NUMKONG_BITS_PER_BYTE;
     arguments.plan.count = count, arguments.plan.from_dtype = nk_f32_k, arguments.plan.to_dtype = dtype;
     arguments.plan.unit_values = bits < NUMKONG_BITS_PER_BYTE ? (nk_u32_t)(NUMKONG_BITS_PER_BYTE / bits) : 1;
-    arguments.plan.hub = dtype == nk_bf16_k                  ? nk_cast_hub_bf16_k
+    arguments.plan.hub = dtype == nk_bf16_k                  ? nk_cast_hub_bf16_from_f32_k
                          : nk_dtype_f32_exact_serial_(dtype) ? nk_cast_hub_f32c_k
                                                              : nk_cast_hub_f64c_k;
     for (nk_size_t unit = 0; unit * arguments.plan.unit_values < count; ++unit) nk_cast_unit_simt_(&arguments, unit);

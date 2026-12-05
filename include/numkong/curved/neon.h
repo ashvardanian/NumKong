@@ -87,9 +87,11 @@ NUMKONG_INLINE void nk_fma_f16cx8_neon_(uint16x8x2_t c_u16x8x2, uint16x8x2_t b_u
 }
 
 #if NUMKONG_TARGET_NEON
+#if NUMKONG_FAMILY_CURVED
 
 NUMKONG_API nk_status_t nk_bilinear_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                              nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float64x2_t const zero_f64x2 = vdupq_n_f64(0);
     float64x2_t outer_sum_f64x2 = zero_f64x2, outer_compensation_f64x2 = zero_f64x2;
@@ -113,6 +115,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64_neon(nk_f64_t const *a, nk_f64_t const *
 
 NUMKONG_API nk_status_t nk_mahalanobis_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                                 nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float64x2_t const zero_f64x2 = vdupq_n_f64(0);
     float64x2_t outer_sum_f64x2 = zero_f64x2, outer_compensation_f64x2 = zero_f64x2;
@@ -137,6 +140,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f64_neon(nk_f64_t const *a, nk_f64_t cons
 
 NUMKONG_API nk_status_t nk_bilinear_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
                                              nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 4, tail_start = n - tail_length;
     nk_b128_vec_t b_tail_vec;
@@ -169,6 +173,7 @@ NUMKONG_API nk_status_t nk_bilinear_f32_neon(nk_f32_t const *a, nk_f32_t const *
 
 NUMKONG_API nk_status_t nk_mahalanobis_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
                                                 nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 4, tail_start = n - tail_length;
     nk_b128_vec_t a_tail_vec, b_tail_vec;
@@ -210,6 +215,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f32_neon(nk_f32_t const *a, nk_f32_t cons
 NUMKONG_API nk_status_t nk_bilinear_f32c_neon(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs,
                                               nk_f32c_t const *c_pairs, nk_size_t n, nk_f64c_t *results,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // ARMv8.3-A FCMLA (`vcmlaq_f32`) was benchmarked for this complex inner loop.
     // The deinterleave+4FMA pattern is 2.3x faster on Apple M4 — see `dot/neon.h` comment.
@@ -272,6 +278,7 @@ NUMKONG_API nk_status_t nk_bilinear_f32c_neon(nk_f32c_t const *a_pairs, nk_f32c_
 
 NUMKONG_API nk_status_t nk_bilinear_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 8, tail_start = n - tail_length;
     nk_b128_vec_t b_tail_vec;
@@ -307,6 +314,7 @@ NUMKONG_API nk_status_t nk_bilinear_f16_neon(nk_f16_t const *a, nk_f16_t const *
 
 NUMKONG_API nk_status_t nk_mahalanobis_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 8, tail_start = n - tail_length;
     nk_b128_vec_t a_tail_vec, b_tail_vec;
@@ -352,6 +360,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f16_neon(nk_f16_t const *a, nk_f16_t cons
 NUMKONG_API nk_status_t nk_bilinear_f16c_neon(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs,
                                               nk_f16c_t const *c_pairs, nk_size_t n, nk_f32c_t *results,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 8, tail_start = n - tail_length;
     uint16x8x2_t const b_tail_u16x8x2 = nk_partial_load_f16c_neon_(b_pairs + tail_start, tail_length);
@@ -376,6 +385,7 @@ NUMKONG_API nk_status_t nk_bilinear_f16c_neon(nk_f16c_t const *a_pairs, nk_f16c_
     results->imag = vaddvq_f32(outer_imag_f32x4);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_CURVED
 
 #endif // NUMKONG_TARGET_NEON
 

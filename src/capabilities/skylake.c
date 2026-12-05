@@ -16,6 +16,7 @@
 #include "numkong/probability/skylake.h"
 #include "numkong/geospatial/skylake.h"
 #include "numkong/shapes/skylake.h"
+#include "numkong/alignments/skylake.h"
 #include "numkong/each/skylake.h"
 #include "numkong/trigonometry/skylake.h"
 #include "numkong/dots/skylake.h"

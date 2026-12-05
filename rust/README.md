@@ -10,6 +10,8 @@ That matters for fp16, bf16, fp8, packed bits, and strided reductions.
 
 ## Quickstart
 
+This program prepares the calling thread for the kernels, then takes the dot product of two `f32` arrays:
+
 ```rust
 use numkong::{Capabilities, Dot};
 
@@ -42,15 +44,23 @@ The `parallel` feature is the intended native orchestration layer.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                                                                               | [nalgebra][nalgebra]                                 | [ndarray][ndarray]                                   |
-| :--------------------------- | :-------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------------- |
-| Operation families           | dots, distances, binary, probability, geospatial, curved, shapes, sparse, MaxSim, elementwise, reductions, cast, trig | linear algebra, decompositions                       | general n-dimensional arithmetic                     |
-| Precision                    | BFloat16 through sub-byte; automatic widening; Kahan summation; 0 ULP in Float32/Float64                              | Float32/Float64 only; no widening; standard accuracy | Float32/Float64 only; no widening; standard accuracy |
-| Runtime SIMD dispatch        | per call, the highest capability the CPU runs and the build holds, across x86, Arm, RISC-V                            | none                                                 | none                                                 |
-| Packed matrix, GEMM-like     | pack once, reuse across query batches                                                                                 | standard matmul; no persistent packing               | `dot` for matmul; no persistent packing              |
-| Symmetric kernels, SYRK-like | skip duplicate pairs, up to 2x speedup for self-distance                                                              | no duplicate-pair skipping                           | no duplicate-pair skipping                           |
-| Memory model                 | Caller-owned; `Tensor`/`DotsPackedMatrix` support custom allocators                                                   | Heap-allocated matrices; custom storage trait        | Heap-allocated; no custom allocator support          |
-| Host-side parallelism        | row-range partitioning via reusable `ThreadPool`; no hidden threads                                                   | Rayon-based parallelism possible                     | Rayon-based parallelism possible                     |
+| Feature                      | NumKong                         | [nalgebra][nalgebra]           | [ndarray][ndarray]                |
+| :--------------------------- | :------------------------------ | :----------------------------- | :-------------------------------- |
+| Operation families           | beyond linear algebra¹          | linear algebra, decompositions | n-dimensional arithmetic          |
+| Precision                    | sub-byte to Float64²            | Float32 and Float64 only³      | Float32 and Float64 only³         |
+| Runtime SIMD dispatch        | per call⁴                       | none                           | none                              |
+| Packed matrix, GEMM-like     | pack once, reuse across batches | matmul, no packing             | `dot`, no packing                 |
+| Symmetric kernels, SYRK-like | skips duplicate pairs⁵          | no duplicate-pair skipping     | no duplicate-pair skipping        |
+| Memory model                 | caller-owned⁶                   | heap matrices, custom storage  | heap arrays, no custom allocators |
+| Host-side parallelism        | reusable `ThreadPool`⁷          | Rayon, optionally              | Rayon, optionally                 |
+
+> ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, reductions, casts and trigonometry.
+> ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ³ No widening, at standard accuracy.
+> ⁴ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
+> ⁵ Up to 2x faster for self-distances.
+> ⁶ `Tensor` and `DotsPackedMatrix` take custom allocators.
+> ⁷ Partitioning rows, with no hidden threads.
 
 [nalgebra]: https://github.com/dimforge/nalgebra
 [ndarray]: https://github.com/rust-ndarray/ndarray
@@ -76,14 +86,15 @@ numkong = { version = "8", features = ["parallel", "std"] }
 
 ## Compilation and Backend Selection
 
-The crate builds the C library through CMake, which probes the compiler for every backend of the target architecture, so the build machine needs CMake 3.28 or newer.
+The crate builds the C library through CMake, which probes the compiler for every backend of the target architecture, so the build machine needs CMake 4.3, or 4.4 with CUDA.
 All supported backends are compiled into a single binary and selected at runtime.
-Setting `NUMKONG_LIBRARY_DIR` to the exact directory holding a `numkong_static` archive CMake already built skips the build and links that archive. For Visual Studio build trees, include the configuration directory, such as `build_msvc2026_x64/Release`. Cargo-managed builds use CMake's install target and link from its installed `lib` directory.
+Setting `NUMKONG_LIBRARY_DIR` to the exact directory holding a `numkong_static` archive CMake already built skips the build and links that archive, which must keep every family and dtype, as the SDK reads a left-out kernel as a miss. For Visual Studio build trees, include the configuration directory, such as `build_msvc2026_x64/Release`. Cargo-managed builds use CMake's install target and link from its installed `lib` directory.
 
 The two CPU features are `std`, which enables standard library support, and `parallel`, which adds host-side orchestration via ForkUnion and implies `std`.
 
-The `cuda` and `rocm` features add the NVIDIA and AMD GPU kernels, and may be combined.
-They need `nvcc` or `hipcc` on the build machine, and the binary then links `libcudart` or `libamdhip64` from the toolkit CMake found.
+The `cuda`, `rocm` and `metal` features add the NVIDIA, AMD and Apple GPU kernels, imply `std`, and may be combined.
+The first two need `nvcc` or `hipcc` on the build machine, and the binary then links `libcudart` or `libamdhip64` from the toolkit CMake found.
+Metal compiles its kernels on the device at first use, and the binary links the Metal framework.
 
 ```toml
 [dependencies]
@@ -94,6 +105,7 @@ Backend selection follows the target architecture.
 ARM gets NEON, SVE, and SME, with SME available on Linux, FreeBSD, and macOS.
 x86-64 gets Haswell (AVX2), Skylake/Ice Lake/Sapphire Rapids AVX-512 variants, and AMX on Linux and Windows only.
 RISC-V gets RVV backends on Linux and FreeBSD.
+Power gets POWER9 VSX and POWER10 MMA, and LoongArch gets LASX, only when the C compiler `build.rs` drives is GCC 15 or newer.
 WebAssembly gets the one SIMD capability the Rust target declares, as the next section shows.
 A backend the compiler cannot build is left out, and `NUMKONG_MARCH=native` tunes the scaffolding for the build host, as described in [CONTRIBUTING.md](../CONTRIBUTING.md#target-baseline-policy).
 
@@ -275,6 +287,8 @@ assert!(jaccard_sets > 0.0 && jaccard_sets < 1.0); // |A ∩ B| / |A ∪ B|
 ```
 
 ## Probability Metrics
+
+Kullback-Leibler divergence depends on which distribution comes first, while Jensen-Shannon does not, as the asserts check:
 
 ```rust
 use numkong::{JensenShannon, KullbackLeibler};
@@ -654,7 +668,8 @@ The pack layout is private, and the `cloud_points(i)`, `centroid(i)`, `frame(i)`
 `unpack(i, &mut points)` writes cloud `i` back interleaved, in its original pose and scale, within one rounding to the cloud type.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 
-The transport kinds, `wassersteinprocrustes` and `gromovwassersteins`, allocate their workspace through the row set's allocator for the call.
+`ShapesPackedMatrix::warpingprocrustes` scores every packed chain against every other, finding each pair's warping path and proper rigid fit itself.
+The transport kinds, `wassersteinprocrustes` and `gromovwassersteins`, and `warpingprocrustes` allocate their workspace through the row set's allocator for the call.
 
 Every kind has a safe `_on` verb, which runs the capabilities of a `Stream::scope` and keeps every borrow until the stream joins.
 `new_in` with a `UnifiedAllocator` writes the table and the packs into one block, which a GPU reads as it stands, as the host packs and every capability reads every pack.
@@ -669,9 +684,30 @@ let packs = ShapesPackedMatrix::<f16, _>::new_in(&clouds, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
 results.resize(clouds.len() * clouds.len(), 0.0_f32);
-workspace.resize(f16::chamfers_workspace_size(largest, largest, stream.capabilities())?, 0_u8);
+workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.fastest_bytes, 0_u8);
 stream.scope(|scope| packs.chamfers_on(scope, &packs, &mut results, None, limit, &mut workspace))?;
 ```
+
+## Chain Alignments
+
+`Alignments`, implemented for `f64` and `f32`, compares ordered chains, like protein backbones or time series, one pair at a time.
+`alignment` is the semiglobal alignment of a similarity matrix with affine gaps, `warping` the dynamic time warping of a cost matrix anchored at both corners, and `superposition` the proper rotation and translation taking the paired points of one chain onto another.
+Paths land in the caller's `path_rows` and `path_columns`, each at least `rows + columns` long, and the two dynamic programs take a workspace of `workspace_bytes` bytes, aligned to `DEFAULT_ALIGNMENT`.
+
+```rust
+use numkong::{Alignments, DEFAULT_ALIGNMENT};
+
+let costs = [0.0_f64, 1.0, 1.0, 0.0];
+let bytes = f64::workspace_bytes(2, 2).unwrap();
+let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
+let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
+let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
+let workspace = &mut backing[offset..offset + bytes];
+let (count, cost) = f64::warping(&costs, 2, 2, &mut rows, &mut columns, workspace).unwrap();
+assert_eq!((count, cost), (2, 0.0));
+```
+
+`superposition` takes both chains as slices of `[f64; 3]` points and the path's rows and columns as its pairs, and returns a `Superposition` holding the rotation, the translation and the RMSD.
 
 ## Tolerance Comparison
 
@@ -755,13 +791,24 @@ assert_eq!(gram.shape(), &[4096, 4096]);
 ```
 
 Packing splits the same way: `DotsPackedMatrix::new_parallel` by columns, `AttentionPackedMatrix::new_parallel` by segments and heads, and `ShapesPackedMatrix::new_parallel` by clouds.
-`ShapesPackedMatrix::chamfers_parallel` and its three siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
+`ShapesPackedMatrix::chamfers_parallel` and its siblings split the row clouds, each thread solving in its own workspace, and `SqEuclideans3D::sqeuclideans3d_parallel` splits the row points.
 
 Rayon or a manual thread pool can still work if the rest of your application already depends on them.
 
 ## External Memory
 
 Views wrap raw pointers without ownership, owned containers accept custom allocators, and the scalar trait API works on any `&[T]` regardless of how the memory was allocated.
+
+`TensorSpan::from_slice` and `VectorSpan::from_slice` borrow a mutable slice safely, and their `_strided` twins take byte strides for windows into wider buffers.
+The constructor is the one proof that a layout fits its slice, so a short slice, overlapping axes or a negative stride come back as an error instead of reaching a kernel.
+
+```rust
+use numkong::{TensorSpan, VectorSpan};
+
+let mut storage = vec![0.0f64; 32 * 64];
+let mut output = TensorSpan::<f64>::from_slice(&mut storage, &[32, 64]).unwrap();
+let mut column = VectorSpan::from_slice_strided(&mut storage, 32, 64 * 8).unwrap();
+```
 
 `VectorView::from_raw_parts` and `TensorView::from_raw_parts` wrap device-accessible or externally allocated memory.
 The mutable counterparts `VectorSpan::from_raw_parts` and `TensorSpan::from_raw_parts` work the same way with `*mut T`.

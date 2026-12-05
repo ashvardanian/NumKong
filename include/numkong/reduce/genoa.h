@@ -74,22 +74,21 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_genoa_( //
 NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_genoa_(        //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_size_t stride_elements = stride / sizeof(nk_bf16_t);
-    int aligned = (stride % sizeof(nk_bf16_t) == 0);
-    if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (!aligned) nk_reduce_moments_strided_bf16_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
-    else {
-        nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
-        for (nk_size_t start = 0; start < count; start += chunk_limit) {
-            nk_bf16_t const *chunk_ptr = data_ptr + start * stride_elements;
-            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_f32_t sum, sumsq;
-            if (stride_elements == 1) nk_reduce_moments_contiguous_bf16_genoa_(chunk_ptr, chunk_count, &sum, &sumsq);
-            else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
-            else *sum_ptr += sum, *sumsq_ptr += sumsq;
+    nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
+    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    for (nk_size_t start = 0; start < count; start += chunk_limit) {
+        nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)((nk_byte_t const *)data_ptr + start * stride);
+        nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
+        nk_f32_t sum, sumsq;
+        if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_genoa_(chunk_ptr, chunk_count, &sum, &sumsq);
+        else nk_reduce_moments_strided_bf16_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
+        if (chunk_count == count && nk_reduce_moments_in_range_bf16_serial_(sumsq, count)) {
+            *sum_ptr = sum, *sumsq_ptr = sumsq;
+            return;
         }
+        nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
     }
+    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
 }
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_e4m3_genoa_( //
@@ -153,13 +152,16 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e5m2_genoa_( //
 }
 
 #if NUMKONG_TARGET_GENOA
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_genoa(             //
     nk_bf16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_bf16_genoa_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 /** Sums and squares @p count E4M3 values @p stride apart, in chunks the accumulators hold. */
 NUMKONG_INLINE void nk_reduce_moments_chunked_e4m3_genoa_(        //
@@ -183,9 +185,11 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_e4m3_genoa_(        //
     }
 }
 
+#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_e4m3_genoa(             //
     nk_e4m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_moments_chunked_e4m3_genoa_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
@@ -194,6 +198,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_genoa(             //
 NUMKONG_API nk_status_t nk_reduce_moments_e5m2_genoa(             //
     nk_e5m2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t stride_elements = stride / sizeof(nk_e5m2_t);
     int aligned = (stride % sizeof(nk_e5m2_t) == 0);
@@ -213,6 +218,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e5m2_genoa(             //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_GENOA
 

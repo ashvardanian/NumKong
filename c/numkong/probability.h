@@ -384,9 +384,15 @@ NUMKONG_INLINE nk_dtype_t nk_probability_term_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of divergences, per @c nk_accumulation_error_bound of their terms. */
-NUMKONG_INLINE nk_f64_t nk_probability_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_probability_term_dtype(dtype));
+/** Returns the error bound of divergences over @p count probabilities: each term rounds up to 4
+ *  times in its own type, through the mean, the ratio, its logarithm and the product, while the
+ *  Jensen-Shannon distance sums 2 terms per probability in the output type and rounds its root. */
+NUMKONG_INLINE nk_error_bound_t nk_probability_error_bound(nk_dtype_t dtype, nk_size_t count) {
+    nk_f64_t const term_unit = nk_accumulation_error_bound(nk_probability_term_dtype(dtype));
+    nk_f64_t const sum_unit = nk_accumulation_error_bound(nk_probability_output_dtype(dtype));
+    nk_error_bound_t const bound = {sum_unit, nk_error_gamma_(4, term_unit) + nk_error_gamma_(2.0 * count, sum_unit),
+                                    0};
+    return bound;
 }
 
 /**

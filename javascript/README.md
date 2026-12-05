@@ -5,6 +5,8 @@ It keeps the JS surface intentionally compact: dense distances, dot products, bi
 
 ## Quickstart
 
+Pass two typed arrays to a kernel and get a plain number back:
+
 ```ts
 import { dot } from "numkong";
 
@@ -31,15 +33,24 @@ This binding stays centered on the vector families it actually exports.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                        | [mathjs][mathjs]                           | [tensorflow.js][tensorflow-js]                    |
-| :--------------------------- | :------------------------------------------------------------- | :----------------------------------------- | :------------------------------------------------ |
-| Operation families           | dots, distances, binary, probability, cast, packed, symmetric  | general arithmetic, matrix ops, statistics | matmul, elementwise, reductions                   |
-| Precision                    | BFloat16 through sub-byte; automatic widening; Kahan summation | Float64 only; standard accuracy            | Float32 primarily; no sub-byte; standard accuracy |
-| Runtime SIMD dispatch        | auto-selects best ISA per-thread across x86, ARM, RISC-V       | none; pure JS                              | fixed at build time via WASM SIMD or WebGL        |
-| Packed matrix, GEMM-like     | `dotsPack` + `dotsPacked`; persistent packing; amortized       | `math.multiply` — no persistent packing    | `tf.matMul` — no persistent packing               |
-| Symmetric kernels, SYRK-like | `dotsSymmetric`; upper triangle only; row-range partitioning   | no duplicate-pair skipping                 | no duplicate-pair skipping                        |
-| WASM fallback                | yes — portable, runs in browser without native addon           | yes — pure JS, no native required          | yes — also WebGL/WebGPU                           |
-| Bundle size                  | small                                                          | moderate                                   | large                                             |
+| Feature                      | NumKong                      | [mathjs][mathjs]                 | [tensorflow.js][tensorflow-js]  |
+| :--------------------------- | :--------------------------- | :------------------------------- | :------------------------------ |
+| Operation families           | dots, distances and more¹    | arithmetic, matrices, statistics | matmul, elementwise, reductions |
+| Precision                    | sub-byte to Float64²         | Float64 only                     | Float32 mostly³                 |
+| Runtime SIMD dispatch        | per thread⁴                  | none, pure JS                    | fixed at build time⁵            |
+| Packed matrix, GEMM-like     | `dotsPack` and `dotsPacked`⁶ | `math.multiply`, no packing      | `tf.matMul`, no packing         |
+| Symmetric kernels, SYRK-like | `dotsSymmetric`⁷             | no duplicate-pair skipping       | no duplicate-pair skipping      |
+| WASM fallback                | runs in browsers⁸            | pure JS, no native code          | also WebGL and WebGPU           |
+| Bundle size                  | small                        | moderate                         | large                           |
+
+> ¹ Dots, distances, binary, probability, casts, and packed and symmetric kernels.
+> ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.
+> ³ No sub-byte types, at standard accuracy.
+> ⁴ The best ISA, selected automatically across x86, Arm and RISC-V.
+> ⁵ WASM SIMD or WebGL.
+> ⁶ Persistent packing, amortized across calls.
+> ⁷ The upper triangle only, partitioned by row ranges.
+> ⁸ Portable, without the native addon.
 
 [mathjs]: https://github.com/josdejong/mathjs
 [tensorflow-js]: https://github.com/tensorflow/tfjs
@@ -163,6 +174,8 @@ console.log(jaccard(a, b));
 This is a natural model for sign-quantized embeddings and semantic hashes.
 
 ## Probability Metrics
+
+Both divergences take two probability distributions of the same length, each summing to one:
 
 ```ts
 import { kullbackleibler, jensenshannon } from "numkong";

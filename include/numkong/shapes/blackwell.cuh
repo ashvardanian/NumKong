@@ -299,15 +299,25 @@ NUMKONG_DEVICE void nk_rmsds_superpose_blackwell_(nk_rmsds_schedule_blackwell_t 
          pair += nk_shapes_threads_blackwell_k) {
         unsigned const row = pair >> 5, column = pair & 31;
         if (row_begin + row >= schedule->rows || column_begin + column >= schedule->columns) continue;
+        nk_byte_t const *row_pack = shared->row_packs[row], *column_pack = shared->column_packs[column];
+        int const paired = row_pack && column_pack;
+        // Both frames fold on the larger unit, and a non-finite coordinate propagates as NaN
+        nk_f32_t const row_unit = paired ? nk_shapes_unit_f16_simt_(row_pack) : 1;
+        nk_f32_t const column_unit = paired ? nk_shapes_unit_f16_simt_(column_pack) : 1;
+        nk_f32_t const unit = row_unit > column_unit ? row_unit : column_unit;
+        nk_f32_t const row_factor = row_unit / unit, column_factor = column_unit / unit;
         nk_f32_t cross_covariance[9];
         for (unsigned cell = 0; cell != 9; ++cell)
-            cross_covariance[cell] = shared->cross_covariances[cell][row][column];
-        nk_f32_t const norms = shared->row_norms[row] + shared->column_norms[column];
+            cross_covariance[cell] = shared->cross_covariances[cell][row][column] * row_factor * column_factor;
+        nk_f32_t const norms = shared->row_norms[row] * row_factor * row_factor +
+                               shared->column_norms[column] * column_factor * column_factor;
         nk_f32_t const residual = nk_rmsds_folded_f32_simt_(cross_covariance, norms);
         nk_f32_t *results_row = (nk_f32_t *)((char *)schedule->results + (row_begin + row) * schedule->results_stride);
-        results_row[column_begin + column] = norms != norms ? norms
-                                             : points       ? __fsqrt_rn(residual / (nk_f32_t)points)
-                                                            : 0.0f;
+        results_row[column_begin + column] = paired && !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack)
+                                                 ? nk_f32_nan_()
+                                             : !nk_shapes_finite_f32_simt_(norms) ? norms
+                                             : points ? unit * __fsqrt_rn(residual / (nk_f32_t)points)
+                                                      : 0.0f;
     }
     __syncthreads();
 }
@@ -316,11 +326,12 @@ NUMKONG_DEVICE void nk_rmsds_superpose_blackwell_(nk_rmsds_schedule_blackwell_t 
 
 #pragma region Chamfer and Hausdorff
 
-/** Lowers the least squared distance under each of the 8 flips by two inner points, their
- *  coordinates paired per axis in @p axis_pairs , rounded as @c nk_shapes_nearest_squares_f16_simt_
- *  rounds them, and their minimum taken with the old one in one instruction. */
+/** Lowers the least squared distance under each of the 8 flips whose bit @p live_flips holds by
+ *  two inner points, their coordinates paired per axis in @p axis_pairs , rounded as
+ *  @c nk_shapes_nearest_squares_f16_simt_ rounds them, and their minimum taken with the old one
+ *  in one instruction. */
 NUMKONG_DEVICE void nk_shapes_nearest_pair_f16_blackwell_(nk_f32_t const *outer_point, nk_u32_t const *axis_pairs,
-                                                          nk_f32_t *nearest) {
+                                                          unsigned live_flips, nk_f32_t *nearest) {
     nk_u64_t minus_squares[3], plus_squares[3];
     for (unsigned axis = 0; axis != 3; ++axis) {
         float2 const minus = nk_f16x2_sub_to_f32x2_blackwell_(axis_pairs[axis], outer_point[axis]);
@@ -335,6 +346,7 @@ NUMKONG_DEVICE void nk_shapes_nearest_pair_f16_blackwell_(nk_f32_t const *outer_
                                 nk_f32x2_add_blackwell_(minus_squares[0], plus_squares[1]),
                                 nk_f32x2_add_blackwell_(plus_squares[0], plus_squares[1])};
     for (unsigned flip = 0; flip != nk_shapes_flips_blackwell_k; ++flip) {
+        if (!((live_flips >> flip) & 1)) continue;
         nk_u64_t const squares = nk_f32x2_add_blackwell_(planar[flip & 3],
                                                          (flip & 4) ? plus_squares[2] : minus_squares[2]);
         nearest[flip] = fminf(fminf(nk_f32x2_low_blackwell_(squares), nk_f32x2_high_blackwell_(squares)),
@@ -343,24 +355,30 @@ NUMKONG_DEVICE void nk_shapes_nearest_pair_f16_blackwell_(nk_f32_t const *outer_
 }
 
 /** The least squared distance from @p outer_point to the inner points of F16 under each of the 8
- *  axis flips, equal to @c nk_shapes_nearest_squares_f16_simt_ , two inner points per step. */
+ *  axis flips whose bit @p live_flips holds, times @p squared_unit , equal to
+ *  @c nk_shapes_nearest_squares_f16_simt_ , two inner points per step. The other flips read 0, so
+ *  they add nothing to a sum. */
 NUMKONG_DEVICE void nk_shapes_nearest_squares_f16_blackwell_(nk_f32_t const *outer_point, nk_f16_t const *inner_axes,
                                                              nk_size_t inner_stride, nk_size_t inner_count,
+                                                             unsigned live_flips, nk_f32_t squared_unit,
                                                              nk_f32_t *nearest) {
     nk_u32_t const *inner_pairs = (nk_u32_t const *)inner_axes;
     nk_size_t const pair_stride = inner_stride / 2, pair_count = inner_count / 2;
-    for (unsigned flip = 0; flip != nk_shapes_flips_blackwell_k; ++flip) nearest[flip] = NUMKONG_F32_INF;
+    for (unsigned flip = 0; flip != nk_shapes_flips_blackwell_k; ++flip)
+        nearest[flip] = (live_flips >> flip) & 1 ? NUMKONG_F32_INF : 0;
     for (nk_size_t pair = 0; pair != pair_count; ++pair) {
         nk_u32_t const axis_pairs[3] = {inner_pairs[pair], inner_pairs[pair_stride + pair],
                                         inner_pairs[2 * pair_stride + pair]};
-        nk_shapes_nearest_pair_f16_blackwell_(outer_point, axis_pairs, nearest);
+        nk_shapes_nearest_pair_f16_blackwell_(outer_point, axis_pairs, live_flips, nearest);
     }
-    if (!(inner_count & 1)) return;
     // An odd last point pairs with itself, and a repeated point leaves every minimum as it is
-    nk_u32_t const axis_pairs[3] = {__byte_perm(inner_pairs[pair_count], 0, 0x1010),
-                                    __byte_perm(inner_pairs[pair_stride + pair_count], 0, 0x1010),
-                                    __byte_perm(inner_pairs[2 * pair_stride + pair_count], 0, 0x1010)};
-    nk_shapes_nearest_pair_f16_blackwell_(outer_point, axis_pairs, nearest);
+    if (inner_count & 1) {
+        nk_u32_t const axis_pairs[3] = {__byte_perm(inner_pairs[pair_count], 0, 0x1010),
+                                        __byte_perm(inner_pairs[pair_stride + pair_count], 0, 0x1010),
+                                        __byte_perm(inner_pairs[2 * pair_stride + pair_count], 0, 0x1010)};
+        nk_shapes_nearest_pair_f16_blackwell_(outer_point, axis_pairs, live_flips, nearest);
+    }
+    for (unsigned flip = 0; flip != nk_shapes_flips_blackwell_k; ++flip) nearest[flip] *= squared_unit;
 }
 
 /** Writes the best flip's distance and, when asked, its rotation 𝑄ₐᵀ × S × 𝑄ᵦ, or the identity for
@@ -370,7 +388,10 @@ NUMKONG_DEVICE void nk_shapes_write_best_flip_blackwell_(nk_shapes_schedule_blac
     unsigned best_flip = 0;
     for (unsigned flip = 1; flip != nk_shapes_flips_blackwell_k; ++flip)
         if (flip_distances[flip] < flip_distances[best_flip]) best_flip = flip;
-    ((nk_f32_t *)((char *)schedule->results + row * schedule->results_stride))[column] = flip_distances[best_flip];
+    // A non-finite coordinate propagates as NaN, whatever its passes found
+    int const finite = nk_shapes_packs_finite_f16_simt_(schedule->a_packed[row], schedule->b_packed[column]);
+    ((nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride))[column] =
+        finite ? flip_distances[best_flip] : nk_f32_nan_();
     if (!schedule->rotations) return;
     nk_f32_t *rotation = schedule->rotations + (row * schedule->columns + column) * 9;
     nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)schedule->a_packed[row];
@@ -386,21 +407,26 @@ NUMKONG_DEVICE void nk_shapes_write_best_flip_blackwell_(nk_shapes_schedule_blac
             for (unsigned axis = 0; axis != 3; ++axis)
                 sum += row_axes[axis * 3 + output_row] * ((best_flip >> axis) & 1 ? -1.0f : 1.0f) *
                        column_axes[axis * 3 + output_column];
-            rotation[output_row * 3 + output_column] = clouds ? sum : (output_row == output_column ? 1.0f : 0.0f);
+            rotation[output_row * 3 + output_column] = !finite  ? nk_f32_nan_()
+                                                       : clouds ? sum
+                                                                : (output_row == output_column ? 1.0f : 0.0f);
         }
 }
 
 /** The Chamfer distance between two packs of F16 points under each of the 8 flips on a whole warp,
  *  each lane scanning two inner points per step. Every lane calls with the same packs and its own
- *  @p lane . Distances up to @p limit are exact; past it, the warp may stop early, leaving each
- *  flip's lower bound, the least of which also lies past @p limit . */
+ *  @p lane . Distances up to @p limit are exact; a flip past it may stop at a lower bound past
+ *  @p limit , and the warp stops once every flip has. */
 NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_blackwell_(void const *a_packed, void const *b_packed,
                                                                 nk_f32_t limit, unsigned lane,
                                                                 nk_f32_t *flip_distances) {
     nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
     nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F32_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f16_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f32_nan_() : a_count == b_count ? 0 : NUMKONG_F32_INF;
         return;
     }
     nk_size_t a_stride, b_stride;
@@ -408,36 +434,39 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_blackwell_(void const *a_pa
     nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_blackwell_(b_packed, &b_stride);
     // Per flip, the finished directions' mean distances: F/n after one, F/n + B/m after both
     nk_f32_t means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    unsigned live_flips = 0xFF; // Flips that may still end within the limit, alike on every lane
     for (int direction = 0; direction != 2; ++direction) {
         nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
+        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f32_t const squared_unit = inner_unit * inner_unit;
         nk_f32_t const count = (nk_f32_t)outer_count;
         nk_f32_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             nk_f32_t distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             if (point < outer_count) {
-                nk_f32_t const outer_point[3] = {nk_shapes_coordinate_f16_simt_(outer_axes + point),
-                                                 nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point),
-                                                 nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point)};
-                nk_shapes_nearest_squares_f16_blackwell_(outer_point, inner_axes, inner_stride, inner_count, distances);
+                nk_f32_t const outer_point[3] = {
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor};
+                nk_shapes_nearest_squares_f16_blackwell_(outer_point, inner_axes, inner_stride, inner_count, live_flips,
+                                                         squared_unit, distances);
                 for (int flip = 0; flip != 8; ++flip) distances[flip] = __fsqrt_rn(distances[flip]);
             }
-            int exceeded = 1;
             for (int flip = 0; flip != 8; ++flip) {
                 for (unsigned offset = 16; offset; offset >>= 1)
                     distances[flip] += nk_shuffle_xor_f32_cuda_(distances[flip], offset);
                 sums[flip] += distances[flip];
-                exceeded &= sums[flip] > (2 * limit - means[flip]) * count;
+                // Rounded as the result is, so a flip ending within the limit never leaves
+                live_flips &= ~((unsigned)((means[flip] + sums[flip] / count) / 2 > limit) << flip);
             }
-            if (!exceeded) continue;
-            nk_f32_t partial = NUMKONG_F32_INF;
-            for (int flip = 0; flip != 8; ++flip) {
-                flip_distances[flip] = (means[flip] + sums[flip] / count) / 2;
-                partial = flip_distances[flip] < partial ? flip_distances[flip] : partial;
-            }
-            if (partial > limit) return;
+            if (live_flips) continue;
+            for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = (means[flip] + sums[flip] / count) / 2;
+            return;
         }
         for (int flip = 0; flip != 8; ++flip) means[flip] += sums[flip] / count;
     }
@@ -465,8 +494,11 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f16_blackwell_(void const *a_
                                                                   nk_f32_t *flip_distances) {
     nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
     nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!a_count || !b_count) {
-        for (int flip = 0; flip != 8; ++flip) flip_distances[flip] = a_count == b_count ? 0 : NUMKONG_F32_INF;
+    // A non-finite pack makes every flip NaN, even against an empty cloud
+    int const finite = nk_shapes_packs_finite_f16_simt_(a_packed, b_packed);
+    if (!finite || !a_count || !b_count) {
+        for (int flip = 0; flip != 8; ++flip)
+            flip_distances[flip] = !finite ? nk_f32_nan_() : a_count == b_count ? 0 : NUMKONG_F32_INF;
         return;
     }
     nk_f32_t const bound = nk_hausdorff_bound_packed_f16_simt_(a_packed, b_packed);
@@ -483,13 +515,19 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f16_blackwell_(void const *a_
         nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
         nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
         nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
+        // The pass runs on the inner cloud's unit, with the outer points moved onto it
+        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
+        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
+        nk_f32_t const squared_unit = inner_unit * inner_unit;
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             if (point < outer_count) {
-                nk_f32_t const outer_point[3] = {nk_shapes_coordinate_f16_simt_(outer_axes + point),
-                                                 nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point),
-                                                 nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point)};
-                nk_shapes_nearest_squares_f16_blackwell_(outer_point, inner_axes, inner_stride, inner_count, nearest);
+                nk_f32_t const outer_point[3] = {
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor};
+                nk_shapes_nearest_squares_f16_blackwell_(outer_point, inner_axes, inner_stride, inner_count, 0xFF,
+                                                         squared_unit, nearest);
                 for (int flip = 0; flip != 8; ++flip)
                     farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];
             }
@@ -525,9 +563,11 @@ NUMKONG_DEVICE nk_f32_t nk_hausdorff_warp_packed_f16_blackwell_(void const *a_pa
 #pragma endregion Chamfer and Hausdorff
 
 #if NUMKONG_TARGET_BLACKWELL
+#if NUMKONG_FAMILY_SHAPES
 
 #pragma region RMSD
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
     nk_rmsds_packed_f16_blackwell_kernel_(nk_rmsds_schedule_blackwell_t const schedule) {
     extern __shared__ unsigned char nk_rmsds_dynamic_shared_blackwell_[];
@@ -550,7 +590,8 @@ static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
 }
 
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
-                                                      void const *const *b_packed, nk_size_t columns, nk_f32_t *results,
+                                                      void const *const *b_packed, nk_size_t columns,
+                                                      nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                       nk_size_t results_stride, nk_stream_t stream) {
     if (!rows || !columns) return nk_success_k;
     if (((nk_size_t)results | results_stride) & (sizeof(nk_f32_t) - 1)) return nk_misaligned_k;
@@ -566,11 +607,13 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_blackwell(void const *const *a_packe
     return nk_launch_resident_cuda_((void const *)nk_rmsds_packed_f16_blackwell_kernel_, nk_shapes_threads_blackwell_k,
                                     shared_bytes, shared_bytes, schedule.tiles, &schedule, stream);
 }
+#endif
 
 #pragma endregion RMSD
 
 #pragma region Chamfer and Hausdorff
 
+#if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_shapes_lanes_blackwell_k, 1)
     nk_chamfers_packed_f16_blackwell_kernel_(nk_shapes_schedule_blackwell_t const schedule) {
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
@@ -593,15 +636,16 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_blackwell_k, 1)
     }
 }
 
-NUMKONG_API nk_status_t nk_chamfers_workspace_size_f16_blackwell(nk_size_t row_points, nk_size_t column_points,
-                                                                 nk_size_t *bytes) {
-    nk_unused_(row_points), nk_unused_(column_points);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_chamfers_packed_workspace_f16_blackwell(nk_size_t row_points, nk_size_t column_points,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    nk_unused_(row_points), nk_unused_(column_points), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_chamfers_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
+                                                         nk_size_t row_points, nk_size_t column_points,
                                                          nk_f32_t *results, nk_size_t results_stride,
                                                          nk_f32_t *rotations, nk_f32_t const *limit, void *workspace,
                                                          nk_size_t workspace_bytes, nk_stream_t stream) {
@@ -621,6 +665,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_blackwell(void const *const *a_pa
 
 NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_packed, nk_size_t rows,
                                                            void const *const *b_packed, nk_size_t columns,
+                                                           nk_size_t row_points, nk_size_t column_points,
                                                            nk_f32_t *results, nk_size_t results_stride,
                                                            nk_f32_t *rotations, nk_f32_t const *limit,
                                                            nk_stream_t stream) {
@@ -636,8 +681,10 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_blackwell(void const *const *a_
     return nk_launch_resident_cuda_((void const *)nk_hausdorffs_packed_f16_blackwell_kernel_,
                                     nk_shapes_lanes_blackwell_k, 0, 0, rows * columns, &schedule, stream);
 }
+#endif
 
 #pragma endregion Chamfer and Hausdorff
+#endif // NUMKONG_FAMILY_SHAPES
 
 #endif // NUMKONG_TARGET_BLACKWELL
 

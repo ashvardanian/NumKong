@@ -86,8 +86,10 @@ NUMKONG_INLINE void nk_squared_distance_bf16_svebfdot_(nk_bf16_t const *a_enum, 
 }
 
 #if NUMKONG_TARGET_SVEBFDOT
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_bf16_svebfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                      nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_bf16_svebfdot_(a, b, n, result);
     return nk_success_k;
@@ -95,14 +97,17 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_svebfdot(nk_bf16_t const *a, nk_bf16
 
 NUMKONG_API nk_status_t nk_euclidean_bf16_svebfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                    nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_bf16_svebfdot_(a, b, n, result);
-    *result = vget_lane_f32(vsqrt_f32(vdup_n_f32(*result)), 0);
+    nk_f32_t distance_sq;
+    nk_squared_distance_bf16_svebfdot_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_angular_bf16_svebfdot(nk_bf16_t const *a_enum, nk_bf16_t const *b_enum, nk_size_t n,
                                                  nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     svfloat32_t ab_f32x = svdupq_n_f32(0.f, 0.f, 0.f, 0.f);
@@ -123,9 +128,10 @@ NUMKONG_API nk_status_t nk_angular_bf16_svebfdot(nk_bf16_t const *a_enum, nk_bf1
     nk_f32_t ab = nk_svaddv_f32_(svptrue_b32(), ab_f32x);
     nk_f32_t a2 = nk_svaddv_f32_(svptrue_b32(), a2_f32x);
     nk_f32_t b2 = nk_svaddv_f32_(svptrue_b32(), b2_f32x);
-    *result = nk_angular_normalize_f32_neon_(ab, a2, b2);
+    *result = nk_angular_rescan_bf16_serial_(a_enum, b_enum, n, a2, b2, nk_angular_normalize_f32_neon_(ab, a2, b2));
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 #endif // NUMKONG_TARGET_SVEBFDOT
 

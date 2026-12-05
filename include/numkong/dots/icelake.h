@@ -84,7 +84,9 @@ NUMKONG_INLINE nk_u32_t nk_dots_reduce_sumsq_u8_icelake_(nk_u8_t const *data, nk
 #pragma endregion Norms
 
 #if NUMKONG_TARGET_ICELAKE
+#if NUMKONG_FAMILY_DOTS
 
+#if NUMKONG_DTYPE_I8
 /* I8 GEMM: depth_simd_dimensions=64 — compensated (B sums precomputed in pack) */
 nk_define_cross_packed_shape_(dots, i8, icelake)
 nk_define_cross_compensated_pack_size_(dots, i8, icelake, i8, i8,
@@ -114,7 +116,9 @@ nk_define_cross_compensated_packed_(dots, i8, icelake, i8, i8, i32,
                                     nk_partial_store_b32x4_skylake_, nk_load_b128_haswell_,
                                     nk_partial_load_b32x4_skylake_, nk_dots_reduce_sum_stub_i8_serial_,
                                     /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_U8
 /* U8 GEMM: depth_simd_dimensions=64 — compensated (operand swap, B sums precomputed) */
 nk_define_cross_packed_shape_(dots, u8, icelake)
 nk_define_cross_compensated_pack_size_(dots, u8, icelake, u8, u8,
@@ -144,7 +148,9 @@ nk_define_cross_compensated_packed_(dots, u8, icelake, u8, u8, u32,
                                     nk_partial_store_b32x4_skylake_, nk_load_b128_haswell_,
                                     nk_partial_load_b32x4_skylake_, nk_dots_reduce_sum_stub_u8_serial_,
                                     /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_I4
 /* I4 GEMM: depth_simd_dimensions=128, compensated (B sums precomputed in pack) */
 nk_define_cross_packed_shape_(dots, i4, icelake)
 nk_define_cross_compensated_pack_size_(dots, i4, icelake, i4x2, i4x2,
@@ -174,7 +180,9 @@ nk_define_cross_compensated_packed_(dots, i4, icelake, i4x2, i4x2, i32,
                                     nk_partial_store_b32x4_skylake_, nk_load_b128_haswell_,
                                     nk_partial_load_b32x4_skylake_, nk_dots_reduce_sum_stub_i4_serial_,
                                     /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2)
+#endif
 
+#if NUMKONG_DTYPE_U4
 /* U4 GEMM: depth_simd_dimensions=128 (128 nibbles = 64 bytes = full cache line) */
 nk_define_cross_pack_size_(dots, u4, icelake, u4x2, u4x2, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/128,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
@@ -195,7 +203,9 @@ nk_define_cross_packed_(dots, u4, icelake, u4x2, u4x2, u32, nk_b512_vec_t, nk_do
                         nk_load_b512_skylake_, nk_partial_load_b4x128_skylake_, nk_dot_u4x128_update_icelake,
                         nk_dot_u4x128_finalize_icelake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2)
+#endif
 
+#if NUMKONG_DTYPE_U1
 /* U1 GEMM: depth_simd_dimensions=512 (512 bits = 64 bytes = full cache line) */
 nk_define_cross_pack_size_(dots, u1, icelake, u1x8, u1x8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/512,
                            /*dimensions_per_value=*/8, /*scale_bytes=*/1)
@@ -215,7 +225,9 @@ nk_define_cross_packed_(dots, u1, icelake, u1x8, u1x8, u32, nk_b512_vec_t, nk_do
                         nk_load_b512_skylake_, nk_partial_load_b1x512_skylake_, nk_dot_u1x512_update_icelake,
                         nk_dot_u1x512_finalize_icelake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/512, /*dimensions_per_value=*/8)
+#endif
 
+#if NUMKONG_DTYPE_E2M3
 /*  E2M3 GEMM via the integer LUT path: depth_simd_dimensions = 64, as 64 e2m3s span the 64 bytes of
  *  an AVX-512 register. */
 nk_define_cross_pack_size_(dots, e2m3, icelake, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
@@ -237,7 +249,9 @@ nk_define_cross_packed_(dots, e2m3, icelake, e2m3, e2m3, f32, nk_b512_vec_t, nk_
                         nk_partial_load_e2m3x64_to_i8x64_icelake_, nk_dot_e2m3x64_update_icelake,
                         nk_dot_e2m3x64_finalize_skylake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E2M1
 /*  E2M1 GEMM via the integer LUT path: depth_simd_dimensions = 128, as 128 nibbles span the 64
  *  bytes of an AVX-512 register. */
 nk_define_cross_pack_size_(dots, e2m1, icelake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
@@ -259,6 +273,8 @@ nk_define_cross_packed_(dots, e2m1, icelake, e2m1x2, e2m1x2, f32, nk_b512_vec_t,
                         nk_dot_e2m1x128_update_icelake, nk_dot_e2m1x128_finalize_skylake, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_ICELAKE
 

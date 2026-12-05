@@ -8,7 +8,7 @@
 # CMake options:
 #
 #   -D CMAKE_BUILD_TYPE=<Release|Debug|RelWithDebInfo>
-#   -D NUMKONG_BUILD_TEST=<ON|OFF>           (default: OFF, with NUMKONG_BUILD_SHARED also the shared-library test)
+#   -D NUMKONG_BUILD_TEST=<ON|OFF>           (default: OFF, with NUMKONG_BUILD_LIBRARIES also the shared-library test)
 #   -D NUMKONG_BUILD_BENCH=<ON|OFF>          (default: OFF)
 #   -D NUMKONG_BUILD_PYTHON=<ON|OFF>         (default: OFF, the CPython extension scikit-build-core packages)
 #   -D NUMKONG_BUILD_NODE=<ON|OFF>           (default: OFF, the Node addon cmake-js builds)
@@ -22,7 +22,8 @@
 #                                            family)
 #   -D NUMKONG_COMPARE_TO_BLAS=<AUTO|ON|OFF> (default: AUTO)
 #   -D NUMKONG_COMPARE_TO_MKL=<AUTO|ON|OFF>  (default: AUTO)
-#   -D NUMKONG_BUILD_SHARED=<ON|OFF>         (default: ON when top-level, OFF as a subproject)
+#   -D NUMKONG_BUILD_LIBRARIES=<ON|OFF>      (default: ON when top-level, building and installing the static and
+#                                            shared libraries; OFF builds them only for a target that links them)
 #   -D NUMKONG_BUILD_SANITIZERS=<off|address|thread> (default: off, address also arms UndefinedBehaviorSanitizer)
 #   -D NUMKONG_WERROR=<ON|OFF>               (default: OFF, the `check` preset switches it on)
 #   -D NUMKONG_MARCH=<arch>                  (default: the NUMKONG_MARCH environment variable, empty for the
@@ -63,7 +64,7 @@
 # To cross-compile for Android ARM64 (requires ANDROID_NDK_ROOT):
 #
 #     cmake -B build_android -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-android-arm64.cmake \
-#           -D NUMKONG_BUILD_SHARED=ON
+#           -D NUMKONG_BUILD_LIBRARIES=ON
 #
 # To build with Intel ICX (Intel oneAPI DPC++/C++ Compiler):
 #
@@ -74,14 +75,14 @@
 #           -D NUMKONG_BUILD_TEST=ON
 #     cmake --build build_icx --config Release
 #
-# If your system CMake is older than 3.28, install a recent release from PyPI or the Kitware APT repo.
+# If your system CMake is older than 4.3, or 4.4 with CUDA, install a recent release from PyPI or the Kitware APT repo.
 #
-#     python -m pip install "cmake>=3.28"
+#     python -m pip install "cmake>=4.4"
 #
 # NumKong does not support NVHPC (nvc and nvc++): those compilers cannot apply per-function
 # __attribute__((target(...))), which is how SIMD kernels are dispatched in this library.
 #
-cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 4.3)
 
 # Enable the in-repo Git hooks. Git will not auto-run hooks shipped inside a clone (that would let any
 # cloned repo execute code), so point `core.hooksPath` at `.githooks` here — configuring the build arms
@@ -128,9 +129,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "WASI")
     set(numkong_os_wasi_ ON)
 endif ()
 
-option(NUMKONG_BUILD_SHARED "Compile a dynamic library" ${PROJECT_IS_TOP_LEVEL})
+option(NUMKONG_BUILD_LIBRARIES "Compile numkong_static and numkong_shared in the default build and install them"
+       ${PROJECT_IS_TOP_LEVEL}
+)
 option(NUMKONG_INSTALL "Install headers, libraries & the CMake package files" ${PROJECT_IS_TOP_LEVEL})
-option(NUMKONG_BUILD_TEST "Compile precision tests, and shared-library tests with NUMKONG_BUILD_SHARED" OFF)
+option(NUMKONG_BUILD_TEST "Compile precision tests, and shared-library tests with NUMKONG_BUILD_LIBRARIES" OFF)
 option(NUMKONG_BUILD_BENCH "Compile micro-benchmarks for current ISA" OFF)
 option(NUMKONG_BUILD_PYTHON "Compile the CPython extension over the static library" OFF)
 option(NUMKONG_BUILD_NODE "Compile the Node addon over the static library; cmake-js switches it on" OFF)
@@ -144,6 +147,19 @@ set(NUMKONG_MARCH "$ENV{NUMKONG_MARCH}"
     CACHE STRING "The `-march` floor, like x86-64-v3 or native, or a WebAssembly module's SIMD capability, like v128"
 )
 option(NUMKONG_MULTIVERSIONED "Keep every capability above the floor, or only the best one NUMKONG_MARCH implies" ON)
+
+# The kernel families and dtypes the libraries compile, every one by default; a left-out member answers
+# `nk_unsupported_k`, an empty list is a real choice, and `scalar` and `cast` always compile.
+include(cmake/numkong_features.cmake)
+numkong_members_option(FAMILIES "${numkong_FAMILIES_members_}" "Kernel families to compile, such as dots;spatials")
+numkong_members_option(DTYPES "${numkong_DTYPES_members_}" "Dtypes to compile kernels for, such as f32;bf16;i8")
+foreach (family_ IN LISTS numkong_FAMILIES_left_out_)
+    list(APPEND numkong_selection_definitions_ ${numkong_FAMILIES_${family_}_switch_}=0)
+endforeach ()
+foreach (dtype_ IN LISTS numkong_DTYPES_left_out_)
+    list(APPEND numkong_selection_definitions_ ${numkong_DTYPES_${dtype_}_switch_}=0)
+endforeach ()
+
 option(NUMKONG_WERROR "Treat compiler warnings as errors" OFF)
 set(NUMKONG_BUILD_SANITIZERS "off"
     CACHE STRING "Sanitizers for every target NumKong builds: off, address with undefined, or thread"
@@ -194,24 +210,71 @@ if (NOT numkong_ipo_supported_)
     message(STATUS "Link-time optimization not available: ${numkong_ipo_support_output_}")
 endif ()
 
-# Define the header-only library. The include path & sources wear `BUILD_INTERFACE` genexes, so the
-# target stays exportable: the installed package resolves headers under the install prefix instead.
+# What a consumer picks between, spelled as what they get:
+#
+# numkong::abi - the C headers of `c/`, declaring every public function, with nothing to link. numkong::types - the
+# containers of `include/numkong/*.hpp`, calling nothing the library exports. numkong::header - the C headers and the
+# kernels of `include/`, compiled into the consumer's own units with `NUMKONG_HEADER_ONLY=1`. numkong::static and
+# numkong::shared - the compiled library, below. numkong::cpp - the C++ SDK of `cpp/`, with the static library its
+# verbs dispatch through.
+#
+# The include paths & sources wear `BUILD_INTERFACE` genexes, so the targets stay exportable: the installed package
+# resolves headers under the install prefix instead.
 include(GNUInstallDirs)
-file(GLOB numkong_header_sources_ c/numkong/*.h include/numkong/*.h include/numkong/*.hpp cpp/numkong/*.hpp)
+file(GLOB numkong_abi_sources_ c/numkong/*.h)
+file(GLOB numkong_kernel_sources_ include/numkong/*.h)
+file(GLOB numkong_types_sources_ include/numkong/*.hpp)
+file(GLOB numkong_cpp_sources_ cpp/numkong/*.hpp)
+
+add_library(numkong_abi INTERFACE)
+add_library(numkong::abi ALIAS numkong_abi)
+set_target_properties(numkong_abi PROPERTIES EXPORT_NAME abi)
+# MSVC reads BOM-less UTF-8 in the system code page, so consumers of these Unicode-commented headers need `/utf-8`.
+target_compile_options(
+    numkong_abi INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
+)
+target_sources(numkong_abi INTERFACE "$<BUILD_INTERFACE:${numkong_abi_sources_}>")
+target_include_directories(
+    numkong_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_compile_features(numkong_abi INTERFACE c_std_99)
+
+# MSVC's traditional preprocessor can't short-circuit `defined(__has_builtin) && __has_builtin(...)`.
+# The conforming preprocessor (/Zc:preprocessor, available since MSVC 2019 16.6) handles this.
+# Scoped via INTERFACE so it propagates only to targets that link against numkong.
+if (MSVC)
+    target_compile_options(numkong_abi INTERFACE /Zc:preprocessor)
+endif ()
+
+# The containers, which need no define and link nothing beyond `numkong::abi`, as `cmake/numkong_types.cmake` checks.
+# The roots are listed here, not only inherited from `numkong::abi`, as
+# `$<TARGET_PROPERTY:numkong::types,INTERFACE_INCLUDE_DIRECTORIES>` does not follow links.
+add_library(numkong_types INTERFACE)
+add_library(numkong::types ALIAS numkong_types)
+set_target_properties(numkong_types PROPERTIES EXPORT_NAME types)
+target_sources(numkong_types INTERFACE "$<BUILD_INTERFACE:${numkong_types_sources_}>")
+target_include_directories(
+    numkong_types INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+                            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(numkong_types INTERFACE numkong_abi)
+target_compile_features(numkong_types INTERFACE cxx_std_23)
+
+# The whole library header-only: the C headers of `numkong::abi` include the kernels of `include/` under
+# `NUMKONG_HEADER_ONLY`, so C and C++20 consumers keep their standard, and C++ code using the containers links
+# `numkong::types` too for their C++23 floor. The C++ SDK of `cpp/` links the library, so it stays out. The roots are
+# listed here, not only inherited, as `$<TARGET_PROPERTY:numkong::header,INTERFACE_INCLUDE_DIRECTORIES>` does not follow
+# links.
 add_library(numkong_header INTERFACE)
 add_library(numkong::header ALIAS numkong_header)
 set_target_properties(numkong_header PROPERTIES EXPORT_NAME header)
-# MSVC reads BOM-less UTF-8 in the system code page, so consumers of these Unicode-commented headers need `/utf-8`.
-target_compile_options(
-    numkong_header INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
-)
-target_sources(numkong_header INTERFACE "$<BUILD_INTERFACE:${numkong_header_sources_}>")
+target_sources(numkong_header INTERFACE "$<BUILD_INTERFACE:${numkong_kernel_sources_}>")
 target_include_directories(
     numkong_header
     INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-              $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/cpp> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+              $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_compile_features(numkong_header INTERFACE c_std_99)
+target_link_libraries(numkong_header INTERFACE numkong_abi)
 # Consumers of the header target compile every kernel themselves, and link no dispatch points.
 target_compile_definitions(numkong_header INTERFACE NUMKONG_HEADER_ONLY=1)
 if (APPLE)
@@ -228,13 +291,6 @@ if (APPLE)
         "$<${numkong_embed_compiler_}:$<INSTALL_INTERFACE:--embed-dir=${numkong_embed_install_dir_}>>"
     )
     target_compile_options(numkong_header INTERFACE ${numkong_embed_options_})
-endif ()
-
-# MSVC's traditional preprocessor can't short-circuit `defined(__has_builtin) && __has_builtin(...)`.
-# The conforming preprocessor (/Zc:preprocessor, available since MSVC 2019 16.6) handles this.
-# Scoped via INTERFACE so it propagates only to targets that link against numkong.
-if (MSVC)
-    target_compile_options(numkong_header INTERFACE /Zc:preprocessor)
 endif ()
 
 # Enable Clang C modules for incremental compilation. Build-tree only: the flags reference this
@@ -254,6 +310,8 @@ if (CMAKE_C_COMPILER_ID MATCHES "Clang")
 
     message(STATUS "Clang C modules enabled: cache at ${CMAKE_BINARY_DIR}/module-cache")
 endif ()
+
+include(cmake/numkong_types.cmake)
 
 include(cmake/numkong_platform.cmake)
 
@@ -306,8 +364,8 @@ if (NUMKONG_BUILD_TEST)
     message(STATUS "NumKong: Explicit libm for C++ tests: ${numkong_cxx_math_library_}")
 endif ()
 
-# Only attempt detection if building tests or benchmarks
-if (NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH)
+# Only where the precision suites or benchmarks build, as a partial build skips both
+if ((NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH) AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     # MKL detection
     if (NOT numkong_compare_to_mkl_ STREQUAL "OFF")
         # Use environment variable MKLROOT or standard MKL paths
@@ -425,12 +483,15 @@ endif ()
 # nested build the first `FetchContent_Declare` wins.
 if (NUMKONG_BUILD_TEST OR NUMKONG_BUILD_BENCH)
     include(FetchContent)
-    FetchContent_Declare(fmt GIT_REPOSITORY https://github.com/fmtlib/fmt.git GIT_TAG 12.2.0 FIND_PACKAGE_ARGS 12.2.0)
+    FetchContent_Declare(
+        fmt GIT_REPOSITORY https://github.com/fmtlib/fmt.git GIT_TAG 1be298e1bd68957e4cd352e1f676f00e07dcfb57 # 12.2.0
+        FIND_PACKAGE_ARGS 12.2.0
+    )
     FetchContent_MakeAvailable(fmt)
 endif ()
 
-# Build benchmarks
-if (NUMKONG_BUILD_BENCH)
+# Build benchmarks, which call every family's tier kernels, so only where the build keeps every member
+if (NUMKONG_BUILD_BENCH AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
     add_executable(
         numkong_bench
         bench/main.cpp bench/dot.cpp bench/spatial.cpp bench/set.cpp bench/curved.cpp bench/probability.cpp
@@ -440,8 +501,7 @@ if (NUMKONG_BUILD_BENCH)
         bench/cross_serial.cpp bench/cross_x8664.cpp bench/cross_arm64.cpp bench/cross_blas.cpp bench/cross_riscv64.cpp
         bench/cross_ppc64.cpp bench/cross_wasm.cpp bench/cross_loongarch64.cpp bench/cross_metal.cpp bench/maxsim.cpp
     )
-    target_link_libraries(numkong_bench numkong_static numkong_warnings fmt::fmt)
-    target_compile_features(numkong_bench PRIVATE cxx_std_20)
+    target_link_libraries(numkong_bench numkong_cpp numkong_warnings fmt::fmt)
 
     # Mirror the shipped Release codegen.
     if (numkong_ipo_supported_ AND NOT NUMKONG_MULTIVERSIONED)
@@ -463,16 +523,20 @@ endif ()
 # The library's units: one dispatch unit per family, holding its dispatch points and finder, and one
 # unit per enabled CPU capability, defining that capability's kernels of every family. Each unit names its own
 # capability, so every file compiles with the same flags and the units build in parallel. WebAssembly enables its
-# capabilities through NUMKONG_MARCH, so its units follow the platform.
+# capabilities through NUMKONG_MARCH, so its units follow the platform. A GPU vendor left out gets a unit of its runtime
+# services answering `nk_missing_gpu_k`, so every build exports the same names.
 set(numkong_dispatch_units_
     src/dispatch/dot.c src/dispatch/dots.c src/dispatch/spatial.c src/dispatch/spatials.c src/dispatch/set.c
     src/dispatch/sets.c src/dispatch/maxsim.c src/dispatch/attention.c src/dispatch/sparse.c src/dispatch/reduce.c
     src/dispatch/each.c src/dispatch/cast.c src/dispatch/scalar.c src/dispatch/trigonometry.c src/dispatch/curved.c
-    src/dispatch/probability.c src/dispatch/geospatial.c src/dispatch/shapes.c
+    src/dispatch/probability.c src/dispatch/geospatial.c src/dispatch/shapes.c src/dispatch/alignments.c
 )
 set(numkong_library_units_
     ${numkong_dispatch_units_}
     src/capabilities/serial.c
+    $<$<NOT:$<BOOL:${NUMKONG_CUDA_ARCH}>>:src/missing/cuda.c>
+    $<$<NOT:$<BOOL:${NUMKONG_ROCM_ARCH}>>:src/missing/rocm.c>
+    $<$<NOT:$<BOOL:${NUMKONG_METAL_ARCH}>>:src/missing/metal.c>
     $<$<BOOL:${numkong_target_haswell_compiled}>:src/capabilities/haswell.c>
     $<$<BOOL:${numkong_target_alder_compiled}>:src/capabilities/alder.c>
     $<$<BOOL:${numkong_target_sierra_compiled}>:src/capabilities/sierra.c>
@@ -519,7 +583,8 @@ set_source_files_properties(
 # Build tests
 set(numkong_test_sources_
     test/main_cpu.cpp test/dot.cpp test/spatial.cpp test/set.cpp test/curved.cpp test/probability.cpp test/each.cpp
-    test/trigonometry.cpp test/geospatial.cpp test/shapes.cpp test/cast.cpp test/reduce.cpp test/sparse.cpp
+    test/trigonometry.cpp test/geospatial.cpp test/shapes.cpp test/alignments.cpp test/cast.cpp test/reduce.cpp
+    test/sparse.cpp
     # ISA-family cross/batch files for parallel compilation
     test/cross_serial.cpp test/cross_runtime.cpp test/cross_x8664.cpp test/cross_x8664amx.cpp test/cross_arm64.cpp
     test/cross_blas.cpp test/cross_riscv64.cpp test/cross_ppc64.cpp test/cross_loongarch64.cpp test/cross_wasm.cpp
@@ -528,11 +593,16 @@ set(numkong_test_sources_
 # The standard and {fmt} headers of `test/harness.hpp`, parsed once per test binary rather than once per suite.
 set(numkong_test_precompiled_ <chrono> <complex> <random> <regex> <string> <vector> <fmt/format.h>)
 
-if (NUMKONG_BUILD_TEST)
+if (NUMKONG_BUILD_TEST AND (numkong_FAMILIES_left_out_ OR numkong_DTYPES_left_out_))
+    # A build leaving members out runs only the public-ABI check, as the precision suites call left-out kernels.
+    add_executable(numkong_family_test test/family_selection.cpp)
+    target_link_libraries(numkong_family_test numkong_static numkong_types numkong_cpu_capabilities_disabled_ fmt::fmt)
+    target_compile_definitions(numkong_family_test PRIVATE ${numkong_selection_definitions_})
+    add_test(NAME numkong_family_test COMMAND numkong_family_test)
+elseif (NUMKONG_BUILD_TEST)
     # C++ precision test (ULP-based error analysis)
     add_executable(numkong_cpu_test ${numkong_test_sources_})
-    target_link_libraries(numkong_cpu_test numkong_static numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_test PRIVATE cxx_std_20)
+    target_link_libraries(numkong_cpu_test numkong_cpp numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
     target_precompile_headers(numkong_cpu_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.
@@ -558,29 +628,45 @@ if (NUMKONG_BUILD_TEST)
         find_package(Threads REQUIRED)
         add_executable(numkong_parallel_test test/parallel.cpp src/parallel.c)
         target_include_directories(numkong_parallel_test PRIVATE src)
-        target_link_libraries(numkong_parallel_test numkong_static numkong_warnings fmt::fmt Threads::Threads)
-        target_compile_features(numkong_parallel_test PRIVATE cxx_std_20)
+        target_link_libraries(numkong_parallel_test numkong_cpp numkong_warnings fmt::fmt Threads::Threads)
         add_test(NAME numkong_parallel_test COMMAND numkong_parallel_test)
     endif ()
 
-    # The same suites compiling every kernel inline, with stubbed dispatch points, skipping the capabilities this CPU
-    # lacks.
-    add_executable(numkong_cpu_header_test ${numkong_test_sources_})
-    target_link_libraries(
-        numkong_cpu_header_test numkong_header numkong_cpu_capabilities_compiled numkong_warnings fmt::fmt
-        ${numkong_cxx_math_library_}
+    # Header-only consumers may build with `-ffast-math -fno-finite-math-only`, which folds `x - x == 0`
+    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang|IntelLLVM)$" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT
+                                                                               STREQUAL "MSVC"
     )
-    target_compile_features(numkong_cpu_header_test PRIVATE cxx_std_20)
+        set_source_files_properties(
+            test/shapes_fast_math.cpp PROPERTIES COMPILE_OPTIONS "-ffast-math;-fno-finite-math-only"
+                                                 SKIP_PRECOMPILE_HEADERS ON
+        )
+    endif ()
+    # Every capability's cross file compiling its kernels inline, with the stubbed dispatch points and finder, over the C
+    # headers and the containers alone, as the C++ SDK links the library; capabilities this CPU lacks are skipped.
+    add_executable(
+        numkong_cpu_header_test
+        test/main_header.cpp test/shapes_fast_math.cpp test/cross_serial.cpp test/cross_x8664.cpp
+        test/cross_x8664amx.cpp test/cross_arm64.cpp test/cross_riscv64.cpp test/cross_ppc64.cpp
+        test/cross_loongarch64.cpp test/cross_wasm.cpp
+    )
+    target_link_libraries(
+        numkong_cpu_header_test numkong_header numkong_types numkong_cpu_capabilities_compiled numkong_warnings
+        fmt::fmt ${numkong_cxx_math_library_}
+    )
     target_precompile_headers(numkong_cpu_header_test PRIVATE ${numkong_test_precompiled_})
     add_test(NAME numkong_cpu_header_test COMMAND numkong_cpu_header_test)
 endif ()
 
 # The static library, which every binding but Swift links and a parent project reaches as `numkong::static`, and the
-# shared library, or the Emscripten JS module
-set(numkong_library_sources_ ${numkong_header_sources_} src/numkong.c ${numkong_library_units_})
+# shared library, or the Emscripten JS module. WASI has no dynamic loader, so it builds the static one alone. Without
+# `NUMKONG_BUILD_LIBRARIES`, they build only for the targets that link them.
+set(numkong_library_sources_ ${numkong_abi_sources_} ${numkong_kernel_sources_} src/numkong.c ${numkong_library_units_})
+if (NOT NUMKONG_BUILD_LIBRARIES)
+    set(numkong_library_exclusion_ EXCLUDE_FROM_ALL)
+endif ()
 
 # Emscripten requires building as executable to generate JS bindings
-if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND NUMKONG_BUILD_SHARED)
+if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     set(numkong_libraries_ numkong_shared numkong_static)
     # Detect wasm64 (memory64) mode
     if (CMAKE_SYSTEM_PROCESSOR STREQUAL "wasm64")
@@ -590,10 +676,10 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND NUMKONG_BUILD_SHARED)
     endif ()
 
     # An executable needs `main`, which the stub gives the JS module.
-    add_executable(numkong_shared ${numkong_library_sources_} src/emscripten_stub.c)
+    add_executable(numkong_shared ${numkong_library_exclusion_} ${numkong_library_sources_} src/emscripten_stub.c)
 
     # Consumers that `add_subdirectory(numkong)` link a library, not the `.js` executable.
-    add_library(numkong_static STATIC ${numkong_library_sources_})
+    add_library(numkong_static STATIC ${numkong_library_exclusion_} ${numkong_library_sources_})
     add_library(numkong::static ALIAS numkong_static)
     set_target_properties(numkong_static PROPERTIES EXPORT_NAME static)
 
@@ -637,20 +723,18 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND NUMKONG_BUILD_SHARED)
     # add_subdirectory(numkong) and link to numkong_shared need this.
     set_target_properties(numkong_shared PROPERTIES ENABLE_EXPORTS ON)
 else ()
-    if (NUMKONG_BUILD_SHARED)
-        set(numkong_libraries_ numkong_static numkong_shared)
-    else ()
-        set(numkong_libraries_ numkong_static)
-    endif ()
-    add_library(numkong_static STATIC ${numkong_library_sources_})
+    add_library(numkong_static STATIC ${numkong_library_exclusion_} ${numkong_library_sources_})
     add_library(numkong::static ALIAS numkong_static)
     # Position-independent, as the bindings link it into shared objects and position-independent executables.
     set_target_properties(numkong_static PROPERTIES EXPORT_NAME static POSITION_INDEPENDENT_CODE ON)
-    if (NUMKONG_BUILD_SHARED)
-        add_library(numkong_shared SHARED ${numkong_library_sources_})
+    if (CMAKE_SYSTEM_NAME STREQUAL "WASI")
+        set(numkong_libraries_ numkong_static)
+    else ()
+        add_library(numkong_shared SHARED ${numkong_library_exclusion_} ${numkong_library_sources_})
         add_library(numkong::shared ALIAS numkong_shared)
         # Windows exports every symbol, as `NUMKONG_API` spells no `__declspec` for the DLL.
         set_target_properties(numkong_shared PROPERTIES EXPORT_NAME shared WINDOWS_EXPORT_ALL_SYMBOLS ON)
+        set(numkong_libraries_ numkong_static numkong_shared)
     endif ()
     foreach (library_ ${numkong_libraries_})
         # MSVC gates the C11 atomics `src/numkong.c` caches detection in behind a flag.
@@ -693,26 +777,22 @@ else ()
     endforeach ()
 endif ()
 
-# Every flavour of the library: C11, as `src/numkong.c` caches detection in <stdatomic.h> atomics, the warnings, and the
-# include paths its consumers and its own units read. A monoversioned build folds each dispatch table to the kernel of
-# the best enabled capability implementing its operation.
+# Every flavour of the library: C11, as `src/numkong.c` caches detection in <stdatomic.h> atomics, the warnings, the C
+# ABI it answers, and the include paths its own units read. A monoversioned build folds each dispatch table to the
+# kernel of the best enabled capability implementing its operation.
 foreach (library_ ${numkong_libraries_})
     target_compile_features(${library_} PRIVATE c_std_11)
     target_link_libraries(${library_} PRIVATE $<BUILD_INTERFACE:numkong_warnings>)
-    target_compile_options(
-        ${library_} INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
-    )
-    target_include_directories(
-        ${library_}
-        PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-               $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/cpp> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    )
-    # The library's units reach their private `dispatch.h` by name.
-    target_include_directories(${library_} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(${library_} PUBLIC numkong_abi)
+    # The library's units compile the kernels of `include/` and reach their private `dispatch.h` by name.
+    target_include_directories(${library_} PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
     if (NOT NUMKONG_MULTIVERSIONED)
         target_compile_definitions(${library_} PRIVATE NUMKONG_MULTIVERSIONED=0)
     endif ()
+    target_compile_definitions(${library_} PRIVATE ${numkong_selection_definitions_})
 endforeach ()
+
+add_subdirectory(cpp)
 
 # The `numkong._numkong` extension, which scikit-build-core builds and packages from `pyproject.toml`.
 if (NUMKONG_BUILD_PYTHON)
@@ -721,8 +801,8 @@ if (NUMKONG_BUILD_PYTHON)
     find_package(Threads REQUIRED)
     python_add_library(
         numkong_python MODULE WITH_SOABI python/numkong.c python/tensor.c python/matrix.c python/types.c
-        python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c python/attention.c
-        python/maxsim.c python/numpy_interop.c python/dlpack_interop.c src/parallel.c
+        python/distance.c python/each.c python/trigonometry.c python/geospatial.c python/shapes.c python/alignments.c
+        python/attention.c python/maxsim.c python/numpy_interop.c python/dlpack_interop.c src/parallel.c
     )
     set_target_properties(numkong_python PROPERTIES OUTPUT_NAME "_numkong")
     target_compile_features(numkong_python PRIVATE c_std_11)
@@ -735,7 +815,7 @@ if (NUMKONG_BUILD_PYTHON)
     set_target_properties(numkong_python PROPERTIES C_VISIBILITY_PRESET hidden)
     if (APPLE)
         target_link_options(numkong_python PRIVATE "LINKER:-exported_symbol,_PyInit__numkong")
-    elseif (NOT MSVC)
+    elseif (NOT WIN32) # ? PE exports only what `dllexport` marks, and MinGW `lld` rejects the flag
         target_link_options(numkong_python PRIVATE "LINKER:--exclude-libs,ALL")
     endif ()
     install(TARGETS numkong_python DESTINATION numkong COMPONENT numkong_python)
@@ -752,7 +832,7 @@ if (NUMKONG_BUILD_NODE)
     add_library(numkong_node SHARED javascript/numkong.c src/parallel.c ${CMAKE_JS_SRC})
     set_target_properties(numkong_node PROPERTIES PREFIX "" SUFFIX ".node" OUTPUT_NAME "numkong")
     target_compile_features(numkong_node PRIVATE c_std_11)
-    target_include_directories(numkong_node PRIVATE ${CMAKE_JS_INC} src)
+    target_include_directories(numkong_node PRIVATE ${CMAKE_JS_INC} include src)
     target_compile_definitions(numkong_node PRIVATE NAPI_VERSION=8)
     target_compile_options(numkong_node PRIVATE $<$<C_COMPILER_ID:MSVC>:/Zc:preprocessor>)
     target_link_libraries(
@@ -762,14 +842,14 @@ if (NUMKONG_BUILD_NODE)
 endif ()
 
 # Shared-library test (tests runtime dispatch path)
-if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_SHARED)
+if (NUMKONG_BUILD_TEST AND NUMKONG_BUILD_LIBRARIES AND TARGET numkong_shared AND NOT (numkong_FAMILIES_left_out_
+                                                                                      OR numkong_DTYPES_left_out_)
+)
     add_executable(numkong_cpu_shared_test ${numkong_test_sources_})
-    target_include_directories(
-        numkong_cpu_shared_test PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include"
-                                        "${PROJECT_SOURCE_DIR}/cpp"
+    target_include_directories(numkong_cpu_shared_test PRIVATE "${PROJECT_SOURCE_DIR}/cpp")
+    target_link_libraries(
+        numkong_cpu_shared_test numkong_shared numkong_types numkong_warnings fmt::fmt ${numkong_cxx_math_library_}
     )
-    target_link_libraries(numkong_cpu_shared_test numkong_shared numkong_warnings fmt::fmt ${numkong_cxx_math_library_})
-    target_compile_features(numkong_cpu_shared_test PRIVATE cxx_std_20)
     target_precompile_headers(numkong_cpu_shared_test PRIVATE ${numkong_test_precompiled_})
 
     # Mirror the shipped Release codegen.
@@ -815,29 +895,39 @@ if (NUMKONG_CUDA_ARCH)
         numkong_blackwellultra_unit_codes_ "${numkong_cuda_resolved_architectures_}"
         "${numkong_target_blackwellultra_architectures}"
     )
+    # The runtime CMake's own `CMAKE_CUDA_RUNTIME_LIBRARY` names, so a consumer keeping the runtime inside its shared
+    # library sets it to Static before adding this directory and inherits the static archive.
+    set(numkong_cuda_runtime_ CUDA::cudart)
+    if (CMAKE_CUDA_RUNTIME_LIBRARY STREQUAL "Static")
+        set(numkong_cuda_runtime_ CUDA::cudart_static)
+    endif ()
     numkong_add_gpu_unit(
-        src/capabilities/cuda.cu "${numkong_cuda_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/cuda.cu "${numkong_cuda_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/ampere.cu "${numkong_ampere_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/ampere.cu "${numkong_ampere_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/ada.cu "${numkong_ada_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/ada.cu "${numkong_ada_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
-        src/capabilities/hopper.cu "${numkong_hopper_unit_codes_}" numkong_cuda_capabilities_compiled_ CUDA::cudart
+        src/capabilities/hopper.cu "${numkong_hopper_unit_codes_}" numkong_cuda_capabilities_compiled_
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwell.cu "${numkong_blackwell_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwellrtx.cu "${numkong_blackwellrtx_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     numkong_add_gpu_unit(
         src/capabilities/blackwellultra.cu "${numkong_blackwellultra_unit_codes_}" numkong_cuda_capabilities_compiled_
-        CUDA::cudart
+        ${numkong_cuda_runtime_}
     )
     foreach (library_ ${numkong_libraries_})
         target_link_libraries(${library_} PRIVATE $<BUILD_INTERFACE:numkong_cuda_capabilities_compiled_>)
@@ -891,6 +981,7 @@ if (NUMKONG_METAL_ARCH)
     target_link_libraries(
         numkong_metal_ PRIVATE numkong_cpu_capabilities_disabled_ numkong_metal_capabilities_compiled_ numkong_warnings
     )
+    target_compile_definitions(numkong_metal_ PRIVATE ${numkong_selection_definitions_})
     target_compile_options(numkong_metal_ PRIVATE -fvisibility=hidden "--embed-dir=${PROJECT_SOURCE_DIR}/include")
     foreach (library_ ${numkong_libraries_})
         target_sources(${library_} PRIVATE $<TARGET_OBJECTS:numkong_metal_>)
@@ -898,20 +989,18 @@ if (NUMKONG_METAL_ARCH)
             ${library_} PRIVATE $<BUILD_INTERFACE:numkong_metal_capabilities_compiled_> PUBLIC "-framework Metal"
                                                                                                "-framework Foundation"
         )
-        # Consumers see the Metal entries and the queue they take.
-        target_compile_definitions(${library_} INTERFACE NUMKONG_ARCH_METAL_=1)
         target_compile_options(${library_} INTERFACE ${numkong_embed_options_})
     endforeach ()
 endif ()
 
-# Configures CUDA suites for `architectures_`: C++20, `constexpr` host helpers
+# Configures CUDA suites for `architectures_`: C++23, `constexpr` host helpers
 # callable from device code so the tensor views stay GPU-friendly, and the host baseline forwarded to NVCC.
 function (numkong_configure_cuda_suite target_ architectures_)
     target_include_directories(
         ${target_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     set_target_properties(
-        ${target_} PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES CUDA_EXTENSIONS NO CUDA_ARCHITECTURES
+        ${target_} PROPERTIES CUDA_STANDARD 23 CUDA_STANDARD_REQUIRED YES CUDA_EXTENSIONS NO CUDA_ARCHITECTURES
                                                                                              "${architectures_}"
     )
     target_compile_options(${target_} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
@@ -939,13 +1028,13 @@ function (numkong_configure_cuda_suite target_ architectures_)
     target_link_libraries(${target_} PRIVATE fmt::fmt)
 endfunction ()
 
-# Compiles a ROCm test target for `architectures_` the way every ROCm test expects: C++20 over the public headers.
+# Compiles a ROCm test target for `architectures_` the way every ROCm test expects: C++23 over the public headers.
 function (numkong_configure_rocm_test target_ architectures_)
     target_include_directories(
         ${target_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     set_target_properties(
-        ${target_} PROPERTIES HIP_ARCHITECTURES "${architectures_}" HIP_STANDARD 20 HIP_STANDARD_REQUIRED YES
+        ${target_} PROPERTIES HIP_ARCHITECTURES "${architectures_}" HIP_STANDARD 23 HIP_STANDARD_REQUIRED YES
                               HIP_EXTENSIONS NO
     )
     target_link_libraries(${target_} PRIVATE fmt::fmt)
@@ -959,7 +1048,7 @@ function (numkong_add_gpu_leaf leaf_ enabled_ capabilities_)
         ${leaf_} PRIVATE "${PROJECT_SOURCE_DIR}/c" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/cpp"
     )
     target_link_libraries(${leaf_} PRIVATE fmt::fmt numkong_cpu_capabilities_disabled_ numkong_warnings)
-    target_compile_features(${leaf_} PRIVATE cxx_std_20)
+    target_compile_features(${leaf_} PRIVATE cxx_std_23)
     if (enabled_)
         target_link_libraries(${leaf_} PRIVATE ${capabilities_})
     else ()
@@ -967,10 +1056,11 @@ function (numkong_add_gpu_leaf leaf_ enabled_ capabilities_)
     endif ()
 endfunction ()
 
-if (NUMKONG_BUILD_TEST)
+if (TARGET numkong_cpu_test)
     numkong_add_gpu_leaf(
         numkong_test_cuda "${NUMKONG_CUDA_ARCH}" numkong_cuda_capabilities_compiled_ test/cross_cuda.cu
         test/each_cuda.cu test/cast_cuda.cu test/reduce_cuda.cu test/tensor_cuda.cu test/shapes_cuda.cu
+        test/alignments_cuda.cu
     )
     # CMake keeps one language per source, so HIP reaches the unit it shares with CUDA through an include
     file(CONFIGURE OUTPUT test/shapes_rocm.hip CONTENT "#if defined(__HIP__)
@@ -981,13 +1071,22 @@ void ashvardanian::numkong::test::run_shapes_rocm_cases() {}
 #endif
 " @ONLY
     )
+    file(CONFIGURE OUTPUT test/alignments_rocm.hip CONTENT "#if defined(__HIP__)
+#include \"@PROJECT_SOURCE_DIR@/test/alignments_cuda.cu\"
+#else
+#include \"@PROJECT_SOURCE_DIR@/test/harness.hpp\"
+void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
+#endif
+" @ONLY
+    )
     numkong_add_gpu_leaf(
         numkong_test_rocm "${NUMKONG_ROCM_ARCH}" numkong_rocm_capabilities_compiled_ test/cross_rocm.hip
         test/each_rocm.hip test/cast_rocm.hip "${CMAKE_CURRENT_BINARY_DIR}/test/shapes_rocm.hip"
+        "${CMAKE_CURRENT_BINARY_DIR}/test/alignments_rocm.hip"
     )
     numkong_add_gpu_leaf(
         numkong_test_metal "${NUMKONG_METAL_ARCH}" numkong_metal_capabilities_compiled_ test/cross_metal.cpp
-        test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp
+        test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp test/alignments_metal.cpp
     )
     foreach (test_ numkong_cpu_test numkong_cpu_shared_test)
         if (TARGET ${test_})
@@ -999,7 +1098,7 @@ void ashvardanian::numkong::test::run_shapes_rocm_cases() {}
     endforeach ()
     if (NUMKONG_CUDA_ARCH)
         numkong_configure_cuda_suite(numkong_test_cuda "${numkong_cuda_resolved_architectures_}")
-        target_link_libraries(numkong_test_cuda PRIVATE CUDA::cudart)
+        target_link_libraries(numkong_test_cuda PRIVATE ${numkong_cuda_runtime_})
     endif ()
     if (NUMKONG_ROCM_ARCH)
         numkong_configure_rocm_test(numkong_test_rocm "${numkong_rocm_resolved_architectures_}")
@@ -1010,7 +1109,7 @@ void ashvardanian::numkong::test::run_shapes_rocm_cases() {}
     endif ()
 endif ()
 
-if (NUMKONG_BUILD_BENCH)
+if (TARGET numkong_bench)
     numkong_add_gpu_leaf(
         numkong_bench_cuda "${NUMKONG_CUDA_ARCH}" numkong_cuda_capabilities_compiled_ bench/cross_cuda.cu
         bench/each_cuda.cu bench/cast_cuda.cu bench/reduce_cuda.cu
@@ -1020,46 +1119,46 @@ if (NUMKONG_BUILD_BENCH)
         bench/each_rocm.hip
     )
     target_sources(numkong_bench PRIVATE $<TARGET_OBJECTS:numkong_bench_cuda> $<TARGET_OBJECTS:numkong_bench_rocm>)
-endif ()
 
-# CUDA rows in the same `numkong_bench`, from bench/*_cuda.cu, with optional cuBLAS, cuDNN and cuVS baselines.
-if (NUMKONG_BUILD_BENCH AND NUMKONG_CUDA_ARCH)
-    find_package(CUDAToolkit 13.0 REQUIRED)
-    numkong_configure_cuda_suite(numkong_bench_cuda "${numkong_cuda_resolved_architectures_}")
-    target_compile_definitions(
-        numkong_bench_cuda
-        PRIVATE NUMKONG_COMPARE_TO_CUBLAS=$<BOOL:${NUMKONG_COMPARE_TO_CUBLAS}>
-                NUMKONG_COMPARE_TO_CUDNN=$<BOOL:${NUMKONG_COMPARE_TO_CUDNN}>
-                NUMKONG_COMPARE_TO_CUVS=$<BOOL:${NUMKONG_COMPARE_TO_CUVS}>
-    )
-    target_link_libraries(numkong_bench CUDA::cudart)
-    target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cudart)
-    if (NUMKONG_COMPARE_TO_CUBLAS)
-        target_link_libraries(numkong_bench CUDA::cublas CUDA::cublasLt)
-        target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cublas CUDA::cublasLt)
+    # CUDA rows in the same `numkong_bench`, from bench/*_cuda.cu, with optional cuBLAS, cuDNN and cuVS baselines.
+    if (NUMKONG_CUDA_ARCH)
+        find_package(CUDAToolkit 13.0 REQUIRED)
+        numkong_configure_cuda_suite(numkong_bench_cuda "${numkong_cuda_resolved_architectures_}")
+        target_compile_definitions(
+            numkong_bench_cuda
+            PRIVATE NUMKONG_COMPARE_TO_CUBLAS=$<BOOL:${NUMKONG_COMPARE_TO_CUBLAS}>
+                    NUMKONG_COMPARE_TO_CUDNN=$<BOOL:${NUMKONG_COMPARE_TO_CUDNN}>
+                    NUMKONG_COMPARE_TO_CUVS=$<BOOL:${NUMKONG_COMPARE_TO_CUVS}>
+        )
+        target_link_libraries(numkong_bench ${numkong_cuda_runtime_})
+        target_link_libraries(numkong_bench_cuda PRIVATE ${numkong_cuda_runtime_})
+        if (NUMKONG_COMPARE_TO_CUBLAS)
+            target_link_libraries(numkong_bench CUDA::cublas CUDA::cublasLt)
+            target_link_libraries(numkong_bench_cuda PRIVATE CUDA::cublas CUDA::cublasLt)
+        endif ()
+        if (NUMKONG_COMPARE_TO_CUDNN)
+            include(cmake/numkong_cudnn.cmake)
+            target_link_libraries(numkong_bench numkong_cudnn)
+            target_link_libraries(numkong_bench_cuda PRIVATE numkong_cudnn)
+        endif ()
+        if (NUMKONG_COMPARE_TO_CUVS)
+            include(cmake/numkong_cuvs.cmake)
+            target_link_libraries(numkong_bench numkong_cuvs)
+            target_link_libraries(numkong_bench_cuda PRIVATE numkong_cuvs)
+        endif ()
     endif ()
-    if (NUMKONG_COMPARE_TO_CUDNN)
-        include(cmake/numkong_cudnn.cmake)
-        target_link_libraries(numkong_bench numkong_cudnn)
-        target_link_libraries(numkong_bench_cuda PRIVATE numkong_cudnn)
-    endif ()
-    if (NUMKONG_COMPARE_TO_CUVS)
-        include(cmake/numkong_cuvs.cmake)
-        target_link_libraries(numkong_bench numkong_cuvs)
-        target_link_libraries(numkong_bench_cuda PRIVATE numkong_cuvs)
-    endif ()
-endif ()
 
-if (NUMKONG_BUILD_BENCH AND NUMKONG_ROCM_ARCH)
-    numkong_configure_rocm_test(numkong_bench_rocm "${numkong_rocm_resolved_architectures_}")
-    target_link_libraries(numkong_bench hip::host)
-    target_link_libraries(numkong_bench_rocm PRIVATE hip::host)
-endif ()
+    if (NUMKONG_ROCM_ARCH)
+        numkong_configure_rocm_test(numkong_bench_rocm "${numkong_rocm_resolved_architectures_}")
+        target_link_libraries(numkong_bench hip::host)
+        target_link_libraries(numkong_bench_rocm PRIVATE hip::host)
+    endif ()
 
-# Metal rows in the same `numkong_bench`, from bench/cross_metal.cpp, over the queue's shared memory.
-if (NUMKONG_BUILD_BENCH AND NUMKONG_METAL_ARCH)
-    target_link_libraries(numkong_bench numkong_metal_capabilities_compiled_)
-    target_link_libraries(numkong_bench "-framework Metal" "-framework Foundation")
+    # Metal rows in the same `numkong_bench`, from bench/cross_metal.cpp, over the queue's shared memory.
+    if (NUMKONG_METAL_ARCH)
+        target_link_libraries(numkong_bench numkong_metal_capabilities_compiled_)
+        target_link_libraries(numkong_bench "-framework Metal" "-framework Foundation")
+    endif ()
 endif ()
 
 include(cmake/numkong_install.cmake)

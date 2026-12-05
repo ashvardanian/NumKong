@@ -75,7 +75,8 @@ End-to-end speedup (5×) exceeds GEMM-only speedup (1.5–2×) because maxsim el
 
 All backends use i8-quantized coarse screening at O(m·n·k) with 1 byte/element instead of 2–4, followed by full-precision refinement at O(m·|C|·k) for only the candidate pairs.
 On uniform random vectors the candidate set averages ~2.2 of 32 documents at depth 256, ~2.4 of 128 and ~4.2 of 300 at depth 128, and ~11 of 128 at depth 1536.
-Refinement sums the angular distances with compensation, and f32 inputs keep f64 inverse norms, so f32 results land within an f64 ULP or two of an exhaustive f64 search.
+For f32 inputs refinement keeps f64 inverse norms and sums the angular distances with compensation, so f32 results land within an f64 ULP or two of an exhaustive f64 search.
+For bf16 and f16 inputs the inverse norms, cosines and their sum stay in plain f32.
 Break-even at ~4 documents per query — beyond that, coarse screening dominates and the i8 bandwidth advantage compounds.
 
 ### ISA-Specific Quantization Ranges
@@ -105,7 +106,7 @@ The first pass raises every query's lower bound with element-wise `svmaxnm`, and
 ### Three-Region Packed Buffer
 
 All backends use a three-region packed buffer layout: [Header 64B] [i8 vectors, 64B-aligned] [metadata, 64B-aligned] [originals, 64B-aligned].
-Per-vector metadata (16 bytes) stores the screening weight (quantization scale over norm), i8 sum (for bias correction), and the f64 inverse norm (for angular finalization).
+Per-vector metadata (16 bytes) stores the screening weight (quantization scale over norm), i8 sum (for bias correction), and the inverse norm (for angular finalization), f64 for f32 inputs and f32 for bf16 and f16.
 The originals region stores full-precision vectors for refinement via existing `nk_dot_*` primitives.
 
 ## Performance

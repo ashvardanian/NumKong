@@ -30,7 +30,7 @@
  *  i8 packed layout, f32/f16:
  *  [Header 64B] [0-63B padding for 64B alignment] [i8 A-side tiles: col_tiles × depth_tiles × 1KB]
  *  [i8 B-side tiles: col_tiles × depth_tiles × 1KB] [originals 64B-aligned: n × original_stride]
- *  [inverse norms: n × f64] [screening weights: n × f32]
+ *  [inverse norms: n × f64 for f32, n × f32 for f16] [screening weights: n × f32]
  *
  *  @verbatim
  *  Intrinsic                   Instruction         Notes
@@ -100,7 +100,7 @@ typedef struct {
     /** 64B-aligned stride for originals. */
     nk_u32_t original_stride;
 
-    /** Byte offset from buffer start to f64 inverse norms. */
+    /** Byte offset from buffer start to inverse norms: f64 for f32, f32 for f16. */
     nk_u32_t norms_offset;
 
     /** Byte offset from buffer start to f32 screening weights, absmax / (127 · ‖v‖). */
@@ -144,7 +144,7 @@ NUMKONG_INLINE nk_size_t nk_maxsim_packed_bytes_f16_sapphireamx_(nk_size_t vecto
     nk_size_t b_side_bytes = column_tile_count * depth_tile_count * 1024;
     nk_size_t original_stride = nk_size_round_up_to_multiple_(depth * sizeof(nk_f16_t), 64);
     nk_size_t originals_bytes = vector_count * original_stride;
-    nk_size_t norms_bytes = vector_count * sizeof(nk_f64_t);
+    nk_size_t norms_bytes = vector_count * sizeof(nk_f32_t);
     nk_size_t screen_weights_bytes = vector_count * sizeof(nk_f32_t);
     return 64 + 63 + a_side_bytes + b_side_bytes + originals_bytes + norms_bytes + screen_weights_bytes;
 }
@@ -202,7 +202,8 @@ NUMKONG_INLINE nk_size_t nk_maxsim_packed_bytes_bf16_sapphireamx_(nk_size_t vect
 
 #pragma endregion BF16 Floats
 
-/** Zero, or NaN if @p count F64 @p inverse_norms hold NaN, like @c nk_maxsim_nan_poison_serial_. */
+/** Zero, or NaN if @p count F64 @p inverse_norms hold NaN, like
+ *  @c nk_maxsim_nan_poison_f64_serial_ . */
 NUMKONG_INLINE nk_f64_t nk_maxsim_nan_poison_f64_sapphireamx_(nk_f64_t const *inverse_norms, nk_size_t count) {
     __m512d poison_f64x8 = _mm512_setzero_pd();
     for (nk_size_t index = 0; index < count; index += 8) {
@@ -213,7 +214,8 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_nan_poison_f64_sapphireamx_(nk_f64_t const *in
     return _mm512_reduce_add_pd(poison_f64x8);
 }
 
-/** Zero, or NaN if @p count F32 @p inverse_norms hold NaN, like @c nk_maxsim_nan_poison_serial_. */
+/** Zero, or NaN if @p count F32 @p inverse_norms hold NaN, like
+ *  @c nk_maxsim_nan_poison_f32_serial_ . */
 NUMKONG_INLINE nk_f32_t nk_maxsim_nan_poison_f32_sapphireamx_(nk_f32_t const *inverse_norms, nk_size_t count) {
     __m512 poison_f32x16 = _mm512_setzero_ps();
     for (nk_size_t index = 0; index < count; index += 16) {
@@ -234,13 +236,16 @@ NUMKONG_INLINE void nk_maxsim_zero_sapphireamx_(void *packed, nk_size_t bytes) {
 }
 
 #if NUMKONG_TARGET_SAPPHIREAMX
+#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_sapphireamx(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     *bytes = nk_maxsim_packed_bytes_f32_sapphireamx_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sapphireamx(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sapphireamx_i8_header_t const *header = (nk_maxsim_sapphireamx_i8_header_t const *)packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
@@ -252,6 +257,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_sapphireamx(void const *packe
 NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
     nk_f32_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_zero_sapphireamx_(packed, nk_maxsim_packed_bytes_f32_sapphireamx_(vector_count, depth));
 
@@ -288,13 +294,13 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
 
     // Copy originals and quantize into A-side tile rows, whose 64-code blocks sit one tile apart
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
-        nk_maxsim_vector_metadata_t vector_metadata;
+        nk_maxsim_vector_metadata_f64_t vector_metadata;
         nk_maxsim_pack_vector_f32_icelake_(
             (nk_f32_t const *)((char const *)vectors + vector_index * stride), depth,
             (nk_f32_t *)(originals_base + vector_index * original_stride),
             a_side_base + (vector_index / 16) * depth_tile_count * 1024 + (vector_index % 16) * 64, 1024,
             &vector_metadata);
-        inverse_norms[vector_index] = vector_metadata.inverse_norm_f64;
+        inverse_norms[vector_index] = vector_metadata.inverse_norm;
         screen_weights[vector_index] = vector_metadata.screen_weight_f32;
     }
 
@@ -308,6 +314,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_MAXSIM
 
 /** The i8 dots of one query tile against @p group_tiles document tiles, 4 at a time or 1, into
  *  @p group_dots with a row stride of a whole group, so each query's dots land contiguous. */
@@ -466,10 +473,27 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f32_sapphireamx_(                      
     return total_angular_distance_f64 + total_compensation_f64;
 }
 
+/** Refines the screened @p candidates of one query, numbered from @p group_start , against their
+ *  F16 originals and raises @p best_cosine to the best of them. */
+NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_sapphireamx_(
+    char const *query_original, nk_f32_t query_inverse_norm, char const *document_originals,
+    nk_size_t document_original_stride, nk_f32_t const *document_inverse_norms, nk_size_t group_start,
+    nk_u32_t const *candidates, nk_size_t candidate_count, nk_size_t depth, nk_f32_t *best_cosine) {
+    for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
+        nk_size_t const document_index = group_start + candidates[candidate_index];
+        nk_f32_t dot;
+        nk_dot_f16_through_f32_skylake_(
+            (nk_f16_t const *)query_original,
+            (nk_f16_t const *)(document_originals + document_index * document_original_stride), depth, &dot);
+        nk_maxsim_best_cosine_update_f32_serial_(dot, query_inverse_norm, document_inverse_norms[document_index],
+                                                 best_cosine);
+    }
+}
+
 /** Σ minⱼ angular(qᵢ, dⱼ) over two f16 packs: screens 16 × 64 blocks with TDPBSSD, then
  *  refines with the full-precision dot every document the screen cannot rule out, matching
  *  an exhaustive search. */
-NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f16_sapphireamx_(                                                  //
+NUMKONG_INLINE nk_f32_t nk_maxsim_packed_f16_sapphireamx_(                                                  //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count, //
     nk_size_t depth) {
 
@@ -491,8 +515,8 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f16_sapphireamx_(                      
     nk_size_t const query_original_stride = query_header->original_stride;
     nk_size_t const document_original_stride = document_header->original_stride;
 
-    nk_f64_t const *query_inverse_norms = (nk_f64_t const *)((char const *)query_packed + query_header->norms_offset);
-    nk_f64_t const *document_inverse_norms = (nk_f64_t const *)((char const *)document_packed +
+    nk_f32_t const *query_inverse_norms = (nk_f32_t const *)((char const *)query_packed + query_header->norms_offset);
+    nk_f32_t const *document_inverse_norms = (nk_f32_t const *)((char const *)document_packed +
                                                                 document_header->norms_offset);
     nk_f32_t const *query_screen_weights = (nk_f32_t const *)((char const *)query_packed +
                                                               query_header->screen_weights_offset);
@@ -500,13 +524,13 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f16_sapphireamx_(                      
                                                                  document_header->screen_weights_offset);
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     // The screen cannot rank NaN scores, so NaN vectors answer before it
-    nk_f64_t const poison = nk_maxsim_nan_poison_f64_sapphireamx_(query_inverse_norms, query_count) +
-                            nk_maxsim_nan_poison_f64_sapphireamx_(document_inverse_norms, document_count);
+    nk_f32_t const poison = nk_maxsim_nan_poison_f32_sapphireamx_(query_inverse_norms, query_count) +
+                            nk_maxsim_nan_poison_f32_sapphireamx_(document_inverse_norms, document_count);
     if (poison != 0) return poison;
 
     nk_amx_tile_configure_sapphireamx_();
 
-    nk_f64_t total_angular_distance_f64 = 0.0, total_compensation_f64 = 0.0;
+    nk_f32_t total_angular_distance = 0.0f;
 
     for (nk_size_t query_tile_index = 0; query_tile_index < query_tile_count; query_tile_index++) {
         nk_size_t query_row_start = query_tile_index * 16;
@@ -514,7 +538,7 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f16_sapphireamx_(                      
 
         nk_maxsim_screen_error_t errors[16];
         nk_f32_t lower_bounds[16];
-        nk_f64_t best_cosines[16];
+        nk_f32_t best_cosines[16];
         for (nk_size_t query_in_tile = 0; query_in_tile < valid_queries; query_in_tile++) {
             errors[query_in_tile] = nk_maxsim_screen_error_serial_(
                 query_screen_weights[query_row_start + query_in_tile], residue, depth);
@@ -545,37 +569,25 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f16_sapphireamx_(                      
                 nk_size_t const candidate_count = nk_maxsim_screen_candidates_serial_(
                     group_dots[query_in_tile], 1, weights, 1, group_documents, errors[query_in_tile],
                     lower_bounds[query_in_tile], candidates);
-                for (nk_size_t candidate_index = 0; candidate_index < candidate_count; candidate_index++) {
-                    nk_size_t const document_index = group_start + candidates[candidate_index];
-                    nk_f32_t dot;
-                    nk_dot_f16_through_f32_skylake_(
-                        (nk_f16_t const *)(query_originals + query_index * query_original_stride),
-                        (nk_f16_t const *)(document_originals + document_index * document_original_stride), depth,
-                        &dot);
-                    nk_f64_t cosine = (nk_f64_t)dot * query_inverse_norms[query_index] *
-                                      document_inverse_norms[document_index];
-                    // Two zero vectors are 0 apart, as in `spatials.h`
-                    if (query_inverse_norms[query_index] == 0 && document_inverse_norms[document_index] == 0)
-                        cosine = 1;
-                    if (cosine > best_cosines[query_in_tile]) best_cosines[query_in_tile] = cosine;
-                }
+                nk_maxsim_refine_candidates_f16_sapphireamx_(
+                    query_originals + query_index * query_original_stride, query_inverse_norms[query_index],
+                    document_originals, document_original_stride, document_inverse_norms, group_start, candidates,
+                    candidate_count, depth, &best_cosines[query_in_tile]);
             }
             document_tile_index += group_tiles;
         }
 
-        for (nk_size_t query_in_tile = 0; query_in_tile < valid_queries; query_in_tile++) {
-            nk_f64_t angular = 1.0 - best_cosines[query_in_tile];
-            if (angular < 0.0) angular = 0.0;
-            nk_dot2_f64_serial_(&total_angular_distance_f64, &total_compensation_f64, angular, 1.0);
-        }
+        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, valid_queries, &total_angular_distance);
     }
 
-    return total_angular_distance_f64 + total_compensation_f64;
+    return total_angular_distance;
 }
 
+#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sapphireamx_i8_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
         ((nk_maxsim_sapphireamx_i8_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
@@ -585,12 +597,14 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_sapphireamx(nk_size_t vector_count, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     *bytes = nk_maxsim_packed_bytes_f16_sapphireamx_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sapphireamx(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sapphireamx_i8_header_t const *header = (nk_maxsim_sapphireamx_i8_header_t const *)packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
@@ -602,6 +616,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_sapphireamx(void const *packe
 NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
     nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_zero_sapphireamx_(packed, nk_maxsim_packed_bytes_f16_sapphireamx_(vector_count, depth));
 
@@ -625,7 +640,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
     header->original_stride = (nk_u32_t)original_stride;
     header->norms_offset = (nk_u32_t)(a_side_offset + a_side_total_bytes + b_side_total_bytes +
                                       vector_count * original_stride);
-    header->screen_weights_offset = (nk_u32_t)(header->norms_offset + vector_count * sizeof(nk_f64_t));
+    header->screen_weights_offset = (nk_u32_t)(header->norms_offset + vector_count * sizeof(nk_f32_t));
     header->capability = nk_cap_sapphireamx_k;
     for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
 
@@ -633,18 +648,18 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
     nk_i8_t *a_side_base = (nk_i8_t *)((char *)packed + a_side_offset);
     char *b_side_base = (char *)packed + header->b_side_offset;
     char *originals_base = (char *)packed + header->originals_offset;
-    nk_f64_t *inverse_norms = (nk_f64_t *)((char *)packed + header->norms_offset);
+    nk_f32_t *inverse_norms = (nk_f32_t *)((char *)packed + header->norms_offset);
     nk_f32_t *screen_weights = (nk_f32_t *)((char *)packed + header->screen_weights_offset);
 
     // Copy originals and quantize into A-side tile rows, whose 64-code blocks sit one tile apart
     for (nk_size_t vector_index = 0; vector_index < vector_count; vector_index++) {
-        nk_maxsim_vector_metadata_t vector_metadata;
+        nk_maxsim_vector_metadata_f32_t vector_metadata;
         nk_maxsim_pack_vector_f16_icelake_(
             (nk_f16_t const *)((char const *)vectors + vector_index * stride), depth,
             (nk_f16_t *)(originals_base + vector_index * original_stride),
             a_side_base + (vector_index / 16) * depth_tile_count * 1024 + (vector_index % 16) * 64, 1024,
             &vector_metadata);
-        inverse_norms[vector_index] = vector_metadata.inverse_norm_f64;
+        inverse_norms[vector_index] = vector_metadata.inverse_norm;
         screen_weights[vector_index] = vector_metadata.screen_weight_f32;
     }
 
@@ -662,23 +677,25 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_sapphireamx( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sapphireamx_i8_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
         ((nk_maxsim_sapphireamx_i8_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
         return nk_pack_mismatch_k;
-    *result = (nk_f32_t)nk_maxsim_packed_f16_sapphireamx_(query_packed, document_packed, query_count, document_count,
-                                                          depth);
+    *result = nk_maxsim_packed_f16_sapphireamx_(query_packed, document_packed, query_count, document_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_sapphireamx(nk_size_t vector_count, nk_size_t depth,
                                                              nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     *bytes = nk_maxsim_packed_bytes_bf16_sapphireamx_(vector_count, depth);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sapphireamx(void const *packed, nk_size_t *vectors,
                                                                 nk_size_t *depth, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_sapphireamx_bf16_header_t const *header = (nk_maxsim_sapphireamx_bf16_header_t const *)packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
@@ -690,11 +707,11 @@ NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_sapphireamx(void const *pack
 NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
     nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_maxsim_zero_sapphireamx_(packed, nk_maxsim_packed_bytes_bf16_sapphireamx_(vector_count, depth));
 
     nk_size_t const tile_bytes = 1024;
-    nk_size_t const stride_elements = stride / sizeof(nk_bf16_t);
     nk_size_t column_tile_count = nk_size_divide_round_up_(vector_count, 16);
     nk_size_t depth_tile_count = nk_size_divide_round_up_(depth, 32);
 
@@ -735,8 +752,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
 
             // Load source vectors into A-side tile (row-major, zero-padded)
             nk_dots_bf16_a16x32_sapphireamx_t a_tile;
-            nk_dots_bf16_load_a_sapphireamx_(&a_tile, vectors + row_start * stride_elements + depth_start,
-                                             stride_elements, valid_rows, valid_columns);
+            nk_dots_bf16_load_a_sapphireamx_(
+                &a_tile, (nk_bf16_t const *)((nk_byte_t const *)vectors + row_start * stride) + depth_start, stride,
+                valid_rows, valid_columns);
 
             // Transpose to the pair-interleaved B-side tile, then store both 64-byte aligned tiles
             nk_dots_bf16_b32x16_sapphireamx_t b_tile;
@@ -775,6 +793,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sapphireamx_bf16_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
         ((nk_maxsim_sapphireamx_bf16_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
@@ -813,7 +832,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
         return nk_success_k;
     }
 
-    nk_f64_t total_angular_distance_f64 = 0.0;
+    nk_f32_t total_angular_distance = 0.0f;
     nk_size_t zero_documents = 0;
     for (nk_size_t document_index = 0; document_index < document_count; document_index++)
         zero_documents += document_inverse_norms[document_index] == 0;
@@ -927,12 +946,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
         angular_distance_f32x16 = _mm512_maskz_mov_ps(valid_query_m16 & ~(zero_documents ? zero_query_m16 : 0),
                                                       angular_distance_f32x16);
 
-        total_angular_distance_f64 += (nk_f64_t)_mm512_reduce_add_ps(angular_distance_f32x16);
+        total_angular_distance += _mm512_reduce_add_ps(angular_distance_f32x16);
     }
 
-    *result = (nk_f32_t)total_angular_distance_f64;
+    *result = total_angular_distance;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_MAXSIM
 #endif // NUMKONG_TARGET_SAPPHIREAMX
 
 #if defined(__clang__)

@@ -84,7 +84,7 @@ NUMKONG_INLINE void nk_load_f16x8_to_f32x8_loongsonasx_(void const *src, nk_b256
 }
 
 /** Partial load for f16 elements (up to 8) with conversion to f32 (LASX). */
-NUMKONG_INLINE void nk_partial_load_f16x8_to_f32x8_loongsonasx_(nk_f16_t const *src, nk_b256_vec_t *dst, nk_size_t n) {
+NUMKONG_INLINE void nk_partial_load_f16x8_to_f32x8_loongsonasx_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
     nk_b128_vec_t vec;
     nk_partial_load_b16x8_serial_(src, &vec, n);
     dst->ymm = nk_f16x8_to_f32x8_loongsonasx_(vec.xmm);

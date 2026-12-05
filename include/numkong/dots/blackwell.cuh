@@ -141,6 +141,9 @@ typedef enum {
 typedef struct {
     nk_cross_staging_t staging;
 
+    /** The operands' dtype where the epilogue depends on it, as BF16's does, else unknown. */
+    nk_dtype_t input_dtype;
+
     /** What the tile computes, and over which band of the output. */
     nk_cross_metric_t metric;
     nk_diagonal_band_t band;
@@ -1263,7 +1266,7 @@ NUMKONG_DEVICE nk_cross_schedule_blackwell_t nk_cross_schedule_blackwell_(
     nk_cross_staging_t staging, unsigned raw_bytes, nk_size_t exact_slabs, nk_size_t block_size, unsigned scale_bytes,
     int offsets, unsigned pair_columns, nk_f32_t output_scale, nk_cross_norm_t norm, nk_f32_t norm_scale) {
     nk_cross_schedule_blackwell_t schedule;
-    schedule.staging = staging;
+    schedule.staging = staging, schedule.input_dtype = nk_dtype_unknown_k;
     schedule.metric = metric, schedule.band = band;
     schedule.output_scale = output_scale, schedule.norm = norm, schedule.norm_scale = norm_scale;
     schedule.visits_stages = staging != nk_cross_staging_none_k || metric != nk_cross_metric_dot_k;
@@ -2324,12 +2327,18 @@ NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_
 
 /** Turns 32 drained sums of @p row from @p first_column into output bits: F32 dots times
  *  @p dot_scale, integer dots with B's U8 offset restored as a · b = a · (b − 128) + 128 · a, or
- *  the metric of either from the bits of both norms, F32 for floats and exact U32 for integers. */
+ *  the metric of either from the bits of both norms, F32 for floats and exact U32 for integers. A
+ *  BF16 metric recounts from the rows of @p shape each stored cell whose norms leave
+ *  @c nk_cross_norms_in_range_bf16_serial_, as @c nk_cross_rescan_cells_bf16_simt_ does. */
 NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
-                                                    nk_cross_control_blackwell_t const *control, nk_u32_t bits[32],
+                                                    nk_cross_control_blackwell_t const *control,
+                                                    nk_cross_tile_arguments_t const *shape, nk_u32_t bits[32],
                                                     nk_size_t row, nk_size_t first_column, unsigned tile_column,
                                                     nk_f32_t dot_scale, nk_u32_t row_norm, nk_u32_t row_byte_sum) {
     int const integer = schedule->staging == nk_cross_staging_expand_k;
+    // Warp roles share no block-wide barrier, so each drain thread recounts its own row's cells
+    int const recounts = schedule->input_dtype == nk_bf16_k && schedule->metric != nk_cross_metric_dot_k &&
+                         row < shape->rows_end;
 #pragma unroll
     for (unsigned offset = 0; offset < 32; ++offset) {
         if (schedule->offsets) bits[offset] += 128u * row_byte_sum;
@@ -2348,6 +2357,14 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
         else
             bits[offset] = __float_as_uint(
                 nk_f32_euclidean_simt_(dot, __uint_as_float(row_norm), __uint_as_float(column_norm)));
+        nk_size_t const column = first_column + offset;
+        if (!recounts || column >= shape->column_count || (nk_cross_symmetric_simt_(schedule->band) && column <= row) ||
+            nk_cross_norms_in_range_bf16_serial_(__uint_as_float(row_norm), __uint_as_float(column_norm), shape->depth))
+            continue;
+        nk_byte_t const *a_row = shape->a + row * shape->a_stride, *b_row = shape->b + column * shape->b_stride;
+        bits[offset] = __float_as_uint(schedule->metric == nk_cross_metric_angular_k
+                                           ? nk_angular_rescaled_bf16_simt_(a_row, b_row, shape->depth)
+                                           : nk_euclidean_rescaled_bf16_simt_(a_row, b_row, shape->depth));
     }
 }
 
@@ -2430,8 +2447,8 @@ NUMKONG_DEVICE void nk_cross_drain_accumulator_blackwell_(nk_cross_schedule_blac
                                                   last);
         if (!last) continue;
         nk_size_t const chunk_column = first_column + tile_column;
-        nk_cross_finish_sums_blackwell_(schedule, control, bits, row, chunk_column, tile_column, dot_scale, row_norm,
-                                        row_byte_sum);
+        nk_cross_finish_sums_blackwell_(schedule, control, shape, bits, row, chunk_column, tile_column, dot_scale,
+                                        row_norm, row_byte_sum);
         // Bulk stores clip a row's end only to 16 bytes, so a chunk crossing it goes out by rows.
         if (arguments->c_mapped && chunk_column + 32 <= shape->column_count && tile_column + 32 <= columns &&
             (!nk_cross_symmetric_simt_(schedule->band) || chunk_column >= warp_first_row + 31)) {
@@ -2563,6 +2580,15 @@ NUMKONG_DEVICE void nk_cross_stage_bf16_blackwell_(nk_cross_schedule_blackwell_t
                 nk_cross_stage_row_bf16_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, squares,
                                                    &statistics.column_integer_norm, &statistics.column_real_norm);
             nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+        }
+        if (squares) {
+            statistics.row_real_norm = nk_cross_line_norm_bf16_simt_(shape->a, shape->a_stride, first_row + tile_row,
+                                                                     shape->rows_end, shape->depth,
+                                                                     statistics.row_real_norm);
+            if (symmetric)
+                statistics.column_real_norm = nk_cross_line_norm_bf16_simt_(
+                    shape->b, shape->b_stride, first_column + tile_row, shape->column_count, shape->depth,
+                    statistics.column_real_norm);
         }
         nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
     }
@@ -3174,8 +3200,10 @@ NUMKONG_DEVICE nk_cross_control_blackwell_t *nk_cross_control_blackwell_(unsigne
  */
 NUMKONG_DEVICE void nk_cross_tile_bf16_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                   nk_cross_tile_arguments_blackwell_t const *arguments) {
-    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
+    nk_cross_schedule_blackwell_t schedule = nk_cross_schedule_blackwell_(
         &arguments->tile, metric, band, nk_cross_staging_none_k, 0, 0, 0, 0, 0, 256, 1.0f, nk_cross_norm_f32_k, 1.0f);
+    // BF16 squares share F32's range, so the epilogue recounts the cells whose norms leave it
+    schedule.input_dtype = nk_bf16_k;
     unsigned char *const stages = nk_cross_stages_blackwell_();
     nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
     nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
@@ -3517,9 +3545,14 @@ NUMKONG_INLINE nk_status_t nk_cross_depth_slices_blackwell_(nk_size_t rows, nk_s
     nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMultiProcessorCount, &multiprocessors, stream);
     if (status != nk_success_k) return status;
     int const paired = pair_columns != 0;
-    nk_size_t const output_tiles = nk_size_divide_round_up_(rows, (nk_size_t)nk_cross_rows_blackwell_k << paired) *
-                                   nk_size_divide_round_up_(
-                                       column_count, paired ? pair_columns : (nk_size_t)nk_cross_columns_blackwell_k);
+    nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << paired,
+                    tile_columns = paired ? pair_columns : (nk_size_t)nk_cross_columns_blackwell_k;
+    nk_size_t output_tiles = 0;
+    if (rows > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1) ||
+        depth_bytes > NUMKONG_SIZE_MAX - (box_bytes - 1) ||
+        !nk_size_mul_checked_(nk_size_divide_round_up_(rows, tile_rows),
+                              nk_size_divide_round_up_(column_count, tile_columns), &output_tiles))
+        return nk_unexpected_dimensions_k;
     nk_size_t const resident_tiles = (nk_size_t)multiprocessors >> paired;
     nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, box_bytes);
     nk_size_t const wanted = resident_tiles / output_tiles < depth_slabs ? resident_tiles / output_tiles : depth_slabs;
@@ -3569,17 +3602,20 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k || nk_##result_value_type##_k != nk_f32_k ||         \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
             return nk_success_k;                                                                                       \
-        return nk_cross_depth_slices_blackwell_(rows, column_count,                                                    \
-                                                depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),      \
-                                                box_bytes, pair_columns, stream, slices);                              \
+        nk_size_t depth_bytes = 0;                                                                                     \
+        if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
+            return nk_unexpected_dimensions_k;                                                                         \
+        return nk_cross_depth_slices_blackwell_(rows, column_count, depth_bytes, box_bytes, pair_columns, stream,      \
+                                                slices);                                                               \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_size_##input_type_name##_##isa_suffix(                     \
-        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t *bytes) {                                   \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
         nk_size_t slices = 1;                                                                                          \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            rows, column_count, depth, NUMKONG_NULL, &slices);                                                         \
-        *bytes = nk_cross_slices_bytes_blackwell_(slices, rows, column_count,                                          \
-                                                  (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));        \
+            rows, column_count, depth, stream, &slices);                                                               \
+        workspace->fastest_bytes = nk_cross_slices_bytes_blackwell_(                                                   \
+            slices, rows, column_count, (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));                  \
+        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return status;                                                                                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                    \
@@ -3599,6 +3635,15 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
         nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,        \
                                       scales_stride, &header->tensor_scale};                                           \
+        nk_size_t packed_bytes = 0;                                                                                    \
+        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
+        if (status == nk_success_k)                                                                                    \
+            status = nk_cross_accessible_cuda_(                                                                        \
+                &a, rows, a_stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                  \
+                nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), b_packed_buffer, packed_bytes,         \
+                c_matrix, rows, c_stride, column_count * sizeof(nk_##result_value_type##_t), workspace,                \
+                workspace_bytes, stream);                                                                              \
+        if (status != nk_success_k) return status;                                                                     \
         return nk_cross_launch_blackwell_(                                                                             \
             (void const *)nk_##metric##s_packed_##input_type_name##_##isa_suffix##_kernel_, &a, rows, &b,              \
             b_rows + column_count * (row_bytes + scales_stride), c_matrix, sizeof(nk_##result_value_type##_t), 0,      \
@@ -3614,10 +3659,11 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
         nk_cross_tile_##input_type_name##_blackwell_(nk_cross_metric_##metric##_k, band, &arguments);                  \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_size_##input_type_name##_##isa_suffix(                  \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t *bytes) {         \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);                     \
-        *bytes = 0;                                                                                                    \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
+        nk_stream_t stream) {                                                                                          \
+        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \
@@ -3628,6 +3674,12 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
         nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
                                                                     stride);                                           \
+        nk_status_t const reached = nk_cross_accessible_cuda_(                                                         \
+            &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),          \
+            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                   \
+            rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),    \
+            NUMKONG_NULL, 0, stream);                                                                                  \
+        if (reached != nk_success_k) return reached;                                                                   \
         return nk_cross_launch_blackwell_(                                                                             \
             (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_, &vectors, vector_count, \
             &vectors, 0, result, sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,        \
@@ -3640,6 +3692,7 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
 
 /*  Later generations read the helpers above and emit only their own kernels. */
 #if NUMKONG_TARGET_BLACKWELL
+#if NUMKONG_FAMILY_DOTS
 
 #pragma region Tile
 
@@ -3785,69 +3838,93 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
 
 #pragma region BF16
 
+#if NUMKONG_DTYPE_BF16
+/** Rescans the norms of a BF16 pack near F32's range, after the pack kernel wrote them. */
+static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
+    nk_dots_pack_bf16_blackwell_finish_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t,
+                                               nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
+                                               nk_size_t columns_end, nk_size_t depth_values_padded) {
+    nk_cross_pack_finish_bf16_simt_(b, column_count, depth, b_stride, b_packed, columns_begin, columns_end,
+                                    depth_values_padded);
+}
 nk_define_cross_pack_cuda_(bf16, blackwell, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
+                           (void const *)nk_dots_pack_bf16_blackwell_finish_kernel_)
 nk_define_cross_tma_blackwell_(dot, bf16, blackwell, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion BF16
 
 #pragma region F16
 
+#if NUMKONG_DTYPE_F16
 nk_define_cross_pack_cuda_(f16, blackwell, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, f16, blackwell, f16, f16, f32, /*depth_simd_dimensions=*/8,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion F16
 
 #pragma region E5M2
 
+#if NUMKONG_DTYPE_E5M2
 nk_define_cross_pack_cuda_(e5m2, blackwell, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion E5M2
 
 #pragma region E4M3
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_cross_pack_cuda_(e4m3, blackwell, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion E4M3
 
 #pragma region E3M2
 
+#if NUMKONG_DTYPE_E3M2
 nk_define_cross_pack_cuda_(e3m2, blackwell, e3m2, e5m2, nk_load_f6_to_f8_ada_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e3m2, blackwell, e3m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion E3M2
 
 #pragma region E2M3
 
+#if NUMKONG_DTYPE_E2M3
 nk_define_cross_pack_cuda_(e2m3, blackwell, e2m3, e4m3, nk_load_f6_to_f8_ada_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e2m3, blackwell, e2m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
+#endif
 
 #pragma endregion E2M3
 
 #pragma region E2M1
 
+#if NUMKONG_DTYPE_E2M1
 nk_define_cross_pack_cuda_(e2m1, blackwell, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e2m1, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
 
 #pragma endregion E2M1
 
 #pragma region I8
 
+#if NUMKONG_DTYPE_I8
 nk_define_cross_pack_size_simt_(i8, blackwell, f16, u32, /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(i8, blackwell)
 
@@ -3893,27 +3970,36 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_blackwell(nk_cross_i8_operand_t const *b
                                                   nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {
     nk_cross_operand_t const b = nk_cross_operand_serial_(nk_i8_k, b_operand, b_stride);
     nk_size_t const depth_values_padded = nk_cross_padded_values_simt_(depth, 64, 1, sizeof(nk_f16_t));
-    return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_i8_blackwell_kernel_, &b, column_count, depth, depth,
-                                      b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
+    nk_size_t const packed_bytes = sizeof(nk_cross_packed_buffer_header_t) +
+                                   column_count * (depth_values_padded * sizeof(nk_f16_t) + sizeof(nk_u32_t));
+    nk_status_t const reached = nk_cross_accessible_cuda_(&b, columns_end, b_stride, depth, 0, b_packed, packed_bytes,
+                                                          NUMKONG_NULL, 0, 0, 0, NUMKONG_NULL, 0, stream);
+    if (reached != nk_success_k) return reached;
+    return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_i8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
+                                      depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
                                       nk_cap_blackwell_k, 0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, i8, blackwell, i8, f16, i32, /*depth_simd_dimensions=*/64,
                                /*dimensions_per_value=*/1, /*box_bytes=*/64, /*pair_columns=*/128)
+#endif
 
 #pragma endregion I8
 
 #pragma region I4
 
+#if NUMKONG_DTYPE_I4
 nk_define_cross_pack_cuda_(i4, blackwell, i4x2, i4x2, nk_load_b8_simt_, /*norm_value_type=*/u32,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, i4, blackwell, i4x2, i4x2, i32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/32, /*pair_columns=*/128)
+#endif
 
 #pragma endregion I4
 
 #pragma region U8
 
+#if NUMKONG_DTYPE_U8
 nk_define_cross_pack_size_simt_(u8, blackwell, f16, u32, /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(u8, blackwell)
 
@@ -3958,61 +4044,78 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_blackwell(nk_cross_u8_operand_t const *b
                                                   nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {
     nk_cross_operand_t const b = nk_cross_operand_serial_(nk_u8_k, b_operand, b_stride);
     nk_size_t const depth_values_padded = nk_cross_padded_values_simt_(depth, 64, 1, sizeof(nk_f16_t));
-    return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_u8_blackwell_kernel_, &b, column_count, depth, depth,
-                                      b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
+    nk_size_t const packed_bytes = sizeof(nk_cross_packed_buffer_header_t) +
+                                   column_count * (depth_values_padded * sizeof(nk_f16_t) + sizeof(nk_u32_t));
+    nk_status_t const reached = nk_cross_accessible_cuda_(&b, columns_end, b_stride, depth, 0, b_packed, packed_bytes,
+                                                          NUMKONG_NULL, 0, 0, 0, NUMKONG_NULL, 0, stream);
+    if (reached != nk_success_k) return reached;
+    return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_u8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
+                                      depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
                                       nk_cap_blackwell_k, 0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, u8, blackwell, u8, f16, u32, /*depth_simd_dimensions=*/64,
                                /*dimensions_per_value=*/1, /*box_bytes=*/64, /*pair_columns=*/128)
+#endif
 
 #pragma endregion U8
 
 #pragma region U4
 
+#if NUMKONG_DTYPE_U4
 nk_define_cross_pack_cuda_(u4, blackwell, u4x2, u4x2, nk_load_b8_simt_, /*norm_value_type=*/u32,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, u4, blackwell, u4x2, u4x2, u32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/32, /*pair_columns=*/128)
+#endif
 
 #pragma endregion U4
 
 #pragma region Block Scaled Floats
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_cross_pack_size_simt_(nvfp4, blackwell, e2m1x2, cross_wide_sum, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(nvfp4, blackwell)
 nk_define_cross_pack_rows_cuda_(nvfp4, blackwell, e2m1x2, e2m1x2, nk_load_b8_simt_,
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_nvfp4_simt_,
-                                /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                                /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
 nk_define_cross_pack_size_simt_(mxfp4, blackwell, e2m1x2, cross_wide_sum, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(mxfp4, blackwell)
 nk_define_cross_pack_rows_cuda_(mxfp4, blackwell, e2m1x2, e2m1x2, nk_load_b8_simt_,
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp4_simt_,
-                                /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                                /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
 nk_define_cross_pack_size_simt_(mxfp8e4m3, blackwell, e4m3, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, blackwell)
 nk_define_cross_pack_rows_cuda_(mxfp8e4m3, blackwell, e4m3, e4m3, nk_load_b8_simt_,
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp8e4m3_simt_,
-                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
 nk_define_cross_pack_size_simt_(mxfp8e5m2, blackwell, e5m2, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, blackwell)
 nk_define_cross_pack_rows_cuda_(mxfp8e5m2, blackwell, e5m2, e5m2, nk_load_b8_simt_,
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp8e5m2_simt_,
-                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
 
 #pragma endregion Block Scaled Floats
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_BLACKWELL
 

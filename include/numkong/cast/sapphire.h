@@ -235,15 +235,6 @@ NUMKONG_INLINE __m128i nk_f16x16_to_e5m2x16_sapphire_(__m256h f16x16) {
 NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                          nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    if (nk_dtype_is_block_scaled(from_dtype) || nk_dtype_is_block_scaled(to_dtype)) {
-        nk_block_scaled_format_t from_format = nk_block_scaled_format_of_dtype(from_dtype);
-        nk_block_scaled_format_t to_format = nk_block_scaled_format_of_dtype(to_dtype);
-        nk_cast_operand_t const source = nk_cast_operand_serial_(from_dtype, from),
-                                target = nk_cast_operand_serial_(to_dtype, to);
-        nk_cast_block_scaled_icelake_(source.codes, source.scales, source.tensor_scale, &from_format, target.codes,
-                                      target.scales, target.tensor_scale, &to_format, count);
-        return nk_success_k;
-    }
     // Group 1: Conversions to f16 (e4m3 → f16, e5m2 → f16)
     if (to_dtype == nk_f16_k && (from_dtype == nk_e4m3_k || from_dtype == nk_e5m2_k)) {
         nk_e4m3_t const *from_ptr = (nk_e4m3_t const *)from;
@@ -256,10 +247,11 @@ NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype
                                                            : nk_e5m2x16_to_f16x16_sapphire_(in_i8x16);
             _mm256_mask_storeu_epi16(to_ptr + i, mask_m16, _mm256_castph_si256(out_f16x16));
         }
+        return nk_success_k;
     }
 
     // Group 2: Conversions from f16 (f16 → e4m3, f16 → e5m2)
-    else if (from_dtype == nk_f16_k && (to_dtype == nk_e4m3_k || to_dtype == nk_e5m2_k)) {
+    if (from_dtype == nk_f16_k && (to_dtype == nk_e4m3_k || to_dtype == nk_e5m2_k)) {
         nk_f16_t const *from_ptr = (nk_f16_t const *)from;
         nk_e4m3_t *to_ptr = (nk_e4m3_t *)to;
         for (nk_size_t i = 0; i < count; i += 16) {
@@ -270,10 +262,78 @@ NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype
                                                         : nk_f16x16_to_e5m2x16_sapphire_(in_f16x16);
             _mm_mask_storeu_epi8(to_ptr + i, mask_m16, out_i8x16);
         }
+        return nk_success_k;
     }
 
     // Default: delegate to Ice for all other conversions
-    else nk_cast_elementwise_icelake_(from, from_dtype, count, to, to_dtype);
+    if (!nk_dtype_is_block_scaled(from_dtype) && !nk_dtype_is_block_scaled(to_dtype)) {
+        nk_cast_elementwise_icelake_(from, from_dtype, count, to, to_dtype);
+        return nk_success_k;
+    }
+    nk_cast_operand_t const source = nk_cast_operand_serial_(from_dtype, from),
+                            target = nk_cast_operand_serial_(to_dtype, to);
+    nk_f32_t const from_tensor_scale = source.tensor_scale != NUMKONG_NULL ? *source.tensor_scale : 1.0f;
+    nk_f32_t to_tensor_scale = target.tensor_scale != NUMKONG_NULL ? *target.tensor_scale : 1.0f;
+    nk_f32_t values[32], tensor_amax = 0.0f;
+    // A zero NVFP4 tensor scale is derived first: the source amax over E2M1's 6 times UE4M3's 448
+    for (int measuring = to_tensor_scale == 0.0f; measuring >= 0; --measuring) {
+        for (nk_size_t start = 0; start < count; start += 32) {
+            nk_size_t const valid = count - start < 32 ? count - start : 32;
+            switch (from_dtype) {
+            case nk_nvfp4_k:
+                nk_nvfp4_codes_to_f32_icelake_(source.codes, source.scales, from_tensor_scale, start, valid, values);
+                break;
+            case nk_mxfp4_k: nk_mxfp4_codes_to_f32_icelake_(source.codes, source.scales, start, valid, values); break;
+            case nk_mxfp6e2m3_k:
+                nk_mxfp6e2m3_codes_to_f32_icelake_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_mxfp6e3m2_codes_to_f32_icelake_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_mxfp8e4m3_codes_to_f32_skylake_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_mxfp8e5m2_codes_to_f32_skylake_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxint8_k: nk_mxint8_codes_to_f32_skylake_(source.codes, source.scales, start, valid, values); break;
+            default:
+                nk_cast_elementwise_icelake_(
+                    (nk_u8_t const *)from + start * nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE, from_dtype,
+                    valid, values, nk_f32_k);
+                break;
+            }
+            if (measuring) {
+                tensor_amax = nk_tensor_amax_f32_serial_(values, valid, tensor_amax);
+                continue;
+            }
+            switch (to_dtype) {
+            case nk_nvfp4_k:
+                nk_f32_to_nvfp4_codes_icelake_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
+            case nk_mxfp4_k: nk_f32_to_mxfp4_codes_icelake_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxfp6e2m3_k:
+                nk_f32_to_mxfp6e2m3_codes_skylake_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_f32_to_mxfp6e3m2_codes_skylake_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_f32_to_mxfp8e4m3_codes_skylake_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_f32_to_mxfp8e5m2_codes_skylake_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxint8_k: nk_f32_to_mxint8_codes_skylake_(values, start, valid, target.codes, target.scales); break;
+            default:
+                nk_cast_elementwise_icelake_(values, nk_f32_k, valid,
+                                             (nk_u8_t *)to + start * nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE,
+                                             to_dtype);
+                break;
+            }
+        }
+        if (measuring) to_tensor_scale = *target.tensor_scale = tensor_amax > 0 ? tensor_amax / (6.0f * 448.0f) : 1.0f;
+    }
     return nk_success_k;
 }
 

@@ -11,6 +11,7 @@ jobs:
     name: Test Go
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
 
     steps:
       - name: Checkout Repository
@@ -20,7 +21,6 @@ jobs:
         run: |
           uname -a
           lscpu
-          free -h
 
       - name: Set Up Go
         uses: actions/setup-go@v7
@@ -29,7 +29,6 @@ jobs:
 
       - name: Build the Library
         run: |
-          sudo apt-get update && sudo apt-get install -y cmake ninja-build
           cmake --preset release_shared
           cmake --build --preset release_shared --target numkong_static
           cp build_release_shared/libnumkong_static.a golang/

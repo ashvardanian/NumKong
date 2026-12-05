@@ -76,9 +76,11 @@ NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_powervsx_(nk_b128_vec_t const *dot
 }
 
 #if NUMKONG_TARGET_POWERVSX
+#if NUMKONG_FAMILY_SET
 
 NUMKONG_API nk_status_t nk_hamming_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
     nk_vu64x2_t differences_u64x2 = vec_splats((nk_u64_t)0);
@@ -104,6 +106,7 @@ NUMKONG_API nk_status_t nk_hamming_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t con
 
 NUMKONG_API nk_status_t nk_jaccard_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
     nk_vu64x2_t intersection_u64x2 = vec_splats((nk_u64_t)0);
@@ -133,6 +136,7 @@ NUMKONG_API nk_status_t nk_jaccard_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t con
 
 NUMKONG_API nk_status_t nk_hamming_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_vu32x4_t differences_u32x4 = vec_splats((nk_u32_t)0);
     nk_vu8x16_t ones_u8x16 = vec_splats((nk_u8_t)1);
@@ -155,6 +159,7 @@ NUMKONG_API nk_status_t nk_hamming_u8_powervsx(nk_u8_t const *a, nk_u8_t const *
     *result = nk_hsum_u32x4_powervsx_(differences_u32x4);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SET
 
 #endif // NUMKONG_TARGET_POWERVSX
 

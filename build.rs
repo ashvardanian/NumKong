@@ -12,7 +12,8 @@ use std::{
 /// The Cargo features that switch a GPU vendor on, each passed to CMake as `all` or as the code
 /// the environment names, like `NUMKONG_CUDA_ARCH=120f`, and as empty without it, never left to
 /// the host.
-const FEATURE_OPTIONS: &[(&str, &str)] = &[("CUDA", "NUMKONG_CUDA_ARCH"), ("ROCM", "NUMKONG_ROCM_ARCH")];
+const FEATURE_OPTIONS: &[(&str, &str)] =
+    &[("CUDA", "NUMKONG_CUDA_ARCH"), ("ROCM", "NUMKONG_ROCM_ARCH"), ("METAL", "NUMKONG_METAL_ARCH")];
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -22,21 +23,17 @@ fn main() {
     // A directory holding `numkong_static` that CMake already built, like a parent project's
     // build tree or a release, skips the build here. Pass the archive's exact directory.
     println!("cargo:rerun-if-env-changed=NUMKONG_LIBRARY_DIR");
-    let (library, build) = match env::var_os("NUMKONG_LIBRARY_DIR") {
-        Some(directory) => {
-            let directory = PathBuf::from(directory);
-            (directory.clone(), directory)
-        }
-        None => {
-            let installed = build_library(&manifest, enabled);
-            (installed.join("lib"), installed.join("build"))
-        }
+    let library = match env::var_os("NUMKONG_LIBRARY_DIR") {
+        Some(directory) => PathBuf::from(directory),
+        None => build_library(&manifest, enabled),
     };
     // Watch the archive itself so replacing a prebuilt library relinks the crate.
     let archive_name = if target_env == "msvc" { "numkong_static.lib" } else { "libnumkong_static.a" };
     let archive = library.join(archive_name);
     println!("cargo:rerun-if-changed={}", archive.display());
+    // Straight in the directory, or one configuration deeper on the multi-configuration generators.
     println!("cargo:rustc-link-search=native={}", library.display());
+    println!("cargo:rustc-link-search=native={}", library.join("Release").display());
     // `rust/*.rs` link `numkong`, which names the archive CMake calls `numkong_static`.
     println!("cargo:rustc-link-lib=static=numkong:numkong_static");
     // The header roots, joined like `PATH`, for a dependent to split with `env::split_paths`.
@@ -48,7 +45,7 @@ fn main() {
     if enabled("CUDA") || enabled("ROCM") {
         // The runtimes come from wherever CMake found the toolkits it compiled the units with, and
         // a prebuilt archive without its build tree leaves them to the linker's own search path.
-        let cache = std::fs::read_to_string(build.join("CMakeCache.txt")).unwrap_or_default();
+        let cache = std::fs::read_to_string(library.join("CMakeCache.txt")).unwrap_or_default();
         // The directory `levels` above a path CMake cached.
         let search = |key: &str, levels: usize| {
             let cached = cache.lines().find_map(|line| line.strip_prefix(key));
@@ -70,31 +67,37 @@ fn main() {
             println!("cargo:rustc-link-lib=stdc++");
         }
     }
+    if enabled("METAL") {
+        println!("cargo:rustc-link-lib=framework=Metal");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
 }
 
-/// Builds and installs `numkong_static` through CMake and returns the installation prefix.
+/// Builds `numkong_static` through CMake and returns the directory holding it.
 fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
     for source in ["CMakeLists.txt", "VERSION", "cmake", "c", "cpp", "include", "probes", "src"] {
         println!("cargo:rerun-if-changed={}", manifest.join(source).display());
     }
 
     let mut library = cmake::Config::new(manifest);
-    library
-        .profile("Release")
-        .define("NUMKONG_INSTALL", "ON")
-        .define("CMAKE_INSTALL_LIBDIR", "lib")
-        .define("NUMKONG_BUILD_SHARED", "OFF");
-    // The crate reconfigures on every invocation by default, which reruns every ISA probe before a
-    // build that has nothing to do, but a variable from the environment may have changed since.
-    let mut from_environment = false;
+    library.profile("Release").define("NUMKONG_BUILD_LIBRARIES", "OFF").build_target("numkong_static");
+    // Narrow builds are a CMake and C feature, as the SDK reads a left-out kernel as a miss.
+    let features =
+        std::fs::read_to_string(manifest.join("cmake/numkong_features.cmake")).unwrap().replace('(', "( ");
+    let tokens: Vec<&str> = features.split_whitespace().collect();
+    for selection in ["FAMILIES", "DTYPES"] {
+        let every: Vec<&str> =
+            tokens.windows(3).filter(|w| w[0] == "numkong_member(" && w[1] == selection).map(|w| w[2]).collect();
+        library.define(format!("NUMKONG_{selection}"), every.join(";"));
+    }
+    // The crate reconfigures whenever Cargo reruns this script, so a feature or variable dropped
+    // since the last build leaves the cache instead of keeping its old GPU code.
     for (feature, variable) in FEATURE_OPTIONS {
         println!("cargo:rerun-if-env-changed={variable}");
         let codes = env::var(variable).ok();
-        from_environment |= codes.is_some();
         let codes = if enabled(feature) { codes.unwrap_or_else(|| "all".into()) } else { String::new() };
         library.define(variable, codes);
     }
-    library.always_configure(from_environment);
 
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     if arch == "wasm32" || arch == "wasm64" {
@@ -129,6 +132,6 @@ fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
         };
     }
 
-    // The default install target resolves configuration-specific archive paths in CMake.
-    library.build()
+    // `build_target` stops short of installing, so the archive sits where the generator left it.
+    library.build().join("build")
 }

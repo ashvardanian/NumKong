@@ -26,6 +26,30 @@ extern "C" {
 #pragma GCC target("arch=armv8-a")
 #endif
 
+/** Whether @p x is a NaN, read from its bits so that fast-math builds keep the test. */
+NUMKONG_INLINE int nk_f32_is_nan_serial_(nk_f32_t x) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.f = x;
+    return (bits.u & 0x7FFFFFFFu) > 0x7F800000u;
+}
+
+/** Whether @p x is neither infinite nor NaN, read from its bits so fast-math builds keep it. */
+NUMKONG_INLINE int nk_f32_is_finite_serial_(nk_f32_t x) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.f = x;
+    return (bits.u & 0x7F800000u) != 0x7F800000u;
+}
+
+/** A zero times @p a and @p b from their bits: the zero takes the product's sign, and an infinite
+ *  or NaN factor gives a NaN, as IEEE multiplication does and fast-math folding might not. */
+NUMKONG_INLINE nk_f32_t nk_f32_zero_product_serial_(nk_f32_t a, nk_f32_t b) NUMKONG_STREAMABLE_ {
+    nk_fui32_t first, second, result;
+    first.f = a, second.f = b;
+    int const special = (first.u & 0x7F800000u) == 0x7F800000u || (second.u & 0x7F800000u) == 0x7F800000u;
+    result.u = special ? 0x7FC00000u : (first.u ^ second.u) & 0x80000000u;
+    return result.f;
+}
+
 /** Reciprocal square root of @p number: a bit-trick seed and three Newton steps, ~34.9 bits. */
 NUMKONG_INLINE nk_f32_t nk_rsqrt_f32_serial_(nk_f32_t number) {
     nk_fui32_t conv;
@@ -110,28 +134,70 @@ NUMKONG_CONSTEXPR nk_f64_t nk_fma_f64_serial_(nk_f64_t multiplicand, nk_f64_t mu
     return result + (product_error + addition_error);
 }
 
-/** Fused multiply-add emulated in F32 with Dekker's TwoProduct and Knuth's TwoSum error terms. */
-NUMKONG_CONSTEXPR nk_f32_t nk_fma_f32_serial_(nk_f32_t multiplicand, nk_f32_t multiplier, nk_f32_t addend) {
-    nk_f32_t product = multiplicand * multiplier;
+/** @p value, hidden from cross-statement contraction and fast-math reassociation on GCC and Clang
+ *  alike, so a rounded step stays the rounded step wherever an error term relies on it. */
+#if defined(__GNUC__) && NUMKONG_ARCH_ARM64_
+NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
+    __asm__("" : "+w"(value));
+    return value;
+}
+#elif defined(__GNUC__) && defined(__SSE2__)
+NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
+    __asm__("" : "+x"(value));
+    return value;
+}
+#elif defined(__GNUC__)
+NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
+    __asm__("" : "+g"(value));
+    return value;
+}
+#else
+NUMKONG_INLINE nk_f32_t nk_f32_opaque_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ { return value; }
+#endif
+
+/** Fused multiply-add in F32: the scalar FMADD on Arm64, which streaming mode keeps, VFMADD231SS on
+ *  x86 builds with FMA, and Dekker's TwoProduct with Knuth's TwoSum error terms elsewhere. */
+#if NUMKONG_ARCH_ARM64_ && !defined(_MSC_VER)
+NUMKONG_INLINE nk_f32_t nk_fma_f32_serial_(nk_f32_t multiplicand, nk_f32_t multiplier,
+                                           nk_f32_t addend) NUMKONG_STREAMABLE_ {
+    nk_f32_t result;
+    __asm__("fmadd %s0, %s1, %s2, %s3" : "=w"(result) : "w"(multiplicand), "w"(multiplier), "w"(addend));
+    return result;
+}
+#elif defined(__FMA__) && !defined(_MSC_VER)
+NUMKONG_INLINE nk_f32_t nk_fma_f32_serial_(nk_f32_t multiplicand, nk_f32_t multiplier,
+                                           nk_f32_t addend) NUMKONG_STREAMABLE_ {
+    __asm__("vfmadd231ss %2, %1, %0" : "+x"(addend) : "x"(multiplicand), "x"(multiplier));
+    return addend;
+}
+#else
+NUMKONG_INLINE nk_f32_t nk_fma_f32_serial_(nk_f32_t multiplicand, nk_f32_t multiplier,
+                                           nk_f32_t addend) NUMKONG_STREAMABLE_ {
+    nk_f32_t const product = nk_f32_opaque_serial_(multiplicand * multiplier);
     // Dekker splitting: break each operand into non-overlapping high and low halves
     nk_f32_t const dekker_split = 4097.0f; // 2^12 + 1 for single precision
-    nk_f32_t multiplicand_high = dekker_split * multiplicand;
-    nk_f32_t multiplicand_low = multiplicand - (multiplicand_high - (multiplicand_high - multiplicand));
-    multiplicand_high = multiplicand_high - (multiplicand_high - multiplicand);
-    nk_f32_t multiplier_high = dekker_split * multiplier;
-    nk_f32_t multiplier_low = multiplier - (multiplier_high - (multiplier_high - multiplier));
-    multiplier_high = multiplier_high - (multiplier_high - multiplier);
+    nk_f32_t const multiplicand_scaled = nk_f32_opaque_serial_(dekker_split * multiplicand);
+    nk_f32_t const multiplicand_high = nk_f32_opaque_serial_(multiplicand_scaled -
+                                                             nk_f32_opaque_serial_(multiplicand_scaled - multiplicand));
+    nk_f32_t const multiplicand_low = nk_f32_opaque_serial_(multiplicand - multiplicand_high);
+    nk_f32_t const multiplier_scaled = nk_f32_opaque_serial_(dekker_split * multiplier);
+    nk_f32_t const multiplier_high = nk_f32_opaque_serial_(multiplier_scaled -
+                                                           nk_f32_opaque_serial_(multiplier_scaled - multiplier));
+    nk_f32_t const multiplier_low = nk_f32_opaque_serial_(multiplier - multiplier_high);
     // Exact multiplication error from the four cross-products
-    nk_f32_t product_error = ((multiplicand_high * multiplier_high - product) + multiplicand_high * multiplier_low +
-                              multiplicand_low * multiplier_high) +
-                             multiplicand_low * multiplier_low;
+    nk_f32_t const high_error = nk_f32_opaque_serial_(multiplicand_high * multiplier_high - product);
+    nk_f32_t const middle_error = nk_f32_opaque_serial_(
+        nk_f32_opaque_serial_(high_error + multiplicand_high * multiplier_low) + multiplicand_low * multiplier_high);
+    nk_f32_t const product_error = middle_error + multiplicand_low * multiplier_low;
     // Knuth TwoSum: add the addend with error tracking
-    nk_f32_t result = product + addend;
-    nk_f32_t addend_recovered = result - product;
-    nk_f32_t product_recovered = result - addend_recovered;
-    nk_f32_t addition_error = (product - product_recovered) + (addend - addend_recovered);
+    nk_f32_t const result = nk_f32_opaque_serial_(product + addend);
+    nk_f32_t const addend_recovered = nk_f32_opaque_serial_(result - product);
+    nk_f32_t const product_recovered = nk_f32_opaque_serial_(result - addend_recovered);
+    nk_f32_t const addition_error = nk_f32_opaque_serial_(product - product_recovered) +
+                                    nk_f32_opaque_serial_(addend - addend_recovered);
     return result + (product_error + addition_error);
 }
+#endif
 
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
  *  See dots/serial.h for rationale. */
@@ -975,13 +1041,45 @@ NUMKONG_API nk_f64_t nk_f64_atan2_serial(nk_f64_t const y_input, nk_f64_t const 
 }
 #endif // NUMKONG_TARGET_SERIAL
 
-/** Scalar <tt>2^x</tt> via a degree-7 polynomial, shared by sigmoid, SiLU, and softmax.
- *  Clamps to [-125, 127] to avoid denormal penalties in later multiplies. */
-NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) {
-    x = x > 127.0f ? 127.0f : x;
-    x = x < -125.0f ? -125.0f : x;
-    nk_i32_t whole = (nk_i32_t)(x >= 0 ? x + 0.5f : x - 0.5f);
-    nk_f32_t reduced = x - (nk_f32_t)whole; // in [-0.5, 0.5]
+/** Splits @p value into a mantissa in [1, 2) and a power of two, subnormals included; zeros,
+ *  infinities and NaNs return themselves with a zero exponent. */
+NUMKONG_INLINE nk_f32_t nk_split_f32_serial_(nk_f32_t value, nk_i32_t *exponent) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.f = value;
+    nk_u32_t const biased = (bits.u >> 23) & 0xFF;
+    *exponent = 0;
+    if (biased == 0xFF || (bits.u & 0x7FFFFFFFu) == 0) return value;
+    nk_i32_t shift = 0;
+    if (biased == 0) bits.f = value * 16777216.0f, shift = 24;
+    *exponent = (nk_i32_t)((bits.u >> 23) & 0xFF) - 127 - shift;
+    bits.u = (bits.u & 0x807FFFFFu) | 0x3F800000u;
+    return bits.f;
+}
+
+/** @p value times two to the power of @p exponent, for any exponent, rounding once: the value's own
+ *  exponent folds in first, so subnormal results never round through an intermediate. */
+NUMKONG_INLINE nk_f32_t nk_scale_f32_serial_(nk_f32_t value, nk_i32_t exponent) NUMKONG_STREAMABLE_ {
+    nk_i32_t own;
+    nk_f32_t const unit = nk_split_f32_serial_(value, &own);
+    if (unit == 0 || !nk_f32_is_finite_serial_(unit)) return unit;
+    exponent = (exponent < -378 ? -378 : exponent > 381 ? 381 : exponent) + own;
+    exponent = exponent < -152 ? -152 : exponent > 129 ? 129 : exponent;
+    nk_i32_t const half = exponent / 2;
+    nk_fui32_t low, high;
+    low.u = (nk_u32_t)(half + 127) << 23, high.u = (nk_u32_t)(exponent - half + 127) << 23;
+    return nk_f32_opaque_serial_(unit * low.f) * high.f;
+}
+
+/** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p exponent = round(x), for x
+ *  clamped to ±100000, so that 2ˣ = mantissa × 2^exponent past F32's range on both sides. −∞ gives
+ *  a zero mantissa, and +∞ and NaN return themselves, all with a zero exponent. */
+NUMKONG_INLINE nk_f32_t nk_f32_exp2_split_serial_(nk_f32_t x, nk_i32_t *exponent) NUMKONG_STREAMABLE_ {
+    *exponent = 0;
+    if (nk_f32_is_nan_serial_(x) || x == NUMKONG_F32_INF) return x;
+    if (x == -NUMKONG_F32_INF) return 0;
+    x = x < -100000.0f ? -100000.0f : x > 100000.0f ? 100000.0f : x;
+    nk_i32_t const whole = (nk_i32_t)(x >= 0 ? x + 0.5f : x - 0.5f);
+    nk_f32_t const reduced = x - (nk_f32_t)whole;
     nk_f32_t poly = 1.52527338e-5f;
     poly = poly * reduced + 1.54035304e-4f;
     poly = poly * reduced + 1.33335581e-3f;
@@ -990,18 +1088,162 @@ NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) {
     poly = poly * reduced + 2.40226507e-1f;
     poly = poly * reduced + 6.93147181e-1f;
     poly = poly * reduced + 1.0f;
-    nk_fui32_t power;
-    power.u = (nk_u32_t)(whole + 127) << 23;
-    return poly * power.f;
+    *exponent = whole;
+    return poly;
 }
 
-/** Scalar logistic sigmoid <tt>1 / (1 + e^-x)</tt>, built on the shared fast exponent. */
-NUMKONG_INLINE nk_f32_t nk_f32_sigmoid_serial_(nk_f32_t x) {
-    return 1.0f / (1.0f + nk_f32_exp2_serial_(-x * NUMKONG_F32_LOG2E_));
+/** Scalar 2ˣ, shared by sigmoid and softmax: NaN stays NaN, 128 and up give +∞, −150 and down give
+ *  0, and the rest reconstruct from @c nk_f32_exp2_split_serial_ through two normal powers of two,
+ *  so subnormal results round once. */
+NUMKONG_INLINE nk_f32_t nk_f32_exp2_serial_(nk_f32_t x) NUMKONG_STREAMABLE_ {
+    if (nk_f32_is_nan_serial_(x)) return x;
+    if (x >= 128.0f) return NUMKONG_F32_INF;
+    if (x <= -150.0f) return 0;
+    nk_i32_t whole;
+    nk_f32_t const poly = nk_f32_exp2_split_serial_(x, &whole);
+    nk_i32_t const half = whole / 2;
+    nk_fui32_t low, high;
+    low.u = (nk_u32_t)(half + 127) << 23, high.u = (nk_u32_t)(whole - half + 127) << 23;
+    return nk_f32_opaque_serial_(poly * low.f) * high.f;
 }
 
-/** Scalar SiLU, or swish, x × sigmoid(x), built on the shared fast exponent. */
-NUMKONG_INLINE nk_f32_t nk_f32_silu_serial_(nk_f32_t x) { return x * nk_f32_sigmoid_serial_(x); }
+/** 2 to the power of @p reduced + @p reduced_low, for |reduced| ≤ ½, as a head and a tail in
+ *  @p low, within about 2⁻⁴⁴: a degree-11 polynomial in head-and-tail arithmetic, for
+ *  classifications that one F32 exponential cannot settle. */
+NUMKONG_INLINE nk_f32_t nk_f32_exp2_compensated_serial_(nk_f32_t reduced, nk_f32_t reduced_low,
+                                                        nk_f32_t *low) NUMKONG_STREAMABLE_ {
+    // (ln 2)ᵏ / k! as heads and tails; past k = 6 the tails fall under 2⁻⁴⁴
+    nk_f32_t const heads[12] = {0x1p0f,          0x1.62e43p-1f,   0x1.ebfbep-3f,   0x1.c6b08ep-5f,
+                                0x1.3b2ab6p-7f,  0x1.5d87fep-10f, 0x1.430912p-13f, 0x1.ffcbfcp-17f,
+                                0x1.62c022p-20f, 0x1.b5253ep-24f, 0x1.e4cf52p-28f, 0x1.e8cac8p-32f};
+    nk_f32_t const tails[7] = {
+        0, -0x1.05c61p-29f, -0x1.f4e9c6p-33f, -0x1.1f6be8p-30f, 0x1.f749cep-32f, 0x1.e299ccp-36f, 0x1.f0d8fp-38f};
+    nk_f32_t sum = heads[11], sum_low = 0;
+    for (int degree = 10; degree >= 0; --degree) {
+        nk_f32_t const product = nk_f32_opaque_serial_(sum * reduced);
+        nk_f32_t const product_low = nk_fma_f32_serial_(sum, reduced, -product) +
+                                     (sum * reduced_low + sum_low * reduced);
+        nk_f32_t const next = nk_f32_opaque_serial_(heads[degree] + product);
+        nk_f32_t const recovered = nk_f32_opaque_serial_(next - heads[degree]);
+        sum_low = (nk_f32_opaque_serial_(heads[degree] - nk_f32_opaque_serial_(next - recovered)) +
+                   nk_f32_opaque_serial_(product - recovered)) +
+                  ((degree < 7 ? tails[degree] : 0) + product_low);
+        sum = next;
+    }
+    nk_f32_t const head = nk_f32_opaque_serial_(sum + sum_low);
+    *low = sum_low - nk_f32_opaque_serial_(head - sum);
+    return head;
+}
+
+/** SwiGLU's element, the SiLU of @p gate × @p gate_scale, times @p up × @p output_scale. The gate,
+ *  both scales, @p up and eᶻ's split each keep their own exponent, so no factor overflows or
+ *  flushes before the one reconstruction, and eᶻ's argument carries the low parts of z and of z ×
+ *  log₂e. A result past F32 is ±∞, and one inside it is finite: near FLT_MAX the products and the
+ *  quotient run error-free before that classification. −∞ gates give −0 times the rest, as
+ *  silu(−∞) = −0. */
+NUMKONG_INLINE nk_f32_t nk_f32_swiglu_scaled_serial_(nk_f32_t gate, nk_f32_t gate_scale, nk_f32_t up,
+                                                     nk_f32_t output_scale) NUMKONG_STREAMABLE_ {
+    nk_f32_t const log2e_low = 1.925963033500011e-8f; // log₂e − NUMKONG_F32_LOG2E_
+    nk_f32_t const scaled = gate * gate_scale;
+    if (scaled == -NUMKONG_F32_INF) return nk_f32_zero_product_serial_(-up, output_scale);
+    nk_i32_t gate_exponent, scale_exponent, up_exponent, output_exponent;
+    nk_f32_t const gate_mantissa = nk_split_f32_serial_(gate, &gate_exponent),
+                   scale_mantissa = nk_split_f32_serial_(gate_scale, &scale_exponent),
+                   up_mantissa = nk_split_f32_serial_(up, &up_exponent),
+                   output_mantissa = nk_split_f32_serial_(output_scale, &output_exponent);
+    // Low parts matter only while eᶻ does, and the emulated FMA overflows past 2¹¹⁵
+    int const moderate = scaled < 0x1p64f && scaled > -0x1p64f;
+    nk_f32_t const gated = nk_f32_opaque_serial_(gate_mantissa * scale_mantissa);
+    nk_f32_t const scaled_low = moderate
+                                    ? nk_scale_f32_serial_(nk_fma_f32_serial_(gate_mantissa, scale_mantissa, -gated),
+                                                           gate_exponent + scale_exponent)
+                                    : 0;
+    int const negative = scaled < 0;
+    nk_f32_t const falling = negative ? scaled : -scaled, falling_low = negative ? scaled_low : -scaled_low;
+    nk_f32_t const power = nk_f32_opaque_serial_(falling * NUMKONG_F32_LOG2E_);
+    // Below 2⁻¹⁰²⁴ eˣ has left F32, and a correction to a clamped split could flip its sign
+    nk_f32_t const power_low = moderate && power > -1024.0f
+                                   ? nk_fma_f32_serial_(
+                                         falling_low, NUMKONG_F32_LOG2E_,
+                                         nk_fma_f32_serial_(falling, log2e_low,
+                                                            nk_fma_f32_serial_(falling, NUMKONG_F32_LOG2E_, -power)))
+                                   : 0;
+    nk_i32_t decay_exponent;
+    nk_f32_t decay = nk_f32_exp2_split_serial_(power, &decay_exponent);
+    decay += decay * (power_low * NUMKONG_F32_LN2_);
+    nk_f32_t const tail = nk_scale_f32_serial_(decay, decay_exponent);
+    nk_f32_t const denominator = 1.0f + tail;
+    nk_f32_t numerator = gated * up_mantissa * output_mantissa;
+    nk_i32_t exponent = gate_exponent + scale_exponent + up_exponent + output_exponent;
+    if (negative) numerator *= decay, exponent += decay_exponent;
+    nk_f32_t const quotient = numerator / denominator;
+    nk_i32_t quotient_exponent;
+    nk_f32_t quotient_mantissa = nk_split_f32_serial_(quotient, &quotient_exponent);
+    nk_i32_t total = exponent + quotient_exponent;
+    // A rounded quotient can straddle FLT_MAX or the first subnormal's rounding midpoint
+    int const upper = total == 127 || total == 128, lower = total == -151 || total == -150;
+    if (!(upper || lower) || quotient == 0 || !nk_f32_is_finite_serial_(quotient))
+        return nk_scale_f32_serial_(quotient, exponent);
+    // eᶻ, the numerator and the quotient carry their errors into the classification; below
+    // 2⁻¹⁰²⁴, ±∞ included, eᶻ is too small to move a result at either edge
+    nk_f32_t decay_low = 0;
+    nk_f32_t const decay_head = power > -1024.0f ? nk_f32_exp2_compensated_serial_(power - (nk_f32_t)decay_exponent,
+                                                                                   power_low, &decay_low)
+                                                 : decay;
+    nk_f32_t const tail_head = nk_scale_f32_serial_(decay_head, decay_exponent),
+                   tail_low = nk_scale_f32_serial_(decay_low, decay_exponent);
+    nk_f32_t const compensated_denominator = nk_f32_opaque_serial_(1.0f + tail_head);
+    nk_f32_t const denominator_low =
+        nk_f32_opaque_serial_(nk_f32_opaque_serial_(1.0f - compensated_denominator) + tail_head) + tail_low;
+    nk_f32_t product = gated, product_low = nk_fma_f32_serial_(gate_mantissa, scale_mantissa, -gated);
+    nk_f32_t const factors[3] = {up_mantissa, output_mantissa, negative ? decay_head : 1.0f};
+    nk_f32_t const factor_lows[3] = {0, 0, negative ? decay_low : 0};
+    for (int index = 0; index != 3; ++index) {
+        nk_f32_t const next = nk_f32_opaque_serial_(product * factors[index]);
+        product_low = nk_fma_f32_serial_(product, factors[index], -next) +
+                      (product_low * factors[index] + product * factor_lows[index]);
+        product = next;
+    }
+    nk_f32_t const head = product / compensated_denominator;
+    nk_f32_t const residual = nk_fma_f32_serial_(-head, compensated_denominator, product) + product_low -
+                              head * denominator_low;
+    nk_f32_t quotient_low = residual / compensated_denominator;
+    nk_i32_t head_exponent;
+    quotient_mantissa = nk_split_f32_serial_(head, &head_exponent);
+    total = exponent + head_exponent;
+    nk_fui32_t step;
+    step.u = (nk_u32_t)(127 - head_exponent) << 23;
+    quotient_low *= step.f;
+    if (total == 128) total = 127, quotient_mantissa *= 2, quotient_low *= 2;
+    if (total > 127) return quotient_mantissa * NUMKONG_F32_INF;
+    nk_f32_t const magnitude = quotient_mantissa < 0 ? -quotient_mantissa : quotient_mantissa;
+    nk_f32_t const magnitude_low = quotient_mantissa < 0 ? -quotient_low : quotient_low;
+    if (total == -151 || total == -150) {
+        // Half of 2⁻¹⁴⁹ sits at 2 × 2⁻¹⁵¹ and 1 × 2⁻¹⁵⁰, and its ties go to the even zero
+        nk_fui32_t rounded;
+        rounded.f = quotient_mantissa;
+        rounded.u = (rounded.u & 0x80000000u) |
+                    (nk_f32_opaque_serial_(magnitude - (total == -151 ? 2.0f : 1.0f)) + magnitude_low > 0);
+        return rounded.f;
+    }
+    if (total < 127) return nk_scale_f32_serial_(quotient_mantissa + quotient_low, total);
+    // The numerator meets the overflow midpoint 2¹²⁸ − 2¹⁰³ times the denominator in its own scale,
+    // the denominator's low part on the other side, as the rounded quotient may have lost it
+    nk_f32_t const midpoint = nk_scale_f32_serial_(1.0f, 128 - exponent),
+                   midpoint_low = nk_scale_f32_serial_(1.0f, 103 - exponent);
+    nk_f32_t const product_magnitude = product < 0 ? -product : product;
+    nk_f32_t const product_magnitude_low = product < 0 ? -product_low : product_low;
+    nk_f32_t const excess = nk_f32_opaque_serial_(
+                                nk_fma_f32_serial_(-midpoint, compensated_denominator, product_magnitude) +
+                                midpoint_low * compensated_denominator) +
+                            product_magnitude_low;
+    // A bound rounded to zero is still positive above the denominator's 1, and zero only when z < 0
+    nk_f32_t const bound = midpoint * denominator_low - midpoint_low * denominator_low;
+    if (excess > bound || (excess == bound && (bound != 0 || negative))) return quotient_mantissa * NUMKONG_F32_INF;
+    // Under the midpoint, a quotient that still rounds to 2¹²⁸ is FLT_MAX
+    nk_f32_t const rounded = nk_scale_f32_serial_(quotient_mantissa + quotient_low, 127);
+    return nk_f32_is_finite_serial_(rounded) ? rounded : quotient_mantissa < 0 ? -0x1.fffffep127f : 0x1.fffffep127f;
+}
 
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
 #pragma GCC pop_options

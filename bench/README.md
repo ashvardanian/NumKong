@@ -12,6 +12,8 @@ For broader comparisons — Rust, Python, etc. — see [NumWars](https://github.
 
 ### Building
 
+Configure a release build with the benchmarks on, then compile it:
+
 ```sh
 cmake -B build_release -D CMAKE_BUILD_TYPE=Release -D NUMKONG_BUILD_BENCH=1
 cmake --build build_release --config Release --parallel
@@ -47,6 +49,8 @@ Adding `-D NUMKONG_COMPARE_TO_CUVS=ON -D NUMKONG_CUVS_ROOTS=<dir;dir>` also time
 
 ### Running
 
+Run every benchmark, or narrow the run by name and lengthen it for stabler numbers:
+
 ```sh
 build_release/numkong_bench                                    # run all benchmarks
 NUMWARS_FILTER=dot build_release/numkong_bench                 # filter by name
@@ -60,24 +64,27 @@ Each benchmark prints one line: its name, calls per second, and its counters.
 
 ### Environment Variables
 
-| Variable                       | Flag                     | Default | Description                                                                         |
-| :----------------------------- | :----------------------- | ------: | :---------------------------------------------------------------------------------- |
-| `NUMWARS_DEVICES`              | `--devices`              |    auto | Comma-separated vendor-local devices, for example `cuda:0,rocm:1`                   |
-| `NUMWARS_FILTER`               | `--filter`               |   unset | ECMAScript regex searched in benchmark names; an invalid one matches as a substring |
-| `NUMWARS_SEED`                 | `--seed`                 |    `42` | RNG seed for reproducible inputs, or `random` to draw one                           |
-| `NUMWARS_WARMUP`               | `--warmup`               |    `1s` | Untimed run per benchmark, `<int>ms` or `<int>s`                                    |
-| `NUMWARS_TIME_LIMIT`           | `--time-limit`           |   `10s` | Timed run per benchmark, `<int>ms` or `<int>s`                                      |
-| `NUMWARS_BATCH_PER_CORE`       | `--batch-per-core`       |  `2048` | Elements, pairs or points per call for each, cast, reduce, trigonometry, geospatial |
-| `NUMWARS_DIMS`                 | `--dims`                 |  `1536` | Vector dimension for dot/spatial benchmarks                                         |
-| `NUMWARS_DIMS_HEIGHT`          | `--dims-height`          |  `1024` | GEMM M dimension, dataset size in kNN                                               |
-| `NUMWARS_DIMS_WIDTH`           | `--dims-width`           |   `128` | GEMM N dimension, query count in kNN                                                |
-| `NUMWARS_DIMS_DEPTH`           | `--dims-depth`           |  `1536` | GEMM K dimension, vector dimension in kNN                                           |
-| `NUMKONG_CURVED_DIMS`          | `--curved-dims`          |    `64` | Vector dimension for curved / bilinear form benchmarks                              |
-| `NUMKONG_SHAPE_POINTS`         | `--shape-points`         |    `32` | Points per cloud for shape benchmarks                                               |
-| `NUMKONG_SPARSE_FIRST_LENGTH`  | `--sparse-first-length`  |  `1024` | First set size for sparse benchmarks                                                |
-| `NUMKONG_SPARSE_SECOND_LENGTH` | `--sparse-second-length` |  `8192` | Second set size for sparse benchmarks                                               |
-| `NUMKONG_SPARSE_INTERSECTION`  | `--sparse-intersection`  |   `0.5` | Intersection share in (0, 1] for sparse benchmarks                                  |
-| `NUMKONG_MAX_COORD_ANGLE`      | `--max-coord-angle`      |   `180` | Maximum angle in degrees for geospatial benchmarks                                  |
+| Variable                       | Flag                     | Default | Description                                                       |
+| :----------------------------- | :----------------------- | ------: | :---------------------------------------------------------------- |
+| `NUMWARS_DEVICES`              | `--devices`              |    auto | Comma-separated vendor-local devices, for example `cuda:0,rocm:1` |
+| `NUMWARS_FILTER`               | `--filter`               |   unset | ECMAScript regex searched in benchmark names¹                     |
+| `NUMWARS_SEED`                 | `--seed`                 |    `42` | RNG seed for reproducible inputs, or `random` to draw one         |
+| `NUMWARS_WARMUP`               | `--warmup`               |    `1s` | Untimed run per benchmark, `<int>ms` or `<int>s`                  |
+| `NUMWARS_TIME_LIMIT`           | `--time-limit`           |   `10s` | Timed run per benchmark, `<int>ms` or `<int>s`                    |
+| `NUMWARS_BATCH_PER_CORE`       | `--batch-per-core`       |  `2048` | Elements, pairs or points per call²                               |
+| `NUMWARS_DIMS`                 | `--dims`                 |  `1536` | Vector dimension for dot/spatial benchmarks                       |
+| `NUMWARS_DIMS_HEIGHT`          | `--dims-height`          |  `1024` | GEMM M dimension, dataset size in kNN                             |
+| `NUMWARS_DIMS_WIDTH`           | `--dims-width`           |   `128` | GEMM N dimension, query count in kNN                              |
+| `NUMWARS_DIMS_DEPTH`           | `--dims-depth`           |  `1536` | GEMM K dimension, vector dimension in kNN                         |
+| `NUMKONG_CURVED_DIMS`          | `--curved-dims`          |    `64` | Vector dimension for curved / bilinear form benchmarks            |
+| `NUMKONG_SHAPE_POINTS`         | `--shape-points`         |    `32` | Points per cloud for shape benchmarks                             |
+| `NUMKONG_SPARSE_FIRST_LENGTH`  | `--sparse-first-length`  |  `1024` | First set size for sparse benchmarks                              |
+| `NUMKONG_SPARSE_SECOND_LENGTH` | `--sparse-second-length` |  `8192` | Second set size for sparse benchmarks                             |
+| `NUMKONG_SPARSE_INTERSECTION`  | `--sparse-intersection`  |   `0.5` | Intersection share in (0, 1] for sparse benchmarks                |
+| `NUMKONG_MAX_COORD_ANGLE`      | `--max-coord-angle`      |   `180` | Maximum angle in degrees for geospatial benchmarks                |
+
+> ¹ An invalid regex matches as a substring.
+> ² For the each, cast, reduce, trigonometry and geospatial benchmarks.
 
 The seed in use opens the output as `- Seed: <n>`, so a `random` draw replays.
 
@@ -112,15 +119,14 @@ For symmetric GEMM: `N * (N + 1) * K` per call.
 
 ### Running
 
+Each npm script runs the suite under one JavaScript runtime, and the same variables configure every one:
+
 ```sh
 npm run bench:native                            # Node.js native addon
 npm run bench:emscripten                        # Emscripten WASM with SIMD
 npm run bench:wasi                              # WASI portable execution
 npm run bench:browser                           # Chromium via Playwright
 npm run bench:all                               # all runtimes
-```
-
-```sh
 NUMWARS_DIMS=768 NUMWARS_FILTER="dot" npm run bench:native    # custom config
 ```
 
@@ -224,6 +230,8 @@ Mitigations:
 
 ### Linux
 
+Pin the benchmark to the first four cores with either tool:
+
 ```sh
 taskset -c 0-3 ./build_release/numkong_bench
 numactl --physcpubind=0-3 ./build_release/numkong_bench
@@ -239,6 +247,8 @@ Run with foreground scheduling; `taskpolicy -b` puts the process in background m
 Run with minimal background load for reproducible results.
 
 ### Windows
+
+Launch the benchmark under an affinity mask from the command prompt:
 
 ```sh
 start /affinity 0xF numkong_bench.exe

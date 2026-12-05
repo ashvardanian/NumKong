@@ -96,6 +96,7 @@
 #include "trigonometry.h"
 #include "geospatial.h"
 #include "shapes.h"
+#include "alignments.h"
 #include "attention.h"
 #include "maxsim.h"
 #include "numpy_interop.h"
@@ -548,16 +549,6 @@ PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_
     switch (dtype) {
     case nk_f64_k: return PyFloat_FromDouble(buf->f64);
     case nk_f32_k: return PyFloat_FromDouble((double)buf->f32);
-    case nk_f16_k: {
-        nk_f32_t f32_tmp;
-        nk_f16_to_f32_serial(&buf->f16, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
-    }
-    case nk_bf16_k: {
-        nk_f32_t f32_tmp;
-        nk_bf16_to_f32_serial(&buf->bf16, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
-    }
     case nk_f64c_k: return PyComplex_FromDoubles(buf->f64c.real, buf->f64c.imag);
     case nk_f32c_k: return PyComplex_FromDoubles((double)buf->f32c.real, (double)buf->f32c.imag);
     case nk_i64_k: return PyLong_FromLongLong(buf->i64);
@@ -568,27 +559,12 @@ PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_
     case nk_u16_k: return PyLong_FromUnsignedLong(buf->u16);
     case nk_i8_k: return PyLong_FromLong(buf->i8);
     case nk_u8_k: return PyLong_FromUnsignedLong(buf->u8);
-    case nk_e4m3_k: {
-        nk_f32_t f32_tmp;
-        nk_e4m3_to_f32_serial(&buf->u8, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
+    default: {
+        nk_scalar_buffer_t converted;
+        converted.f64 = 0;
+        nk_unused_(nk_scalar_buffer_cast(buf, dtype, &converted, nk_f64_k));
+        return PyFloat_FromDouble(converted.f64);
     }
-    case nk_e5m2_k: {
-        nk_f32_t f32_tmp;
-        nk_e5m2_to_f32_serial(&buf->u8, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
-    }
-    case nk_e2m3_k: {
-        nk_f32_t f32_tmp;
-        nk_e2m3_to_f32_serial(&buf->u8, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
-    }
-    case nk_e3m2_k: {
-        nk_f32_t f32_tmp;
-        nk_e3m2_to_f32_serial(&buf->u8, &f32_tmp);
-        return PyFloat_FromDouble((double)f32_tmp);
-    }
-    default: return PyFloat_FromDouble(0.0);
     }
 }
 
@@ -613,7 +589,7 @@ int py_number_to_nk_scalar_buffer(PyObject *obj, nk_scalar_buffer_t *buf, nk_dty
     nk_f64_t value;
     if (!py_number_to_f64(obj, &value)) return 0;
     buf->f64 = value;
-    nk_scalar_buffer_from_f64_serial_(&buf->f64, buf, dtype);
+    nk_unused_(nk_scalar_buffer_cast(buf, nk_f64_k, buf, dtype));
     return 1;
 }
 
@@ -621,8 +597,7 @@ int nk_scalar_buffer_export(                                   //
     nk_scalar_buffer_t const *source, nk_dtype_t source_dtype, //
     void *target, nk_dtype_t target_dtype) {                   //
     nk_scalar_buffer_t converted;
-    if (!nk_scalar_buffer_to_f64c_serial_(source, source_dtype, &converted.f64c)) return 0;
-    if (!nk_scalar_buffer_from_f64c_serial_(&converted.f64c, &converted, target_dtype)) return 0;
+    if (nk_scalar_buffer_cast(source, source_dtype, &converted, target_dtype) != nk_success_k) return 0;
     nk_size_t target_size = nk_dtype_bits(target_dtype) / NUMKONG_BITS_PER_BYTE;
     nk_copy_bytes_(target, &converted, target_size);
     return 1;
@@ -835,6 +810,12 @@ int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing
     return 0;
 }
 
+int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
+    int const flags = PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT;
+    if (!on_gpu || py_object_device(object).device_type == kDLCPU) return nk_get_buffer(object, buffer, flags, backing);
+    return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
+}
+
 int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backing_t *backing) {
     nk_size_t const dimensions_per_value = nk_dimensions_per_value(dtype);
     if (dimensions_per_value <= 1 || buffer->ndim == 0) return 1;
@@ -938,13 +919,19 @@ int parse_tensor_nd(PyObject *obj, Py_buffer *buffer, nk_tensor_view_t *view, nk
 /** The `numkong.Capability` flags class, built at import, that every capability query speaks. */
 static PyObject *capability_type = NULL;
 
+int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities) {
+    if (value == Py_None) return 1;
+    unsigned long long const bits = PyLong_AsUnsignedLongLong(value);
+    if (bits == (unsigned long long)-1 && PyErr_Occurred()) return 0;
+    *capabilities = (nk_capability_t)bits;
+    return 1;
+}
+
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream) {
     if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
-        if (value == Py_None) return 1;
-        unsigned long long const bits = PyLong_AsUnsignedLongLong(value);
-        if (bits == (unsigned long long)-1 && PyErr_Occurred()) return 0;
+        if (!parse_capabilities_keyword(value, capabilities)) return 0;
         // The library drops what this CPU lacks, and a GPU capability would get host pointers
-        *capabilities = (nk_capability_t)bits & nk_cap_cpus_k;
+        *capabilities &= nk_cap_cpus_k;
         return 1;
     }
     if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) {
@@ -964,10 +951,40 @@ int check_status(nk_status_t status) {
     case nk_unexpected_dimensions_k:
     case nk_misaligned_k:
     case nk_pack_mismatch_k: type = PyExc_ValueError; break;
+    case nk_unsupported_k: type = PyExc_NotImplementedError; break;
     default: break;
     }
     PyErr_SetString(type, nk_status_name(status));
     return 0;
+}
+
+static PyStructSequence_Field workspace_fields[] = {
+    {"fastest_bytes", "The default to allocate; 0 when the call never takes scratch"},
+    {"smallest_bytes", "The least accepted; 0 when a slower path runs without scratch"},
+    {"bytes_per_slot", "Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes"},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc workspace_description = {
+    "numkong.Workspace",
+    "The scratch a call accepts: smallest_bytes, any size from fastest_bytes up, and, when\n" //
+    "bytes_per_slot is not 0, every size between them. Allocating fastest_bytes runs at full speed.",
+    workspace_fields,
+    3,
+};
+
+/** The <tt>numkong.Workspace</tt> named tuple of @c nk_workspace_t fields, built at import. */
+static PyTypeObject *WorkspaceType = NULL;
+
+PyObject *workspace_from_record(nk_workspace_t const *record) {
+    PyObject *workspace = PyStructSequence_New(WorkspaceType);
+    nk_size_t const fields[3] = {record->fastest_bytes, record->smallest_bytes, record->bytes_per_slot};
+    for (Py_ssize_t i = 0; workspace && i != 3; ++i) {
+        PyObject *bytes = PyLong_FromSize_t(fields[i]);
+        if (bytes) PyStructSequence_SetItem(workspace, i, bytes);
+        else Py_CLEAR(workspace);
+    }
+    return workspace;
 }
 
 static PyObject *capability_from_mask(nk_capability_t capabilities) {
@@ -979,6 +996,10 @@ static PyObject *capability_from_mask(nk_capability_t capabilities) {
 }
 
 int device_capabilities(DLDevice device, nk_capability_t *capabilities) {
+    if (device.device_type != kDLCUDA && device.device_type != kDLROCM) {
+        PyErr_Format(PyExc_ValueError, "NumKong has no kernels for DLPack device type %d", (int)device.device_type);
+        return 0;
+    }
     nk_status_t const status = device.device_type == kDLROCM
                                    ? nk_capabilities_enabled_rocm((nk_size_t)device.device_id, capabilities)
                                    : nk_capabilities_enabled_cuda((nk_size_t)device.device_id, capabilities);
@@ -1290,6 +1311,16 @@ static PyMethodDef nk_methods[] = {
     {"angulars_symmetric", (PyCFunction)api_angulars_symmetric, METH_FASTCALL | METH_KEYWORDS, doc_angulars_symmetric},
     {"euclideans_symmetric", (PyCFunction)api_euclideans_symmetric, METH_FASTCALL | METH_KEYWORDS,
      doc_euclideans_symmetric},
+    {"dots_symmetric_workspace", (PyCFunction)api_dots_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_symmetric_workspace},
+    {"angulars_symmetric_workspace", (PyCFunction)api_angulars_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_angulars_symmetric_workspace},
+    {"euclideans_symmetric_workspace", (PyCFunction)api_euclideans_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_euclideans_symmetric_workspace},
+    {"hammings_symmetric_workspace", (PyCFunction)api_hammings_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_hammings_symmetric_workspace},
+    {"jaccards_symmetric_workspace", (PyCFunction)api_jaccards_symmetric_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_jaccards_symmetric_workspace},
 
     // Curved spaces
     {"bilinear", (PyCFunction)api_bilinear, METH_FASTCALL | METH_KEYWORDS, doc_bilinear},
@@ -1331,6 +1362,11 @@ static PyMethodDef nk_methods[] = {
     {"blend", (PyCFunction)api_blend, METH_FASTCALL | METH_KEYWORDS, doc_blend},
     {"scale", (PyCFunction)api_scale, METH_FASTCALL | METH_KEYWORDS, doc_scale},
     {"swiglu", (PyCFunction)api_swiglu, METH_FASTCALL | METH_KEYWORDS, doc_swiglu},
+    {"swiglu_gradients", (PyCFunction)api_swiglu_gradients, METH_FASTCALL | METH_KEYWORDS, doc_swiglu_gradients},
+    {"rmsnorm_gradients", (PyCFunction)api_rmsnorm_gradients, METH_FASTCALL | METH_KEYWORDS, doc_rmsnorm_gradients},
+    {"cross_entropy", (PyCFunction)api_cross_entropy, METH_FASTCALL | METH_KEYWORDS, doc_cross_entropy},
+    {"cross_entropy_gradients", (PyCFunction)api_cross_entropy_gradients, METH_FASTCALL | METH_KEYWORDS,
+     doc_cross_entropy_gradients},
     {"add", (PyCFunction)api_add, METH_FASTCALL | METH_KEYWORDS, doc_add},
     {"multiply", (PyCFunction)api_multiply, METH_FASTCALL | METH_KEYWORDS, doc_multiply},
 
@@ -1349,25 +1385,44 @@ static PyMethodDef nk_methods[] = {
     {"rmsds_packed", (PyCFunction)api_rmsds_packed, METH_FASTCALL | METH_KEYWORDS, doc_rmsds_packed},
     {"hausdorffs_packed", (PyCFunction)api_hausdorffs_packed, METH_FASTCALL | METH_KEYWORDS, doc_hausdorffs_packed},
     {"chamfers_packed", (PyCFunction)api_chamfers_packed, METH_FASTCALL | METH_KEYWORDS, doc_chamfers_packed},
+    {"alignment", (PyCFunction)api_alignment, METH_FASTCALL | METH_KEYWORDS, doc_alignment},
+    {"warping", (PyCFunction)api_warping, METH_FASTCALL | METH_KEYWORDS, doc_warping},
+    {"superposition", (PyCFunction)api_superposition, METH_FASTCALL | METH_KEYWORDS, doc_superposition},
     {"wassersteinprocrustes_packed", (PyCFunction)api_wassersteinprocrustes_packed, METH_FASTCALL | METH_KEYWORDS,
      doc_wassersteinprocrustes_packed},
     {"gromovwassersteins_packed", (PyCFunction)api_gromovwassersteins_packed, METH_FASTCALL | METH_KEYWORDS,
      doc_gromovwassersteins_packed},
-    {"chamfers_workspace_size", (PyCFunction)api_chamfers_workspace_size, METH_FASTCALL | METH_KEYWORDS,
-     doc_chamfers_workspace_size},
-    {"wassersteinprocrustes_workspace_size", (PyCFunction)api_wassersteinprocrustes_workspace_size,
-     METH_FASTCALL | METH_KEYWORDS, doc_wassersteinprocrustes_workspace_size},
-    {"gromovwassersteins_workspace_size", (PyCFunction)api_gromovwassersteins_workspace_size,
-     METH_FASTCALL | METH_KEYWORDS, doc_gromovwassersteins_workspace_size},
+    {"warpingprocrustes_packed", (PyCFunction)api_warpingprocrustes_packed, METH_FASTCALL | METH_KEYWORDS,
+     doc_warpingprocrustes_packed},
+    {"chamfers_packed_workspace", (PyCFunction)api_chamfers_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_chamfers_packed_workspace},
+    {"wassersteinprocrustes_packed_workspace", (PyCFunction)api_wassersteinprocrustes_packed_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_wassersteinprocrustes_packed_workspace},
+    {"gromovwassersteins_packed_workspace", (PyCFunction)api_gromovwassersteins_packed_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_gromovwassersteins_packed_workspace},
+    {"warpingprocrustes_packed_workspace", (PyCFunction)api_warpingprocrustes_packed_workspace,
+     METH_FASTCALL | METH_KEYWORDS, doc_warpingprocrustes_packed_workspace},
 
     // Matrix multiplication with pre-packed matrices
     {"dots_pack", (PyCFunction)api_dots_pack, METH_FASTCALL | METH_KEYWORDS, doc_dots_pack},
     {"dots_packed", (PyCFunction)api_dots_packed, METH_FASTCALL | METH_KEYWORDS, doc_dots_packed},
+    {"dots_packed_gradients", (PyCFunction)api_dots_packed_gradients, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_packed_gradients},
     {"hammings_pack", (PyCFunction)api_hammings_pack, METH_FASTCALL | METH_KEYWORDS, doc_hammings_pack},
     {"hammings_packed", (PyCFunction)api_hammings_packed, METH_FASTCALL | METH_KEYWORDS, doc_hammings_packed},
     {"jaccards_packed", (PyCFunction)api_jaccards_packed, METH_FASTCALL | METH_KEYWORDS, doc_jaccards_packed},
     {"angulars_packed", (PyCFunction)api_angulars_packed, METH_FASTCALL | METH_KEYWORDS, doc_angulars_packed},
     {"euclideans_packed", (PyCFunction)api_euclideans_packed, METH_FASTCALL | METH_KEYWORDS, doc_euclideans_packed},
+    {"dots_packed_workspace", (PyCFunction)api_dots_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_dots_packed_workspace},
+    {"angulars_packed_workspace", (PyCFunction)api_angulars_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_angulars_packed_workspace},
+    {"euclideans_packed_workspace", (PyCFunction)api_euclideans_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_euclideans_packed_workspace},
+    {"hammings_packed_workspace", (PyCFunction)api_hammings_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_hammings_packed_workspace},
+    {"jaccards_packed_workspace", (PyCFunction)api_jaccards_packed_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_jaccards_packed_workspace},
 
     // MaxSim (ColBERT late-interaction)
     {"maxsim_pack", (PyCFunction)api_maxsim_pack, METH_FASTCALL | METH_KEYWORDS, doc_maxsim_pack},
@@ -1585,6 +1640,15 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     Py_XINCREF(capability_type);
     if (!capability_type || PyModule_AddObject(m, "Capability", capability_type) < 0) {
         Py_XDECREF(capability_type);
+        Py_XDECREF(m);
+        return NULL;
+    }
+
+    // Register the Workspace record that every workspace query returns
+    WorkspaceType = PyStructSequence_NewType(&workspace_description);
+    Py_XINCREF(WorkspaceType);
+    if (!WorkspaceType || PyModule_AddObject(m, "Workspace", (PyObject *)WorkspaceType) < 0) {
+        Py_XDECREF(WorkspaceType);
         Py_XDECREF(m);
         return NULL;
     }

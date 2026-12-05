@@ -956,9 +956,15 @@ NUMKONG_INLINE nk_dtype_t nk_dot_output_dtype(nk_dtype_t dtype) {
     }
 }
 
-/** Returns the error bound of dot products, per @c nk_accumulation_error_bound of their output. */
-NUMKONG_INLINE nk_f64_t nk_dot_error_bound(nk_dtype_t dtype) {
-    return nk_accumulation_error_bound(nk_dot_output_dtype(dtype));
+/** Returns the error bound of dot products over @p depth values, per @c nk_accumulation_error_bound
+ *  of their output: Dot2 sums the products of F64 inputs and rounds once more at the end, while the
+ *  rest round each product and sum it plainly. A complex part sums two products per value. */
+NUMKONG_INLINE nk_error_bound_t nk_dot_error_bound(nk_dtype_t dtype, nk_size_t depth) {
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_dot_output_dtype(dtype));
+    nk_f64_t const terms = nk_dtype_family(dtype) == nk_dtype_family_complex_float_k ? 2.0 * depth : depth;
+    nk_f64_t const gamma = nk_error_gamma_(terms, unit);
+    nk_error_bound_t const compensated = {unit, gamma * gamma, 0}, plain = {0, nk_error_gamma_(terms + 1.0, unit), 0};
+    return dtype == nk_f64_k || dtype == nk_f64c_k ? compensated : plain;
 }
 
 /**

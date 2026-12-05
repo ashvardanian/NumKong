@@ -88,9 +88,11 @@ NUMKONG_INLINE float64x2_t nk_log2_f64x2_neon_(float64x2_t x) {
 }
 
 #if NUMKONG_TARGET_NEON
+#if NUMKONG_FAMILY_PROBABILITY
 
 NUMKONG_API nk_status_t nk_kld_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
     float32x4_t epsilon_f32x4 = vdupq_n_f32(epsilon);
@@ -128,6 +130,7 @@ nk_kld_f32_neon_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f32_neon(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
     float32x4_t epsilon_f32x4 = vdupq_n_f32(epsilon);
@@ -170,6 +173,7 @@ nk_jsd_f32_neon_cycle:
 
 NUMKONG_API nk_status_t nk_kld_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float64x2_t epsilon_f64x2 = vdupq_n_f64(NUMKONG_F64_DIVISION_EPSILON);
     float64x2_t sum_f64x2 = vdupq_n_f64(0.0), compensation_f64x2 = vdupq_n_f64(0.0);
@@ -205,6 +209,7 @@ nk_kld_f64_neon_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f64_neon(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float64x2_t epsilon_f64x2 = vdupq_n_f64(NUMKONG_F64_DIVISION_EPSILON);
     float64x2_t sum_f64x2 = vdupq_n_f64(0.0), compensation_f64x2 = vdupq_n_f64(0.0);
@@ -249,6 +254,7 @@ nk_jsd_f64_neon_cycle:
 
 NUMKONG_API nk_status_t nk_kld_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -296,6 +302,7 @@ nk_kld_f16_neon_cycle:
 
 NUMKONG_API nk_status_t nk_jsd_f16_neon(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
     nk_f32_t epsilon = NUMKONG_F32_DIVISION_EPSILON;
@@ -350,6 +357,7 @@ nk_jsd_f16_neon_cycle:
     *result = sum < 0 ? 0 : vget_lane_f32(vsqrt_f32(vdup_n_f32(sum)), 0);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_PROBABILITY
 
 #endif // NUMKONG_TARGET_NEON
 

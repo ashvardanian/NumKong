@@ -16,6 +16,7 @@
 #include "numkong/probability/rvv.h"
 #include "numkong/geospatial/rvv.h"
 #include "numkong/shapes/rvv.h"
+#include "numkong/alignments/rvv.h"
 #include "numkong/each/rvv.h"
 #include "numkong/trigonometry/rvv.h"
 #include "numkong/dots/rvv.h"

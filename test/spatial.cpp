@@ -11,6 +11,39 @@
 
 namespace ashvardanian::numkong::test {
 
+/** √Σ(aᵢ − bᵢ)² accumulated in @p result_type_, the oracle of the Euclidean kernels. */
+template <typename in_type_, typename result_type_>
+void euclidean_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
+    result_type_ sum {};
+    for (std::size_t i = 0; i < d / nk::dimensions_per_value<in_type_>(); i++) sum = fdsa_reference(a[i], b[i], sum);
+    *r = square_root_reference(sum);
+}
+
+/** Σ(aᵢ − bᵢ)² accumulated in @p result_type_, the oracle of the squared Euclidean kernels. */
+template <typename in_type_, typename result_type_>
+void sqeuclidean_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
+    result_type_ sum {};
+    for (std::size_t i = 0; i < d / nk::dimensions_per_value<in_type_>(); i++) sum = fdsa_reference(a[i], b[i], sum);
+    *r = sum;
+}
+
+/** 1 − ⟨a,b⟩ / (‖a‖ × ‖b‖) accumulated in @p result_type_, the oracle of the angular kernels. */
+template <typename in_type_, typename result_type_>
+void angular_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
+    result_type_ ab {}, aa {}, bb {};
+    for (std::size_t i = 0; i < d / nk::dimensions_per_value<in_type_>(); i++) {
+        ab = fma_reference(a[i], b[i], ab);
+        aa = fma_reference(a[i], a[i], aa);
+        bb = fma_reference(b[i], b[i], bb);
+    }
+    result_type_ const zero(0), one(1);
+    result_type_ distance = one - ab / (square_root_reference(aa) * square_root_reference(bb));
+    // Two zero norms give 0, one zero norm or a zero dot 1, and NaN stays, as in `spatial.h`
+    if (aa == zero && bb == zero) distance = zero;
+    else if (ab == zero || aa == zero || bb == zero) distance = one;
+    *r = distance < zero ? zero : distance;
+}
+
 /** Unified squared Euclidean distance test for float types. Works with f32_t, f64_t, f16_t, bf16_t
  *  wrapper types. */
 template <typename scalar_type_>
@@ -20,18 +53,27 @@ error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kerne
     using result_t = typename scalar_t::sqeuclidean_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_sqeuclidean_error_bound(scalar_t::dtype()), nk_spatial_sum_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_sqeuclidean_error_bound(scalar_t::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(n), b = make_vector<scalar_t>(n);
 
     if constexpr (std::is_same_v<scalar_t, f64_t> || std::is_same_v<scalar_t, bf16_t>) {
-        std::fill_n(a.raw_values_data(), n, scalar_t(std::is_same_v<scalar_t, f64_t> ? 1e154 : 1e19).raw_);
-        std::fill_n(b.raw_values_data(), n, scalar_t(0.0).raw_);
+        raw_t *const a_values = a.raw_values_data(), *const b_values = b.raw_values_data();
+        std::fill_n(a_values, n, narrow<scalar_t>(std::is_same_v<scalar_t, f64_t> ? 1e154 : 1e19).raw_);
+        std::fill_n(b_values, n, narrow<scalar_t>(0.0).raw_);
         result_t result;
-        stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
         stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "overflowing squares give +inf");
+        if (n >= 2) {
+            // The second pair's difference cancels in a² + b² − 2ab beside the equal first pair
+            std::fill_n(a_values, n, narrow<scalar_t>(0.0).raw_);
+            a_values[0] = b_values[0] = narrow<scalar_t>(1.0).raw_;
+            a_values[1] = narrow<scalar_t>(0x1.02p-12).raw_, b_values[1] = narrow<scalar_t>(0x1.bcp-12).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(0x1.74p-13 * 0x1.74p-13), 0x1.74p-13 * 0x1.74p-13});
+        }
     }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -42,8 +84,7 @@ error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kerne
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(
-            nk::sqeuclidean<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference, no_tiers_k));
+        sqeuclidean_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference);
 
         stats.accumulate(result, reference);
     }
@@ -59,10 +100,10 @@ error_stats_t test_angular(typename scalar_type_::angular_kernel_t kernel) {
     using result_t = typename scalar_t::angular_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_angular_error_bound(scalar_t::dtype()), nk_spatial_sum_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_angular_error_bound(scalar_t::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(n), b = make_vector<scalar_t>(n);
 
     if constexpr (std::is_same_v<scalar_t, f32_t> || std::is_same_v<scalar_t, f64_t>) {
@@ -73,6 +114,26 @@ error_stats_t test_angular(typename scalar_type_::angular_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
         stats.expect_true(std::isnan(result.raw_), "a NaN input gives NaN");
     }
+    if constexpr (std::is_same_v<scalar_t, bf16_t>)
+        if (n >= 4) {
+            raw_t *const a_values = a.raw_values_data(), *const b_values = b.raw_values_data();
+            raw_t const zero = narrow<scalar_t>(0.0).raw_;
+            result_t result;
+            std::fill_n(a_values, n, zero), std::fill_n(b_values, n, zero);
+            a_values[0] = narrow<scalar_t>(0x1p64).raw_, b_values[0] = narrow<scalar_t>(0x1p65).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(0.0), 2.0});
+            for (std::size_t i = 0; i != 4; ++i)
+                a_values[i] = narrow<scalar_t>(0x1p-75).raw_, b_values[i] = narrow<scalar_t>(-0x1p-75).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(2.0), 2.0});
+            // Both norms subnormal, where the product of their reciprocal roots overflows
+            for (std::size_t i = 0; i != 4; ++i)
+                a_values[i] = i == 0 ? narrow<scalar_t>(-0x1p-70).raw_ : zero,
+                b_values[i] = narrow<scalar_t>(0x1p-70).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.accumulate(result, tracked<f64_t> {f64_t(1.5), 1.5});
+        }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         fill_random(generator, a);
@@ -82,8 +143,7 @@ error_stats_t test_angular(typename scalar_type_::angular_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(
-            nk::angular<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference, no_tiers_k));
+        angular_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference);
 
         stats.accumulate(result, reference);
     }
@@ -99,19 +159,12 @@ error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
     using result_t = typename scalar_t::euclidean_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_euclidean_error_bound(scalar_t::dtype()), nk_spatial_sum_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_euclidean_error_bound(scalar_t::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(n), b = make_vector<scalar_t>(n);
 
-    if constexpr (std::is_same_v<scalar_t, f64_t> || std::is_same_v<scalar_t, bf16_t>) {
-        std::fill_n(a.raw_values_data(), n, scalar_t(std::is_same_v<scalar_t, f64_t> ? 1e154 : 1e19).raw_);
-        std::fill_n(b.raw_values_data(), n, scalar_t(0.0).raw_);
-        result_t result;
-        stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
-        stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "overflowing squares give +inf");
-    }
     if constexpr (std::is_same_v<scalar_t, f32_t> || std::is_same_v<scalar_t, f64_t>) {
         fill_random(generator, a);
         fill_random(generator, b);
@@ -119,6 +172,116 @@ error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
         result_t result;
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
         stats.expect_true(std::isnan(result.raw_), "a NaN input gives NaN");
+    }
+    if constexpr (std::is_same_v<scalar_t, f64_t> || std::is_same_v<scalar_t, bf16_t>) {
+        bool constexpr is_f64 = std::is_same_v<scalar_t, f64_t>;
+        raw_t *const a_values = a.raw_values_data(), *const b_values = b.raw_values_data();
+        raw_t const zero = narrow<scalar_t>(0.0).raw_;
+        raw_t const infinity = narrow<scalar_t>(std::numeric_limits<double>::infinity()).raw_;
+        result_t result;
+        auto expect_distance = [&stats, &result](double expected) -> void {
+            stats.accumulate(result, tracked<f64_t> {f64_t(expected), expected});
+        };
+        for (double const value : {is_f64 ? 1e-200 : 0x1p-80, is_f64 ? 1e200 : 1e20}) {
+            std::fill_n(a_values, n, narrow<scalar_t>(value).raw_);
+            std::fill_n(b_values, n, zero);
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            expect_distance(to_double(a[0]) * std::sqrt(static_cast<double>(n)));
+        }
+        if constexpr (is_f64) {
+            double const expected = a_values[0] * std::sqrt(static_cast<double>(n));
+            stats.expect_status(kernel(a_values, b_values, n, a_values, nullptr));
+            result.raw_ = a_values[0];
+            expect_distance(expected);
+        }
+        std::fill_n(a_values, n, scalar_t::finite_max().raw_);
+        std::fill_n(b_values, n, scalar_t::finite_max().raw_);
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+        stats.expect_true(result.raw_ == 0, "equal maxima give 0");
+        std::fill_n(a_values, n, zero);
+        std::fill_n(b_values, n, zero);
+        a_values[0] = narrow<scalar_t>(is_f64 ? 0x1p-1074 : 0x1p-133).raw_;
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+        expect_distance(is_f64 ? 0x1p-1074 : 0x1p-133);
+        if (n >= 2) {
+            // The second pair's difference cancels in a² + b² − 2ab beside the equal first pair
+            a_values[0] = b_values[0] = narrow<scalar_t>(1.0).raw_;
+            a_values[1] = narrow<scalar_t>(0x1.02p-12).raw_, b_values[1] = narrow<scalar_t>(0x1.bcp-12).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            expect_distance(0x1.74p-13);
+        }
+        std::fill_n(a_values, n, zero);
+        std::fill_n(b_values, n, zero);
+        if constexpr (is_f64) {
+            a_values[0] = 0x1.fffffffffffffp1023;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            expect_distance(0x1.fffffffffffffp1023);
+            if (n >= 2) {
+                // The first difference rounds up to the largest F64, the exact distance down to it
+                b_values[0] = 0x1.8p969, a_values[1] = 0x1.cp997;
+                stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+                expect_distance(0x1.fffffffffffffp1023);
+                // The exact distance lies 2^-159 under the rounding midpoint above the largest F64
+                b_values[0] = -0x1p968, a_values[1] = 0x1.3988e1409212ep997, b_values[1] = -0x1.1c7e6b68a8198p943;
+                stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+                expect_distance(0x1.fffffffffffffp1023);
+                b_values[0] = -0x1.fffffffffffffp969, a_values[1] = 0x1p989, b_values[1] = zero;
+                stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+                stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0,
+                                  "a distance 2^-71 past the rounding midpoint gives +inf");
+            }
+            if (n >= 101) {
+                // A hundred equal terms leave the exact distance 2^-101 under the midpoint
+                b_values[0] = 0x1p970;
+                std::fill_n(a_values + 1, 100, 0x1.999999999998fp994);
+                stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+                expect_distance(0x1.fffffffffffffp1023);
+            }
+        }
+        else if (n >= 3) {
+            // The true distance rounds to the largest F32, 2^-30 under the overflow boundary
+            a_values[0] = narrow<scalar_t>(0x1.fep127).raw_, b_values[0] = narrow<scalar_t>(-0x1.fep119).raw_;
+            a_values[1] = narrow<scalar_t>(0x1.68p120).raw_, a_values[2] = narrow<scalar_t>(0x1.16p117).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            expect_distance(0x1.fffffep127);
+            a_values[2] = narrow<scalar_t>(0x1.22p117).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0,
+                              "a distance 2^-26 past the rounding midpoint gives +inf");
+            if (n >= 6) {
+                // The exact distance lies 2^-51 under the midpoint, finer than an F32 sum resolves
+                double const smaller[] = {0x1.44p124, 0x1.22p120, 0x1.b2p115, 0x1.eep109, 0x1.4cp106};
+                b_values[0] = narrow<scalar_t>(-0x1.9p117).raw_;
+                for (std::size_t i = 0; i != 5; ++i) a_values[1 + i] = narrow<scalar_t>(smaller[i]).raw_;
+                stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+                expect_distance(0x1.fffffep127);
+            }
+        }
+        if (n >= 4) {
+            std::fill_n(a_values, n, zero);
+            std::fill_n(b_values, n, zero);
+            std::fill_n(a_values, 4, narrow<scalar_t>(is_f64 ? 0x1p1023 : 0x1p127).raw_);
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0,
+                              "finite differences past the range give +inf");
+        }
+        std::fill_n(a_values, n, narrow<scalar_t>(is_f64 ? 1e308 : 3e38).raw_);
+        std::fill_n(b_values, n, narrow<scalar_t>(is_f64 ? -1e308 : -3e38).raw_);
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+        stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "a distance past the range gives +inf");
+        std::fill_n(a_values, n, zero);
+        std::fill_n(b_values, n, zero);
+        a_values[0] = infinity;
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+        stats.expect_true(std::isinf(result.raw_) && result.raw_ > 0, "an infinite input gives +inf");
+        b_values[0] = infinity;
+        stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+        stats.expect_true(std::isnan(result.raw_), "an infinity minus itself gives NaN");
+        if (n >= 2) {
+            b_values[0] = zero, a_values[1] = narrow<scalar_t>(std::numeric_limits<double>::quiet_NaN()).raw_;
+            stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
+            stats.expect_true(std::isnan(result.raw_), "a NaN after an infinity gives NaN");
+        }
     }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -129,8 +292,7 @@ error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(
-            nk::euclidean<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference, no_tiers_k));
+        euclidean_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference);
 
         stats.accumulate(result, reference);
     }
@@ -177,7 +339,6 @@ void run_spatial_cases() {
     run_kernel_case("nk_sqeuclidean_u8_serial", test_sqeuclidean<u8_t>, serial, nk_sqeuclidean_u8_serial);
     run_kernel_case("nk_euclidean_u8_serial", test_euclidean<u8_t>, serial, nk_euclidean_u8_serial);
 
-#if !NUMKONG_HEADER_ONLY
     run_kernel_case("nk_sqeuclidean_f32_best", test_sqeuclidean<f32_t>, serial, cpu_best<nk_sqeuclidean_f32_best>);
     run_kernel_case("nk_sqeuclidean_f64_best", test_sqeuclidean<f64_t>, serial, cpu_best<nk_sqeuclidean_f64_best>);
     run_kernel_case("nk_sqeuclidean_f16_best", test_sqeuclidean<f16_t>, serial, cpu_best<nk_sqeuclidean_f16_best>);
@@ -198,9 +359,22 @@ void run_spatial_cases() {
     run_kernel_case("nk_angular_e3m2_best", test_angular<e3m2_t>, serial, cpu_best<nk_angular_e3m2_best>);
     run_kernel_case("nk_sqeuclidean_i4_best", test_sqeuclidean<i4x2_t>, serial, cpu_best<nk_sqeuclidean_i4_best>);
     run_kernel_case("nk_sqeuclidean_u4_best", test_sqeuclidean<u4x2_t>, serial, cpu_best<nk_sqeuclidean_u4_best>);
+    run_kernel_case("nk_euclidean_i4_best", test_euclidean<i4x2_t>, serial, cpu_best<nk_euclidean_i4_best>);
+    run_kernel_case("nk_euclidean_u4_best", test_euclidean<u4x2_t>, serial, cpu_best<nk_euclidean_u4_best>);
     run_kernel_case("nk_angular_i4_best", test_angular<i4x2_t>, serial, cpu_best<nk_angular_i4_best>);
     run_kernel_case("nk_angular_u4_best", test_angular<u4x2_t>, serial, cpu_best<nk_angular_u4_best>);
-#endif
+    run_kernel_case("nk_angular_e4m3_best", test_angular<e4m3_t>, serial, cpu_best<nk_angular_e4m3_best>);
+    run_kernel_case("nk_sqeuclidean_e4m3_best", test_sqeuclidean<e4m3_t>, serial, cpu_best<nk_sqeuclidean_e4m3_best>);
+    run_kernel_case("nk_euclidean_e4m3_best", test_euclidean<e4m3_t>, serial, cpu_best<nk_euclidean_e4m3_best>);
+    run_kernel_case("nk_angular_e5m2_best", test_angular<e5m2_t>, serial, cpu_best<nk_angular_e5m2_best>);
+    run_kernel_case("nk_sqeuclidean_e5m2_best", test_sqeuclidean<e5m2_t>, serial, cpu_best<nk_sqeuclidean_e5m2_best>);
+    run_kernel_case("nk_euclidean_e5m2_best", test_euclidean<e5m2_t>, serial, cpu_best<nk_euclidean_e5m2_best>);
+    run_kernel_case("nk_angular_i8_best", test_angular<i8_t>, serial, cpu_best<nk_angular_i8_best>);
+    run_kernel_case("nk_sqeuclidean_i8_best", test_sqeuclidean<i8_t>, serial, cpu_best<nk_sqeuclidean_i8_best>);
+    run_kernel_case("nk_euclidean_i8_best", test_euclidean<i8_t>, serial, cpu_best<nk_euclidean_i8_best>);
+    run_kernel_case("nk_angular_u8_best", test_angular<u8_t>, serial, cpu_best<nk_angular_u8_best>);
+    run_kernel_case("nk_sqeuclidean_u8_best", test_sqeuclidean<u8_t>, serial, cpu_best<nk_sqeuclidean_u8_best>);
+    run_kernel_case("nk_euclidean_u8_best", test_euclidean<u8_t>, serial, cpu_best<nk_euclidean_u8_best>);
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_sqeuclidean_f64_neon", test_sqeuclidean<f64_t>, nk_cap_neon_k, nk_sqeuclidean_f64_neon);

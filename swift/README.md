@@ -11,6 +11,8 @@ This package targets those two cases directly instead of pretending to be a full
 
 ## Quickstart
 
+Call a metric as a method of one array, with the other as its argument:
+
 ```swift
 import NumKong
 
@@ -43,15 +45,23 @@ Packing handles internal layout itself.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                                                                                                                | Accelerate/vDSP                                                   | [MLX][mlx]                                                         |
-| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- | :----------------------------------------------------------------- |
-| Operation families           | dots, distances, binary, geospatial, MaxSim                                                                            | dots, distances, FFT, some BLAS                                   | matmul, elementwise, reductions, FFT                               |
-| Precision                    | BFloat16 through sub-byte — Float8, Float6, packed bits; automatic widening; Kahan summation; 0 ULP in Float32/Float64 | Float32/Float64, limited Float16; no auto-widening; IEEE defaults | Float16/BFloat16/Float32; no Float8 or sub-byte; backend-dependent |
-| Runtime SIMD dispatch        | per call, the highest capability the CPU runs and the build holds, across x86, Arm, RISC-V                             | Apple-only, no runtime ISA selection                              | GPU dispatch only, no CPU ISA selection                            |
-| Packed matrix, GEMM-like     | `PackedMatrix` packs once, reused across query batches                                                                 | BLAS GEMM available                                               | GEMM via graph, implicit caching                                   |
-| Symmetric kernels, SYRK-like | `dotsSymmetric`, `angularsSymmetric`, etc. skip duplicate pairs, up to 2x speedup                                      | `cblas_ssyrk` available for rank-k updates                        | no duplicate-pair skipping                                         |
-| Collection-based API         | works with any `RandomAccessCollection` conforming type                                                                | pointer-based vDSP functions                                      | `MLXArray`-based                                                   |
-| Memory model                 | caller-owned buffers; `Tensor`/`PackedMatrix` own their storage                                                        | caller-managed via `UnsafePointer`                                | graph-managed; implicit allocation and caching                     |
+| Feature                      | NumKong                      | Accelerate/vDSP                   | [MLX][mlx]                           |
+| :--------------------------- | :--------------------------- | :-------------------------------- | :----------------------------------- |
+| Operation families           | dots, distances and more¹    | dots, distances, FFT, some BLAS   | matmul, elementwise, reductions, FFT |
+| Precision                    | sub-byte to Float64²         | Float32, Float64, limited Float16 | Float16, BFloat16 and Float32³       |
+| Runtime SIMD dispatch        | per call⁴                    | Apple-only, no ISA selection      | GPU dispatch only                    |
+| Packed matrix, GEMM-like     | `PackedMatrix`⁵              | BLAS GEMM                         | GEMM in a graph, cached              |
+| Symmetric kernels, SYRK-like | skips duplicate pairs⁶       | `cblas_ssyrk`, rank-k updates     | no duplicate-pair skipping           |
+| Collection-based API         | any `RandomAccessCollection` | pointer-based vDSP                | `MLXArray`-based                     |
+| Memory model                 | caller-owned buffers⁷        | `UnsafePointer`, caller-managed   | graph-managed, cached                |
+
+> ¹ Dots, distances, binary, geospatial and MaxSim.
+> ² Float8, Float6 and packed bits widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ³ No Float8 or sub-byte types, and accuracy depends on the backend.
+> ⁴ The highest capability the CPU runs and the build holds, across x86, Arm and RISC-V.
+> ⁵ Packs once, then reused across query batches.
+> ⁶ `dotsSymmetric`, `angularsSymmetric` and their siblings, up to 2x faster.
+> ⁷ `Tensor` and `PackedMatrix` own their storage.
 
 [mlx]: https://github.com/ml-explore/mlx
 
@@ -61,7 +71,7 @@ Add NumKong to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ashvardanian/NumKong.git", from: "7.0")
+    .package(url: "https://github.com/ashvardanian/NumKong.git", from: "8.0.0")
 ]
 ```
 

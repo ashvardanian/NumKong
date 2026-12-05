@@ -188,6 +188,7 @@ NUMKONG_INLINE int nk_terrain_outside_view_f32_serial_(nk_f64_t east, nk_f64_t n
 }
 
 #if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_GEOSPATIAL
 /*  Keep the serial instantiations below actually scalar, regardless of build type.
  *  See dots/serial.h for rationale. */
 #if defined(__clang__)
@@ -200,6 +201,7 @@ NUMKONG_INLINE int nk_terrain_outside_view_f32_serial_(nk_f64_t east, nk_f64_t n
 NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_serial(nk_i32_t const *a, nk_size_t rows, nk_i32_t const *b,
                                                      nk_size_t columns, nk_u64_t *results, nk_size_t results_stride,
                                                      nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
@@ -219,6 +221,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_serial(nk_i32_t const *a, nk_size_
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_serial(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                      nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                      nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
@@ -235,12 +238,14 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_serial(nk_f64_t const *a, nk_size_
 }
 
 NUMKONG_API nk_status_t nk_haversines_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     *bytes = nk_default_alignment_k +
              3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_serial(nk_size_t points, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     *bytes = nk_default_alignment_k +
              3 * nk_size_round_up_to_multiple_(points, nk_default_alignment_k / sizeof(nk_f64_t)) * sizeof(nk_f64_t);
     return nk_success_k;
@@ -248,6 +253,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_size_f64_serial(nk_size_t points, nk_s
 
 NUMKONG_API nk_status_t nk_haversines_pack_f64_serial(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
                                                       nk_size_t count, void *packed, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
     nk_geospatial_packed_header_t *header = (nk_geospatial_packed_header_t *)packed;
@@ -265,6 +271,7 @@ NUMKONG_API nk_status_t nk_haversines_pack_f64_serial(nk_f64_t const *latitudes,
 
 NUMKONG_API nk_status_t nk_vincentys_pack_f64_serial(nk_f64_t const *latitudes, nk_f64_t const *longitudes,
                                                      nk_size_t count, void *packed, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const flattening = 1.0 / NUMKONG_EARTH_ELLIPSOID_INVERSE_FLATTENING;
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(count, nk_default_alignment_k / sizeof(nk_f64_t));
@@ -285,6 +292,7 @@ NUMKONG_API nk_status_t nk_vincentys_pack_f64_serial(nk_f64_t const *latitudes, 
 
 NUMKONG_API nk_status_t nk_haversines_packed_f64_serial(void const *a_packed, void const *b_packed, nk_f64_t *results,
                                                         nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t rows, columns, a_stride, b_stride;
     nk_f64_t const *a_packed_x = nk_geospatial_packed_axes_f64_serial_(a_packed, &rows, &a_stride);
@@ -317,6 +325,7 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_serial(void const *a_packed, vo
 
 NUMKONG_API nk_status_t nk_vincentys_packed_f64_serial(void const *a_packed, void const *b_packed, nk_f64_t *results,
                                                        nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t const equatorial_radius = NUMKONG_EARTH_ELLIPSOID_EQUATORIAL_RADIUS;
     nk_f64_t const flattening = 1.0 / NUMKONG_EARTH_ELLIPSOID_INVERSE_FLATTENING;
@@ -399,6 +408,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_serial(void const *a_packed, voi
 }
 
 NUMKONG_API nk_status_t nk_terrain_pack_size_f32_serial(nk_size_t rows, nk_size_t columns, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_size_t total = nk_default_alignment_k;
     nk_size_t const levels = nk_terrain_levels_f32_serial_(rows, columns);
     for (nk_size_t level = 1; level <= levels; ++level)
@@ -411,6 +421,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_size_f32_serial(nk_size_t rows, nk_size_
 NUMKONG_API nk_status_t nk_terrain_pack_f32_serial(nk_f32_t const *heights, nk_size_t rows, nk_size_t columns,
                                                    nk_size_t heights_stride, nk_f64_t row_metres,
                                                    nk_f64_t column_metres, void *packed, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!rows || !columns) return nk_unexpected_dimensions_k;
     nk_size_t const levels = nk_terrain_levels_f32_serial_(rows, columns);
@@ -462,6 +473,7 @@ NUMKONG_API nk_status_t nk_terrain_pack_f32_serial(nk_f32_t const *heights, nk_s
 NUMKONG_API nk_status_t nk_terrain_heights_packed_f32_serial(nk_f32_t const *heights, void const *packed,
                                                              nk_f32_t const *points, nk_size_t count, nk_f32_t *results,
                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_terrain_packed_header_t const *header = (nk_terrain_packed_header_t const *)packed;
     nk_size_t const rows = (nk_size_t)header->rows, columns = (nk_size_t)header->columns;
@@ -555,6 +567,7 @@ NUMKONG_API nk_status_t nk_clearances_packed_f32_serial(nk_f32_t const *heights,
                                                         nk_size_t rows, nk_f32_t const *targets, nk_size_t columns,
                                                         nk_f64_t refraction, nk_f32_t *results,
                                                         nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_terrain_packed_header_t const *header = (nk_terrain_packed_header_t const *)packed;
     nk_f64_t const last_row = (nk_f64_t)(header->rows - 1), last_column = (nk_f64_t)(header->columns - 1);
@@ -604,6 +617,7 @@ NUMKONG_API nk_status_t nk_clearances_packed_f32_serial(nk_f32_t const *heights,
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_GEOSPATIAL
 #endif // NUMKONG_TARGET_SERIAL
 
 #if defined(__cplusplus)

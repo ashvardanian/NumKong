@@ -5,6 +5,7 @@ Author: Ash Vardanian
 Date: August 3, 2024
 """
 
+from collections.abc import Buffer
 from enum import IntFlag
 from typing import Any, Literal, TypedDict, Unpack, overload
 
@@ -57,6 +58,8 @@ _FloatTypeName = Literal[
 _ComplexTypeName = Literal[
     "complex128",
     "complex64",
+    "bfloat16c",  #! Not supported by NumPy
+    "bf16c",  #! Not supported by NumPy
     "bcomplex32",  #! Not supported by NumPy
     "complex32",  #! Not supported by NumPy
 ]
@@ -214,10 +217,10 @@ type _MiniFloatType = (
     type[bfloat16] | type[float16] | type[float8_e4m3] | type[float8_e5m2] | type[float6_e2m3] | type[float6_e3m2]
 )
 
-type _BufferType = NDArray[Any] | memoryview
+type _BufferType = NDArray[Any] | Buffer
 """Buffer-compatible tensor inputs accepted by most functions."""
 
-class Tensor(memoryview):
+class Tensor:
     """N-dimensional tensor type returned by NumKong operations.
 
     Supports NumPy-like properties and buffer protocol for interoperability.
@@ -273,8 +276,16 @@ class Tensor(memoryview):
         """Iterate over the first dimension."""
         ...
 
-    def __getitem__(self, key: int | slice | tuple[int | slice, ...]) -> float | Tensor:
+    @overload
+    def __getitem__(self, key: slice, /) -> Tensor: ...
+
+    @overload
+    def __getitem__(self, key: int | tuple[int | slice, ...], /) -> float | Tensor:
         """Get an element or sub-tensor by index or slice."""
+        ...
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        """View the tensor's bytes where its allocation allows host access."""
         ...
 
     def __repr__(self) -> str:
@@ -417,6 +428,10 @@ class Tensor(memoryview):
     def moments(
         self, axis: int | tuple[int, ...], *, keepdims: bool = False, **dispatch: Unpack[_Dispatch]
     ) -> tuple[Tensor, Tensor]: ...
+    def minmax(self) -> tuple[float, int, float, int] | None:
+        """Return `(min_value, min_index, max_value, max_index)`, or None when every element is NaN."""
+        ...
+
     def sum(
         self,
         axis: int | tuple[int, ...] | None = None,
@@ -592,6 +607,28 @@ class PackedMatrix:
 
     def __repr__(self) -> str:
         """Return a string representation."""
+        ...
+
+class Workspace(tuple[int, int, int]):
+    """The scratch a call accepts, as returned by every workspace query.
+
+    A call takes `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not
+    0, every size between them. Allocating `fastest_bytes` runs at full speed.
+    """
+
+    @property
+    def fastest_bytes(self) -> int:
+        """The default to allocate; 0 when the call never takes scratch."""
+        ...
+
+    @property
+    def smallest_bytes(self) -> int:
+        """The least accepted; 0 when a slower path runs without scratch."""
+        ...
+
+    @property
+    def bytes_per_slot(self) -> int:
+        """Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes."""
         ...
 
 class MaxSimPackedMatrix:
@@ -1713,6 +1750,7 @@ def fma(
     alpha: float = 1,
     beta: float = 1,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a × b + beta × c element-wise over three tensors of one shape.
@@ -1727,6 +1765,7 @@ def fma(
       alpha: Scale of the product of `a` and `b`.
       beta: Scale of `c`.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1739,6 +1778,7 @@ def blend(
     alpha: float = 1,
     beta: float = 1,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta × b element-wise over two tensors of one shape.
@@ -1752,6 +1792,7 @@ def blend(
       alpha: Scale of `a`.
       beta: Scale of `b`.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1828,6 +1869,7 @@ def scale(
     alpha: float = 1,
     beta: float = 0,
     out: _BufferType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Compute alpha × a + beta element-wise over a tensor of any rank.
@@ -1840,6 +1882,7 @@ def scale(
       alpha: Multiplicative scale.
       beta: Additive offset.
       out: Output tensor for the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1852,6 +1895,7 @@ def add(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Add two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -1865,6 +1909,7 @@ def add(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1877,6 +1922,7 @@ def multiply(
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Multiply two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
@@ -1890,6 +1936,7 @@ def multiply(
       a_dtype: Override of the dtype of `a`.
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1905,6 +1952,7 @@ def rmsnorm(
     out: _BufferType | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm, `y = x * rsqrt(mean(x^2) + epsilon) * gamma`, in place unless `out` is given.
@@ -1918,6 +1966,7 @@ def rmsnorm(
       out: Output buffer, same shape and dtype as `x`, may alias `x`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon. For e4m3, pass it in code units and fold the output scale into `gamma`.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1930,6 +1979,7 @@ def rmscast(
     out: _BufferType | None = None,
     groups: int = 1,
     epsilon: float = 1e-6,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Grouped RMSNorm of dot products back into the `dtype` they multiplied, rounding like the cast.
@@ -1945,6 +1995,7 @@ def rmscast(
       out: Output buffer of the shape of `x` and of `dtype`.
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon, added to the mean square of the raw input.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
 
     Integer outputs round to nearest even and saturate, with `gamma` carrying the quantization
     scale; uint8 suits only non-negative activations.
@@ -1959,6 +2010,7 @@ def swiglu(
     out: _BufferType | None = None,
     gate_scale: float = 1.0,
     output_scale: float = 1.0,
+    threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor | None:
     """Fused SwiGLU, `y = silu(gate) * up`, in place unless `out` is given.
@@ -1972,6 +2024,118 @@ def swiglu(
       out: Output buffer, same shape and dtype as `gate`, may alias `gate`.
       gate_scale: Tensor scale of `gate`.
       output_scale: Multiplier on the result.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+    """
+    ...
+
+def swiglu_gradients(
+    gate: _BufferType,
+    up: _BufferType | None,
+    y_gradient: _BufferType,
+    /,
+    *,
+    gate_gradient: _BufferType | None = None,
+    up_gradient: _BufferType | None = None,
+    gate_scale: float = 1.0,
+    output_scale: float = 1.0,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor | None]:
+    """Gradients of swiglu() for `gate` and `up`, in float32, recomputed from the forward's inputs.
+
+    Args:
+      gate: The forward's gate of dtype float32, float16, or bfloat16, with a contiguous last axis.
+      up: The forward's up, same shape and dtype as `gate`, or None for plain SiLU.
+      y_gradient: float32 gradient of the forward's output, shaped like `gate`.
+      gate_gradient: float32 output shaped like `gate`, such as a slice of a fused buffer.
+      up_gradient: float32 output shaped like `up`.
+      gate_scale: The forward's gate scale.
+      output_scale: The forward's output scale.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    Returns:
+      The gate and up gradients, the given ones or new ones, with None for `up` under plain SiLU.
+    """
+    ...
+
+def rmsnorm_gradients(
+    x: _BufferType,
+    gamma: _BufferType | None,
+    y_gradient: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    gamma_gradient: _BufferType | None = None,
+    groups: int = 1,
+    epsilon: float = 1e-6,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor | None]:
+    """Gradients of rmsnorm() for `x` and `gamma`, in float32, recomputed from the forward's input.
+
+    The gamma gradient sums partials of 256 rows in a fixed order, so its bits do not depend on `threads`.
+
+    Args:
+      x: The forward's input of dtype float32, float16, or bfloat16, with a contiguous last axis.
+      gamma: The forward's float32 gain of length `columns`, or None for unit scale.
+      y_gradient: float32 gradient of the forward's output, shaped like `x`.
+      out: float32 gradient of `x`, shaped like `x`, such as a slice of a fused buffer.
+      gamma_gradient: float32 vector of `columns` values, overwritten with the sum over all rows.
+      groups: Independent sub-vectors per row.
+      epsilon: The forward's variance epsilon.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    Returns:
+      The gradients of `x` and `gamma`, the given ones or new ones, with None for `gamma` when it is None.
+    """
+    ...
+
+def cross_entropy(
+    logits: _BufferType,
+    targets: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    log_sum_exp: _BufferType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor | None:
+    """Softmax cross-entropy of each row of `logits` against its target class, in float32.
+
+    Args:
+      logits: Rows of class logits of dtype float32 or bfloat16, with a contiguous last axis.
+      targets: Contiguous uint32 or int32 target class per row; targets outside the classes are
+        ignored with a zero loss.
+      out: Contiguous float32 vector of the losses, one per row.
+      log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+    """
+    ...
+
+def cross_entropy_gradients(
+    logits: _BufferType,
+    targets: _BufferType,
+    /,
+    *,
+    out: _BufferType | None = None,
+    losses: _BufferType | None = None,
+    log_sum_exp: _BufferType | None = None,
+    scale: float = 1.0,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor | None:
+    """Gradient of cross_entropy() for `logits`, `scale * (softmax(logits) - one_hot(targets))`, in float32.
+
+    The same single pass per row also writes the losses and the log-sum-exp when asked.
+
+    Args:
+      logits: Rows of class logits of dtype float32 or bfloat16, with a contiguous last axis.
+      targets: Contiguous uint32 or int32 target class per row; rows of ignored targets get zeros.
+      out: float32 gradient shaped like `logits`, which may be float32 `logits` themselves.
+      losses: Contiguous float32 vector receiving each row's loss.
+      log_sum_exp: Contiguous float32 vector receiving each row's log-sum-exp.
+      scale: Multiplies every gradient, like `1 / rows` for the mean loss.
+      threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
     ...
 
@@ -1984,6 +2148,7 @@ def dots_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -1999,6 +2164,9 @@ def dots_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by dots_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2012,6 +2180,7 @@ def hammings_symmetric(
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2026,6 +2195,9 @@ def hammings_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output of dtype uint32.
+      workspace: Scratch the GPU reaches, sized by hammings_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2039,6 +2211,7 @@ def jaccards_symmetric(
     *,
     dtype: _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2053,6 +2226,9 @@ def jaccards_symmetric(
       vectors: Input matrix of shape [count,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output.
+      workspace: Scratch the GPU reaches, sized by jaccards_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2066,6 +2242,7 @@ def angulars_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2081,6 +2258,9 @@ def angulars_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by angulars_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
@@ -2094,6 +2274,7 @@ def euclideans_symmetric(
     *,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2109,11 +2290,74 @@ def euclideans_symmetric(
         run on that GPU.
       dtype: Input dtype to read `vectors` as, overriding the one it reports.
       out: C-contiguous [count,count] output, required on the same GPU for GPU `vectors`.
+      workspace: Scratch the GPU reaches, sized by euclideans_symmetric_workspace(vectors) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row to compute, 0 when None.
       rows_end: One past the last row to compute, `count` when None; only the upper triangle
         overlapping the rows in range is filled.
       threads: Worker threads, ignored on a GPU.
     """
+    ...
+
+def dots_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` dots_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def hammings_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` hammings_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def jaccards_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` jaccards_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def angulars_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` angulars_symmetric() takes for these rows, on the mask it would run."""
+    ...
+
+def euclideans_symmetric_workspace(
+    vectors: _BufferType,
+    /,
+    *,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` euclideans_symmetric() takes for these rows, on the mask it would run."""
     ...
 
 # endregion Symmetric Pairwise Operations
@@ -2126,13 +2370,14 @@ def dots_pack(
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
     out: _BufferType | None = None,
+    transposed: bool = False,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> PackedMatrix:
     """Pack a matrix with contiguous rows for repeated dot-product cross operations.
 
-    Packing fuses no transposition, so transpose `w.T` into a contiguous copy first. The pack serves
-    dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of Tensor.
+    The pack serves dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of
+    Tensor. With `transposed`, `b` is read as [depth,columns] and `b.T` is packed without a copy.
 
     Args:
       b: Source matrix of shape [columns,depth], or a CUDA or ROCm Tensor from from_dlpack() to pack
@@ -2140,6 +2385,8 @@ def dots_pack(
       dtype: Packing dtype, inferred from `b` when None.
       out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
         least PackedMatrix.pack_size() bytes.
+      transposed: Read `b` as [depth,columns], packing its transpose, as dots_packed_gradients() needs
+        for a weight `w` of `y = x @ w.T`; CPU only.
       threads: Worker threads, ignored on a GPU.
     """
     ...
@@ -2150,6 +2397,7 @@ def dots_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2164,9 +2412,52 @@ def dots_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by dots_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
+    """
+    ...
+
+def dots_packed_gradients(
+    a: _BufferType,
+    b_transposed: PackedMatrix,
+    c_gradient: _BufferType,
+    /,
+    *,
+    a_gradient: _BufferType | None = None,
+    b_gradient: _BufferType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor]:
+    """Gradients of `c = a @ b.T` for `a` and for `b`, in float32.
+
+    The gradient of `a` narrows `c_gradient` into the dtype of `a`, as mixed-precision training does,
+    a few rows at a time on each worker's stack, or one row per worker in one allocation when
+    `c_gradient` rows outgrow it. An infinite or NaN output takes the infinity or NaN of its true
+    gradient, or, when that is finite, sums a finite row again in float64 over bands of its
+    gradients, each narrowed under its own power of two. The gradient of `b` sums the float32
+    `c_gradient` in row order in float32, within `(rows + 2) * 2**-22` of the sum of magnitudes of
+    its terms, plus `(rows + 1) * 2**-150` for products that round to subnormals, on any thread
+    count, and an output that leaves float32 sums again in float64. A finite true gradient past
+    float32's range saturates at its largest value. Inputs and outputs are aligned to their dtype,
+    and outputs are writable, with rows apart from the inputs and from each other.
+
+    The gradient of `b` and the cast run on the CPU tiers of `capabilities`, every enabled one by
+    default, while the gradient of `a` runs on the tier that packed `b_transposed`.
+
+    Args:
+      a: The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.
+      b_transposed: `b` packed by `dots_pack(b, transposed=True)` in the dtype of `a`.
+      c_gradient: float32 [rows,columns] gradient of `c` with contiguous rows.
+      a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
+      b_gradient: float32 [columns,depth] output, overwritten.
+      threads: Worker threads, 0 for every core the affinity mask allows.
+
+    Returns:
+      The gradients of `a` and `b`, the given ones or new ones.
     """
     ...
 
@@ -2175,6 +2466,7 @@ def hammings_pack(
     /,
     dtype: _IntegralTypeName | _FloatTypeName | _ComplexTypeName | _MiniFloatType | None = None,
     *,
+    out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> PackedMatrix:
@@ -2185,7 +2477,9 @@ def hammings_pack(
     Args:
       b: Source matrix of shape [columns,depth], with 'uint1' bits packed into uint8 bytes.
       dtype: Packing dtype, 'uint1' when None.
-      threads: Worker threads.
+      out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
+        least PackedMatrix.pack_size() bytes.
+      threads: Worker threads, ignored on a GPU.
     """
     ...
 
@@ -2195,6 +2489,7 @@ def hammings_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2208,6 +2503,9 @@ def hammings_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output of dtype uint32.
+      workspace: Scratch the GPU reaches, sized by hammings_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2220,6 +2518,7 @@ def jaccards_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2233,6 +2532,9 @@ def jaccards_packed(
       a: Query matrix of shape [rows,depth].
       b: Matrix packed by hammings_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output.
+      workspace: Scratch the GPU reaches, sized by jaccards_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads.
@@ -2245,6 +2547,7 @@ def angulars_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2259,6 +2562,9 @@ def angulars_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by angulars_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
@@ -2271,6 +2577,7 @@ def euclideans_packed(
     /,
     *,
     out: _BufferType | None = None,
+    workspace: _BufferType | None = None,
     rows_begin: int | None = None,
     rows_end: int | None = None,
     threads: int = 1,
@@ -2285,10 +2592,73 @@ def euclideans_packed(
       a: Query matrix of shape [rows,depth], on the device of `b`.
       b: Matrix packed by dots_pack(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
+      workspace: Scratch the GPU reaches, sized by euclideans_packed_workspace(a, b) and
+        required where its `smallest_bytes` is not 0; every CPU kernel reports 0, so the CPU
+        ignores it.
       rows_begin: First row of `a` to process, 0 when None.
       rows_end: One past the last row of `a` to process, every row when None.
       threads: Worker threads, ignored on a GPU.
     """
+    ...
+
+def dots_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` dots_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def hammings_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` hammings_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def jaccards_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` jaccards_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def angulars_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` angulars_packed() takes for these rows of `a`, on the mask it would run."""
+    ...
+
+def euclideans_packed_workspace(
+    a: _BufferType,
+    b: PackedMatrix,
+    /,
+    *,
+    rows_begin: int | None = None,
+    rows_end: int | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` euclideans_packed() takes for these rows of `a`, on the mask it would run."""
     ...
 
 # endregion Packed Matrix Operations
@@ -2373,7 +2743,10 @@ def attention_packed_gradients(
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
-    """Compute the bf16 query, key and value gradients of `attention_packed` under the same band."""
+    """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
+
+    The KV-cache must be bfloat16, the one dtype `attention_pack` takes with a gradients kernel.
+    """
     ...
 
 # NeoX split-half rotary position embedding.
@@ -2604,37 +2977,119 @@ def gromovwassersteins_packed(
     """Compute Gromov-Wasserstein distances between the clouds' own distance matrices."""
     ...
 
-def chamfers_workspace_size(
+def warpingprocrustes_packed(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
+    rotations: _BufferType | None = None,
+    workspace: _BufferType | None = None,
+    out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that chamfers_packed() needs, any alignment included."""
+) -> Tensor:
+    """Compute Warping-Procrustes distances between ordered chains, the path residual after the best proper fit."""
     ...
 
-def wassersteinprocrustes_workspace_size(
+def chamfers_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that wassersteinprocrustes_packed() needs."""
+) -> Workspace:
+    """Return the `workspace` chamfers_packed() takes for these threads, any alignment included."""
     ...
 
-def gromovwassersteins_workspace_size(
+def wassersteinprocrustes_packed_workspace(
     a: ShapesPackedMatrix,
     b: ShapesPackedMatrix,
     /,
     *,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> int:
-    """Return the bytes of the `workspace` that gromovwassersteins_packed() needs."""
+) -> Workspace:
+    """Return the `workspace` wassersteinprocrustes_packed() takes for these threads, any alignment included."""
+    ...
+
+def gromovwassersteins_packed_workspace(
+    a: ShapesPackedMatrix,
+    b: ShapesPackedMatrix,
+    /,
+    *,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` gromovwassersteins_packed() takes for these threads, any alignment included."""
+    ...
+
+def warpingprocrustes_packed_workspace(
+    a: ShapesPackedMatrix,
+    b: ShapesPackedMatrix,
+    /,
+    *,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` warpingprocrustes_packed() takes for these threads, any alignment included."""
     ...
 
 # endregion Shapes
+
+# region Alignments
+
+def alignment(
+    similarities: _BufferType,
+    /,
+    *,
+    gap_open: float = 0.0,
+    gap_extend: float = 0.0,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, float]:
+    """Align the rows and columns of a similarity matrix semiglobally, with affine gaps and free end gaps.
+
+    Ties prefer the diagonal, then the row gap, then the column gap.
+
+    Args:
+      similarities: The [rows,columns] float64 or float32 scores, with contiguous rows.
+      gap_open: The cost of a gap's first step.
+      gap_extend: The cost of each further step of a gap.
+
+    Returns:
+      The [matches,2] uint32 matched (row, column) pairs, and the score: the best cell of the last row
+      or column, or zero.
+    """
+    ...
+
+def warping(costs: _BufferType, /, **dispatch: Unpack[_Dispatch]) -> tuple[Tensor, float]:
+    """Warp the rows onto the columns of a cost matrix, anchored at both corners.
+
+    Args:
+      costs: The [rows,columns] float64 or float32 costs, with contiguous rows.
+
+    Returns:
+      The [cells,2] uint32 (row, column) warping path, and its cost.
+    """
+    ...
+
+def superposition(
+    a: _BufferType,
+    b: _BufferType,
+    path: _BufferType,
+    /,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, Tensor, float]:
+    """Fit the proper rotation and translation taking the paired points of `a` onto `b`, b ≈ R × a + t.
+
+    Args:
+      a: The [a_count,3] moving points, C-contiguous float64 or float32.
+      b: The [b_count,3] target points, of the same dtype.
+      path: The [pairs,2] uint32 index pairs into `a` and `b`, like alignment() and warping() return.
+
+    Returns:
+      The [3,3] float64 rotation, the [3] float64 translation and the RMSD of the paired points.
+    """
+    ...
+
+# endregion Alignments

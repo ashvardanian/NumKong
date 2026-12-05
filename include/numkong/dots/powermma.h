@@ -164,6 +164,60 @@ NUMKONG_INLINE void nk_dots_pack_panels_b32_powermma_(void const *b, nk_size_t c
     }
 }
 
+/** Loads the first @p count of 8 16-bit values from @p row, 1 to 8, repeating value @p count − 1
+ *  past them as @c nk_dots_clamped_rows_powermma_ repeats the last column. */
+NUMKONG_INLINE nk_vu16x8_t nk_dots_load_clamped_b16x8_powermma_(nk_byte_t const *row, nk_size_t count) {
+    nk_vu16x8_t const lanes_u16x8 = {0, 1, 2, 3, 4, 5, 6, 7};
+    nk_u16_t last;
+    nk_copy_bytes_(&last, row + (count - 1) * sizeof(last), sizeof(last));
+    nk_vu16x8_t const values_u16x8 = (nk_vu16x8_t)vec_xl_len((nk_byte_t *)row, count * sizeof(last));
+    return vec_sel(vec_splats(last), values_u16x8, vec_cmplt(lanes_u16x8, vec_splats((nk_u16_t)count)));
+}
+
+/** Loads the first @p count of 8 32-bit values from @p row into two halves, repeating value
+ *  @p count − 1 past them like @c nk_dots_load_clamped_b16x8_powermma_. */
+NUMKONG_INLINE void nk_dots_load_clamped_b32x8_powermma_(nk_byte_t const *row, nk_size_t count,
+                                                         nk_vu32x4_t *halves_u32x4) {
+    nk_vu32x4_t const lanes_u32x4 = {0, 1, 2, 3}, count_u32x4 = vec_splats((nk_u32_t)count);
+    nk_u32_t last;
+    nk_copy_bytes_(&last, row + (count - 1) * sizeof(last), sizeof(last));
+    nk_vu32x4_t const last_u32x4 = vec_splats(last);
+    nk_vu32x4_t const left_u32x4 = (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row,
+                                                           nk_min_of_two(count, (nk_size_t)4) * sizeof(last));
+    nk_vu32x4_t const right_u32x4 = count > 4 ? (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row + 4 * sizeof(last),
+                                                                        (count - 4) * sizeof(last))
+                                              : last_u32x4;
+    halves_u32x4[0] = vec_sel(last_u32x4, left_u32x4, vec_cmplt(lanes_u32x4, count_u32x4));
+    halves_u32x4[1] = vec_sel(last_u32x4, right_u32x4,
+                              vec_cmplt(vec_add(lanes_u32x4, vec_splats((nk_u32_t)4)), count_u32x4));
+}
+
+/** Packs into the panels @c nk_dots_pack_panels_b32_powermma_ writes for 16-bit values, from @p b
+ *  holding B transposed, @p depth rows of @p column_count values @p b_stride bytes apart: depth
+ *  rows 2w and 2w + 1 merge into the words w of the 8 columns, zero past @p depth. */
+NUMKONG_INLINE void nk_dots_pack_transposed_panels_b16_powermma_(nk_u16_t const *b, nk_size_t column_count,
+                                                                 nk_size_t depth, nk_size_t b_stride, nk_u8_t *panels,
+                                                                 nk_size_t panel_bytes, nk_size_t columns_begin,
+                                                                 nk_size_t columns_end) {
+    nk_vu16x8_t const zeros_u16x8 = vec_splats((nk_u16_t)0);
+    nk_size_t const panels_end = nk_size_divide_round_up_(columns_end, 8);
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < panels_end; ++panel) {
+        nk_size_t const count = nk_min_of_two(column_count - panel * 8, (nk_size_t)8);
+        nk_byte_t const *source = (nk_byte_t const *)(b + panel * 8);
+        nk_u8_t *panel_output = panels + panel * panel_bytes;
+        for (nk_size_t word = 0; word * 32 < panel_bytes; ++word) {
+            nk_vu16x8_t const even_u16x8 = 2 * word < depth ? nk_dots_load_clamped_b16x8_powermma_(
+                                                                  source + 2 * word * b_stride, count)
+                                                            : zeros_u16x8;
+            nk_vu16x8_t const odd_u16x8 = 2 * word + 1 < depth ? nk_dots_load_clamped_b16x8_powermma_(
+                                                                     source + (2 * word + 1) * b_stride, count)
+                                                               : zeros_u16x8;
+            vec_xst((nk_vu8x16_t)vec_mergeh(even_u16x8, odd_u16x8), 32 * word, panel_output);
+            vec_xst((nk_vu8x16_t)vec_mergel(even_u16x8, odd_u16x8), 32 * word + 16, panel_output);
+        }
+    }
+}
+
 /** Writes the pack header of @p column_count columns of @p depth dimensions, padded to
  *  @p depth_padded_values, with norms at @p norms_offset. */
 NUMKONG_INLINE void nk_dots_pack_header_powermma_(void *b_packed, nk_size_t column_count, nk_size_t depth,
@@ -492,16 +546,21 @@ NUMKONG_INLINE void nk_dots_symmetric_tile_f32_powermma_(nk_u8_t const *const *r
 #pragma region BF16 Floats
 
 #if NUMKONG_TARGET_POWERMMA
+#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_bf16_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     *bytes = nk_dots_pack_bytes_powermma_(columns, depth, sizeof(nk_bf16_t), sizeof(nk_bf16_t), sizeof(nk_f32_t));
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_BF16
 nk_define_cross_packed_shape_(dots, bf16, powermma)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_bf16_powermma(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                    nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                    nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_bf16_t), sizeof(nk_bf16_t));
     nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
@@ -518,10 +577,31 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_powermma(nk_bf16_t const *b, nk_size_t
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_bf16_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                    nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_powermma(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                              nk_size_t b_stride, void *b_packed,
+                                                              nk_size_t columns_begin, nk_size_t columns_end,
+                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_bf16_t), sizeof(nk_bf16_t));
+    nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
+                                   nk_size_divide_round_up_(columns, 8) * panel_bytes;
+    if (columns_begin == 0)
+        nk_dots_pack_header_powermma_(b_packed, columns, depth, panel_bytes / 8 / sizeof(nk_bf16_t), norms_offset);
+    nk_dots_pack_transposed_panels_b16_powermma_((nk_u16_t const *)b, columns, depth, b_stride,
+                                                 (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t),
+                                                 panel_bytes, columns_begin, columns_end);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column)
+        norms[column] = nk_dots_reduce_sumsq_bf16_serial_(b + column, depth, b_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -529,6 +609,7 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_powermma(nk_bf16_t const *a, void co
                                                      nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                      nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                      nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
@@ -552,11 +633,12 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_powermma(nk_bf16_t const *a, void co
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_bf16_powermma(nk_size_t vector_count, nk_size_t depth,
-                                                                       nk_size_t rows_begin, nk_size_t rows_end,
-                                                                       nk_size_t *bytes) {
-    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_bf16_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -565,6 +647,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_bf16_powermma(nk_bf16_t const *vectors
                                                         nk_size_t result_stride, nk_size_t rows_begin,
                                                         nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
                                                         nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= depth * sizeof(*vectors));
@@ -590,15 +673,19 @@ NUMKONG_API nk_status_t nk_dots_symmetric_bf16_powermma(nk_bf16_t const *vectors
 #pragma region F16 Floats
 
 NUMKONG_API nk_status_t nk_dots_pack_size_f16_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     *bytes = nk_dots_pack_bytes_powermma_(columns, depth, sizeof(nk_f16_t), sizeof(nk_f16_t), sizeof(nk_f32_t));
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F16
 nk_define_cross_packed_shape_(dots, f16, powermma)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_f16_powermma(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_f16_t), sizeof(nk_f16_t));
     nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
@@ -615,10 +702,31 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_powermma(nk_f16_t const *b, nk_size_t c
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_f16_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                   nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_powermma(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                             nk_size_t b_stride, void *b_packed,
+                                                             nk_size_t columns_begin, nk_size_t columns_end,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_f16_t), sizeof(nk_f16_t));
+    nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
+                                   nk_size_divide_round_up_(columns, 8) * panel_bytes;
+    if (columns_begin == 0)
+        nk_dots_pack_header_powermma_(b_packed, columns, depth, panel_bytes / 8 / sizeof(nk_f16_t), norms_offset);
+    nk_dots_pack_transposed_panels_b16_powermma_((nk_u16_t const *)b, columns, depth, b_stride,
+                                                 (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t),
+                                                 panel_bytes, columns_begin, columns_end);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + norms_offset);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column)
+        norms[column] = nk_dots_reduce_sumsq_f16_serial_(b + column, depth, b_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -626,6 +734,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f16_powermma(nk_f16_t const *a, void cons
                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
@@ -649,11 +758,12 @@ NUMKONG_API nk_status_t nk_dots_packed_f16_powermma(nk_f16_t const *a, void cons
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_f16_powermma(nk_size_t vector_count, nk_size_t depth,
-                                                                      nk_size_t rows_begin, nk_size_t rows_end,
-                                                                      nk_size_t *bytes) {
-    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f16_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -661,6 +771,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_powermma(nk_f16_t const *vectors, 
                                                        nk_size_t stride, nk_f32_t *result, nk_size_t result_stride,
                                                        nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= depth * sizeof(*vectors));
@@ -686,15 +797,19 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_powermma(nk_f16_t const *vectors, 
 #pragma region I8 Integers
 
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     *bytes = nk_dots_pack_bytes_powermma_(columns, depth, sizeof(nk_i8_t), sizeof(nk_i8_t), sizeof(nk_u32_t));
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_I8
 nk_define_cross_packed_shape_(dots, i8, powermma)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_i8_powermma(nk_i8_t const *b, nk_size_t columns, nk_size_t depth,
                                                  nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                  nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_i8_t), sizeof(nk_i8_t));
     nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
@@ -711,10 +826,11 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_powermma(nk_i8_t const *b, nk_size_t col
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_i8_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                  nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_packed_workspace_i8_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -722,6 +838,7 @@ NUMKONG_API nk_status_t nk_dots_packed_i8_powermma(nk_i8_t const *a, void const 
                                                    nk_size_t columns, nk_size_t depth, nk_size_t a_stride,
                                                    nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
@@ -745,11 +862,12 @@ NUMKONG_API nk_status_t nk_dots_packed_i8_powermma(nk_i8_t const *a, void const 
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_i8_powermma(nk_size_t vector_count, nk_size_t depth,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes) {
-    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_i8_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -757,6 +875,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i8_powermma(nk_i8_t const *vectors, nk
                                                       nk_size_t stride, nk_i32_t *result, nk_size_t result_stride,
                                                       nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= depth * sizeof(*vectors));
@@ -782,15 +901,19 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i8_powermma(nk_i8_t const *vectors, nk
 #pragma region U8 Integers
 
 NUMKONG_API nk_status_t nk_dots_pack_size_u8_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     *bytes = nk_dots_pack_bytes_powermma_(columns, depth, sizeof(nk_u8_t), sizeof(nk_u8_t), sizeof(nk_u32_t));
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_U8
 nk_define_cross_packed_shape_(dots, u8, powermma)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_u8_powermma(nk_u8_t const *b, nk_size_t columns, nk_size_t depth,
                                                  nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                  nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_u8_t), sizeof(nk_u8_t));
     nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
@@ -806,10 +929,11 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_powermma(nk_u8_t const *b, nk_size_t col
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_u8_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                  nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_packed_workspace_u8_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                             nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -817,6 +941,7 @@ NUMKONG_API nk_status_t nk_dots_packed_u8_powermma(nk_u8_t const *a, void const 
                                                    nk_size_t columns, nk_size_t depth, nk_size_t a_stride,
                                                    nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
                                                    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
@@ -840,11 +965,12 @@ NUMKONG_API nk_status_t nk_dots_packed_u8_powermma(nk_u8_t const *a, void const 
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_u8_powermma(nk_size_t vector_count, nk_size_t depth,
-                                                                     nk_size_t rows_begin, nk_size_t rows_end,
-                                                                     nk_size_t *bytes) {
-    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_u8_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t rows_begin, nk_size_t rows_end,
+                                                                nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -852,6 +978,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_powermma(nk_u8_t const *vectors, nk
                                                       nk_size_t stride, nk_u32_t *result, nk_size_t result_stride,
                                                       nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= depth * sizeof(*vectors));
@@ -877,15 +1004,19 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_powermma(nk_u8_t const *vectors, nk
 #pragma region F32 Floats
 
 NUMKONG_API nk_status_t nk_dots_pack_size_f32_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     *bytes = nk_dots_pack_bytes_powermma_(columns, depth, sizeof(nk_f32_t), sizeof(nk_f64_t), sizeof(nk_f64_t));
     return nk_success_k;
 }
 
+#if NUMKONG_DTYPE_F32
 nk_define_cross_packed_shape_(dots, f32, powermma)
+#endif
 
 NUMKONG_API nk_status_t nk_dots_pack_f32_powermma(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_f32_t), sizeof(nk_f64_t));
     nk_size_t const depth_bytes = depth * sizeof(nk_f32_t);
@@ -922,10 +1053,45 @@ NUMKONG_API nk_status_t nk_dots_pack_f32_powermma(nk_f32_t const *b, nk_size_t c
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_packed_workspace_size_f32_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
-                                                                   nk_size_t *bytes) {
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_powermma(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
+                                                             nk_size_t b_stride, void *b_packed,
+                                                             nk_size_t columns_begin, nk_size_t columns_end,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, sizeof(nk_f32_t), sizeof(nk_f64_t));
+    nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
+                                   nk_size_divide_round_up_(columns, 8) * panel_bytes;
+    if (columns_begin == 0)
+        nk_dots_pack_header_powermma_(b_packed, columns, depth, panel_bytes / 8 / sizeof(nk_f64_t), norms_offset);
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_vu32x4_t const zeros_u32x4 = vec_splats((nk_u32_t)0);
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const count = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_byte_t const *source = (nk_byte_t const *)(b + panel * 8);
+        nk_f64_t *panel_output = (nk_f64_t *)(panels + panel * panel_bytes);
+        for (nk_size_t step = 0; step * 8 * sizeof(nk_f64_t) < panel_bytes; ++step) {
+            nk_vu32x4_t halves_u32x4[2] = {zeros_u32x4, zeros_u32x4};
+            if (step < depth) nk_dots_load_clamped_b32x8_powermma_(source + step * b_stride, count, halves_u32x4);
+            nk_f64_t *step_output = panel_output + 8 * step;
+            vec_xst(vec_doubleh((nk_vf32x4_t)halves_u32x4[0]), 0, step_output);
+            vec_xst(vec_doublel((nk_vf32x4_t)halves_u32x4[0]), 0, step_output + 2);
+            vec_xst(vec_doubleh((nk_vf32x4_t)halves_u32x4[1]), 0, step_output + 4);
+            vec_xst(vec_doublel((nk_vf32x4_t)halves_u32x4[1]), 0, step_output + 6);
+        }
+    }
+    nk_f64_t *norms = (nk_f64_t *)((nk_u8_t *)b_packed + norms_offset);
+    for (nk_size_t column = columns_begin; column < columns_end; ++column)
+        norms[column] = nk_dots_reduce_sumsq_f32_serial_(b + column, depth, b_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_f32_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                              nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -933,6 +1099,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_powermma(nk_f32_t const *a, void cons
                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
@@ -956,11 +1123,12 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_powermma(nk_f32_t const *a, void cons
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_dots_symmetric_workspace_size_f32_powermma(nk_size_t vector_count, nk_size_t depth,
-                                                                      nk_size_t rows_begin, nk_size_t rows_end,
-                                                                      nk_size_t *bytes) {
-    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end);
-    *bytes = 0;
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_f32_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                 nk_size_t rows_begin, nk_size_t rows_end,
+                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -968,6 +1136,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f32_powermma(nk_f32_t const *vectors, 
                                                        nk_size_t stride, nk_f64_t *result, nk_size_t result_stride,
                                                        nk_size_t rows_begin, nk_size_t rows_end, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= depth * sizeof(*vectors));
@@ -989,6 +1158,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f32_powermma(nk_f32_t const *vectors, 
 }
 
 #pragma endregion F32 Floats
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_POWERMMA
 

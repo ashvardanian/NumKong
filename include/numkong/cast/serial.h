@@ -78,15 +78,7 @@ NUMKONG_INLINE void nk_partial_load_b64x4_serial_(void const *src, nk_b256_vec_t
 
 /** Type-agnostic partial store for 64-bit elements (4 elements max) from 256-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b64x4_serial_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
-    nk_u64_t *d = (nk_u64_t *)dst;
-    switch (n) {
-    default:
-    case 4: d[3] = src->u64s[3]; // fallthrough
-    case 3: d[2] = src->u64s[2]; // fallthrough
-    case 2: d[1] = src->u64s[1]; // fallthrough
-    case 1: d[0] = src->u64s[0]; // fallthrough
-    case 0: break;
-    }
+    if (n != 0) nk_copy_bytes_(dst, src->u64s, (n < 4 ? n : 4) * sizeof(nk_u64_t));
 }
 
 NUMKONG_INLINE void nk_partial_load_b64x2_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
@@ -102,75 +94,29 @@ NUMKONG_INLINE void nk_partial_load_b64x2_serial_(void const *src, nk_b128_vec_t
 
 /** Type-agnostic partial store for 64-bit elements (2 elements max) from 128-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b64x2_serial_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
-    nk_u64_t *d = (nk_u64_t *)dst;
-    switch (n) {
-    default:
-    case 2: d[1] = src->u64s[1]; // fallthrough
-    case 1: d[0] = src->u64s[0]; // fallthrough
-    case 0: break;
-    }
+    if (n != 0) nk_copy_bytes_(dst, src->u64s, (n < 2 ? n : 2) * sizeof(nk_u64_t));
 }
 
 /** Type-agnostic partial load for 32-bit elements (8 elements max) into 256-bit vector. */
 NUMKONG_INLINE void nk_partial_load_b32x8_serial_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
     dst->u64s[0] = 0, dst->u64s[1] = 0, dst->u64s[2] = 0, dst->u64s[3] = 0;
-    nk_u32_t const *s = (nk_u32_t const *)src;
-    switch (n) {
-    default:
-    case 8: dst->u32s[7] = s[7]; // fallthrough
-    case 7: dst->u32s[6] = s[6]; // fallthrough
-    case 6: dst->u32s[5] = s[5]; // fallthrough
-    case 5: dst->u32s[4] = s[4]; // fallthrough
-    case 4: dst->u32s[3] = s[3]; // fallthrough
-    case 3: dst->u32s[2] = s[2]; // fallthrough
-    case 2: dst->u32s[1] = s[1]; // fallthrough
-    case 1: dst->u32s[0] = s[0]; // fallthrough
-    case 0: break;
-    }
+    nk_copy_bytes_(dst, src, (n < 8 ? n : 8) * sizeof(nk_u32_t));
 }
 
 /** Type-agnostic partial store for 32-bit elements (8 elements max) from 256-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b32x8_serial_(nk_b256_vec_t const *src, void *dst, nk_size_t n) {
-    nk_u32_t *d = (nk_u32_t *)dst;
-    switch (n) {
-    default:
-    case 8: d[7] = src->u32s[7]; // fallthrough
-    case 7: d[6] = src->u32s[6]; // fallthrough
-    case 6: d[5] = src->u32s[5]; // fallthrough
-    case 5: d[4] = src->u32s[4]; // fallthrough
-    case 4: d[3] = src->u32s[3]; // fallthrough
-    case 3: d[2] = src->u32s[2]; // fallthrough
-    case 2: d[1] = src->u32s[1]; // fallthrough
-    case 1: d[0] = src->u32s[0]; // fallthrough
-    case 0: break;
-    }
+    if (n != 0) nk_copy_bytes_(dst, src->u32s, (n < 8 ? n : 8) * sizeof(nk_u32_t));
 }
 
 /** Type-agnostic partial load for 32-bit elements (4 elements max) into 128-bit vector. */
 NUMKONG_INLINE void nk_partial_load_b32x4_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
     dst->u64s[0] = 0, dst->u64s[1] = 0;
-    nk_u32_t const *s = (nk_u32_t const *)src;
-    switch (n) {
-    default:
-    case 4: dst->u32s[3] = s[3]; // fallthrough
-    case 3: dst->u32s[2] = s[2]; // fallthrough
-    case 2: dst->u32s[1] = s[1]; // fallthrough
-    case 1: dst->u32s[0] = s[0]; // fallthrough
-    case 0: break;
-    }
+    nk_copy_bytes_(dst, src, (n < 4 ? n : 4) * sizeof(nk_u32_t));
 }
 
 /** Type-agnostic partial store for 32-bit elements (4 elements max) from 128-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b32x4_serial_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
-    nk_b32_vec_t *d = (nk_b32_vec_t *)dst;
-    switch (n) {
-    default:
-    case 4: d[3].u32 = src->u32s[3]; // fallthrough
-    case 3: d[2].u32 = src->u32s[2]; // fallthrough
-    case 2: d[1].u32 = src->u32s[1]; // fallthrough
-    case 1: d[0].u32 = src->u32s[0]; // fallthrough
-    case 0: break;
-    }
+    if (n != 0) nk_copy_bytes_(dst, src->u32s, (n < 4 ? n : 4) * sizeof(nk_u32_t));
 }
 
 /** Type-agnostic partial load for 32-bit elements (2 elements max) into 64-bit vector. */
@@ -188,19 +134,7 @@ NUMKONG_INLINE void nk_partial_load_b32x2_serial_(void const *src, nk_b64_vec_t 
 /** Type-agnostic partial load for 16-bit elements (8 elements max) into 128-bit vector. */
 NUMKONG_INLINE void nk_partial_load_b16x8_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
     dst->u64s[0] = 0, dst->u64s[1] = 0;
-    nk_u16_t const *s = (nk_u16_t const *)src;
-    switch (n) {
-    default:
-    case 8: dst->u16s[7] = s[7]; // fallthrough
-    case 7: dst->u16s[6] = s[6]; // fallthrough
-    case 6: dst->u16s[5] = s[5]; // fallthrough
-    case 5: dst->u16s[4] = s[4]; // fallthrough
-    case 4: dst->u16s[3] = s[3]; // fallthrough
-    case 3: dst->u16s[2] = s[2]; // fallthrough
-    case 2: dst->u16s[1] = s[1]; // fallthrough
-    case 1: dst->u16s[0] = s[0]; // fallthrough
-    case 0: break;
-    }
+    nk_copy_bytes_(dst, src, (n < 8 ? n : 8) * sizeof(nk_u16_t));
 }
 
 /** Type-agnostic partial store for 16-bit elements (8 elements max) from 128-bit vector. */
@@ -223,27 +157,7 @@ NUMKONG_INLINE void nk_partial_store_b16x8_serial_(nk_b128_vec_t const *src, voi
 /** Type-agnostic partial load for 16-bit elements (16 elements max) into 256-bit vector. */
 NUMKONG_INLINE void nk_partial_load_b16x16_serial_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
     dst->u64s[0] = 0, dst->u64s[1] = 0, dst->u64s[2] = 0, dst->u64s[3] = 0;
-    nk_u16_t const *s = (nk_u16_t const *)src;
-    switch (n) {
-    default:
-    case 16: dst->u16s[15] = s[15]; // fallthrough
-    case 15: dst->u16s[14] = s[14]; // fallthrough
-    case 14: dst->u16s[13] = s[13]; // fallthrough
-    case 13: dst->u16s[12] = s[12]; // fallthrough
-    case 12: dst->u16s[11] = s[11]; // fallthrough
-    case 11: dst->u16s[10] = s[10]; // fallthrough
-    case 10: dst->u16s[9] = s[9];   // fallthrough
-    case 9: dst->u16s[8] = s[8];    // fallthrough
-    case 8: dst->u16s[7] = s[7];    // fallthrough
-    case 7: dst->u16s[6] = s[6];    // fallthrough
-    case 6: dst->u16s[5] = s[5];    // fallthrough
-    case 5: dst->u16s[4] = s[4];    // fallthrough
-    case 4: dst->u16s[3] = s[3];    // fallthrough
-    case 3: dst->u16s[2] = s[2];    // fallthrough
-    case 2: dst->u16s[1] = s[1];    // fallthrough
-    case 1: dst->u16s[0] = s[0];    // fallthrough
-    case 0: break;
-    }
+    nk_copy_bytes_(dst, src, (n < 16 ? n : 16) * sizeof(nk_u16_t));
 }
 
 /** Type-agnostic partial store for 16-bit elements (16 elements max) from 256-bit vector. */
@@ -1589,26 +1503,35 @@ NUMKONG_CONSTEXPR nk_u64_t nk_rint_even_f64_to_u64_serial_(nk_f64_t x) {
     return integer;
 }
 
+/*  The F32 twin for values within ±2²⁴, whose integer part and fraction are exact in F32. */
+NUMKONG_CONSTEXPR nk_i32_t nk_rint_even_f32_to_i32_serial_(nk_f32_t x) {
+    nk_i32_t integer = (nk_i32_t)x;
+    nk_f32_t fraction = x - (nk_f32_t)integer;
+    if (fraction > 0.5f || (fraction == 0.5f && (integer & 1))) ++integer;
+    else if (fraction < -0.5f || (fraction == -0.5f && (integer & 1))) --integer;
+    return integer;
+}
+
+NUMKONG_CONSTEXPR void nk_i8_to_f32_serial_(nk_i8_t const *x, nk_f32_t *y) { *y = *x; }
+
 NUMKONG_INLINE void nk_f32_to_i8_serial_(nk_f32_t const *x, nk_i8_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_i8_t)nk_rint_even_f64_to_i64_serial_(*x > 127.0f ? 127.0 : (*x < -128.0f ? -128.0 : (nk_f64_t)*x));
+    else *y = (nk_i8_t)nk_rint_even_f32_to_i32_serial_(*x > 127.0f ? 127.0f : (*x < -128.0f ? -128.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_u8_serial_(nk_f32_t const *x, nk_u8_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_u8_t)nk_rint_even_f64_to_u64_serial_(*x > 255.0f ? 255.0 : (*x < 0 ? 0.0 : (nk_f64_t)*x));
+    else *y = (nk_u8_t)nk_rint_even_f32_to_i32_serial_(*x > 255.0f ? 255.0f : (*x < 0 ? 0.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_i16_serial_(nk_f32_t const *x, nk_i16_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else
-        *y = (nk_i16_t)nk_rint_even_f64_to_i64_serial_(*x > 32767.0f ? 32767.0
-                                                                     : (*x < -32768.0f ? -32768.0 : (nk_f64_t)*x));
+    else *y = (nk_i16_t)nk_rint_even_f32_to_i32_serial_(*x > 32767.0f ? 32767.0f : (*x < -32768.0f ? -32768.0f : *x));
 }
 
 NUMKONG_INLINE void nk_f32_to_u16_serial_(nk_f32_t const *x, nk_u16_t *y) {
     if (*x != *x) *y = 0; // For IEEE floating-point, NaN is the one value that is not equal to itself
-    else *y = (nk_u16_t)nk_rint_even_f64_to_u64_serial_(*x > 65535.0f ? 65535.0 : (*x < 0 ? 0.0 : (nk_f64_t)*x));
+    else *y = (nk_u16_t)nk_rint_even_f32_to_i32_serial_(*x > 65535.0f ? 65535.0f : (*x < 0 ? 0.0f : *x));
 }
 
 NUMKONG_CONSTEXPR void nk_f64_to_i8_serial_(nk_f64_t const *x, nk_i8_t *y) {
@@ -2409,7 +2332,10 @@ typedef enum {
     nk_cast_hub_bytes_k = 0,
 
     /** F32 values or complex pairs narrowed straight to BF16, keeping NaN payloads. */
-    nk_cast_hub_bf16_k,
+    nk_cast_hub_bf16_from_f32_k,
+
+    /** BF16 values or complex pairs widened to F32 by the 16-bit shift, keeping NaN payloads. */
+    nk_cast_hub_f32_from_bf16_k,
 
     /** Unsigned integers on both ends, through U64 with saturation. */
     nk_cast_hub_u64_k,
@@ -2459,8 +2385,14 @@ NUMKONG_CONSTEXPR int nk_cast_plan_serial_(nk_dtype_t from_dtype, nk_dtype_t to_
         plan->hub = nk_cast_hub_bytes_k, plan->unit_values = 16;
         while ((addresses | plan->count) & (plan->unit_values - 1)) plan->unit_values /= 2;
     }
-    else if (from_dtype == nk_f32_k && to_dtype == nk_bf16_k) { plan->hub = nk_cast_hub_bf16_k; }
-    else if (from_dtype == nk_f32c_k && to_dtype == nk_bf16c_k) { plan->hub = nk_cast_hub_bf16_k, plan->count *= 2; }
+    else if (from_dtype == nk_f32_k && to_dtype == nk_bf16_k) { plan->hub = nk_cast_hub_bf16_from_f32_k; }
+    else if (from_dtype == nk_f32c_k && to_dtype == nk_bf16c_k) {
+        plan->hub = nk_cast_hub_bf16_from_f32_k, plan->count *= 2;
+    }
+    else if (from_dtype == nk_bf16_k && to_dtype == nk_f32_k) { plan->hub = nk_cast_hub_f32_from_bf16_k; }
+    else if (from_dtype == nk_bf16c_k && to_dtype == nk_f32c_k) {
+        plan->hub = nk_cast_hub_f32_from_bf16_k, plan->count *= 2;
+    }
     else if (!from_bits || !to_bits) { return 0; }
     else if (from_family == nk_dtype_family_uint_k && to_family == nk_dtype_family_uint_k) {
         plan->hub = nk_cast_hub_u64_k;
@@ -2730,127 +2662,178 @@ NUMKONG_INLINE nk_cast_operand_t nk_cast_operand_serial_(nk_dtype_t dtype, void 
     return unpacked;
 }
 
-/** Converts @p count values between plain and block-scaled formats, a chunk of blocks at a time
- *  through an F32 scratch, deriving a zero destination tensor scale from the source amax. */
-NUMKONG_OUTLINED void nk_cast_block_scaled_through_f32_serial_(                                         //
-    void const *from, nk_u8_t const *from_scales, nk_f32_t const *from_tensor_scale,                    //
-    nk_block_scaled_format_t const *from_format,                                                        //
-    void *to, nk_u8_t *to_scales, nk_f32_t *to_tensor_scale, nk_block_scaled_format_t const *to_format, //
-    nk_size_t count) {
-    int from_plain = (from_format->scale_dtype == nk_dtype_unknown_k || from_format->block_size == 0);
-    int to_plain = (to_format->scale_dtype == nk_dtype_unknown_k || to_format->block_size == 0);
+/** Multiplies @p count @p values by @p scale in place. */
+NUMKONG_INLINE void nk_block_scale_f32_serial_(nk_f32_t *values, nk_size_t count, nk_f32_t scale) {
+    for (nk_size_t index = 0; index < count; ++index) values[index] *= scale;
+}
 
-    // Plain → plain: delegate to elementwise cast hub.
-    if (from_plain && to_plain) {
-        nk_cast_elementwise_serial_(from, from_format->element_dtype, count, to, to_format->element_dtype);
-        return;
+/** Writes @p count @p values times @p multiplier into @p saturated, clamped to @p limit in
+ *  magnitude so finite inputs never overflow to infinity, and NaN stays NaN. */
+NUMKONG_INLINE void nk_block_saturate_f32_serial_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
+                                                  nk_f32_t limit, nk_f32_t *saturated) {
+    for (nk_size_t index = 0; index < count; ++index) {
+        nk_f32_t const value = values[index] * multiplier;
+        saturated[index] = value > limit ? limit : (value < -limit ? -limit : value);
     }
+}
 
-    nk_size_t from_block = from_plain ? 1u : from_format->block_size;
-    nk_size_t to_block = to_plain ? 1u : to_format->block_size;
-    nk_size_t chunk = from_block > to_block ? from_block : to_block; // LCM of {16, 32, 1}
-
-    // Global multipliers (NVFP4 tensor-scale). Absent → identity.
-    nk_f32_t from_tensor_scale_f32 = 1.0f;
-    if (from_tensor_scale != NUMKONG_NULL && !from_plain && from_format->tensor_scale_dtype == nk_f32_k)
-        from_tensor_scale_f32 = *from_tensor_scale;
-
-    // If a non-plain destination has a zero-initialised tensor_scale pointer, derive it from the tensor
-    // amax so block scales stay within the scale dtype's range (NVFP4 calibration convention).
-    nk_f32_t to_tensor_scale_f32 = 1.0f;
-    int to_has_tensor_scale = (!to_plain && to_tensor_scale != NUMKONG_NULL &&
-                               to_format->tensor_scale_dtype == nk_f32_k);
-    if (to_has_tensor_scale) {
-        to_tensor_scale_f32 = *to_tensor_scale;
-        if (to_tensor_scale_f32 == 0.0f) {
-            nk_f32_t tensor_amax = 0.0f;
-            // Scan source (may be plain or block-scaled) to find tensor_scale amax.
-            for (nk_size_t i = 0; i < count; i += from_block) {
-                nk_f32_t block_f32[32];
-                nk_size_t block_count = (i + from_block <= count) ? from_block : (count - i);
-                nk_size_t from_offset_bits = i * nk_dtype_bits(from_format->element_dtype);
-                void const *src = (nk_u8_t const *)from + (from_offset_bits / NUMKONG_BITS_PER_BYTE);
-                nk_cast_elementwise_serial_(src, from_format->element_dtype, block_count, block_f32, nk_f32_k);
-                nk_f32_t src_scale = 1.0f;
-                if (!from_plain) {
-                    nk_u8_t raw = from_scales[i / from_block];
-                    src_scale = nk_block_scaled_decode_scale_serial_(raw, from_format->scale_dtype) *
-                                from_tensor_scale_f32;
-                }
-                for (nk_size_t k = 0; k < block_count; ++k) {
-                    nk_f32_t v = block_f32[k] * src_scale;
-                    nk_f32_t a = v < 0 ? -v : v;
-                    if (a > tensor_amax) tensor_amax = a;
-                }
-            }
-            // NVFP4 spec: tensor_scale = tensor_amax / (element_max × scale_max)
-            nk_f32_t element_max = nk_element_max_representable_serial_(to_format->element_dtype);
-            nk_f32_t scale_max = (to_format->scale_dtype == nk_ue4m3_k) ? 448.0f : 1.0f;
-            to_tensor_scale_f32 = tensor_amax > 0 ? tensor_amax / (element_max * scale_max) : 1.0f;
-            *to_tensor_scale = to_tensor_scale_f32;
-        }
+/** Raises @p amax to the largest magnitude among @p count @p values, skipping NaNs. */
+NUMKONG_INLINE nk_f32_t nk_tensor_amax_f32_serial_(nk_f32_t const *values, nk_size_t count, nk_f32_t amax) {
+    for (nk_size_t index = 0; index < count; ++index) {
+        nk_f32_t const magnitude = values[index] < 0 ? -values[index] : values[index];
+        amax = magnitude > amax ? magnitude : amax;
     }
+    return amax;
+}
 
-    nk_f32_t scratch[32]; // max block_size
-    nk_size_t from_bits_per_element = nk_dtype_bits(from_format->element_dtype);
-    nk_size_t to_bits_per_element = nk_dtype_bits(to_format->element_dtype);
+/** Multiplies @p count values of one MX block by its UE8M0 @p scale. */
+NUMKONG_INLINE void nk_mx_block_to_f32_serial_(nk_f32_t *values, nk_size_t count, nk_u8_t const *scale) {
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scale, &multiplier);
+    nk_block_scale_f32_serial_(values, count, multiplier);
+}
 
-    for (nk_size_t chunk_start = 0; chunk_start < count; chunk_start += chunk) {
-        nk_size_t chunk_count = (chunk_start + chunk <= count) ? chunk : (count - chunk_start);
-
-        // Decode the source chunk into scratch[0..chunk_count) as f32.
-        if (from_plain) {
-            void const *src = (nk_u8_t const *)from + (chunk_start * from_bits_per_element / NUMKONG_BITS_PER_BYTE);
-            nk_cast_elementwise_serial_(src, from_format->element_dtype, chunk_count, scratch, nk_f32_k);
-        }
-        else {
-            for (nk_size_t b = 0; b < chunk_count; b += from_block) {
-                nk_size_t valid = (chunk_count - b) < from_block ? (chunk_count - b) : from_block;
-                nk_size_t block_idx = (chunk_start + b) / from_block;
-                nk_u8_t raw = from_scales[block_idx];
-                nk_f32_t scale_f32 = nk_block_scaled_decode_scale_serial_(raw, from_format->scale_dtype) *
-                                     from_tensor_scale_f32;
-                void const *src = (nk_u8_t const *)from +
-                                  ((chunk_start + b) * from_bits_per_element / NUMKONG_BITS_PER_BYTE);
-                nk_cast_elementwise_serial_(src, from_format->element_dtype, valid, scratch + b, nk_f32_k);
-                for (nk_size_t k = 0; k < valid; ++k) scratch[b + k] *= scale_f32;
-            }
-        }
-
-        // Encode scratch[0..chunk_count) as f32 into the destination chunk.
-        if (to_plain) {
-            void *dst = (nk_u8_t *)to + (chunk_start * to_bits_per_element / NUMKONG_BITS_PER_BYTE);
-            nk_cast_elementwise_serial_(scratch, nk_f32_k, chunk_count, dst, to_format->element_dtype);
-        }
-        else {
-            nk_f32_t element_max = nk_element_max_representable_serial_(to_format->element_dtype);
-            for (nk_size_t b = 0; b < chunk_count; b += to_block) {
-                nk_size_t valid = (chunk_count - b) < to_block ? (chunk_count - b) : to_block;
-                // amax over the valid lanes only (the trailing block may be partial; NaN propagates).
-                nk_f32_t block_amax = nk_block_amax_f32_serial_(scratch + b, valid);
-                nk_u8_t raw = nk_block_scaled_encode_scale_serial_(block_amax, element_max, to_tensor_scale_f32,
-                                                                   to_format->scale_dtype);
-                nk_size_t block_idx = (chunk_start + b) / to_block;
-                to_scales[block_idx] = raw;
-                // Recover the exact effective scale after rounding to apply the reciprocal.
-                nk_f32_t effective_scale = nk_block_scaled_decode_scale_serial_(raw, to_format->scale_dtype) *
-                                           to_tensor_scale_f32;
-                nk_f32_t reciprocal = effective_scale > 0 ? (1.0f / effective_scale) : 0.0f;
-                nk_f32_t encoded_scratch[32];
-                for (nk_size_t k = 0; k < valid; ++k) encoded_scratch[k] = scratch[b + k] * reciprocal;
-                void *dst = (nk_u8_t *)to + ((chunk_start + b) * to_bits_per_element / NUMKONG_BITS_PER_BYTE);
-                // Write only the valid elements: the elements buffer is sized for `count` (rounded to
-                // bytes), not whole blocks, so writing a full to_block on a partial tail overflows.
-                /* Saturate to element_max: finite inputs must not overflow to +/-inf (E5M2 has inf; OCP SAT). */
-                for (nk_size_t saturate_index = 0; saturate_index < valid; ++saturate_index) {
-                    if (encoded_scratch[saturate_index] > element_max) encoded_scratch[saturate_index] = element_max;
-                    else if (encoded_scratch[saturate_index] < -element_max)
-                        encoded_scratch[saturate_index] = -element_max;
-                }
-                nk_cast_elementwise_serial_(encoded_scratch, nk_f32_k, valid, dst, to_format->element_dtype);
-            }
-        }
+/** Multiplies @p count values, at most two NVFP4 blocks, by each block's UE4M3 scale from @p scales
+ *  and by @p tensor_scale. */
+NUMKONG_INLINE void nk_nvfp4_blocks_to_f32_serial_(nk_f32_t *values, nk_size_t count, nk_u8_t const *scales,
+                                                   nk_f32_t tensor_scale) {
+    for (nk_size_t block = 0; block < count; block += 16) {
+        nk_f32_t multiplier;
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &multiplier);
+        nk_block_scale_f32_serial_(values + block, count - block < 16 ? count - block : 16, multiplier * tensor_scale);
     }
+}
+
+/** Picks the UE8M0 @p scale of one MX block from its amax and @p element_max, then writes the
+ *  values over that scale into @p saturated, clamped to @p element_max in magnitude. */
+NUMKONG_INLINE void nk_f32_to_mx_block_serial_(nk_f32_t const *values, nk_size_t count, nk_f32_t element_max,
+                                               nk_u8_t *scale, nk_f32_t *saturated) {
+    nk_f32_t effective_scale;
+    *scale = nk_f32_block_amax_to_ue8m0_serial_(nk_block_amax_f32_serial_(values, count), element_max);
+    nk_ue8m0_to_f32_serial_(scale, &effective_scale);
+    nk_block_saturate_f32_serial_(values, count, effective_scale > 0 ? 1.0f / effective_scale : 0.0f, element_max,
+                                  saturated);
+}
+
+/** Picks the UE4M3 scale of each of at most two NVFP4 blocks from its amax and @p tensor_scale,
+ *  then writes the values over both scales into @p saturated, clamped to 6 in magnitude. */
+NUMKONG_INLINE void nk_f32_to_nvfp4_blocks_serial_(nk_f32_t const *values, nk_size_t count, nk_f32_t tensor_scale,
+                                                   nk_u8_t *scales, nk_f32_t *saturated) {
+    for (nk_size_t block = 0; block < count; block += 16) {
+        nk_size_t const block_count = count - block < 16 ? count - block : 16;
+        nk_f32_t const target = nk_block_amax_f32_serial_(values + block, block_count) / 6.0f / tensor_scale;
+        nk_f32_t effective_scale;
+        nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
+        effective_scale *= tensor_scale;
+        nk_block_saturate_f32_serial_(values + block, block_count, effective_scale > 0 ? 1.0f / effective_scale : 0.0f,
+                                      6.0f, saturated + block);
+    }
+}
+
+NUMKONG_INLINE void nk_nvfp4_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_f32_t tensor_scale,
+                                                  nk_size_t start, nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index + 2 <= valid; index += 2)
+        nk_e2m1x2_to_f32x2_serial_((nk_e2m1x2_t const *)codes + (start + index) / 2, values + index);
+    nk_nvfp4_blocks_to_f32_serial_(values, valid, scales + start / 16, tensor_scale);
+}
+
+NUMKONG_INLINE void nk_f32_to_nvfp4_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                  nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_f32_t saturated[32];
+    nk_f32_to_nvfp4_blocks_serial_(values, valid, tensor_scale, scales + start / 16, saturated);
+    for (nk_size_t index = 0; index + 2 <= valid; index += 2)
+        nk_f32x2_to_e2m1x2_serial_(saturated + index, (nk_e2m1x2_t *)codes + (start + index) / 2);
+}
+
+NUMKONG_INLINE void nk_mxfp4_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                  nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index + 2 <= valid; index += 2)
+        nk_e2m1x2_to_f32x2_serial_((nk_e2m1x2_t const *)codes + (start + index) / 2, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp4_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                  nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 6.0f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index + 2 <= valid; index += 2)
+        nk_f32x2_to_e2m1x2_serial_(saturated + index, (nk_e2m1x2_t *)codes + (start + index) / 2);
+}
+
+NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                      nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_e2m3_to_f32_serial_((nk_e2m3_t const *)codes + start + index, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                      void *codes, nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 7.5f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_f32_to_e2m3_serial_(saturated + index, (nk_e2m3_t *)codes + start + index);
+}
+
+NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                      nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_e3m2_to_f32_serial_((nk_e3m2_t const *)codes + start + index, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                      void *codes, nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 28.0f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_f32_to_e3m2_serial_(saturated + index, (nk_e3m2_t *)codes + start + index);
+}
+
+NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                      nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_e4m3_to_f32_serial_((nk_e4m3_t const *)codes + start + index, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                      void *codes, nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 448.0f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_f32_to_e4m3_serial_(saturated + index, (nk_e4m3_t *)codes + start + index);
+}
+
+NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                      nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_e5m2_to_f32_serial_((nk_e5m2_t const *)codes + start + index, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                      void *codes, nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 57344.0f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_f32_to_e5m2_serial_(saturated + index, (nk_e5m2_t *)codes + start + index);
+}
+
+NUMKONG_INLINE void nk_mxint8_codes_to_f32_serial_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                   nk_size_t valid, nk_f32_t *values) {
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_i8_to_f32_serial_((nk_i8_t const *)codes + start + index, values + index);
+    nk_mx_block_to_f32_serial_(values, valid, scales + start / 32);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxint8_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                   void *codes, nk_u8_t *scales) {
+    nk_f32_t saturated[32];
+    nk_f32_to_mx_block_serial_(values, valid, 127.0f, scales + start / 32, saturated);
+    for (nk_size_t index = 0; index < valid; ++index)
+        nk_f32_to_i8_serial_(saturated + index, (nk_i8_t *)codes + start + index);
 }
 
 #if NUMKONG_TARGET_SERIAL
@@ -2864,12 +2847,74 @@ NUMKONG_OUTLINED void nk_cast_block_scaled_through_f32_serial_(                 
 NUMKONG_API nk_status_t nk_cast_serial(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                        nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    nk_block_scaled_format_t from_format = nk_block_scaled_format_of_dtype(from_dtype);
-    nk_block_scaled_format_t to_format = nk_block_scaled_format_of_dtype(to_dtype);
+    if (!nk_dtype_is_block_scaled(from_dtype) && !nk_dtype_is_block_scaled(to_dtype)) {
+        nk_cast_elementwise_serial_(from, from_dtype, count, to, to_dtype);
+        return nk_success_k;
+    }
     nk_cast_operand_t const source = nk_cast_operand_serial_(from_dtype, from),
                             target = nk_cast_operand_serial_(to_dtype, to);
-    nk_cast_block_scaled_through_f32_serial_(source.codes, source.scales, source.tensor_scale, &from_format,
-                                             target.codes, target.scales, target.tensor_scale, &to_format, count);
+    nk_f32_t const from_tensor_scale = source.tensor_scale != NUMKONG_NULL ? *source.tensor_scale : 1.0f;
+    nk_f32_t to_tensor_scale = target.tensor_scale != NUMKONG_NULL ? *target.tensor_scale : 1.0f;
+    nk_f32_t values[32], tensor_amax = 0.0f;
+    // A zero NVFP4 tensor scale is derived first: the source amax over E2M1's 6 times UE4M3's 448
+    for (int measuring = to_tensor_scale == 0.0f; measuring >= 0; --measuring) {
+        for (nk_size_t start = 0; start < count; start += 32) {
+            nk_size_t const valid = count - start < 32 ? count - start : 32;
+            switch (from_dtype) {
+            case nk_nvfp4_k:
+                nk_nvfp4_codes_to_f32_serial_(source.codes, source.scales, from_tensor_scale, start, valid, values);
+                break;
+            case nk_mxfp4_k: nk_mxfp4_codes_to_f32_serial_(source.codes, source.scales, start, valid, values); break;
+            case nk_mxfp6e2m3_k:
+                nk_mxfp6e2m3_codes_to_f32_serial_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_mxfp6e3m2_codes_to_f32_serial_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_mxfp8e4m3_codes_to_f32_serial_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_mxfp8e5m2_codes_to_f32_serial_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxint8_k: nk_mxint8_codes_to_f32_serial_(source.codes, source.scales, start, valid, values); break;
+            default:
+                nk_cast_elementwise_serial_(
+                    (nk_u8_t const *)from + start * nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE, from_dtype,
+                    valid, values, nk_f32_k);
+                break;
+            }
+            if (measuring) {
+                tensor_amax = nk_tensor_amax_f32_serial_(values, valid, tensor_amax);
+                continue;
+            }
+            switch (to_dtype) {
+            case nk_nvfp4_k:
+                nk_f32_to_nvfp4_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
+            case nk_mxfp4_k: nk_f32_to_mxfp4_codes_serial_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxfp6e2m3_k:
+                nk_f32_to_mxfp6e2m3_codes_serial_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_f32_to_mxfp6e3m2_codes_serial_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_f32_to_mxfp8e4m3_codes_serial_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_f32_to_mxfp8e5m2_codes_serial_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxint8_k: nk_f32_to_mxint8_codes_serial_(values, start, valid, target.codes, target.scales); break;
+            default:
+                nk_cast_elementwise_serial_(values, nk_f32_k, valid,
+                                            (nk_u8_t *)to + start * nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE,
+                                            to_dtype);
+                break;
+            }
+        }
+        if (measuring) to_tensor_scale = *target.tensor_scale = tensor_amax > 0 ? tensor_amax / (6.0f * 448.0f) : 1.0f;
+    }
     return nk_success_k;
 }
 

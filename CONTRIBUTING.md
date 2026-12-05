@@ -2,13 +2,27 @@
 
 To keep the quality of the code high, we follow the [coding style and conventions](https://github.com/ashvardanian/ashvardanian/blob/master/CONTRIBUTING.md) shared across multiple projects — covering Git history, C++ and Python formatting, dependency management, and documentation.
 
+## Bugs First
+
+The most useful contributions, in order:
+
+- __A reproducible bug report:__ the smallest input that fails, the exact version and build, the hardware, and what you expected.
+- __A bug fix__ with the test that catches it.
+- __A feature request__ that describes the problem you face.
+
+Features, refactors and "improvements" come last, and only after we agree on a design in an issue.
+NumKong keeps one design language across its kernels, C interface and bindings, and code written before that conversation rarely fits it.
+
 ## Directory Tree
+
+Each line below names a path and the layer or binding it holds:
 
 ```
 c/numkong/                The C interface: one .h per kernel family with its dispatch points, types and capabilities
-include/numkong/          Core C++ templates, like tensors, vectors and matrices, and the GPU runtimes
+include/numkong/          The C kernels, CUDA C and MSL, and the GPU runtimes
+include/numkong/*.hpp     The containers of numkong::types: types, memory, vector, tensor, matrix and packed
 include/numkong/*/        Kernels, one file per CPU or GPU capability — serial, haswell, neon, sme, rvv, ampere, etc.
-cpp/numkong/              The C++ interface over the C one: one .hpp per kernel family
+cpp/numkong/              The verbs of numkong::cpp: one .hpp per kernel family, plus devices, random and the numkong.hpp umbrella
 src/                      Library units: per-family dispatch points, per-capability kernels, binding thread pools
 probes/                   One compile probe per capability, `<capability>.c`, which CMake runs for every binding
 test/                     C++ precision tests — see test/README.md
@@ -20,6 +34,16 @@ swift/                    Swift Package Manager bindings
 golang/                   Go cgo bindings
 cmake/                    The ISA probe module, the package config, and cross-compilation toolchain files
 ```
+
+A file never includes both a library's SDK umbrella `<X/X.hpp>` and its native umbrella `<X.hpp>`, for this library and every sibling, and nothing under `include/` includes a header that resolves under `cpp/`; C headers are the ABI every SDK sits on, so they are free everywhere. `.githooks/pre-commit` refuses both.
+
+Each kernel library, such as NumKong or StringZilla, keeps its containers in `include/<lib>/*.hpp` behind its `::types` target, which links only the C ABI, carries no define, includes no kernel and calls nothing the library exports.
+Each engine keeps its templates in `include/<lib>/`, which its `::header` target names.
+ForkUnion and SmashTable define nothing for header-only builds, so their `::header` is also their container layer.
+Every operation one of a library's kernels backs is a verb under `cpp/`, which links the library, calls only `_best` exports and includes only C and `::types` headers.
+No relative header path sits in two of `c/`, `include/` and `cpp/`.
+A product's `include/` takes a sibling's `::types` and C headers, never its `cpp/` verbs, and no binding calls a `_serial` kernel.
+`.githooks/pre-commit` refuses each of these.
 
 ## C and C++
 
@@ -44,8 +68,9 @@ Machine-specific settings, like a compiler path, belong in an untracked `CMakeUs
 | `NUMKONG_BUILD_PYTHON`        | `OFF`               | Compile the CPython extension, as `pip install .` does through scikit-build   |
 | `NUMKONG_BUILD_NODE`          | `OFF`               | Compile the Node addon, as `npm run build-native` does through `cmake-js`     |
 | `NUMKONG_BUILD_SWIFT`         | `OFF`               | Package the static library for SwiftPM, as the `swift` preset does            |
-| `NUMKONG_BUILD_SHARED`        | `ON`, if top-level  | Compile dynamic library                                                       |
+| `NUMKONG_BUILD_LIBRARIES`     | `ON`, if top-level  | Build and install the static and shared libraries by default                  |
 | `NUMKONG_INSTALL`             | `ON`, if top-level  | Install headers, libraries, and the CMake package files                       |
+| `NUMKONG_INSTALL_HEADER`      | `OFF`               | Also install the kernels of `include/numkong/<family>/` and `numkong::header` |
 | `NUMKONG_BUILD_SANITIZERS`    | `off`               | Instrument the build with `address`, plus UBSan, or `thread`                  |
 | `NUMKONG_WERROR`              | `OFF`               | Treat warnings as errors, as the `check` preset does                          |
 | `NUMKONG_CUDA_ARCH`           | empty, for no CUDA  | NVIDIA code: `all` for the release set, `native`, or one like `100f`          |
@@ -58,7 +83,9 @@ Machine-specific settings, like a compiler path, belong in an untracked `CMakeUs
 | `NUMKONG_COMPARE_TO_CUVS`     | `OFF`               | Include cuVS distances into CUDA benchmarks, from `NUMKONG_CUVS_ROOTS`        |
 | `NUMKONG_MARCH`               | `$NUMKONG_MARCH`    | The floor: `x86-64-v3`, a CPU, the host's `native`, or a WASM `v128relaxed`   |
 | `NUMKONG_MULTIVERSIONED`      | `ON`                | `OFF` keeps one kernel per operation, the best the floor implies              |
-| `NUMKONG_TARGET_<CAPABILITY>` | its probe's verdict | `0` drops a capability, and `1` keeps one only where its probe compiles       |
+| `NUMKONG_FAMILIES`            | every family        | Kernel families to compile; `scalar` and `cast` always compile                |
+| `NUMKONG_DTYPES`              | every dtype         | Dtypes to compile kernels for; left-out ones answer `nk_unsupported_k`        |
+| `NUMKONG_TARGET_<CAPABILITY>` | its probe's verdict | `0` drops a capability, `1` keeps one where its probe compiles                |
 
 Every binding builds the static library through this `CMakeLists.txt`, or links one it built, so CMake is the one place that probes which capabilities the toolchain builds.
 Each capability's probe, `probes/<capability>.c`, calls one of its kernels, compiled header-only at the baseline flags as the library compiles it.
@@ -78,25 +105,35 @@ Units calling capability kernels link `numkong::cpu_capabilities_compiled`, the 
 Each CPU capability's flags for a unit compiled whole for it are cached as `numkong_target_<capability>_flags`, and each GPU capability's architectures as `numkong_target_<capability>_architectures`.
 Six words name what the build and the runtime know of a capability:
 
-| Word       | Question                                                      | When                                                                  | Scope                         |
-| :--------- | :------------------------------------------------------------ | :-------------------------------------------------------------------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure, as CMake compiles `probes/<capability>.c`                  | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile, as `NUMKONG_TARGET_<CAPABILITY>`                             | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile, from predefined macros, and at runtime where no OS is asked  | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime, as `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime, as `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime, `detected` and `compiled` at once, less a refused AMX grant  | The device                    |
+| Word       | Question                                                      | When       | Scope                         |
+| :--------- | :------------------------------------------------------------ | :--------- | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile²   | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile³   | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴   | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime⁵   | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime⁶   | The device                    |
+
+> ¹ As CMake compiles `probes/<capability>.c`.
+> ² As `NUMKONG_TARGET_<CAPABILITY>`.
+> ³ From predefined macros, and at runtime where no OS is asked.
+> ⁴ As `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report.
+> ⁵ As `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report.
+> ⁶ `detected` and `compiled` at once, less a refused AMX grant.
 
 Each binding hands CMake its options its own way:
 
 | Binding | Builds                                            | Passing another option                                           |
 | :------ | :------------------------------------------------ | :--------------------------------------------------------------- |
-| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all`            |
-| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` for `NUMKONG_ROCM_ARCH` |
+| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_MARCH=native`             |
+| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` or `metal`              |
 | Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`               |
 | Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static`  |
 | Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                   |
 | WASM    | the `wasm*_emscripten` and `wasm32_wasi*` presets | `cmake --preset wasm32_wasi -D NUMKONG_MARCH=v128relaxed`        |
+
+A Python CUDA build that names its architecture in the environment, as `NUMKONG_CUDA_ARCH=all pip install .`, selects CMake 4.4 by itself.
+Passed as a config setting instead, the architecture needs that floor named beside it: `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all -C 'cmake.version=>=4.4'`.
 
 Rust links an archive CMake already built when `NUMKONG_LIBRARY_DIR` names its directory, and Go always does.
 On WebAssembly, `build.rs` hands CMake the toolchain the Rust target needs and the SIMD capability its target features declare, as [rust/README.md](rust/README.md#webassembly) lists.
@@ -130,34 +167,41 @@ The resulting artifact bakes host-specific instructions into scaffolding code an
 
 ### Compiler Requirements
 
-| ISA Family                              | GCC | Clang | AppleClang     |        MSVC |
-| :-------------------------------------- | --: | ----: | :------------- | ----------: |
-| Base — serial, NEON, AVX2               |  9+ |   10+ | Any            |       2019+ |
-| Float16 — NEONHalf, Sapphire FP16, Zvfh | 12+ |   16+ | Any            | 2022 17.14+ |
-| AVX-512 — Skylake, Ice Lake             |  9+ |   10+ | …              |       2019+ |
-| AVX-512BF16 — Genoa                     | 12+ |   16+ | …              | 2022 17.14+ |
-| Intel AMX — Sapphire, Granite           | 14+ |   18+ | …              | 2022 17.14+ |
-| Arm SME                                 | 14+ |   18+ | 16+ / Xcode 16 |           … |
-| RISC-V Vector — RVV 1.0                 | 16+ |   17+ | …              |           … |
-| RVV + Zvfh/Zvfbfwma/Zvbb                | 16+ |   18+ | …              |           … |
+| ISA Family                        | GCC | Clang | AppleClang |  MSVC |
+| :-------------------------------- | --: | ----: | :--------- | ----: |
+| Base — serial, NEON, AVX2         | 15+ |   22+ | Xcode 26+  | 2026+ |
+| Float16 — NEONHalf, Sapphire FP16 | 15+ |   22+ | Xcode 26+  | 2026+ |
+| AVX-512 — Skylake, Ice Lake       | 15+ |   22+ | …          | 2026+ |
+| AVX-512BF16 — Genoa               | 15+ |   22+ | …          | 2026+ |
+| Intel AMX — Sapphire, Granite     | 15+ |   22+ | …          | 2026+ |
+| Arm SME                           | 15+ |   22+ | Xcode 26+  |     … |
+| RISC-V Vector — RVV 1.0           | 16+ |   22+ | …          |     … |
+| RVV + Zvfh/Zvfbfwma/Zvbb          | 16+ |   22+ | …          |     … |
+| LoongArch LASX                    | 15+ |     … | …          |     … |
+| POWER9 VSX                        | 15+ |     … | …          |     … |
+| POWER10 MMA                       | 15+ |     … | …          |     … |
 
-NumKong builds with GCC 13, Clang 18, Apple Clang 16, MSVC 19.40 or newer.
-On Ubuntu 24.04 the default packages are enough:
+NumKong builds with GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
+On Ubuntu 26.04, whose CMake is 4.2, take the compilers from the default packages and CMake from pip:
 
 ```sh
-sudo apt install gcc g++
+sudo apt install gcc g++ ninja-build
+pip install cmake
 ```
 
 ### Cross-Compilation
 
-NumKong ships 12 toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
+NumKong ships its toolchain files in `cmake/`, each named `toolchain-<name>.cmake`.
 Tests and benchmarks run transparently under QEMU via `CMAKE_CROSSCOMPILING_EMULATOR`.
 Targets with a `qemu-*` emulator additionally require `qemu-user`.
 
 | Target                  | Toolchain             | Emulator                      | Prerequisites                                |
 | :---------------------- | :-------------------- | :---------------------------- | :------------------------------------------- |
-| ARM64 Linux             | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
-| RISC-V 64 LLVM          | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 21+, `gcc-riscv64-linux-gnu`           |
+| ARM64 Linux LLVM        | `aarch64-llvm`        | `qemu-aarch64 -cpu max`       | Clang 22+, `gcc-aarch64-linux-gnu`           |
+| ARM64 Linux GCC         | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
+| ARMv7 Linux GCC         | `armv7-gnu`           | …                             | `gcc-arm-linux-gnueabihf`                    |
+| RISC-V 64 LLVM          | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 22+, `gcc-riscv64-linux-gnu`           |
 | RISC-V 64 GCC           | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
 | ppc64le Linux           | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |
 | LoongArch 64            | `loongarch64-gnu`     | `qemu-loongarch64 -cpu la464` | `gcc-loongarch64-linux-gnu`                  |
@@ -182,7 +226,7 @@ Set `NUMKONG_IN_QEMU=1` to shrink test shapes under emulation, and in Python the
 __ARM64 Linux__
 
 ```sh
-cmake -B build_arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-gnu.cmake -DNUMKONG_BUILD_TEST=1
+cmake -B build_arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-llvm.cmake -DNUMKONG_BUILD_TEST=1
 cmake --build build_arm64 --parallel
 NUMKONG_IN_QEMU=1 ctest --test-dir build_arm64 # runs under qemu-aarch64 -cpu max
 ```
@@ -338,6 +382,7 @@ git ls-files '*.h' '*.c' '*.hpp' '*.cpp' | xargs clang-format -i # Use Clang For
 Tests call the public surface: the C ABI and its dispatch points first, and the C++ wrappers for what C cannot reach; the Python module and the Rust crate are tested through what they export.
 The few private includes are listed under [Private Surface Waivers](#private-surface-waivers), each with what the public surface lacks.
 A kernel is never its own oracle, and inputs are never drawn through the kernels under test; each result is held to a serial reference in a wider type, as [test/README.md](test/README.md#reference-baselines) explains.
+Tests never read a library's internal layouts, and each family's oracle is the `<verb>_reference` beside it, never a serial kernel or a helper named `_oracle`, `_naive` or `_golden`.
 Oracles never compile out: tests hold no `assert`, and every test unit opens with `#undef NDEBUG // ! A test's oracle must stay live in every build`.
 Benchmarks never include `test/`, each tree keeps its own harness, and neither uses a test or benchmark framework.
 One binary carries every vendor's shard, and the device is chosen at runtime, as [Devices](#devices) explains.
@@ -350,6 +395,8 @@ Checks fire on worker threads, inside helpers and in device wrappers as well as 
 A debugger reads it from a core dump as `p test_run`, and the crash handlers print the case in progress before the backtrace.
 
 ### Running
+
+Configure, build and test the `debug` preset, which compiles with Clang and AddressSanitizer:
 
 ```sh
 cmake --preset debug                    # Clang with AddressSanitizer
@@ -408,31 +455,38 @@ The Rust tests run as `cargo test`, with the default features, `--features std` 
 
 Each setting is an environment variable, and in the C++ runner a `--name` flag of the same name overrides it, as `--scale 0.1` or `--filter='^dot\.'`:
 
-| Variable                      | Flag                    | Default     | Meaning                                                                                       |
-| :---------------------------- | :---------------------- | :---------- | :-------------------------------------------------------------------------------------------- |
-| `NUMKONG_SEED`                | `--seed`                | `42`        | Any unsigned 64-bit seed, or `random` to draw one, which a run prints                         |
-| `NUMKONG_SCALE`               | `--scale`               | `1`         | Multiplier for the work of every randomized case; Python repeats each `round(10·scale)` times |
-| `NUMKONG_FILTER`              | `--filter`              | unset       | C++ only: regex searched in case labels and benchmark rows                                    |
-| `NUMKONG_DEVICES`             | `--devices`             | auto        | C++ only: comma-separated `backend:ordinal` devices, for example `cuda:0,rocm:1`              |
-| `NUMKONG_TRAP_ON_FAILURE`     | `--trap-on-failure`     | `0`         | C++ only: raises `SIGTRAP` at the first failed check, to stop there under a debugger          |
-| `NUMKONG_NO_SKIPS`            | `--no-skips`            | `0`         | C++ only: exits with 3 when any case skipped, for runners that must cover everything          |
-| `NUMKONG_TIME_LIMIT`          | `--time-limit`          | `1s`        | C++ only: randomized trials per case, like `200ms`, `1s` or `2m`                              |
-| `NUMKONG_ASSERT`              | `--assert`              | `1`         | C++ only: `0` reports a case's statistics without failing it                                  |
-| `NUMKONG_DIMS`                | `--dims`                | `1536`      | Vector dimensions for dot and spatial tests; C++ runs the first, Python 19 sizes by default   |
-| `NUMKONG_CURVED_DIMS`         | `--curved-dims`         | `64`        | Vector dimensions for curved tests; Python samples 5 of `NUMKONG_DIMS` by default             |
-| `NUMKONG_SPARSE_DIMS`         | `--sparse-dims`         | `256`       | Universe size for sparse tests                                                                |
-| `NUMKONG_SHAPE_POINTS`        | `--shape-points`        | `32`        | Points per cloud for shape tests                                                              |
-| `NUMKONG_DIMS_HEIGHT`         | `--dims-height`         | `1024`      | GEMM M dimensions; Python samples 6 of `NUMKONG_DIMS` by default                              |
-| `NUMKONG_DIMS_WIDTH`          | `--dims-width`          | `128`       | GEMM N dimensions; Python samples 6 of `NUMKONG_DIMS` by default                              |
-| `NUMKONG_DIMS_DEPTH`          | `--dims-depth`          | `1536`      | GEMM K dimensions; Python samples 6 of `NUMKONG_DIMS` by default                              |
-| `NUMKONG_MAX_COORD_ANGLE`     | `--max-coord-angle`     | `180`       | Maximum angle in degrees between geospatial points                                            |
-| `NUMKONG_IN_QEMU`             | `--in-qemu`             | `0`         | Shrinks shapes for emulation, and Python's default scale to `0.3`                             |
-| `NUMKONG_ULP_THRESHOLD_F32`   | `--ulp-threshold-f32`   | `4`         | C++ only: max ULP distance for f32                                                            |
-| `NUMKONG_ULP_THRESHOLD_F16`   | `--ulp-threshold-f16`   | `32`        | C++ only: max ULP distance for f16                                                            |
-| `NUMKONG_ULP_THRESHOLD_BF16`  | `--ulp-threshold-bf16`  | `256`       | C++ only: max ULP distance for bf16                                                           |
-| `NUMKONG_SCALE_THRESHOLD`     | `--scale-threshold`     | `0.02`      | C++ only: max error over the largest reference, for attention                                 |
-| `NUMKONG_RANDOM_DISTRIBUTION` | `--random-distribution` | `lognormal` | C++ only: `uniform`, `lognormal` or `cauchy`                                                  |
-| `NUMKONG_EXPECT_SIMD`         | -                       | `1`         | Python only: `0` skips the check that a SIMD machine's baseline was compiled in               |
+| Variable                      | Flag                    | Default     | Meaning                                                                         |
+| :---------------------------- | :---------------------- | :---------- | :------------------------------------------------------------------------------ |
+| `NUMKONG_SEED`                | `--seed`                | `42`        | Any unsigned 64-bit seed, or `random` to draw one, which a run prints           |
+| `NUMKONG_SCALE`               | `--scale`               | `1`         | Multiplier for the work of every randomized case¹                               |
+| `NUMKONG_FILTER`              | `--filter`              | unset       | C++ only: regex searched in case labels and benchmark rows                      |
+| `NUMKONG_DEVICES`             | `--devices`             | auto        | C++ only: comma-separated `backend:ordinal` devices, like `cuda:0,rocm:1`       |
+| `NUMKONG_TRAP_ON_FAILURE`     | `--trap-on-failure`     | `0`         | C++ only: raises `SIGTRAP` at the first failed check²                           |
+| `NUMKONG_NO_SKIPS`            | `--no-skips`            | `0`         | C++ only: exits with 3 when any case skipped³                                   |
+| `NUMKONG_TIME_LIMIT`          | `--time-limit`          | `1s`        | C++ only: randomized trials per case, like `200ms`, `1s` or `2m`                |
+| `NUMKONG_ASSERT`              | `--assert`              | `1`         | C++ only: `0` reports a case's statistics without failing it                    |
+| `NUMKONG_DIMS`                | `--dims`                | `1536`      | Vector dimensions for dot and spatial tests⁴                                    |
+| `NUMKONG_CURVED_DIMS`         | `--curved-dims`         | `64`        | Vector dimensions for curved tests⁵                                             |
+| `NUMKONG_SPARSE_DIMS`         | `--sparse-dims`         | `256`       | Universe size for sparse tests                                                  |
+| `NUMKONG_SHAPE_POINTS`        | `--shape-points`        | `32`        | Points per cloud for shape tests                                                |
+| `NUMKONG_DIMS_HEIGHT`         | `--dims-height`         | `1024`      | GEMM M dimensions⁶                                                              |
+| `NUMKONG_DIMS_WIDTH`          | `--dims-width`          | `128`       | GEMM N dimensions⁶                                                              |
+| `NUMKONG_DIMS_DEPTH`          | `--dims-depth`          | `1536`      | GEMM K dimensions⁶                                                              |
+| `NUMKONG_MAX_COORD_ANGLE`     | `--max-coord-angle`     | `180`       | Maximum angle in degrees between geospatial points                              |
+| `NUMKONG_IN_QEMU`             | `--in-qemu`             | `0`         | Shrinks shapes for emulation, and Python's default scale to `0.3`               |
+| `NUMKONG_ULP_THRESHOLD_F32`   | `--ulp-threshold-f32`   | `4`         | C++ only: max ULP distance for f32                                              |
+| `NUMKONG_ULP_THRESHOLD_F16`   | `--ulp-threshold-f16`   | `32`        | C++ only: max ULP distance for f16                                              |
+| `NUMKONG_ULP_THRESHOLD_BF16`  | `--ulp-threshold-bf16`  | `256`       | C++ only: max ULP distance for bf16                                             |
+| `NUMKONG_SCALE_THRESHOLD`     | `--scale-threshold`     | `0.02`      | C++ only: max error over the largest reference, for attention                   |
+| `NUMKONG_RANDOM_DISTRIBUTION` | `--random-distribution` | `lognormal` | C++ only: `uniform`, `lognormal` or `cauchy`                                    |
+| `NUMKONG_EXPECT_SIMD`         | -                       | `1`         | Python only: `0` skips the check that a SIMD machine's baseline was compiled in |
+
+> ¹ Python repeats each case `round(10·scale)` times.
+> ² To stop there under a debugger.
+> ³ For runners that must cover everything.
+> ⁴ C++ runs the first, and Python 19 sizes by default.
+> ⁵ Python samples 5 of `NUMKONG_DIMS` by default.
+> ⁶ Python samples 6 of `NUMKONG_DIMS` by default.
 
 A switch is off when unset, empty or `0`, and on otherwise.
 The dimension and GEMM variables take one count or a comma-separated list, like `64,128,256`.
@@ -494,7 +548,7 @@ A benchmark row is named after the kernel it times, which is what `NUMWARS_FILTE
 ### Devices
 
 CMake compiles each vendor's units, `*_cuda.cu`, `*_rocm.hip` and `*_metal.cpp`, into an object library of their own and links them all into the one test binary; a vendor left out compiles its units as plain C++ that define empty entry points.
-Test bodies are templates over the backend, `host_backend_t` or a `device_backend` in `test/harness.hpp`, with the device scenarios in `test/cross_device.hpp`, and the vendor files only bind them.
+Test bodies are templates over the backend, `host_backend_t` in `test/harness.hpp` or a `device_backend` in `test/backend_device.hpp`, with the device scenarios in `test/cross_device.hpp`, and the vendor files only bind them.
 A unit's vendor switches, `NUMKONG_ARCH_CUDA_`, `NUMKONG_ARCH_ROCM_` and `NUMKONG_ARCH_METAL_`, never exclude each other: each vendor gets its own `#if` block, never an `#elif` to another vendor's switch or a switch negated beside another's.
 Compiler predefines, like `__CUDA_ARCH__` or `__HIP_DEVICE_COMPILE__`, describe one compilation and are exempt.
 A unit compiled once per vendor, like `test/shapes_cuda.cu`, which ROCm compiles through an include CMake generates, gives whatever depends on the vendor internal linkage or a vendor name, so the linked shards never define one entity twice.
@@ -504,7 +558,7 @@ A unit compiled once per vendor, like `test/shapes_cuda.cu`, which ROCm compiles
 
 These tests reach past the public surface:
 
-- `test/shapes_metal.cpp` includes `numkong/shapes/metal.h` for `nk_wassersteinprocrustes_slot_bytes_metal_` and the transport slot helpers, which the C ABI does not export.
+- `test/shapes_metal.cpp` includes `numkong/shapes/metal.h` for `nk_wassersteinprocrustes_simdgroup_scratch_bytes_f16_metal_` and the transport scratch helpers, which the C ABI does not export.
 - `rust/cast.rs` calls `nk_cast_best` through FFI in `check_byte_match_c`, to hold the block-scaled casts' bytes against the C kernel fed a hand-built descriptor, which no public call exposes.
 - `rust/capabilities.rs` calls the crate-private `nk_status_t::check` in `statuses_read_their_c_codes`, as the C status codes reach the public API only through the errors they become.
 
@@ -588,6 +642,8 @@ Configuring the CMake build (`cmake -B build ...`) arms the repo's Git hooks (`c
 Bypass knowingly with `git commit --no-verify`.
 
 ## Rust
+
+Test the crate from the repository root, and tune a build to the host only for local runs:
 
 ```sh
 cargo test -p numkong
@@ -681,6 +737,8 @@ sudo docker run --rm -v "$PWD:/workspace" -w /workspace swift:6.4 /bin/bash -cl 
 
 ## Go
 
+Test the module and run its benchmarks from the repository root:
+
 ```sh
 go test ./golang/ # To test
 go test -run=^$ -bench=. -benchmem ./bench/golang/ # To benchmark
@@ -708,6 +766,12 @@ It builds the Swift binaries for that version, stamps every version site and the
 Then it publishes the GitHub release with the binaries attached, marking `X.Y.Z-rc.N` candidates as prereleases.
 Publishing starts every `release-<binding>.yml` at once, and each runs `check-release.sh` before it builds anything, so each registry trusts only its own binding's file.
 
+## Continuous Integration
+
+CI rows run inside the FatWheels images, pinned by digest, which carry every toolchain: see FatWheels' Scope for the vocabulary.
+A row chooses its compiler once, through the image default or `CC` and `CXX`, and never installs a compiler, edits `PATH` or `LD_LIBRARY_PATH` for one, or repeats it as `-D CMAKE_*_COMPILER`.
+This project's own dependencies, such as the bindings' packages, install in its CI or vendor in its build, never in an image.
+
 ## Adding a New Kernel Family
 
 To add a new operation family, for example `foo`:
@@ -715,6 +779,7 @@ To add a new operation family, for example `foo`:
 1. __C header__: create `c/numkong/foo.h`.
    It declares, with `NUMKONG_API`, the dispatch points like `nk_foo_f32_best`, every capability's kernel under its `NUMKONG_TARGET_*` guard, and the finder `nk_foo_find_kernel`.
    It ends with the header-only tail: the capability headers, then a stub per dispatch point and for the finder, each returning `nk_missing_library_k`.
+   It tests no vendor switch: `c/numkong/capabilities.h` and `c/numkong/memory.h` declare every vendor's runtime services unconditionally.
 2. __Kernels per capability__: add `include/numkong/foo/serial.h`, `foo/neon.h`, `foo/haswell.h`, etc.
    Each opens the guards of its capability's shape, listed under [Macro Naming](#macro-naming).
    A kernel never calls another public kernel: logic two kernels share lives in a helper named for what it computes.
@@ -722,7 +787,8 @@ To add a new operation family, for example `foo`:
    Each dtype on each capability has its own body, calling typed helpers directly: never a function pointer, whether a parameter, a typedef or a struct field.
    Compilers inline a pointer argument but not one stored in a struct whose address escapes, which then costs an indirect call per element.
    The public punned kernel types and the `_best` capability lists are the only function pointers.
-   Block-scaled kernels rebase into F32 and fall back to the exact F32 path, never F64.
+   Kernels for types narrower than F32, and every helper and struct they reach, compute in F32 or exact integers, never F64.
+   Block-scaled kernels rebase into F32 and fall back to the exact F32 path.
    Block-scaled kernels meet `nk_accumulation_error_bound` over Σ|aᵢ · bᵢ|, the element products after their scales.
    A reduction accumulates one tier above the narrowest type it reads or writes, F32 for anything narrower than F32 and F64 for F32, and compensates only when input and output are both F64.
    Its element-wise steps run at their input's working precision, and family headers state the reduction type in a `nk_<family>_*_dtype` helper.
@@ -760,11 +826,35 @@ There are two intentional exceptions:
 - `cast`: the family-level `nk_cast_*` kernels follow the same header, list, test, and bench rule, and the scalar conversions are dispatched in `src/dispatch/cast.c` and covered through `test/cast.cpp` and `bench/cast.cpp`.
 - `scalar`: scalar helpers are centrally declared in `c/numkong/scalar.h`, dispatched in `src/dispatch/scalar.c`, and currently do not follow the per-helper `numkong_cpu_test` and `numkong_bench` registration pattern.
 
+## Lean State
+
+A type holds only what it cannot recompute, and names each part for what it holds.
+These rules are shared by every sibling library, and the pre-commit hook enforces each rule that names a check.
+
+- Members are named for what they hold, never for their type.
+  Write `request->call` or `call->kept`, never `call->call` or `file.file`.
+  Checked by `check_self_repeat_access`.
+- Derived state is a method, not a field.
+  A count, mask or capacity that follows from other members is computed when asked, so it can never disagree with them.
+- One fact, one constant.
+  Every `_k` constant states its derivation in its docblock, or says "measured" and where, and no other constant restates it.
+- An owner that never moves holds its parts by value.
+  A pointer is for a part that outlives its owner, moves apart from it, or is shared beyond it.
+- Empty allocators take no bytes.
+  An allocator member is declared `[[no_unique_address]]`, so a container over a stateless allocator is no larger than its own state.
+  Checked by `check_empty_member_bytes`.
+- No wrapper without its own state or invariant.
+  A type that only forwards to one member is a name for that member, so use an alias or a function instead.
+- Concepts are `a_`/`an_` noun phrases.
+  A concept names what satisfies it, as `an_allocator` or `a_task_callback`: `an_` before a vowel sound, singular, with no `is_` or `has_` prefix and no `_concept` or `_t` suffix.
+  Checked by `check_concept_names`.
+
 ## Wording & Styling
 
 A lot of effort goes into keeping the wording and styling of the code consistent.
 Variable names must reflect the __semantic operation__, not just the intrinsic name.
 A `@par Statuses:` block lists only the statuses a function's contract adds, while resource failures, cancellation, deferral and defects are covered once by the categories in the `nk_status_t` docblock.
+Markdown and Rust doc comments never set two code spans side by side; name one in prose and keep one span, as `.githooks/pre-commit` checks.
 
 ### Variable Names & Type Suffixes
 
@@ -865,18 +955,21 @@ A null stream is the default stream of the default device: the calling thread's 
 On the CPU the stream must be null.
 Each of these words has one meaning across the library:
 
-| Word                                             | Meaning                                                                          | Appears as                                                                        |
-| :----------------------------------------------- | :------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- |
-| `cpu`, `cuda`, `rocm`, `metal`                   | A capability group and its baseline bit                                          | Producer, twin and kernel suffix, `c/<group>/`                                    |
-| `simt`                                           | The portable C source CUDA and HIP both compile                                  | `<family>/simt.cuh`, the suffixes `_simt_`, `_simt_t`, `_simt_k`                  |
-| `metal`, as a layer                              | What every Metal tier shares                                                     | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_`                  |
-| `gpu`                                            | Adjective for every GPU group                                                    | `nk_cap_gpus_k`, `nk_missing_gpu_k`                                               |
-| `device`                                         | A processor kernels run on, which a stream belongs to                            | `nk_count_devices_cuda`, `nk_device_memory_mismatch_k`, `nk_device_current_simt_` |
-| `ordinal`                                        | A device's index within its group, as its runtime numbers it                     | Producer parameters only                                                          |
-| `stream`                                         | A `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`, which names its device | The trailing `nk_stream_t stream` of every consumer                               |
-| `unified`                                        | Memory both the host and the stream's device address                             | `nk_memory_allocate_unified_best`                                                 |
-| A capability, like `hopper`, `cdna4` or `apple9` | One bit of a mask                                                                | The last token before the role suffix                                             |
-| `kernel`                                         | A GPU entry point                                                                | `_kernel_`, right after the capability                                            |
+| Word                                             | Meaning                                                      | Appears as                                                       |
+| :----------------------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------- |
+| `cpu`, `cuda`, `rocm`, `metal`                   | A capability group and its baseline bit                      | Suffixes¹, `src/capabilities/<group>.*`                          |
+| `simt`                                           | The portable C source CUDA and HIP both compile              | `<family>/simt.cuh`, suffixes like `_simt_`                      |
+| `metal`, as a layer                              | What every Metal tier shares                                 | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_` |
+| `gpu`                                            | Adjective for every GPU group                                | `nk_cap_gpus_k`, `nk_missing_gpu_k`                              |
+| `device`                                         | A processor kernels run on, which a stream belongs to        | `nk_count_devices_cuda`, `nk_device_current_simt_`               |
+| `ordinal`                                        | A device's index within its group, as its runtime numbers it | Producer parameters only                                         |
+| `stream`                                         | A vendor queue², which names its device                      | The trailing `nk_stream_t stream` of every consumer              |
+| `unified`                                        | Memory both the host and the stream's device address         | `nk_memory_allocate_unified_best`                                |
+| A capability, like `hopper`, `cdna4` or `apple9` | One bit of a mask                                            | The last token before the role suffix                            |
+| `kernel`                                         | A GPU entry point                                            | `_kernel_`, right after the capability                           |
+
+> ¹ Of producers, twins and kernels.
+> ² A `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.
 
 ### Macro Naming
 
@@ -894,12 +987,13 @@ A name without it is a public contract, either a switch you may set or a value y
 | Permission for a liberty                    | `NUMKONG_ALLOW_<LIBERTY>`        | `NUMKONG_ALLOW_ISA_REDIRECT`              |
 | Architecture or GPU runtime                 | `NUMKONG_ARCH_<ARCH>_`           | `NUMKONG_ARCH_X8664_`                     |
 | Operating-system fact                       | `NUMKONG_OS_<OS>_`               | `NUMKONG_OS_LINUX_`                       |
-| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         | `NUMKONG_HAS_MULTIDIMENSIONAL_SUBSCRIPT_` |
+| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         |                                           |
 
 Architectures are spelled as one token each, `X8664`, `X8632`, `ARM64`, `RISCV64`, `PPC64`, `LOONGARCH64`, `S390X` and `WASM`, and GPU architectures `CUDA` and `ROCM`.
 A GPU architecture holds beside the host's architecture in both compiler passes, so it never follows a CPU architecture in an `#elif` chain.
 Metal has no compiler macro on the host side, so its host API is a switch the build sets where it links Metal and Foundation.
-The library also sets `NUMKONG_ARCH_CUDA_` or `NUMKONG_ARCH_ROCM_` for its host-only units, so `src/dispatch/*.c` list the kernels that the `src/capabilities/*.cu` and `src/capabilities/*.hip` units compile.
+The library also sets `NUMKONG_ARCH_CUDA_` or `NUMKONG_ARCH_ROCM_` for its host-only units, so the targets of `src/dispatch/*.c` list the kernels that the `src/capabilities/*.cu` and `src/capabilities/*.hip` units compile.
+CUDA and ROCm code under `c/` and `include/` needs no definition from the library's CMake: a consumer's own nvcc or hipcc unit including `numkong/each/cuda.cuh` builds from the compiler's predefines alone.
 The build passes every unit the same `NUMKONG_TARGET_*` verdicts, so a unit turns off each capability its headers include besides its own, like `src/capabilities/genoa.c` turning off Haswell, Skylake and Icelake, and each kernel is defined in exactly one unit.
 A new cross-capability include needs the same line in the unit, or the link reports the kernels defined twice.
 Each GPU unit compiles only the codes its generation runs.
@@ -911,7 +1005,7 @@ Compiler predefines like `__clang__`, `__GNUC__` and `_MSC_VER` are read raw whe
 Three families guard platform code, each with its own job:
 
 - `NUMKONG_ARCH_<ARCH>_` holds where the platform or its runtime is present.
-  It gates runtime services, detection, intrinsic includes and vendor primitives.
+  It gates detection, intrinsic includes, vendor primitives and the runtime helpers of `cuda.cuh`, `rocm.cuh` and `metal.h`.
   Runtime services are the allocators, memory, streams, events, device counts and enabled masks.
 - `NUMKONG_ARCH_<ARCH>_<NAME>_` holds where a capability's code compiles.
   The unit's flags or its GPU vendor say so, or the build's probe did; it never reads a target.
@@ -940,5 +1034,7 @@ A capability header opens its guards right after its include guard, in one of th
 
 Every `#endif` names its guard, or its first names and `...` where the whole guard would not fit, and no other condition in a capability header tests a platform.
 The one exception is a compiler workaround in `serial.h`, like `defined(__GNUC__)` on `ARM64`.
-The top-level headers and `src/` guard runtime services by `NUMKONG_ARCH_<VENDOR>_`.
+No C ABI header and no host unit of `src/` tests a vendor switch to reach a runtime service.
+CMake compiles `src/capabilities/<vendor>.*` where a vendor is on and `src/missing/<vendor>.c`, answering `nk_missing_gpu_k`, where it is off, so every build exports the same names.
+A header-only unit answers `nk_missing_library_k` from every GPU runtime service, even under nvcc.
 They guard kernel declarations and dispatch entries by `NUMKONG_TARGET_<NAME>`.

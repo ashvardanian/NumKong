@@ -30,6 +30,7 @@
 #include "numkong/cast/skylake.h"   // `nk_partial_load_b32x16_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_moments_chunked_f32_skylake_`
 #include "numkong/dots/serial.h"    // `nk_define_cross_pack_size_`
+#include "numkong/dots/haswell.h"   // transposed packing; Skylake implies Haswell
 
 #if defined(__cplusplus)
 extern "C" {
@@ -181,8 +182,830 @@ NUMKONG_INLINE void nk_dots_reduce_moments_i4_skylake_(nk_i4x2_t const *data, nk
 
 #pragma endregion Norms
 
+#pragma region Transposed Packs and Gradients
+
+/**
+ *  @brief C += A · B over a dB tile of @p rows columns of B, up to 12, by @p depth_live values of
+ *      depth, up to 32: 12 × 2 zmm accumulators, one broadcast of dC and two widened loads of A.
+ *
+ *  Operands as in @c nk_dots_gradients_tile_6x16_bf16_haswell_.
+ */
+NUMKONG_INLINE void nk_dots_gradients_tile_12x32_bf16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                               nk_bf16_t const *a, nk_size_t a_stride,
+                                                               nk_size_t reduction, nk_f32_t *b_gradient,
+                                                               nk_size_t b_gradient_stride, nk_size_t rows,
+                                                               nk_size_t depth_live, nk_size_t reduction_first) {
+    __mmask16 const low_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(depth_live < 16 ? depth_live : 16));
+    __mmask16 const high_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(depth_live > 16 ? depth_live - 16 : 0));
+    // An empty upper mask points at the row's start, so no address forms past a short row
+    nk_size_t const high_offset = depth_live > 16 ? 16 : 0;
+    __m512 c0_low_f32x16 = _mm512_setzero_ps(), c0_high_f32x16 = _mm512_setzero_ps();
+    __m512 c1_low_f32x16 = _mm512_setzero_ps(), c1_high_f32x16 = _mm512_setzero_ps();
+    __m512 c2_low_f32x16 = _mm512_setzero_ps(), c2_high_f32x16 = _mm512_setzero_ps();
+    __m512 c3_low_f32x16 = _mm512_setzero_ps(), c3_high_f32x16 = _mm512_setzero_ps();
+    __m512 c4_low_f32x16 = _mm512_setzero_ps(), c4_high_f32x16 = _mm512_setzero_ps();
+    __m512 c5_low_f32x16 = _mm512_setzero_ps(), c5_high_f32x16 = _mm512_setzero_ps();
+    __m512 c6_low_f32x16 = _mm512_setzero_ps(), c6_high_f32x16 = _mm512_setzero_ps();
+    __m512 c7_low_f32x16 = _mm512_setzero_ps(), c7_high_f32x16 = _mm512_setzero_ps();
+    __m512 c8_low_f32x16 = _mm512_setzero_ps(), c8_high_f32x16 = _mm512_setzero_ps();
+    __m512 c9_low_f32x16 = _mm512_setzero_ps(), c9_high_f32x16 = _mm512_setzero_ps();
+    __m512 c10_low_f32x16 = _mm512_setzero_ps(), c10_high_f32x16 = _mm512_setzero_ps();
+    __m512 c11_low_f32x16 = _mm512_setzero_ps(), c11_high_f32x16 = _mm512_setzero_ps();
+    if (reduction_first) {
+        c0_low_f32x16 = depth_live == 32 ? _mm512_loadu_ps(b_gradient) : _mm512_maskz_loadu_ps(low_m16, b_gradient),
+        c0_high_f32x16 = depth_live == 32 ? _mm512_loadu_ps(b_gradient + 16)
+                                          : _mm512_maskz_loadu_ps(high_m16, b_gradient + high_offset);
+        if (rows > 1)
+            c1_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride)),
+            c1_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + high_offset);
+        if (rows > 2)
+            c2_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride)),
+            c2_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + high_offset);
+        if (rows > 3)
+            c3_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride)),
+            c3_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + high_offset);
+        if (rows > 4)
+            c4_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride)),
+            c4_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + high_offset);
+        if (rows > 5)
+            c5_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride)),
+            c5_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + high_offset);
+        if (rows > 6)
+            c6_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride)),
+            c6_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + high_offset);
+        if (rows > 7)
+            c7_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride)),
+            c7_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + high_offset);
+        if (rows > 8)
+            c8_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride)),
+            c8_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + high_offset);
+        if (rows > 9)
+            c9_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride)),
+            c9_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + high_offset);
+        if (rows > 10)
+            c10_low_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride))
+                                 : _mm512_maskz_loadu_ps(
+                                       low_m16, (nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride)),
+            c10_high_f32x16 = depth_live == 32
+                                  ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + 16)
+                                  : _mm512_maskz_loadu_ps(
+                                        high_m16,
+                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + high_offset);
+        if (rows > 11)
+            c11_low_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride))
+                                 : _mm512_maskz_loadu_ps(
+                                       low_m16, (nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride)),
+            c11_high_f32x16 = depth_live == 32
+                                  ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + 16)
+                                  : _mm512_maskz_loadu_ps(
+                                        high_m16,
+                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + high_offset);
+    }
+    for (nk_size_t step = 0; step < reduction; step++) {
+        nk_bf16_t const *a_step = (nk_bf16_t const *)((nk_byte_t const *)a + step * a_stride);
+        nk_byte_t const *c_gradient_step = (nk_byte_t const *)c_gradient + step * c_gradient_stride;
+        __m512i const a_bits_i16x32 = depth_live == 32
+                                          ? _mm512_loadu_si512(a_step)
+                                          : _mm512_maskz_loadu_epi16(
+                                                (__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned int)depth_live), a_step);
+        __m512 const b_low_f32x16 = _mm512_castsi512_ps(
+            _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(a_bits_i16x32)), 16));
+        __m512 const b_high_f32x16 = _mm512_castsi512_ps(
+            _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm512_extracti64x4_epi64(a_bits_i16x32, 1)), 16));
+        __m512 a_f32x16;
+        a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step));
+        c0_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c0_low_f32x16);
+        c0_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c0_high_f32x16);
+        if (rows > 1) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + sizeof(nk_f32_t)));
+            c1_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c1_low_f32x16);
+            c1_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c1_high_f32x16);
+        }
+        if (rows > 2) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 2 * sizeof(nk_f32_t)));
+            c2_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c2_low_f32x16);
+            c2_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c2_high_f32x16);
+        }
+        if (rows > 3) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 3 * sizeof(nk_f32_t)));
+            c3_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c3_low_f32x16);
+            c3_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c3_high_f32x16);
+        }
+        if (rows > 4) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 4 * sizeof(nk_f32_t)));
+            c4_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c4_low_f32x16);
+            c4_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c4_high_f32x16);
+        }
+        if (rows > 5) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 5 * sizeof(nk_f32_t)));
+            c5_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c5_low_f32x16);
+            c5_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c5_high_f32x16);
+        }
+        if (rows > 6) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 6 * sizeof(nk_f32_t)));
+            c6_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c6_low_f32x16);
+            c6_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c6_high_f32x16);
+        }
+        if (rows > 7) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 7 * sizeof(nk_f32_t)));
+            c7_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c7_low_f32x16);
+            c7_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c7_high_f32x16);
+        }
+        if (rows > 8) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 8 * sizeof(nk_f32_t)));
+            c8_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c8_low_f32x16);
+            c8_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c8_high_f32x16);
+        }
+        if (rows > 9) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 9 * sizeof(nk_f32_t)));
+            c9_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c9_low_f32x16);
+            c9_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c9_high_f32x16);
+        }
+        if (rows > 10) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 10 * sizeof(nk_f32_t)));
+            c10_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c10_low_f32x16);
+            c10_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c10_high_f32x16);
+        }
+        if (rows > 11) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 11 * sizeof(nk_f32_t)));
+            c11_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c11_low_f32x16);
+            c11_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c11_high_f32x16);
+        }
+    }
+    if (depth_live == 32)
+        _mm512_storeu_ps(b_gradient, c0_low_f32x16), _mm512_storeu_ps(b_gradient + 16, c0_high_f32x16);
+    else
+        _mm512_mask_storeu_ps(b_gradient, low_m16, c0_low_f32x16),
+            _mm512_mask_storeu_ps(b_gradient + high_offset, high_m16, c0_high_f32x16);
+    if (rows > 1) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride), c1_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + 16, c1_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride), low_m16, c1_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + high_offset, high_m16,
+                                      c1_high_f32x16);
+    }
+    if (rows > 2) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride), c2_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + 16, c2_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride), low_m16,
+                                  c2_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + high_offset,
+                                      high_m16, c2_high_f32x16);
+    }
+    if (rows > 3) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride), c3_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + 16, c3_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride), low_m16,
+                                  c3_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + high_offset,
+                                      high_m16, c3_high_f32x16);
+    }
+    if (rows > 4) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride), c4_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + 16, c4_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride), low_m16,
+                                  c4_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + high_offset,
+                                      high_m16, c4_high_f32x16);
+    }
+    if (rows > 5) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride), c5_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + 16, c5_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride), low_m16,
+                                  c5_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + high_offset,
+                                      high_m16, c5_high_f32x16);
+    }
+    if (rows > 6) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride), c6_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + 16, c6_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride), low_m16,
+                                  c6_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + high_offset,
+                                      high_m16, c6_high_f32x16);
+    }
+    if (rows > 7) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride), c7_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + 16, c7_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride), low_m16,
+                                  c7_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + high_offset,
+                                      high_m16, c7_high_f32x16);
+    }
+    if (rows > 8) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride), c8_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + 16, c8_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride), low_m16,
+                                  c8_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + high_offset,
+                                      high_m16, c8_high_f32x16);
+    }
+    if (rows > 9) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride), c9_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + 16, c9_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride), low_m16,
+                                  c9_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + high_offset,
+                                      high_m16, c9_high_f32x16);
+    }
+    if (rows > 10) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride), c10_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + 16, c10_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride), low_m16,
+                                  c10_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + high_offset,
+                                      high_m16, c10_high_f32x16);
+    }
+    if (rows > 11) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride), c11_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + 16, c11_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride), low_m16,
+                                  c11_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + high_offset,
+                                      high_m16, c11_high_f32x16);
+    }
+}
+
+/** The F16 twin of @c nk_dots_gradients_tile_12x32_bf16_skylake_, widening A with @c VCVTPH2PS. */
+NUMKONG_INLINE void nk_dots_gradients_tile_12x32_f16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                              nk_f16_t const *a, nk_size_t a_stride,
+                                                              nk_size_t reduction, nk_f32_t *b_gradient,
+                                                              nk_size_t b_gradient_stride, nk_size_t rows,
+                                                              nk_size_t depth_live, nk_size_t reduction_first) {
+    __mmask16 const low_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(depth_live < 16 ? depth_live : 16));
+    __mmask16 const high_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)(depth_live > 16 ? depth_live - 16 : 0));
+    // An empty upper mask points at the row's start, so no address forms past a short row
+    nk_size_t const high_offset = depth_live > 16 ? 16 : 0;
+    __m512 c0_low_f32x16 = _mm512_setzero_ps(), c0_high_f32x16 = _mm512_setzero_ps();
+    __m512 c1_low_f32x16 = _mm512_setzero_ps(), c1_high_f32x16 = _mm512_setzero_ps();
+    __m512 c2_low_f32x16 = _mm512_setzero_ps(), c2_high_f32x16 = _mm512_setzero_ps();
+    __m512 c3_low_f32x16 = _mm512_setzero_ps(), c3_high_f32x16 = _mm512_setzero_ps();
+    __m512 c4_low_f32x16 = _mm512_setzero_ps(), c4_high_f32x16 = _mm512_setzero_ps();
+    __m512 c5_low_f32x16 = _mm512_setzero_ps(), c5_high_f32x16 = _mm512_setzero_ps();
+    __m512 c6_low_f32x16 = _mm512_setzero_ps(), c6_high_f32x16 = _mm512_setzero_ps();
+    __m512 c7_low_f32x16 = _mm512_setzero_ps(), c7_high_f32x16 = _mm512_setzero_ps();
+    __m512 c8_low_f32x16 = _mm512_setzero_ps(), c8_high_f32x16 = _mm512_setzero_ps();
+    __m512 c9_low_f32x16 = _mm512_setzero_ps(), c9_high_f32x16 = _mm512_setzero_ps();
+    __m512 c10_low_f32x16 = _mm512_setzero_ps(), c10_high_f32x16 = _mm512_setzero_ps();
+    __m512 c11_low_f32x16 = _mm512_setzero_ps(), c11_high_f32x16 = _mm512_setzero_ps();
+    if (reduction_first) {
+        c0_low_f32x16 = depth_live == 32 ? _mm512_loadu_ps(b_gradient) : _mm512_maskz_loadu_ps(low_m16, b_gradient),
+        c0_high_f32x16 = depth_live == 32 ? _mm512_loadu_ps(b_gradient + 16)
+                                          : _mm512_maskz_loadu_ps(high_m16, b_gradient + high_offset);
+        if (rows > 1)
+            c1_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride)),
+            c1_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + high_offset);
+        if (rows > 2)
+            c2_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride)),
+            c2_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + high_offset);
+        if (rows > 3)
+            c3_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride)),
+            c3_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + high_offset);
+        if (rows > 4)
+            c4_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride)),
+            c4_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + high_offset);
+        if (rows > 5)
+            c5_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride)),
+            c5_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + high_offset);
+        if (rows > 6)
+            c6_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride)),
+            c6_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + high_offset);
+        if (rows > 7)
+            c7_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride)),
+            c7_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + high_offset);
+        if (rows > 8)
+            c8_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride)),
+            c8_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + high_offset);
+        if (rows > 9)
+            c9_low_f32x16 = depth_live == 32
+                                ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride))
+                                : _mm512_maskz_loadu_ps(low_m16,
+                                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride)),
+            c9_high_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + 16)
+                                 : _mm512_maskz_loadu_ps(
+                                       high_m16,
+                                       (nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + high_offset);
+        if (rows > 10)
+            c10_low_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride))
+                                 : _mm512_maskz_loadu_ps(
+                                       low_m16, (nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride)),
+            c10_high_f32x16 = depth_live == 32
+                                  ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + 16)
+                                  : _mm512_maskz_loadu_ps(
+                                        high_m16,
+                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + high_offset);
+        if (rows > 11)
+            c11_low_f32x16 = depth_live == 32
+                                 ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride))
+                                 : _mm512_maskz_loadu_ps(
+                                       low_m16, (nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride)),
+            c11_high_f32x16 = depth_live == 32
+                                  ? _mm512_loadu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + 16)
+                                  : _mm512_maskz_loadu_ps(
+                                        high_m16,
+                                        (nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + high_offset);
+    }
+    for (nk_size_t step = 0; step < reduction; step++) {
+        nk_f16_t const *a_step = (nk_f16_t const *)((nk_byte_t const *)a + step * a_stride);
+        nk_byte_t const *c_gradient_step = (nk_byte_t const *)c_gradient + step * c_gradient_stride;
+        __m512i const a_bits_i16x32 = depth_live == 32
+                                          ? _mm512_loadu_si512(a_step)
+                                          : _mm512_maskz_loadu_epi16(
+                                                (__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned int)depth_live), a_step);
+        __m512 const b_low_f32x16 = _mm512_cvtph_ps(_mm512_castsi512_si256(a_bits_i16x32));
+        __m512 const b_high_f32x16 = _mm512_cvtph_ps(_mm512_extracti64x4_epi64(a_bits_i16x32, 1));
+        __m512 a_f32x16;
+        a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step));
+        c0_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c0_low_f32x16);
+        c0_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c0_high_f32x16);
+        if (rows > 1) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + sizeof(nk_f32_t)));
+            c1_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c1_low_f32x16);
+            c1_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c1_high_f32x16);
+        }
+        if (rows > 2) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 2 * sizeof(nk_f32_t)));
+            c2_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c2_low_f32x16);
+            c2_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c2_high_f32x16);
+        }
+        if (rows > 3) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 3 * sizeof(nk_f32_t)));
+            c3_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c3_low_f32x16);
+            c3_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c3_high_f32x16);
+        }
+        if (rows > 4) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 4 * sizeof(nk_f32_t)));
+            c4_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c4_low_f32x16);
+            c4_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c4_high_f32x16);
+        }
+        if (rows > 5) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 5 * sizeof(nk_f32_t)));
+            c5_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c5_low_f32x16);
+            c5_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c5_high_f32x16);
+        }
+        if (rows > 6) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 6 * sizeof(nk_f32_t)));
+            c6_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c6_low_f32x16);
+            c6_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c6_high_f32x16);
+        }
+        if (rows > 7) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 7 * sizeof(nk_f32_t)));
+            c7_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c7_low_f32x16);
+            c7_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c7_high_f32x16);
+        }
+        if (rows > 8) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 8 * sizeof(nk_f32_t)));
+            c8_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c8_low_f32x16);
+            c8_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c8_high_f32x16);
+        }
+        if (rows > 9) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 9 * sizeof(nk_f32_t)));
+            c9_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c9_low_f32x16);
+            c9_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c9_high_f32x16);
+        }
+        if (rows > 10) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 10 * sizeof(nk_f32_t)));
+            c10_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c10_low_f32x16);
+            c10_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c10_high_f32x16);
+        }
+        if (rows > 11) {
+            a_f32x16 = _mm512_set1_ps(nk_dots_gradients_load_f32_serial_(c_gradient_step + 11 * sizeof(nk_f32_t)));
+            c11_low_f32x16 = _mm512_fmadd_ps(a_f32x16, b_low_f32x16, c11_low_f32x16);
+            c11_high_f32x16 = _mm512_fmadd_ps(a_f32x16, b_high_f32x16, c11_high_f32x16);
+        }
+    }
+    if (depth_live == 32)
+        _mm512_storeu_ps(b_gradient, c0_low_f32x16), _mm512_storeu_ps(b_gradient + 16, c0_high_f32x16);
+    else
+        _mm512_mask_storeu_ps(b_gradient, low_m16, c0_low_f32x16),
+            _mm512_mask_storeu_ps(b_gradient + high_offset, high_m16, c0_high_f32x16);
+    if (rows > 1) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride), c1_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + 16, c1_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride), low_m16, c1_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + b_gradient_stride) + high_offset, high_m16,
+                                      c1_high_f32x16);
+    }
+    if (rows > 2) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride), c2_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + 16, c2_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride), low_m16,
+                                  c2_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 2 * b_gradient_stride) + high_offset,
+                                      high_m16, c2_high_f32x16);
+    }
+    if (rows > 3) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride), c3_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + 16, c3_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride), low_m16,
+                                  c3_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 3 * b_gradient_stride) + high_offset,
+                                      high_m16, c3_high_f32x16);
+    }
+    if (rows > 4) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride), c4_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + 16, c4_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride), low_m16,
+                                  c4_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 4 * b_gradient_stride) + high_offset,
+                                      high_m16, c4_high_f32x16);
+    }
+    if (rows > 5) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride), c5_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + 16, c5_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride), low_m16,
+                                  c5_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 5 * b_gradient_stride) + high_offset,
+                                      high_m16, c5_high_f32x16);
+    }
+    if (rows > 6) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride), c6_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + 16, c6_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride), low_m16,
+                                  c6_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 6 * b_gradient_stride) + high_offset,
+                                      high_m16, c6_high_f32x16);
+    }
+    if (rows > 7) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride), c7_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + 16, c7_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride), low_m16,
+                                  c7_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 7 * b_gradient_stride) + high_offset,
+                                      high_m16, c7_high_f32x16);
+    }
+    if (rows > 8) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride), c8_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + 16, c8_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride), low_m16,
+                                  c8_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 8 * b_gradient_stride) + high_offset,
+                                      high_m16, c8_high_f32x16);
+    }
+    if (rows > 9) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride), c9_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + 16, c9_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride), low_m16,
+                                  c9_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 9 * b_gradient_stride) + high_offset,
+                                      high_m16, c9_high_f32x16);
+    }
+    if (rows > 10) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride), c10_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + 16, c10_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride), low_m16,
+                                  c10_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 10 * b_gradient_stride) + high_offset,
+                                      high_m16, c10_high_f32x16);
+    }
+    if (rows > 11) {
+        if (depth_live == 32)
+            _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride), c11_low_f32x16),
+                _mm512_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + 16, c11_high_f32x16);
+        else
+            _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride), low_m16,
+                                  c11_low_f32x16),
+                _mm512_mask_storeu_ps((nk_f32_t *)((nk_byte_t *)b_gradient + 11 * b_gradient_stride) + high_offset,
+                                      high_m16, c11_high_f32x16);
+    }
+}
+
+/** The 8-lane twin of @c nk_dots_saturate_f64x4_haswell_. */
+NUMKONG_INLINE __m512d nk_dots_saturate_f64x8_skylake_(__m512d sums_f64x8) {
+    __m512d const largest_f64x8 = _mm512_set1_pd(3.4028234663852886e+38);
+    __mmask8 const finite_m8 = _mm512_cmp_pd_mask(_mm512_abs_pd(sums_f64x8), _mm512_set1_pd(1.7976931348623157e+308),
+                                                  _CMP_LE_OQ);
+    return _mm512_mask_min_pd(sums_f64x8, finite_m8, _mm512_max_pd(sums_f64x8, _mm512_set1_pd(-3.4028234663852886e+38)),
+                              largest_f64x8);
+}
+
+/** The 8-lane twin of @c nk_dots_gradients_resum_bf16_haswell_. */
+NUMKONG_INLINE void nk_dots_gradients_resum_bf16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                          nk_bf16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                          nk_size_t depth, nk_f32_t *b_gradient) {
+    __m256i const exponent_i32x8 = _mm256_set1_epi32(0x7F800000);
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        __mmask8 const live_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)live);
+        __m256 const plain_f32x8 = _mm256_maskz_loadu_ps(live_m8, b_gradient + depth_index);
+        __mmask8 const special_m8 = _mm256_mask_cmpeq_epi32_mask(
+            live_m8, _mm256_and_si256(_mm256_castps_si256(plain_f32x8), exponent_i32x8), exponent_i32x8);
+        if (!special_m8) continue;
+        __m512d sum_f64x8 = _mm512_setzero_pd();
+        for (nk_size_t row = 0; row < rows; ++row) {
+            __m128i const a_bits_i16x8 = _mm_maskz_loadu_epi16(
+                live_m8, (nk_bf16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_index);
+            __m256 const a_f32x8 = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(a_bits_i16x8), 16));
+            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
+                                                                         row * c_gradient_stride);
+            sum_f64x8 = _mm512_fmadd_pd(_mm512_set1_pd(gradient), _mm512_cvtps_pd(a_f32x8), sum_f64x8);
+        }
+        _mm256_mask_storeu_ps(b_gradient + depth_index, special_m8,
+                              _mm512_cvtpd_ps(nk_dots_saturate_f64x8_skylake_(sum_f64x8)));
+    }
+}
+
+/** The F16 twin of @c nk_dots_gradients_resum_bf16_skylake_, widening A with @c VCVTPH2PS. */
+NUMKONG_INLINE void nk_dots_gradients_resum_f16_skylake_(nk_f32_t const *c_gradient, nk_size_t c_gradient_stride,
+                                                         nk_f16_t const *a, nk_size_t a_stride, nk_size_t rows,
+                                                         nk_size_t depth, nk_f32_t *b_gradient) {
+    __m256i const exponent_i32x8 = _mm256_set1_epi32(0x7F800000);
+    for (nk_size_t depth_index = 0; depth_index < depth; depth_index += 8) {
+        nk_size_t const live = depth - depth_index < 8 ? depth - depth_index : 8;
+        __mmask8 const live_m8 = (__mmask8)_bzhi_u32(0xFF, (unsigned int)live);
+        __m256 const plain_f32x8 = _mm256_maskz_loadu_ps(live_m8, b_gradient + depth_index);
+        __mmask8 const special_m8 = _mm256_mask_cmpeq_epi32_mask(
+            live_m8, _mm256_and_si256(_mm256_castps_si256(plain_f32x8), exponent_i32x8), exponent_i32x8);
+        if (!special_m8) continue;
+        __m512d sum_f64x8 = _mm512_setzero_pd();
+        for (nk_size_t row = 0; row < rows; ++row) {
+            __m128i const a_bits_i16x8 = _mm_maskz_loadu_epi16(
+                live_m8, (nk_f16_t const *)((nk_byte_t const *)a + row * a_stride) + depth_index);
+            nk_f64_t const gradient = nk_dots_gradients_load_f32_serial_((nk_byte_t const *)c_gradient +
+                                                                         row * c_gradient_stride);
+            sum_f64x8 = _mm512_fmadd_pd(_mm512_set1_pd(gradient), _mm512_cvtps_pd(_mm256_cvtph_ps(a_bits_i16x8)),
+                                        sum_f64x8);
+        }
+        _mm256_mask_storeu_ps(b_gradient + depth_index, special_m8,
+                              _mm512_cvtpd_ps(nk_dots_saturate_f64x8_skylake_(sum_f64x8)));
+    }
+}
+
+/** One block of @c nk_dots_packed_gradients_bf16_skylake_: @p reduction rows of dC and A from
+ *  @p row_first into the depth values @p depth_first to @p depth_end of every dB row, in tiles of
+ *  12 columns by 32 depth values. */
+NUMKONG_INLINE void nk_dots_gradients_block_bf16_skylake_(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                          nk_f32_t *b_gradient, nk_size_t columns, nk_size_t row_first,
+                                                          nk_size_t reduction, nk_size_t depth_first,
+                                                          nk_size_t depth_end, nk_size_t c_gradient_stride,
+                                                          nk_size_t a_stride, nk_size_t b_gradient_stride) {
+    for (nk_size_t column = 0; column < columns; column += 12) {
+        nk_size_t const tile_rows = columns - column < 12 ? columns - column : 12;
+        nk_f32_t const *c_gradient_tile =
+            (nk_f32_t const *)((nk_byte_t const *)c_gradient + row_first * c_gradient_stride) + column;
+        for (nk_size_t depth_index = depth_first; depth_index < depth_end; depth_index += 32) {
+            nk_size_t const live = depth_end - depth_index < 32 ? depth_end - depth_index : 32;
+            nk_bf16_t const *a_tile = (nk_bf16_t const *)((nk_byte_t const *)a + row_first * a_stride) + depth_index;
+            nk_f32_t *b_gradient_tile = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride) +
+                                        depth_index;
+            if (tile_rows == 12 && live == 32)
+                nk_dots_gradients_tile_12x32_bf16_skylake_(c_gradient_tile, c_gradient_stride, a_tile, a_stride,
+                                                           reduction, b_gradient_tile, b_gradient_stride, 12, 32,
+                                                           row_first);
+            else
+                nk_dots_gradients_tile_12x32_bf16_skylake_(c_gradient_tile, c_gradient_stride, a_tile, a_stride,
+                                                           reduction, b_gradient_tile, b_gradient_stride, tile_rows,
+                                                           live, row_first);
+        }
+    }
+}
+
+/** dB = dCᵀ · A over BF16 A, F32 throughout: depth blocks of 256 outside row blocks of 256, so
+ *  every dB value sums its rows in order, starting from zero in the first row block. */
+NUMKONG_INLINE void nk_dots_packed_gradients_bf16_skylake_(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t depth, nk_size_t c_gradient_stride,
+                                                           nk_size_t a_stride, nk_size_t b_gradient_stride) {
+    if (rows == 0) nk_dots_zero_row_spans_haswell_(b_gradient, columns, b_gradient_stride, 0, depth * sizeof(nk_f32_t));
+    for (nk_size_t depth_first = 0; depth_first < depth; depth_first += 256) {
+        nk_size_t const depth_end = depth - depth_first < 256 ? depth : depth_first + 256;
+        for (nk_size_t row_first = 0; row_first < rows; row_first += 256)
+            nk_dots_gradients_block_bf16_skylake_(c_gradient, a, b_gradient, columns, row_first,
+                                                  rows - row_first < 256 ? rows - row_first : 256, depth_first,
+                                                  depth_end, c_gradient_stride, a_stride, b_gradient_stride);
+    }
+    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
+    for (nk_size_t column = 0; column < columns; ++column) {
+        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
+        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
+            nk_dots_gradients_resum_bf16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                  b_gradient_row);
+    }
+}
+
+/** One block of @c nk_dots_packed_gradients_f16_skylake_: @p reduction rows of dC and A from
+ *  @p row_first into the depth values @p depth_first to @p depth_end of every dB row, in tiles of
+ *  12 columns by 32 depth values. */
+NUMKONG_INLINE void nk_dots_gradients_block_f16_skylake_(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                         nk_f32_t *b_gradient, nk_size_t columns, nk_size_t row_first,
+                                                         nk_size_t reduction, nk_size_t depth_first,
+                                                         nk_size_t depth_end, nk_size_t c_gradient_stride,
+                                                         nk_size_t a_stride, nk_size_t b_gradient_stride) {
+    for (nk_size_t column = 0; column < columns; column += 12) {
+        nk_size_t const tile_rows = columns - column < 12 ? columns - column : 12;
+        nk_f32_t const *c_gradient_tile =
+            (nk_f32_t const *)((nk_byte_t const *)c_gradient + row_first * c_gradient_stride) + column;
+        for (nk_size_t depth_index = depth_first; depth_index < depth_end; depth_index += 32) {
+            nk_size_t const live = depth_end - depth_index < 32 ? depth_end - depth_index : 32;
+            nk_f16_t const *a_tile = (nk_f16_t const *)((nk_byte_t const *)a + row_first * a_stride) + depth_index;
+            nk_f32_t *b_gradient_tile = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride) +
+                                        depth_index;
+            if (tile_rows == 12 && live == 32)
+                nk_dots_gradients_tile_12x32_f16_skylake_(c_gradient_tile, c_gradient_stride, a_tile, a_stride,
+                                                          reduction, b_gradient_tile, b_gradient_stride, 12, 32,
+                                                          row_first);
+            else
+                nk_dots_gradients_tile_12x32_f16_skylake_(c_gradient_tile, c_gradient_stride, a_tile, a_stride,
+                                                          reduction, b_gradient_tile, b_gradient_stride, tile_rows,
+                                                          live, row_first);
+        }
+    }
+}
+
+/** dB = dCᵀ · A over F16 A, F32 throughout: depth blocks of 256 outside row blocks of 256, so
+ *  every dB value sums its rows in order, starting from zero in the first row block. */
+NUMKONG_INLINE void nk_dots_packed_gradients_f16_skylake_(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                          nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t depth, nk_size_t c_gradient_stride,
+                                                          nk_size_t a_stride, nk_size_t b_gradient_stride) {
+    if (rows == 0) nk_dots_zero_row_spans_haswell_(b_gradient, columns, b_gradient_stride, 0, depth * sizeof(nk_f32_t));
+    for (nk_size_t depth_first = 0; depth_first < depth; depth_first += 256) {
+        nk_size_t const depth_end = depth - depth_first < 256 ? depth : depth_first + 256;
+        for (nk_size_t row_first = 0; row_first < rows; row_first += 256)
+            nk_dots_gradients_block_f16_skylake_(c_gradient, a, b_gradient, columns, row_first,
+                                                 rows - row_first < 256 ? rows - row_first : 256, depth_first,
+                                                 depth_end, c_gradient_stride, a_stride, b_gradient_stride);
+    }
+    // Outputs whose F32 sums left the range on the way sum again in F64, where products are exact
+    for (nk_size_t column = 0; column < columns; ++column) {
+        nk_f32_t *b_gradient_row = (nk_f32_t *)((nk_byte_t *)b_gradient + column * b_gradient_stride);
+        if (!nk_dots_gradients_finite_serial_(b_gradient_row, depth))
+            nk_dots_gradients_resum_f16_skylake_(c_gradient + column, c_gradient_stride, a, a_stride, rows, depth,
+                                                 b_gradient_row);
+    }
+}
+
+#pragma endregion Transposed Packs and Gradients
+
 #if NUMKONG_TARGET_SKYLAKE
 
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_F64
 /* F64 GEMM: depth_simd_dimensions=8 (8 f64s = 64 bytes = 1 cache line) */
 nk_define_cross_pack_size_(dots, f64, skylake, f64, f64, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/8,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -202,7 +1025,9 @@ nk_define_cross_packed_(dots, f64, skylake, f64, f64, f64, nk_b512_vec_t, nk_dot
                         nk_load_b512_skylake_, nk_partial_load_b64x8_skylake_, nk_dot_f64x8_update_skylake,
                         nk_dot_f64x8_finalize_skylake, nk_store_b256_haswell_, nk_partial_store_b64x4_skylake_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_F32
 /* F32 GEMM: depth_simd_dimensions=8 (8 f32s = 32 bytes = half cache line) */
 nk_define_cross_pack_size_(dots, f32, skylake, f32, f32, /*norm_value_type=*/f64, /*depth_simd_dimensions=*/8,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -222,7 +1047,9 @@ nk_define_cross_packed_(dots, f32, skylake, f32, f32, f64, nk_b256_vec_t, nk_dot
                         nk_load_b256_haswell_, nk_partial_load_b32x8_skylake_, nk_dot_f32x8_update_skylake,
                         nk_dot_f32x8_finalize_skylake, nk_store_b256_haswell_, nk_partial_store_b64x4_skylake_,
                         /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_BF16
 /* BF16 GEMM: depth_simd_dimensions=16 (16 bf16s = 32 bytes = half cache line), F32 accumulator */
 /* BF16 GEMM: depth_simd_dimensions=32, raw bf16 storage, unpack(zero, bf16) → f32 inline */
 nk_define_cross_pack_size_(dots, bf16, skylake, bf16, bf16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
@@ -244,7 +1071,9 @@ nk_define_cross_packed_(dots, bf16, skylake, bf16, bf16, f32, nk_b512_vec_t, nk_
                         nk_dot_bf16x32_update_skylake, nk_dot_bf16x32_finalize_skylake, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_F16
 /* F16 GEMM: depth_simd_dimensions=16 (16 f16s = 32 bytes = half cache line), F32 accumulator */
 nk_define_cross_pack_size_(dots, f16, skylake, f16, f32, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
@@ -266,7 +1095,9 @@ nk_define_cross_packed_(dots, f16, skylake, f16, f32, f32, nk_b512_vec_t, nk_dot
                         nk_partial_load_b32x16_skylake_, nk_dot_through_f32_update_skylake_,
                         nk_dot_through_f32_finalize_skylake_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E4M3
 /*  E4M3 GEMM: F16-pack with asymmetric A and B representations at compute time. Packing converts
  *  E4M3 → F16 once, at ~10 ops per 16 elements and 2 bytes stored per element. The A stream uses
  *  the Giesen E4M3 → F32 cast, at the same cost as the F32-pack path. The B loader widens F16 → F32
@@ -294,7 +1125,9 @@ nk_define_cross_packed_(dots, e4m3, skylake, e4m3, f16, f32, nk_b512_vec_t, nk_d
                         nk_partial_load_f16x16_to_f32x16_skylake_, nk_dot_through_f32_update_skylake_,
                         nk_dot_through_f32_finalize_skylake_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E5M2
 /*  E5M2 GEMM: depth_simd_dimensions=16, as packing stores B as F16 and every load widens to F32 for
  *  a plain FMA, one VCVTPH2PS per B read. Symmetric stays byte-batched, with no pack involved. */
 nk_define_cross_pack_size_(dots, e5m2, skylake, e5m2, f16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
@@ -318,7 +1151,9 @@ nk_define_cross_packed_(dots, e5m2, skylake, e5m2, f16, f32, nk_b512_vec_t, nk_d
                         nk_partial_load_f16x16_to_f32x16_skylake_, nk_dot_through_f32_update_skylake_,
                         nk_dot_through_f32_finalize_skylake_, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E2M3
 /*  E2M3 GEMM via the integer LUT path: depth_simd_dimensions = 64, as 64 e2m3s span the 64 bytes of
  *  an AVX-512 register. */
 nk_define_cross_pack_size_(dots, e2m3, skylake, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
@@ -340,7 +1175,9 @@ nk_define_cross_packed_(dots, e2m3, skylake, e2m3, e2m3, f32, nk_b512_vec_t, nk_
                         nk_dot_e2m3x64_update_skylake, nk_dot_e2m3x64_finalize_skylake, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1)
+#endif
 
+#if NUMKONG_DTYPE_E2M1
 /*  E2M1 GEMM via the integer LUT path: depth_simd_dimensions = 128, as 128 nibbles span the 64
  *  bytes of an AVX-512 register. */
 nk_define_cross_pack_size_(dots, e2m1, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
@@ -362,6 +1199,8 @@ nk_define_cross_packed_(dots, e2m1, skylake, e2m1x2, e2m1x2, f32, nk_b512_vec_t,
                         nk_dot_e2m1x128_update_skylake, nk_dot_e2m1x128_finalize_skylake, nk_store_b128_haswell_,
                         nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2)
+#endif
+#endif // NUMKONG_FAMILY_DOTS
 
 /*  Block-scaled packs keep raw codes and scale rows of F32 scales, rebased per column, followed by
  *  the raw codes. Operands fold the scales into F32 values as they load, needing no flush. */
@@ -377,6 +1216,8 @@ NUMKONG_INLINE void nk_pack_ue8m0_scales_skylake_(nk_u8_t const *source, nk_size
     nk_cross_pack_scales_ue8m0_f32_serial_(source, blocks, destination, stride, base, 1.0f, 1);
 }
 
+#if NUMKONG_FAMILY_DOTS
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
 nk_define_cross_pack_size_(dots, nvfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, nvfp4, skylake)
@@ -395,7 +1236,9 @@ nk_define_cross_scaled_packed_(dots, nvfp4, skylake, e2m1x2, nk_dot_f32x32_opera
 nk_define_cross_scaled_symmetric_(dots, nvfp4, skylake, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_(dots, mxfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp4, skylake)
@@ -414,7 +1257,9 @@ nk_define_cross_scaled_packed_(dots, mxfp4, skylake, e2m1x2, nk_dot_f32x32_opera
 nk_define_cross_scaled_symmetric_(dots, mxfp4, skylake, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_(dots, mxfp6e2m3, skylake, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, skylake)
@@ -434,7 +1279,9 @@ nk_define_cross_scaled_packed_(dots, mxfp6e2m3, skylake, e2m3, nk_dot_f32x32_ope
 nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, skylake, e2m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_(dots, mxfp6e3m2, skylake, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, skylake)
@@ -454,7 +1301,9 @@ nk_define_cross_scaled_packed_(dots, mxfp6e3m2, skylake, e3m2, nk_dot_f32x32_ope
 nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, skylake, e3m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_(dots, mxfp8e4m3, skylake, e4m3, e4m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, skylake)
@@ -474,7 +1323,9 @@ nk_define_cross_scaled_packed_(dots, mxfp8e4m3, skylake, e4m3, nk_dot_f32x32_ope
 nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, skylake, e4m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
 nk_define_cross_pack_size_(dots, mxfp8e5m2, skylake, e5m2, e5m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, skylake)
@@ -494,7 +1345,9 @@ nk_define_cross_scaled_packed_(dots, mxfp8e5m2, skylake, e5m2, nk_dot_f32x32_ope
 nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, skylake, e5m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
                                   /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
                                   /*register_rows=*/2, /*register_columns=*/4)
+#endif
 
+#if NUMKONG_DTYPE_E3M2
 /*  E3M2 GEMM via the integer LUT path: depth_simd_dimensions = 32, as 32 e3m2s decode into the 32
  *  signed halfwords of an AVX-512 register. */
 nk_define_cross_pack_size_(dots, e3m2, skylake, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
@@ -516,6 +1369,88 @@ nk_define_cross_packed_(dots, e3m2, skylake, e3m2, e3m2, f32, nk_b512_vec_t, nk_
                         nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_dot_e3m2x32_update_skylake,
                         nk_dot_e3m2x32_finalize_skylake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_skylake(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/8, sizeof(nk_f32_t),
+                                                                 columns_begin);
+    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f64_t *norms = (nk_f64_t *)(packed + columns * values_stride);
+    nk_dots_pack_transposed_b32_haswell_(b, depth, b_stride, columns_begin, columns_end, (nk_u32_t *)packed,
+                                         values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; column++)
+        norms[column] = nk_dots_reduce_sumsq_f32_skylake_(packed + column * values_stride, depth, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_skylake(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/16, sizeof(nk_f32_t),
+                                                                 columns_begin);
+    nk_f32_t *packed = (nk_f32_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    // Each column lands as contiguous F16 at the start of its F32 row first, for the pack's norm.
+    nk_dots_pack_transposed_b16_haswell_(b, depth, b_stride, columns_begin, columns_end, (nk_u16_t *)packed,
+                                         2 * values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; column++) {
+        nk_f32_t *row = packed + column * values_stride;
+        norms[column] = nk_dots_reduce_sumsq_f16_skylake_((nk_f16_t const *)row, depth, sizeof(nk_f16_t));
+        nk_dots_widen_staged_f16_row_haswell_(row, depth);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_skylake(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                             nk_size_t b_stride, void *b_packed,
+                                                             nk_size_t columns_begin, nk_size_t columns_end,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
+                                                                 /*depth_simd_dimensions=*/32, sizeof(nk_bf16_t),
+                                                                 columns_begin);
+    nk_bf16_t *packed = (nk_bf16_t *)((nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t));
+    nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
+    nk_dots_pack_transposed_b16_haswell_(b, depth, b_stride, columns_begin, columns_end, (nk_u16_t *)packed,
+                                         values_stride);
+    for (nk_size_t column = columns_begin; column < columns_end; column++)
+        norms[column] = nk_dots_reduce_sumsq_bf16_skylake_(packed + column * values_stride, depth, sizeof(nk_bf16_t));
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_skylake(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                              nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                              nk_size_t depth, nk_size_t c_gradient_stride,
+                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_dots_packed_gradients_bf16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
+                                           b_gradient_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_skylake(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                             nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                             nk_size_t depth, nk_size_t c_gradient_stride,
+                                                             nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_dots_packed_gradients_f16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
+                                          b_gradient_stride);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_SKYLAKE
 

@@ -9,6 +9,8 @@ No GTest dependency — the framework is self-contained in `harness.hpp`.
 
 ### Building
 
+Configure a release build with the tests on, compile it, and run the suite:
+
 ```sh
 cmake -B build_release -D CMAKE_BUILD_TYPE=Release -D NUMKONG_BUILD_TEST=1
 cmake --build build_release --config Release --parallel
@@ -34,6 +36,8 @@ ctest --test-dir build_cuda -R '^numkong_cpu(_shared)?_test$' --output-on-failur
 ```
 
 ### Running
+
+Narrow a run to the cases whose labels match a regex, or relax its exit code and lengthen each case:
 
 ```sh
 NUMKONG_FILTER=dot build_release/numkong_cpu_test             # run only the cases whose labels match "dot"
@@ -63,9 +67,7 @@ All floating-point families report `max_abs` and `max_rel`; the rest of each row
 - __`approximate_k`__ — results computed and stored in one type, measured against a ULP budget: trigonometry and elementwise sums.
   Fails on `max_ulp > NUMKONG_ULP_THRESHOLD_{F32,F16,BF16}`, picked by the type of the results.
 - __`bounded_k`__ — results held to the `nk_*_error_bound` of their family, like `nk_dot_error_bound`, on every backend: dot products, batched dots and distances, bilinear and Mahalanobis forms, sparse dots, moments, probability divergences, single-vector distances, MaxSim, geographic distances, and elementwise scale, blend and FMA.
-  Shape distances have no `nk_*_error_bound`, so `test/shapes.cpp` derives each bound from the cloud sizes and radii, the unit roundoff of the distance type, and the transport tolerance.
-  A result may land (roundings + 1) · bound · Σ|terms| from exact, plus the rounding into its output type, where `tracked` references carry the roundings and Σ|terms| through the same arithmetic.
-  Roundings of products, quotients and functions count against the term's bound, and those of sums against the reduction's, which differ when a family sums in a wider type than it computes its terms in.
+  A result may land relative · |exact| + magnitude · Σ|terms| + absolute from exact, per the `nk_error_bound_t` of its family, plus the rounding into its output type, where `tracked` references carry Σ|terms| through the same arithmetic.
   Reports `max_bound`, the largest error as a share of its own bound, and fails when it exceeds 1.
 - __`normalized_reduction_k`__ — attention outputs, which pass through zero where ULP distances explode.
   Fails when `max_abs` exceeds `NUMKONG_SCALE_THRESHOLD` times the largest reference.
@@ -74,6 +76,8 @@ All floating-point families report `max_abs` and `max_rel`; the rest of each row
 
 C++ tests compare SIMD kernels against high-precision serial references.
 The baseline type depends on the input dtype, selected by the `reference_for<input>` template in `harness.hpp`.
+Each reference is a `<verb>_reference` template beside its family's tests, like `dot_reference` in `dot.cpp`, the packed and symmetric ones in `cross.hpp` and the shapes ones in `shapes.hpp`.
+References read the raw inputs a test holds and never a pack's layout, and the C++ SDK keeps no reference path of its own: its verbs only forward to C.
 
 - __f32 and f64 inputs__ use `f118_t` — a double-double type with ~103-bit mantissa, defined in `types.hpp`.
   Two `double` values track a high and low component, capturing rounding errors that a single `double` would lose.
@@ -180,6 +184,8 @@ Set `NUMKONG_IN_QEMU=1` to shrink test shapes under emulation, and in Python the
 
 ## Rust
 
+Run the crate tests from the repository root, with or without its optional features:
+
 ```sh
 cargo test -p numkong
 cargo test -p numkong -- --nocapture    # with output
@@ -188,6 +194,8 @@ cargo check -p numkong --no-default-features  # no-std compatibility
 ```
 
 ## Python
+
+Install the package in editable mode with both test groups, then run the suite:
 
 ```sh
 pip install -e . --group test --group test-oracles
@@ -240,6 +248,8 @@ A secondary NumPy baseline at native precision — f64 for floats, i64 for integ
 
 ## JavaScript
 
+Run the suite against the Node.js native addon through npm:
+
 ```sh
 npm test                                # Node.js native addon
 ```
@@ -264,6 +274,8 @@ npx playwright test --config test/playwright.config.ts    # Browser via Playwrig
 | `NUMKONG_DIMS`    | `3,16,128,1536` | Comma-separated vector dimensions                             |
 
 ## Swift
+
+Build the package and run its tests through SwiftPM:
 
 ```sh
 swift build && swift test -v

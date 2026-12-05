@@ -103,7 +103,7 @@ NUMKONG_INLINE nk_status_t nk_cast_call_metal_(char const *kernel, void const *c
         addresses[index] = nk_count_metal_(buffer, "gpuAddress") + offset, resolved = 1;
     }
     if (!resolved) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(call.context, nk_cast_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_3_1_);
+    void *const pipeline = nk_pipeline_metal_(call.context, nk_cast_source_metal_, kernel, NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
     // Every launch record opens with its operands' addresses, which the static assertions above pin

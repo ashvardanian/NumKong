@@ -25,6 +25,7 @@
 #include "numkong/reduce.h"       // Horizontal MinMax & Moments reductions, like `nk_reduce_moments_f64_best`
 #include "numkong/sets.h"         // Hamming & Jaccard for binary sets, like `nk_hammings_packed_u1_best`
 #include "numkong/shapes.h"       // Chamfer, Hausdorff, Wasserstein-Procrustes, Gromov-Wasserstein between point clouds
+#include "numkong/alignments.h"   // Alignment, warping and superposition of ordered chains, like `nk_warping_f64_best`
 #include "numkong/sparse.h"       // Set Intersections and Sparse Dot Products, like `nk_sparse_intersect_u16_best`
 #include "numkong/spatial.h"      // Euclidean, Angular, like `nk_euclidean_f64_best`
 #include "numkong/spatials.h"     // Batched Angular & Euclidean distances, like `nk_angulars_packed_f32_best`
@@ -43,6 +44,8 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dt
     case nk_kernel_vdot_k:
     case nk_kernel_dots_packed_k:
     case nk_kernel_dots_symmetric_k: return nk_dot_output_dtype(input);
+    case nk_kernel_dots_packed_gradients_k:
+        return input == nk_bf16_k || input == nk_f16_k ? nk_f32_k : nk_dtype_unknown_k;
     case nk_kernel_angular_k:
     case nk_kernel_angulars_packed_k:
     case nk_kernel_angulars_symmetric_k: return nk_angular_output_dtype(input);
@@ -72,6 +75,10 @@ NUMKONG_CONSTEXPR nk_dtype_t nk_kernel_output_dtype(nk_kernel_kind_t kind, nk_dt
     case nk_kernel_wassersteinprocrustes_packed_k:
     case nk_kernel_gromovwassersteins_packed_k: return nk_shapes_output_dtype(input);
     case nk_kernel_rmsds_packed_k: return nk_rmsds_output_dtype(input);
+    case nk_kernel_warpingprocrustes_packed_k: return nk_shapes_output_dtype(input);
+    case nk_kernel_alignment_k:
+    case nk_kernel_warping_k:
+    case nk_kernel_superposition_k: return nk_alignments_output_dtype(input);
     case nk_kernel_attention_packed_k:
     case nk_kernel_attention_packed_gradients_k: return nk_attention_output_dtype(input);
     default: return nk_dtype_unknown_k;

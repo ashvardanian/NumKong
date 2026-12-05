@@ -54,23 +54,23 @@ void bench_cross_rocm(bench_settings_t const &env, rocm_backend_t const &backend
     run_shapes_packed<nk_f32_k>(env, "hausdorffs_packed_f32_rocm", backend, nk_hausdorffs_packed_f32_rocm,
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(env, "chamfers_packed_f16_rocm", backend,
-                                with_workspace(nk_chamfers_packed_f16_rocm, nk_chamfers_workspace_size_f16_rocm),
+                                with_workspace(nk_chamfers_packed_f16_rocm, nk_chamfers_packed_workspace_f16_rocm),
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f32_k>(env, "chamfers_packed_f32_rocm", backend,
-                                with_workspace(nk_chamfers_packed_f32_rocm, nk_chamfers_workspace_size_f32_rocm),
+                                with_workspace(nk_chamfers_packed_f32_rocm, nk_chamfers_packed_workspace_f32_rocm),
                                 {shapes_flips_tile_k});
     run_shapes_packed<nk_f16_k>(
         env, "wassersteinprocrustes_packed_f16_rocm", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f16_rocm, nk_wassersteinprocrustes_workspace_size_f16_rocm));
+        with_workspace(nk_wassersteinprocrustes_packed_f16_rocm, nk_wassersteinprocrustes_packed_workspace_f16_rocm));
     run_shapes_packed<nk_f32_k>(
         env, "wassersteinprocrustes_packed_f32_rocm", backend,
-        with_workspace(nk_wassersteinprocrustes_packed_f32_rocm, nk_wassersteinprocrustes_workspace_size_f32_rocm));
+        with_workspace(nk_wassersteinprocrustes_packed_f32_rocm, nk_wassersteinprocrustes_packed_workspace_f32_rocm));
     run_shapes_packed<nk_f16_k>(
         env, "gromovwassersteins_packed_f16_rocm", backend,
-        with_workspace(nk_gromovwassersteins_packed_f16_rocm, nk_gromovwassersteins_workspace_size_f16_rocm));
+        with_workspace(nk_gromovwassersteins_packed_f16_rocm, nk_gromovwassersteins_packed_workspace_f16_rocm));
     run_shapes_packed<nk_f32_k>(
         env, "gromovwassersteins_packed_f32_rocm", backend,
-        with_workspace(nk_gromovwassersteins_packed_f32_rocm, nk_gromovwassersteins_workspace_size_f32_rocm));
+        with_workspace(nk_gromovwassersteins_packed_f32_rocm, nk_gromovwassersteins_packed_workspace_f32_rocm));
 }
 
 void bench_cross_cdna3([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] rocm_backend_t const &backend,

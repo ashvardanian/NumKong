@@ -67,7 +67,8 @@ A broader throughput comparison is maintained in [NumWars](https://github.com/as
 
 | Language | Install                    | Compatible with                | Guide                                                                                          |
 | :------- | :------------------------- | :----------------------------- | :--------------------------------------------------------------------------------------------- |
-| C / C++  | CMake, headers, & prebuilt | Linux, macOS, Windows, Android | [c/README.md](https://github.com/ashvardanian/NumKong/blob/main/c/README.md)                   |
+| C        | CMake, headers, & prebuilt | Linux, macOS, Windows, Android | [c/README.md](https://github.com/ashvardanian/NumKong/blob/main/c/README.md)                   |
+| C++      | CMake & headers            | Linux, macOS, Windows, Android | [cpp/README.md](https://github.com/ashvardanian/NumKong/blob/main/cpp/README.md)               |
 | Python   | `pip install`              | Linux, macOS, Windows          | [python/README.md](https://github.com/ashvardanian/NumKong/blob/main/python/README.md)         |
 | Rust     | `cargo add`                | Linux, macOS, Windows          | [rust/README.md](https://github.com/ashvardanian/NumKong/blob/main/rust/README.md)             |
 | JS       | `npm install` & `import`   | Node.js, Bun, Deno & browsers  | [javascript/README.md](https://github.com/ashvardanian/NumKong/blob/main/javascript/README.md) |
@@ -80,28 +81,30 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 
 ### Language Bindings
 
-| Operation                   | [C 99 & C++ 20][c] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] |
-| :-------------------------- | :----------------: | :----------: | :--------: | :--------------: | :------------: | :----------: |
-| __Vector Ops__              |                    |              |            |                  |                |              |
-| [Dot] Product               |         ●          |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Spatial] Metric            |         ●          |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Set] Similarity            |         ●          |      ●       |     ●      |        ●         |       ●        |      ●       |
-| [Geo]spatial                |         ●          |      ●       |     ●      |        ·         |       ●        |      ●       |
-| [Sparse] Products           |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Probability] Divergences   |         ●          |      ●       |     ●      |        ●         |       ·        |      ●       |
-| [Curved] Spaces             |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| __Many-to-Many Vector Ops__ |                    |              |            |                  |                |              |
-| "[Dots]" Products           |         ●          |      ●       |     ●      |        ●         |       ●        |      ●       |
-| "[Spatials]" Metrics        |         ●          |      ●       |     ●      |        ●         |       ●        |      ●       |
-| "[Sets]" Similarities       |         ●          |      ●       |     ●      |        ·         |       ●        |      ●       |
-| [MaxSim] Scoring            |         ●          |      ●       |     ●      |        ·         |       ●        |      ●       |
-| "[Shapes]" Distances        |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Attention] SDPA            |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| __Scalar Ops__              |                    |              |            |                  |                |              |
-| [Cast]                      |         ●          |      ●       |     ●      |        ●         |       ·        |      ·       |
-| [Reduce]                    |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Each]                      |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
-| [Trigonometry]              |         ●          |      ●       |     ●      |        ·         |       ·        |      ·       |
+| Operation                   | [C 99][c] & [C++ 23][cpp] | [Python][py] | [Rust][rs] | [JavaScript][js] | [Swift][swift] | [GoLang][go] |
+| :-------------------------- | :-----------------------: | :----------: | :--------: | :--------------: | :------------: | :----------: |
+| __Vector Ops__              |                           |              |            |                  |                |              |
+| [Dot] Product               |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
+| [Spatial] Metric            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
+| [Set] Similarity            |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
+| [Geo]spatial                |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
+| [Sparse] Products           |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| [Probability] Divergences   |             ●             |      ●       |     ●      |        ●         |       ·        |      ●       |
+| [Curved] Spaces             |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| Chain [Alignments]          |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| __Many-to-Many Vector Ops__ |                           |              |            |                  |                |              |
+| "[Dots]" Products           |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
+| "[Spatials]" Metrics        |             ●             |      ●       |     ●      |        ●         |       ●        |      ●       |
+| "[Sets]" Similarities       |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
+| [MaxSim] Scoring            |             ●             |      ●       |     ●      |        ·         |       ●        |      ●       |
+| "[Shapes]" Distances        |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| [Attention] SDPA            |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| Training [Gradients]        |             ●             |      ●       |     ·      |        ·         |       ·        |      ·       |
+| __Scalar Ops__              |                           |              |            |                  |                |              |
+| [Cast]                      |             ●             |      ●       |     ●      |        ●         |       ·        |      ·       |
+| [Reduce]                    |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| [Each]                      |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
+| [Trigonometry]              |             ●             |      ●       |     ●      |        ·         |       ·        |      ·       |
 
 [Dot]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/dot/README.md
 [Dots]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/dots/README.md
@@ -120,7 +123,10 @@ NumKong covers numeric types — from 4-bit floats to 128-bit complex numbers �
 [Probability]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/probability/README.md
 [Curved]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/curved/README.md
 [Geo]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/geospatial/README.md
+[Alignments]: https://github.com/ashvardanian/NumKong/blob/main/include/numkong/alignments/README.md
+[Gradients]: https://github.com/ashvardanian/NumKong/blob/main/c/README.md#training-gradients
 [c]: https://github.com/ashvardanian/NumKong/blob/main/c/README.md
+[cpp]: https://github.com/ashvardanian/NumKong/blob/main/cpp/README.md
 [py]: https://github.com/ashvardanian/NumKong/blob/main/python/README.md
 [js]: https://github.com/ashvardanian/NumKong/blob/main/javascript/README.md
 [rs]: https://github.com/ashvardanian/NumKong/blob/main/rust/README.md
@@ -386,6 +392,23 @@ angular(a, b, n, &distance, NULL);
 
 It picks exactly what the dispatch point picks for the same mask, and returns `nk_missing_kernel_k` when no capability in the mask has the kernel.
 
+## Build Variants
+
+A build ranges from the C headers alone to every capability of every family on three GPU vendors.
+
+- __Headers alone.__
+  `numkong::abi` carries the C headers, which need C 99, and `numkong::types` the C++ containers, which need C++ 23, with nothing to compile or link.
+- __Header-only kernels.__
+  `numkong::header` compiles the kernels your own flags enable into every translation unit that includes them, which costs compile time but links no library, and its dispatch points answer `nk_missing_library_k`.
+- __Precompiled libraries.__
+  `numkong::static` and `numkong::shared` compile every CPU capability the toolchain builds and pick one per call, so the binary and the build grow with each tier, while one artifact runs on any CPU of its architecture.
+  They link only the C library and its threads, and `numkong::cpp` wraps the static one for C++.
+- __Families and dtypes.__
+  `NUMKONG_FAMILIES` and `NUMKONG_DTYPES` keep only the kernel families and dtypes they list, shrinking both the binary and the build, and a monoversioned build, below, keeps one capability per operation.
+- __GPU vendors.__
+  `NUMKONG_CUDA_ARCH`, `NUMKONG_ROCM_ARCH` and `NUMKONG_METAL_ARCH` each add one vendor's units beside the CPU ones.
+  CUDA and ROCm compile device code for every architecture listed, adding compile time and binary size, and link `cudart` or `amdhip64`; Metal links the Metal and Foundation frameworks and compiles its kernels on the device at first use.
+
 ### Multiversioned and Monoversioned Builds
 
 Multiversioned builds are for distributing to a diverse fleet.
@@ -394,18 +417,28 @@ Monoversioned builds are for high-velocity environments of identical machines.
 They compile one version of each operation, the best that machine runs, so builds are much shorter and binaries much smaller, but the binary runs only on that kind of machine and refuses cleanly elsewhere.
 `NUMKONG_MULTIVERSIONED=OFF` with a `NUMKONG_MARCH` floor switches to it, as the `xeon4_hopper`, `xeon6_blackwell`, `grace_hopper`, `vera_rubin` and `venice_mi450` presets do.
 
-| Word       | Question                                                      | When                                                                                                       | Scope                         |
-| :--------- | :------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure, as CMake compiles `probes/<capability>.c`, then compile, as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_` | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile, as `NUMKONG_TARGET_<CAPABILITY>`                                                                  | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile, as both macros default where no build writes them, and at runtime where no OS is asked            | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime, as `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report, the latter asking the driver        | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime, as `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report                                      | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime, `detected` and `compiled` at once, less a refused AMX grant                                       | The device                    |
+| Word       | Question                                                      | When                     | Scope                         |
+| :--------- | :------------------------------------------------------------ | :----------------------- | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure, then compile¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile²                 | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile³                 | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴                 | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime⁵                 | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime⁶                 | The device                    |
+
+> ¹ As CMake compiles `probes/<capability>.c`, then as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_`.
+> ² As `NUMKONG_TARGET_<CAPABILITY>`.
+> ³ As both macros default where no build writes them, and at runtime where no OS is asked.
+> ⁴ As `nk_capabilities_compiled_cpu` or `_cuda(ordinal)` report, the latter asking the driver.
+> ⁵ As `nk_capabilities_detected_cpu` or `_cuda(ordinal)` report.
+> ⁶ `detected` and `compiled` at once, less a refused AMX grant.
 
 A monoversioned build names one machine: one CPU, and at most one GPU architecture per vendor that every GPU in it shares.
 It compiles the best capability that machine runs and folds every dispatch row to it, and CMake refuses two CUDA or two ROCm architectures with `NUMKONG_MULTIVERSIONED=OFF`.
 On any other machine, or under a mask narrowed below the folded capability, a dispatch point answers `nk_missing_kernel_k`, never a crash or a slower kernel.
+`NUMKONG_FAMILIES` and `NUMKONG_DTYPES` list the kernel families and dtypes to compile, every one by default, and the hidden `features_empty`, `features_minimal`, `features_lean`, `features_default` and `features_full` presets name common lists, for a `CMakeUserPresets.json` to inherit.
+A dispatch point or finder of a left-out member answers `nk_unsupported_k`, -23, while `scalar` and `cast` always compile and Cargo builds compile every member.
+The Rust SDK needs every member, a prebuilt archive passed through `NUMKONG_LIBRARY_DIR` included.
 The scalar math and element conversions, like `nk_f32_sqrt_best` and `nk_f16_to_f32_best`, return values rather than statuses, so their rows keep every kernel.
 
 ## Numeric Types
@@ -620,6 +653,19 @@ Beyond the READMEs in this repository, there are several standalone articles cov
 - [GCC Compiler vs Human - 119x Faster Assembly](https://ashvardanian.com/posts/gcc-12-vs-avx512fp16/)
 - [Accelerating JavaScript arrays by 10x for Vector Search](https://ashvardanian.com/posts/javascript-ai-vector-search/)
 - [SciPy distances... up to 200x faster with AVX-512 & SVE](https://ashvardanian.com/posts/simsimd-faster-scipy/)
+
+## Experimental Parts
+
+Experimental parts work today.
+What we reserve is the right to change them before the final release: their ABI, what the default binaries include, the compilation matrix, and the set of kernels and backends.
+
+- __GPU coverage per family.__
+  CUDA, ROCm and Metal serve alignments, attention, cast, dots, each, shapes and spatials, CUDA and ROCm alone serve geospatial and reduce, and the other families run on CPUs only.
+  Metal's alignments read `f32` alone, as Apple GPUs have no `f64`.
+- __Power and LoongArch tiers.__
+  POWER9 VSX, POWER10 MMA and LoongArch LASX cover fewer families than the x86 and Arm tiers, build only under GCC 15 or newer, and CI tests them under QEMU.
+- __The alignments family.__
+  [Alignment, warping and superposition](https://github.com/ashvardanian/NumKong/blob/main/include/numkong/alignments/README.md) of ordered chains, with Warping-Procrustes between packed chains in the shapes family.
 
 ## Citation
 

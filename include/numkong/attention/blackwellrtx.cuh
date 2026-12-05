@@ -262,6 +262,7 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_blackwellrtx_(
 #pragma endregion Tile
 
 #if NUMKONG_TARGET_BLACKWELLRTX
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_pack_directory_cuda_ as the Blackwell RTX tier's own kernel, for its packs. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -276,12 +277,15 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 
 #pragma region Instantiations
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_pack_size_simt_(e4m3, blackwellrtx, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, blackwellrtx)
 nk_define_attention_pack_cuda_(e4m3, blackwellrtx, e4m3)
 nk_define_attention_packed_simt_(e4m3, blackwellrtx, cuda)
+#endif
 
 #pragma endregion Instantiations
+#endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_BLACKWELLRTX
 

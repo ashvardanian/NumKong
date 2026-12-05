@@ -80,11 +80,13 @@ NUMKONG_INLINE uint32x2_t nk_sparse_steps_u32x4_neon_(uint32x4_t a, uint32x4_t b
 }
 
 #if NUMKONG_TARGET_NEON
+#if NUMKONG_FAMILY_SPARSE
 
 NUMKONG_API nk_status_t nk_sparse_intersect_u16_neon( //
     nk_u16_t const *a, nk_u16_t const *b,             //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
     // Galloping through the longer array beats any block walk
@@ -165,6 +167,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_neon( //
     nk_u32_t const *a, nk_u32_t const *b,             //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
     // Galloping through the longer array beats any block walk
@@ -239,6 +242,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_neon( //
     nk_u64_t const *a, nk_u64_t const *b,             //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
     // Two lanes per step lose to the serial merge once every match must be stored
@@ -308,6 +312,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_neon( //
 NUMKONG_API nk_status_t nk_sparse_dot_u32f32_neon(nk_u32_t const *a, nk_u32_t const *b, nk_f32_t const *a_weights,
                                                   nk_f32_t const *b_weights, nk_size_t a_length, nk_size_t b_length,
                                                   nk_f64_t *product, nk_stream_t stream) {
+    if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0, j = 0;
     float64x2_t sum_low_f64x2 = vdupq_n_f64(0), sum_high_f64x2 = vdupq_n_f64(0);
@@ -343,6 +348,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_neon(nk_u32_t const *a, nk_u32_t co
 NUMKONG_API nk_status_t nk_sparse_dot_u16bf16_neon(nk_u16_t const *a, nk_u16_t const *b, nk_bf16_t const *a_weights,
                                                    nk_bf16_t const *b_weights, nk_size_t a_length, nk_size_t b_length,
                                                    nk_f32_t *product, nk_stream_t stream) {
+    if (!(NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16)) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0, j = 0;
     float32x4_t sum_low_f32x4 = vdupq_n_f32(0), sum_high_f32x4 = vdupq_n_f32(0);
@@ -378,6 +384,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u16bf16_neon(nk_u16_t const *a, nk_u16_t c
     *product = vaddvq_f32(vaddq_f32(sum_low_f32x4, sum_high_f32x4)) + tail_product;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPARSE
 
 #endif // NUMKONG_TARGET_NEON
 

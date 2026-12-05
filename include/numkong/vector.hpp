@@ -47,7 +47,7 @@
 #include <utility>     // `std::exchange`, `std::swap`
 
 #include "numkong/memory.hpp" // `aligned_allocator`, `allocator`
-#include "types.hpp"
+#include "numkong/types.hpp"
 
 namespace ashvardanian::numkong {
 
@@ -611,11 +611,15 @@ struct vector_span {
 #pragma region Byte Views
 
 /** The bytes a contiguous typed @p view spans, one byte apart, as @c std::as_bytes takes a span;
- *  empty when the view is strided or ends mid-value. */
+ *  empty when the view is strided, ends mid-value, or spans more bytes than the largest
+ *  @c std::ptrdiff_t can count. */
 template <typename value_type_>
 constexpr vector_view<std::byte> as_bytes(vector_view<value_type_> view) noexcept {
     if (!view.is_contiguous() || !fills_whole_values_<value_type_>(view.size())) return {};
-    return {view.byte_data(), view.size() / dimensions_per_value<value_type_>() * sizeof(value_type_), 1};
+    std::size_t const values = view.size() / dimensions_per_value<value_type_>();
+    if (values > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(value_type_))
+        return {};
+    return {view.byte_data(), values * sizeof(value_type_), 1};
 }
 
 /** The read-only bytes a contiguous typed @p span spans, as @ref as_bytes of its view. */
@@ -753,17 +757,6 @@ struct vector {
     }
 
     /**
-     *  @brief Factory: allocate a vector filled with ones.
-     *  @return The vector.
-     *
-     *  @par Statuses:
-     *  - @c unexpected_dimensions_k As @c full reports.
-     */
-    static expected<vector> ones(size_type dims, allocator_type_ alloc = {}) noexcept {
-        return full(dims, value_type_ {1}, alloc);
-    }
-
-    /**
      *  @brief Factory: allocate a vector filled with @p val.
      *  @return The vector, empty for zero @p dims.
      *
@@ -884,7 +877,7 @@ struct vector {
     constexpr value_type *values_data() noexcept { return data_; }
     constexpr value_type const *values_data() const noexcept { return data_; }
 
-    /** Pointer to underlying data, so the vector satisfies @c vector_of through @c std::data. */
+    /** Pointer to underlying data, so the vector satisfies @c a_vector_of through @c std::data. */
     constexpr value_type *data() noexcept { return data_; }
     constexpr value_type const *data() const noexcept { return data_; }
 

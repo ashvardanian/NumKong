@@ -8,22 +8,32 @@ Low-precision dtypes (BFloat16, Float8, Float6, packed bits) flow through the sa
 
 ## Ecosystem Comparison
 
-| Feature                         | NumKong                                                                                                                      | [NumPy][numpy]/[SciPy][scipy]                                          | [PyTorch][pytorch]                                                          |
-| :------------------------------ | :--------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
-| Operation families              | dots, distances, binary, probability, geospatial, curved, shapes, sparse, MaxSim, elementwise, reductions, cast, trig        | dots, distances, elementwise, reductions, some probability via `cdist` | dots, distances, elementwise, reductions                                    |
-| Precision                       | BFloat16 through sub-byte — Float8, Float6, Int4, packed bits; automatic widening; Kahan summation; 0 ULP in Float32/Float64 | Float16, partial BFloat16; no auto-widening; standard accuracy         | Float16, BFloat16, partial Float8; explicit AMP required; standard accuracy |
-| Runtime SIMD dispatch           | picks the best ISA per call, from a capability mask, at runtime on x86, ARM, RISC-V                                          | runtime, among a few compiled targets per loop                         | CPU: compile-time; CUDA: runtime                                            |
-| Packed matrix, GEMM-like        | pack once, reuse across query batches                                                                                        | `np.dot`/`@` — no persistent packing                                   | `torch.mm` — no persistent distance-oriented packing                        |
-| Symmetric kernels, SYRK-like    | skip duplicate pairs, up to 2x speedup for self-distance                                                                     | `pdist` computes one triangle; `cdist` recomputes both                 | `X @ X.T` recomputes both triangles                                         |
-| Output parameter `out=`         | Yes — all major entrypoints                                                                                                  | Yes — most `ufunc`s and functions; SciPy: some functions only          | Yes for `torch.mm`, `torch.matmul`; No for `torch.cdist`                    |
-| Fast CPython calling convention | Yes — direct `METH_FASTCALL`                                                                                                 | Yes — `vectorcall` in 2.0+                                             | No — tensor dispatch overhead                                               |
-| GIL release                     | batched, packed, and symmetric kernels                                                                                       | some ops only                                                          | most ops                                                                    |
+| Feature                         | NumKong                               | [NumPy][numpy]/[SciPy][scipy]      | [PyTorch][pytorch]                               |
+| :------------------------------ | :------------------------------------ | :--------------------------------- | :----------------------------------------------- |
+| Operation families              | beyond linear algebra¹                | dots, distances and more²          | dots, distances, elementwise, reductions         |
+| Precision                       | sub-byte to Float64³                  | Float16, partial BFloat16          | Float16, BFloat16, partial Float8⁴               |
+| Runtime SIMD dispatch           | per call⁵                             | runtime, among compiled targets    | compile-time on CPUs, runtime on CUDA            |
+| Packed matrix, GEMM-like        | pack once, reuse across batches       | `np.dot` or `@`, no packing        | `torch.mm`, no packing                           |
+| Symmetric kernels, SYRK-like    | skips duplicate pairs⁶                | `pdist` one triangle, `cdist` both | `X @ X.T`, both triangles                        |
+| Output parameter `out=`         | every major entry point               | most `ufunc`s⁷                     | `torch.mm` and `torch.matmul`, not `torch.cdist` |
+| Fast CPython calling convention | direct `METH_FASTCALL`                | `vectorcall` in 2.0+               | no, tensor dispatch overhead                     |
+| GIL release                     | batched, packed and symmetric kernels | some operations                    | most operations                                  |
+
+> ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, gradients, reductions, casts and trigonometry.
+> ² Elementwise, reductions, and some probability through `cdist`.
+> ³ Float8, Float6, Int4 and packed bits widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ⁴ Explicit AMP is required.
+> ⁵ The best ISA from a capability mask, at runtime on x86, Arm and RISC-V.
+> ⁶ Up to 2x faster for self-distances.
+> ⁷ SciPy supports `out=` in some functions only.
 
 [numpy]: https://github.com/numpy/numpy
 [scipy]: https://github.com/scipy/scipy
 [pytorch]: https://github.com/pytorch/pytorch
 
 ## Quickstart
+
+Take the dot product of two `float32` NumPy vectors, which NumKong accumulates in a wider type:
 
 ```python
 import numpy as np
@@ -61,12 +71,13 @@ Python 3.12 through 3.15 is supported, including the free-threaded 3.14t and 3.1
 Every wheel compiles each capability the toolchain supports and picks among them at runtime, so a single wheel covers all CPU generations on a given architecture.
 
 When building from source, the compiler requirements depend on the platform.
-On macOS x86 only AVX2 is available; on macOS ARM NEON is always present, but SME requires Apple M4+ with Xcode 16+ (AppleClang 16+).
-RISC-V builds require Clang and LLD because GCC lacks `zvfh`, `zvfbfwma`, and `zvbb` support.
+On macOS x86 only AVX2 is available; on macOS ARM NEON is always present, but SME requires Apple M4+ with Xcode 26+.
+RISC-V builds need GCC 16 or Clang 22, as older GCC ignores the target pragmas the RVV kernels opt in with, and the riscv64 wheels build with Clang and LLD.
+Power and LoongArch kernels need GCC 15 or newer, and the ppc64le wheels carry none of them.
 On Windows, MSVC 19.50+ (Visual Studio 2026) is recommended for full AVX-512 with FP16/BF16/VNNI.
 Build parallelism is controlled by `CMAKE_BUILD_PARALLEL_LEVEL`, which should be lowered in memory-constrained containers.
-There is no OpenMP dependency.
 Python-side parallelism uses the `threads=` argument on the GIL-free kernels, or `concurrent.futures` around them.
+The `threads=` argument runs on OpenMP on Linux and FreeBSD where the compiler provides it and on POSIX threads otherwise, on Grand Central Dispatch on macOS, and on the system thread pool on Windows.
 
 ```sh
 CMAKE_BUILD_PARALLEL_LEVEL=2 pip install . --no-build-isolation
@@ -459,14 +470,18 @@ The important layout rules are:
 
 ### Memory Layout Requirements
 
-| API family                                       | Input requirement                                                                                  | Output requirement                                                        |
-| :----------------------------------------------- | :------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
-| Dense distances (`dot`, `euclidean`, etc.)       | Rows must be contiguous (`strides[last] <= itemsize`). Strided rows (sliced columns) are rejected. | `out=` can have any stride along dim 0, but inner dim must be contiguous. |
-| `cdist`                                          | Same as dense distances                                                                            | `out=` must be rank-2 with shape `(a.count, b.count)`                     |
-| Elementwise (`scale`, `blend`, `fma`)            | Arbitrary strides (strided views are supported)                                                    | `out=` must match input shape; strides are preserved                      |
-| Packed matrix (`dots_packed`)                    | Left operand: rank-2, contiguous rows, no negative strides                                         | Output: C-contiguous with expected dtype                                  |
-| Symmetric (`dots_symmetric`)                     | Contiguous rows                                                                                    | `out=`: C-contiguous square matrix                                        |
-| Tensor reductions (`sum`, `min`, `argmin`, etc.) | Arbitrary strides (strided views supported)                                                        | N/A (returns scalar or reduced tensor)                                    |
+| API family                                  | Input requirement       | Output requirement                        |
+| :------------------------------------------ | :---------------------- | :---------------------------------------- |
+| Dense distances, like `dot` or `euclidean`  | contiguous rows¹        | `out=` with a contiguous inner dimension² |
+| `cdist`                                     | as dense distances      | `out=` of rank 2, `(a.count, b.count)`    |
+| Elementwise, like `scale`, `blend` or `fma` | any strides             | `out=` of the input shape, strides kept   |
+| Packed matrix, like `dots_packed`           | left operand of rank 2³ | C-contiguous, of the expected dtype       |
+| Symmetric, like `dots_symmetric`            | contiguous rows         | `out=` as a C-contiguous square matrix    |
+| Tensor reductions, like `sum` or `argmin`   | any strides             | a scalar or a reduced tensor              |
+
+> ¹ `strides[last] <= itemsize`, so strided rows, like sliced columns, are rejected.
+> ² Any stride along the first dimension.
+> ³ With contiguous rows and no negative strides.
 
 ## All-Pairs APIs and cdist
 
@@ -569,7 +584,7 @@ assert float(np.asarray(mn)) == -1.0
 ```
 
 Fresh measurement for the rewritten docs:
-on an Apple M2 Pro, `np.argmin(matrix[:, 1])` on a row-major `2,000,000 x 3` `float32` array took about `1.63 ms` median.
+on an Apple M2 Pro, `np.argmin(matrix[:, 1])` on a row-major float32 array of 2,000,000 x 3 took about 1.63 ms median.
 The equivalent NumKong `Tensor(... )[:, 1].argmin()` took about `0.67 ms` median.
 That is about `2.45x` faster on this strided reduction case.
 
@@ -663,6 +678,7 @@ Chamfer and Hausdorff compare nearest partners under the 8 sign flips of the pri
 Wasserstein-Procrustes solves for the exact transport plan and the best rotation or reflection together.
 On equal sizes it is at most the Kabsch RMSD of a known correspondence, and equals it when that correspondence is an optimal plan.
 Gromov-Wasserstein compares the clouds' own distance matrices.
+Warping-Procrustes takes ordered chains instead, finding each pair's warping path and proper rigid fit itself.
 
 ```python
 import numpy as np
@@ -695,10 +711,12 @@ The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` a
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
 `nk.ShapesPackedMatrix.pack_size(points, dtype)` returns the bytes one pack takes.
 Chamfer and Hausdorff take `limit=`: distances up to it are exact, and a pair past it may stop early and report a lower bound that also lies past it.
-Chamfer, Wasserstein-Procrustes and Gromov-Wasserstein allocate their workspace inside the call, or take a writable `workspace=` of `nk.chamfers_workspace_size(a, b, threads=threads)` bytes, with its `wassersteinprocrustes` and `gromovwassersteins` siblings.
+Chamfer, Wasserstein-Procrustes, Gromov-Wasserstein and Warping-Procrustes allocate their workspace inside the call, or take a writable `workspace=` of at least the `smallest_bytes` of the `nk.Workspace` that `nk.chamfers_packed_workspace(a, b, threads=threads)` returns, `fastest_bytes` at full speed, with its `wassersteinprocrustes`, `gromovwassersteins` and `warpingprocrustes` siblings.
 `nk.rmsds_packed(a, b)` scores clouds of equally many points, point i matching point i under the best rotation.
-Every kind takes `out=`, a writable `[rows, columns]` buffer of its output dtype.
-Every kind takes `threads=`, splitting the row clouds with a workspace per worker, and both packing functions take it to split the clouds.
+Every kind takes `out=`, a writable C-contiguous `[rows, columns]` buffer of its output dtype.
+Float16 packs write `float32` and float32 packs write `float64`.
+To reuse storage across different batch sizes, take the required prefix of a flat buffer and then reshape it to the current result dimensions.
+Every kind takes `threads=`, splitting the cloud pairs into min(threads, rows × columns) windows with a workspace each, so one query against many clouds fills every worker, and both packing functions take it to split the clouds.
 
 Packs need no GPU kernel: the host gathers them, and `copy` places the table and every pack in one block of unified memory on the GPU the mask names.
 Every shape function then runs that mask in one launch on `stream=`, ignoring `threads=`, so it needs `out=` and, where the workspace size is not zero, a single window of `workspace=`.
@@ -720,6 +738,30 @@ packs = nk.shapes_pack(clouds, dtype="f16").copy(gpu)
 distances = nk.zeros((n, n), dtype="float32").copy(capabilities=gpu)
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5)
 nk.synchronize(gpu)
+```
+
+Keep the output and its operands alive through synchronization, then read or reuse the output.
+
+## Chain Alignments
+
+`alignment`, `warping` and `superposition` compare ordered chains, like protein backbones or time series, one pair at a time over `float64` or `float32` inputs.
+`alignment` is the semiglobal alignment of a similarity matrix with affine gaps, free at both ends, and returns the matched `(row, column)` pairs and the score.
+`warping` is the dynamic time warping of a cost matrix anchored at both corners, and returns its path and the cost.
+`superposition` takes two `(points, 3)` chains and `(pairs, 2)` index pairs, like either path, and returns the rotation, the translation and the RMSD of `b ≈ R a + t`.
+
+```python
+import numpy as np
+import numkong as nk
+
+a = np.random.randn(5, 3)  # the moving chain
+b = np.random.randn(7, 3)  # the target chain
+distances = np.linalg.norm(a[:, None] - b[None, :], axis=-1)  # 5 × 7
+
+pairs, score = nk.alignment(2.0 - distances, gap_open=1.0, gap_extend=0.5)
+path, cost = nk.warping(distances)
+rotation, translation, rmsd = nk.superposition(a, b, pairs)
+
+assert np.asarray(rotation).shape == (3, 3)
 ```
 
 ## MaxSim
@@ -771,7 +813,7 @@ Queries align to the end of each segment's keys: row `r` of `q` queries over `k`
 So `keys_after=0` is causal for prefill and decode alike, and adding `keys_before=w - 1` slides a window of `w` keys.
 Rows that see no key come back as zeros.
 
-For training, the forward also fills a `(tokens, heads)` log-sum-exp, and `attention_packed_gradients` turns it, the output and its gradient into BF16 query, key and value gradients under the same band.
+For training, the forward also fills a `(tokens, heads)` log-sum-exp, and `attention_packed_gradients` turns it, the output and its gradient into `float32` query, key and value gradients of a BF16 cache under the same band.
 CPUs compute them serially, so the cache is packed with `nk.Capability.SERIAL`:
 
 ```python
@@ -786,6 +828,28 @@ query_gradient, key_gradient, value_gradient = nk.attention_packed_gradients(
 
 `query_gradient=` takes a pre-allocated `(tokens, heads * depth)` f32 tensor, whose rows may sit in a wider buffer.
 With `threads=`, attention cuts its grid of query tokens × heads into a few windows of equal cost per thread, so a single decode token still spreads over its heads.
+
+## Training Gradients
+
+The backward kernels recompute what they need from the forward's inputs and return `float32` gradients, or write them into the outputs given.
+`swiglu_gradients` and `rmsnorm_gradients` differentiate `swiglu` and `rmsnorm`, and `cross_entropy_gradients` writes the gradient of `cross_entropy` along with the losses and the log-sum-exp in the same pass.
+`dots_packed_gradients` returns the gradients of `c = a @ b.T` for `a` and `b`, taking `b` packed by `dots_pack(b, transposed=True)`.
+
+```python
+import numpy as np
+import numkong as nk
+
+rows, classes = 4, 10
+logits = np.random.randn(rows, classes).astype(np.float32)
+targets = np.random.randint(0, classes, size=rows).astype(np.uint32)
+losses = np.empty(rows, dtype=np.float32)
+logits_gradient = nk.cross_entropy_gradients(logits, targets, losses=losses, scale=1 / rows)
+
+a = nk.Tensor(np.random.randn(8, 16).astype(np.float32)).astype("bfloat16")
+b = nk.Tensor(np.random.randn(4, 16).astype(np.float32)).astype("bfloat16")
+c_gradient = np.random.randn(8, 4).astype(np.float32)
+a_gradient, b_gradient = nk.dots_packed_gradients(a, nk.dots_pack(b, transposed=True), c_gradient)
+```
 
 ## Parallelism
 
@@ -840,6 +904,8 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         pool.submit(packed_chunk, start, min(start + 1024, 4096))
 ```
 
+`SYRK`-like work instead splits the row windows of one square output, each thread filling its own rows of the shared `out`:
+
 ```python
 import concurrent.futures
 import numpy as np
@@ -861,20 +927,27 @@ For Python, the intended user-facing story is external partitioning around the G
 
 ## GPU Tensors through DLPack
 
-Builds configured with `-C cmake.define.NUMKONG_CUDA_ARCH=all` or `-C cmake.define.NUMKONG_ROCM_ARCH=all` also carry the CUDA or ROCm kernels.
+Builds with `NUMKONG_CUDA_ARCH=all`, `NUMKONG_ROCM_ARCH=all` or `NUMKONG_METAL_ARCH=all` in the environment also carry the CUDA, ROCm or Metal kernels.
 `nk.count_devices_cuda()` counts the devices this process sees, zero without the runtime or its kernels, and `nk.capabilities_enabled_cuda(0)` reports the mask device 0 dispatches with, raising `ValueError` past the last.
 `nk.capabilities_detected_cuda` and `nk.capabilities_compiled_cuda` answer per device as their CPU twins do for the CPU, the `_rocm` and `_metal` functions do the same for the other vendors, and `configure_thread_cpu` is CPU only.
 `nk.from_dlpack` imports a CUDA or ROCm tensor without a copy and records its device.
-Only `dots_pack`, the dots, angulars and euclideans `_packed` and `_symmetric` functions, and `attention_pack`, `attention_packed` and `attention_packed_gradients` run on it, with that device's enabled capabilities.
+Only `dots_pack`, the dots, angulars and euclideans `_packed` and `_symmetric` functions, and `attention_pack` and `attention_packed` run on it, with that device's enabled capabilities.
+`attention_packed_gradients` reads its cache on the host and raises `ValueError` for one packed on a GPU.
 The shape functions also take it for their outputs, running the mask their packs were copied with.
 Element access, NumPy conversion, `cdist`, `maxsim` and every other CPU kernel raise `BufferError` rather than read device memory.
 No verb allocates, so every GPU call writes into an `out=` its device reaches.
 The dots and attention families take that as a Tensor on the same device, and mixing devices raises `ValueError`.
+The dots, angulars and euclideans `_packed` and `_symmetric` functions also take a `workspace=` on a GPU, which their `*_workspace` query sizes from the same rows, `stream=` and row bounds, as `nk.Workspace(fastest_bytes, smallest_bytes, bytes_per_slot)`.
+Where `smallest_bytes` is nonzero, pass writable, C-contiguous scratch the device reaches, of at least that size, and keep it alive and apart from the inputs and `out=` until the stream finishes.
+On the CPU every query reports zeros and the keyword goes unused.
+On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
 Unified memory comes only from an explicit `copy`, as in `nk.shapes_pack(clouds).copy(capabilities=gpu)` and `nk.zeros(shape).copy(capabilities=gpu)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
 A GPU call queues one launch on `stream=`, an integer handle defaulting to 0, the legacy stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
 `nk.stream_init_cuda(ordinal)` makes such a handle on any device by its ordinal, and `nk.stream_free_cuda(stream)` frees it once synchronized, with `rocm_` and `metal_` twins.
-Metal tensors are host-readable and keep running on the CPU kernels, except the shape functions, which run on Metal over blocks of its allocator.
+Metal tensors are host-readable and keep running on the CPU kernels, except where the mask picks Metal, over blocks of its allocator.
+The shape functions take it from their packs, while `dots_pack`, `attention_pack` and the `_symmetric` functions take it from `capabilities=nk.capabilities_enabled_metal(0)`, and the `_packed` functions from their packs.
+Metal memory never crosses libraries: NumKong and StringZilla each keep their own registry of unified blocks, so a block one library copied is not one the other's Metal kernels reach.
 
 ```python
 import torch

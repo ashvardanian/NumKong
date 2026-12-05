@@ -13,6 +13,7 @@ Date: October 26, 2024
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 
 import pytest
@@ -1064,3 +1065,359 @@ def test_packed_out_must_be_contiguous(dtype: str, distinct_values: int):
     rows = np.stack([first, first])
     with pytest.raises(ValueError, match="C-contiguous"):
         nk.add(rows, 0, out=nk.zeros((4, first.size), dtype=dtype)[::2])
+
+
+def baseline_swiglu_gradients(gate, up, y_gradient, gate_scale, output_scale):
+    """NumPy float64 reference for the SwiGLU gradients over the rounded inputs."""
+    z = np.asarray(gate, dtype=np.float64) * gate_scale
+    sigmoid = 1.0 / (1.0 + np.exp(-z))
+    t = np.asarray(y_gradient, dtype=np.float64) * output_scale
+    u = 1.0 if up is None else np.asarray(up, dtype=np.float64)
+    return t * u * gate_scale * sigmoid * (1.0 + z * (1.0 - sigmoid)), t * z * sigmoid
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", [pytest.param("float32", id="f32"), pytest.param("bfloat16", id="bf16")])
+@pytest.mark.parametrize("with_up", [False, True])
+@pytest.mark.parametrize("threads", [1, 3])
+def test_swiglu_gradients_land_in_fused_slices(capabilities, dtype, with_up, threads, np_rng: np.random.Generator):
+    """nk.swiglu_gradients() writes both gradients into halves of one fused buffer, as a block's backward does,
+    over enough rows for several tiles to write the two halves at once."""
+    rows, columns = 257, 72
+    gate_raw, gate_base = make_random((rows, columns), dtype, np_rng)
+    with pytest.raises(ValueError):  # strides reach the kernel as byte counts, never negative
+        nk.swiglu_gradients(np.zeros((rows, columns), np.float32)[::-1], None, np.zeros((rows, columns), np.float32))
+    up_raw, up_base = make_random((rows, columns), dtype, np_rng) if with_up else (None, None)
+    y_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
+    fused = np.full((rows, 2 * columns), np.nan, dtype=np.float32)
+    gate_gradient, up_gradient = nk.swiglu_gradients(
+        make_nk(gate_raw, dtype),
+        make_nk(up_raw, dtype) if with_up else None,
+        y_gradient,
+        gate_gradient=fused[:, :columns],
+        up_gradient=fused[:, columns:],
+        gate_scale=0.75,
+        output_scale=1.5,
+        threads=threads,
+        capabilities=capabilities,
+    )
+    expected_gate, expected_up = baseline_swiglu_gradients(gate_base, up_base, y_gradient, 0.75, 1.5)
+    assert_allclose(fused[:, :columns], expected_gate, atol=1e-5, rtol=1e-4)
+    if with_up:
+        assert_allclose(fused[:, columns:], expected_up, atol=1e-5, rtol=1e-4)
+    else:
+        assert up_gradient is None and np.isnan(fused[:, columns:]).all()
+
+
+def baseline_rmsnorm_gradients(x, gamma, y_gradient, groups, epsilon):
+    """NumPy float64 reference for the grouped RMSNorm gradients over the rounded input."""
+    rows, width = x.shape
+    columns = width // groups
+    x = np.asarray(x, dtype=np.float64).reshape(rows, groups, columns)
+    dy = np.asarray(y_gradient, dtype=np.float64).reshape(rows, groups, columns)
+    gain = np.ones(columns) if gamma is None else np.asarray(gamma, dtype=np.float64)
+    s = 1.0 / np.sqrt(np.mean(x * x, axis=2, keepdims=True) + epsilon)
+    g = gain * dy
+    x_gradient = s * g - x * s**3 * np.sum(g * x, axis=2, keepdims=True) / columns
+    return x_gradient.reshape(rows, width), np.sum(dy * x * s, axis=(0, 1))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", [pytest.param("float32", id="f32"), pytest.param("bfloat16", id="bf16")])
+@pytest.mark.parametrize("groups", [1, 2])
+@pytest.mark.parametrize("with_gamma", [False, True])
+def test_rmsnorm_gradients_match_the_float64_reference(
+    capabilities, dtype, groups, with_gamma, np_rng: np.random.Generator
+):
+    """nk.rmsnorm_gradients() against float64, over enough rows for several 256-row gamma partials."""
+    rows, width = 600, 96
+    columns = width // groups
+    x_raw, x_base = make_random((rows, width), dtype, np_rng)
+    gamma = make_random((columns,), "float32", np_rng)[0] if with_gamma else None
+    y_gradient = np_rng.standard_normal((rows, width)).astype(np.float32)
+    x_gradient, gamma_gradient = nk.rmsnorm_gradients(
+        make_nk(x_raw, dtype), gamma, y_gradient, groups=groups, epsilon=1e-6, capabilities=capabilities
+    )
+    expected_x, expected_gamma = baseline_rmsnorm_gradients(x_base, gamma, y_gradient, groups, 1e-6)
+    assert_allclose(np.asarray(x_gradient), expected_x, atol=1e-4, rtol=1e-4)
+    if with_gamma:
+        assert_allclose(np.asarray(gamma_gradient), expected_gamma, atol=1e-3, rtol=1e-4)
+    else:
+        assert gamma_gradient is None
+    # Rows of no columns, with an empty gain gradient given, have nothing to compute
+    empty = np.zeros((1, 0), dtype=np.float32)
+    nk.rmsnorm_gradients(
+        empty, np.zeros(0, dtype=np.float32), empty, gamma_gradient=np.zeros(0, dtype=np.float32), threads=3
+    )
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_rmsnorm_gamma_gradient_bits_ignore_the_thread_count(capabilities, np_rng: np.random.Generator):
+    """The gamma gradient folds fixed 256-row partials in order, so any thread count gives the same bits, also
+    where its terms overflow float32 and cancel within one 256-row slice or only across two."""
+    x = np_rng.standard_normal((1000, 64)).astype(np.float32)
+    gamma = np_rng.standard_normal(64).astype(np.float32)
+    y_gradient = np_rng.standard_normal((1000, 64)).astype(np.float32)
+    cancelling = np.ones((512, 2), dtype=np.float32), np.ones(2, dtype=np.float32)
+    cancelling_gradient = np.empty((512, 2), dtype=np.float32)
+    cancelling_gradient[:, 0] = np.tile(np.repeat(np.float32([2**127, -(2**127)]), 2), 128)
+    cancelling_gradient[:, 1] = np.repeat(np.float32([2**120, -(2**120)]), 256)
+    for x_values, gain, gradient, epsilon in ((x, gamma, y_gradient, 1e-6), (*cancelling, cancelling_gradient, 0.0)):
+        runs = [
+            nk.rmsnorm_gradients(x_values, gain, gradient, epsilon=epsilon, threads=threads, capabilities=capabilities)
+            for threads in (1, 3, 0)
+        ]
+        for x_gradient, gamma_gradient in runs[1:]:
+            np.testing.assert_array_equal(
+                np.asarray(x_gradient).view(np.uint32), np.asarray(runs[0][0]).view(np.uint32)
+            )
+            np.testing.assert_array_equal(
+                np.asarray(gamma_gradient).view(np.uint32), np.asarray(runs[0][1]).view(np.uint32)
+            )
+    # An output over y_gradient matches one written apart, even where the gain gradient retries
+    aliased_gradient = cancelling_gradient.copy()
+    _, aliased_gamma = nk.rmsnorm_gradients(
+        *cancelling, aliased_gradient, out=aliased_gradient, epsilon=0.0, threads=3, capabilities=capabilities
+    )
+    np.testing.assert_array_equal(aliased_gradient.view(np.uint32), np.asarray(runs[0][0]).view(np.uint32))
+    np.testing.assert_array_equal(np.asarray(aliased_gamma).view(np.uint32), np.asarray(runs[0][1]).view(np.uint32))
+    # The terms reach 2**127 each, so cancelling to zero leaves at most a few of their low bits
+    assert np.all(np.abs(np.asarray(runs[0][1], dtype=np.float64)) <= 512 * 2.0**127 * 2.0**-40)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", [pytest.param("float32", id="f32"), pytest.param("bfloat16", id="bf16")])
+@pytest.mark.parametrize("classes", [7, 300, 1000])
+def test_cross_entropy_matches_the_float64_reference(capabilities, dtype, classes, np_rng: np.random.Generator):
+    """Losses, log-sum-exp and the scaled gradient of one pass, with an ignored target of -100."""
+    rows = 9
+    logits_raw, logits_base = make_random((rows, classes), dtype, np_rng)
+    logits_base = np.asarray(logits_base, dtype=np.float64)
+    targets = np_rng.integers(0, classes, rows).astype(np.int32)
+    targets[3] = -100
+    shifted = logits_base - logits_base.max(axis=1, keepdims=True)
+    log_sum_exp = np.log(np.exp(shifted).sum(axis=1)) + logits_base.max(axis=1)
+    kept = targets >= 0
+    expected_losses = np.where(kept, log_sum_exp - logits_base[np.arange(rows), np.maximum(targets, 0)], 0.0)
+    expected_gradient = np.exp(logits_base - log_sum_exp[:, None])
+    expected_gradient[np.arange(rows)[kept], targets[kept]] -= 1.0
+    expected_gradient[~kept] = 0.0
+    expected_gradient /= rows
+
+    logits = make_nk(logits_raw, dtype)
+    lse = np.zeros(rows, dtype=np.float32)
+    losses = np.asarray(nk.cross_entropy(logits, targets, log_sum_exp=lse, threads=2, capabilities=capabilities))
+    assert_allclose(losses, expected_losses, atol=1e-5, rtol=1e-5)
+    assert_allclose(lse[kept], log_sum_exp[kept], atol=1e-5, rtol=1e-5)
+
+    pass_losses = np.zeros(rows, dtype=np.float32)
+    gradient = nk.cross_entropy_gradients(
+        logits, targets, losses=pass_losses, scale=1 / rows, threads=2, capabilities=capabilities
+    )
+    assert_allclose(np.asarray(gradient), expected_gradient, atol=1e-6, rtol=1e-4)
+    np.testing.assert_array_equal(pass_losses, losses)
+
+    read_only_matrix, read_only_vector = np.zeros((rows, classes), dtype=np.float32), np.zeros(rows, dtype=np.float32)
+    read_only_matrix.flags.writeable = read_only_vector.flags.writeable = False
+    with pytest.raises((BufferError, ValueError, TypeError)):
+        nk.cross_entropy_gradients(logits, targets, out=read_only_matrix, capabilities=capabilities)
+    with pytest.raises((BufferError, ValueError, TypeError)):
+        nk.cross_entropy(logits, targets, log_sum_exp=read_only_vector, capabilities=capabilities)
+
+    if dtype == "float32":  # the gradient may overwrite float32 logits in place
+        in_place = logits_raw.copy()
+        in_place_result = nk.cross_entropy_gradients(
+            in_place, targets, out=in_place, scale=1 / rows, capabilities=capabilities
+        )
+        assert in_place_result is None
+        np.testing.assert_array_equal(in_place, np.asarray(gradient))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("kernel", ["scale", "add", "fma", "swiglu"])
+def test_elementwise_threads_give_the_same_bits(capabilities, kernel: str, np_rng: np.random.Generator):
+    """Every each op splits rows across threads= without changing a single value, strided outputs included."""
+    a, b, c = (np_rng.standard_normal((300, 70)).astype(np.float32) for _ in range(3))
+    calls = {
+        "scale": lambda out, threads: nk.scale(a, alpha=2.0, beta=1.0, out=out, threads=threads),
+        "add": lambda out, threads: nk.add(a, b, out=out, threads=threads),
+        "fma": lambda out, threads: nk.fma(a, b, c, alpha=0.5, beta=2.0, out=out, threads=threads),
+        "swiglu": lambda out, threads: nk.swiglu(a, b, out=out, threads=threads),
+    }
+    outputs = [np.zeros((300, 140), dtype=np.float32) for _ in range(3)]
+    for output, threads in zip(outputs, (1, 4, 0)):
+        calls[kernel](output[:, :70], threads)
+    np.testing.assert_array_equal(outputs[1], outputs[0])
+    np.testing.assert_array_equal(outputs[2], outputs[0])
+    # A reversed input overlapping the next output row in one allocation runs as on one thread
+    if kernel == "scale":
+        shared_storage = [np_rng.standard_normal(300 * 70 + 69).astype(np.float32)]
+        shared_storage.append(shared_storage[0].copy())
+        for storage, threads in zip(shared_storage, (1, 4)):
+            nk.scale(storage[:21000].reshape(300, 70)[:, ::-1], alpha=2.0, beta=1.0,
+                     out=storage[69:].reshape(300, 70), threads=threads)
+        np.testing.assert_array_equal(shared_storage[1], shared_storage[0])
+        read_only = np.zeros((300, 70), dtype=np.float32)
+        read_only.flags.writeable = False
+        with pytest.raises((BufferError, ValueError, TypeError)):
+            nk.scale(a, alpha=2.0, beta=1.0, out=read_only)
+    # Rows that all land in one writable row leave the last input row there, as one thread does
+    shared = [np.zeros(70, dtype=np.float32) for _ in range(2)]
+    for row, threads in zip(shared, (1, 4)):
+        calls[kernel](np.lib.stride_tricks.as_strided(row, shape=(300, 70), strides=(0, 4), writeable=True), threads)
+    np.testing.assert_array_equal(shared[1], shared[0])
+
+
+BINDING_REFUSALS = (TypeError, ValueError, LookupError, BufferError)
+"""The exception types the bindings refuse operands with: a dtype, a shape or layout, a missing kernel, and memory
+they may not read or write."""
+
+BINDING_SWEEP_DTYPES = ("float32",) * 5 + ("float16", "float64", "complex64", "int32")
+"""Pool dtypes of the binding sweep, float32 the most often, as most verbs take nothing else."""
+
+
+def axis_slice(rng: np.random.Generator, length: int, extent: int, step: int) -> slice:
+    """A slice of `extent` items `step` apart, reversed when `step` is negative, at a random start within `length`."""
+    span = (extent - 1) * abs(step) + 1 if extent else 0
+    start = int(rng.integers(0, length - span + 1))
+    if step > 0 or not extent:
+        return slice(start, start + span, abs(step))
+    return slice(start + span - 1, start - 1 if start else None, step)
+
+
+def random_view(rng: np.random.Generator, pool, rows: int, columns: int):
+    """A random [rows, columns] view of `pool`: rows forward, reversed or every other, columns a slice that may run
+    backwards or skip, sometimes the transpose of a [columns, rows] block, and sometimes read-only."""
+    transposed = rng.random() < 0.2
+    row_step, column_step = int(rng.choice([1, 1, 2, -1])), int(rng.choice([1, 1, 1, -1, 2]))
+    extents = (columns, rows) if transposed else (rows, columns)
+    block = pool[
+        axis_slice(rng, pool.shape[0], extents[0], row_step), axis_slice(rng, pool.shape[1], extents[1], column_step)
+    ]
+    block = block.T if transposed else block
+    if rng.random() < 0.05:
+        read_only = block.view()
+        read_only.flags.writeable = False
+        return read_only
+    return block
+
+
+def random_pool(rng: np.random.Generator, dtype: str, shape=(96, 160)):
+    """A shared allocation of `dtype` holding values in [-2, 2), with imaginary parts for complex dtypes."""
+    values = rng.uniform(-2, 2, shape)
+    if np.issubdtype(np.dtype(dtype), np.complexfloating):
+        values = values + 1j * rng.uniform(-2, 2, shape)
+    return values.astype(dtype)
+
+
+def assert_refused_or_matching(call, inputs, expected_of, outputs, tolerance: float = 1e-3):
+    """Runs `call`, which must raise one of `BINDING_REFUSALS` or write the arrays `outputs` returns to what
+    `expected_of` computes in float64, or complex128, from copies of `inputs` taken before it ran."""
+    widen = lambda copy: copy.astype(np.complex128 if np.iscomplexobj(copy) else np.float64)
+    copies = [None if view is None else widen(np.array(view, copy=True)) for view in inputs]
+    try:
+        returned = call()
+    except BINDING_REFUSALS:
+        return
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")  # empty rows have no mean
+        expected = expected_of(*copies)
+    for actual, reference in zip(outputs(returned), expected):
+        actual = widen(np.asarray(actual))
+        scale = max(1.0, float(np.nanmax(np.abs(reference), initial=0.0)))
+        np.testing.assert_allclose(actual, reference, rtol=tolerance, atol=0.1 * tolerance * scale, equal_nan=True)
+
+
+def cross_entropy_baseline(logits, targets):
+    """Float64 losses and gradients of cross_entropy() rows, zero for the targets outside the classes."""
+    rows, columns = logits.shape
+    kept = (targets >= 0) & (targets < columns)
+    maximum = logits.max(axis=1, initial=-np.inf)
+    log_sum_exp = np.log(np.exp(logits - maximum[:, None]).sum(axis=1)) + maximum
+    picked = np.where(kept, targets, 0).astype(np.int64)
+    target_logits = logits[np.arange(rows), picked] if columns else np.zeros(rows)
+    gradient = np.exp(logits - log_sum_exp[:, None])
+    gradient[np.arange(rows)[kept], picked[kept]] -= 1.0
+    gradient[~kept] = 0.0
+    return np.where(kept, log_sum_exp - target_logits, 0.0), gradient
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("seed", range(200))
+@pytest.mark.parametrize(
+    "verb",
+    ["swiglu", "silu", "rmsnorm", "swiglu_gradients", "rmsnorm_gradients", "cross_entropy", "cross_entropy_gradients"],
+)
+def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: str, seed: int):
+    """Random views over shared allocations, of reversed and skipping strides, transposed axes, overlapping and
+    disjoint slices, other dtypes, read-only buffers and empty extents: each verb refuses them with a documented
+    exception type or matches the float64 reference over the inputs as they were before the call."""
+    rng = np.random.default_rng(seed)
+    dtype = str(rng.choice(BINDING_SWEEP_DTYPES))
+    pool = random_pool(rng, dtype)
+    floats = pool if dtype == "float32" else random_pool(rng, "float32")
+    rows, columns = int(rng.choice([0, 1, 3, 7])), int(rng.choice([0, 1, 5, 16, 33]))
+    first, second = random_view(rng, pool, rows, columns), random_view(rng, pool, rows, columns)
+    gradient, gain = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)[0]
+    out = first if rng.random() < 0.1 else random_view(rng, floats, rows, columns)
+    spare, gain_gradient = random_view(rng, floats, rows, columns), random_view(rng, floats, 1, columns)[0]
+    losses = random_view(rng, floats, 1, rows)[0]
+    targets = rng.integers(-1, columns + 2, rows).astype(str(rng.choice(["int32", "uint32", "int64"])))
+    up = second if verb == "swiglu" else None
+    calls = {
+        "swiglu": lambda: nk.swiglu(first, up, out=out, gate_scale=0.5, output_scale=2.0, capabilities=capabilities),
+        "rmsnorm": lambda: nk.rmsnorm(first, gain, out=out, capabilities=capabilities),
+        "swiglu_gradients": lambda: nk.swiglu_gradients(
+            first,
+            second,
+            gradient,
+            gate_gradient=out,
+            up_gradient=spare,
+            gate_scale=0.5,
+            output_scale=2.0,
+            capabilities=capabilities,
+        ),
+        "rmsnorm_gradients": lambda: nk.rmsnorm_gradients(
+            first, gain, gradient, out=out, gamma_gradient=gain_gradient, capabilities=capabilities
+        ),
+        "cross_entropy": lambda: nk.cross_entropy(first, targets, out=losses, capabilities=capabilities),
+        "cross_entropy_gradients": lambda: nk.cross_entropy_gradients(
+            first, targets, out=out, losses=losses, capabilities=capabilities
+        ),
+    }
+    if verb in ("swiglu", "silu"):
+        assert_refused_or_matching(
+            calls["swiglu"], [first, up], lambda gate, up: [baseline_swiglu(gate, up, 0.5, 2.0)], lambda _: [out]
+        )
+    elif verb == "rmsnorm":
+        assert_refused_or_matching(
+            calls[verb], [first, gain], lambda x, gamma: [baseline_rmsnorm(x, gamma, 1, 1e-6)], lambda _: [out]
+        )
+    elif verb == "swiglu_gradients":
+        assert_refused_or_matching(
+            calls[verb],
+            [first, second, gradient],
+            lambda gate, up, dy: list(baseline_swiglu_gradients(gate, up, dy, 0.5, 2.0)),
+            lambda _: [out, spare],
+        )
+    elif verb == "rmsnorm_gradients":
+        assert_refused_or_matching(
+            calls[verb],
+            [first, gain, gradient],
+            lambda x, gamma, dy: list(baseline_rmsnorm_gradients(x, gamma, dy, 1, 1e-6)),
+            lambda _: [out, gain_gradient],
+        )
+    elif verb == "cross_entropy":
+        assert_refused_or_matching(
+            calls[verb],
+            [first, targets],
+            lambda logits, targets: cross_entropy_baseline(logits, targets)[:1],
+            lambda _: [losses],
+        )
+    else:
+        assert_refused_or_matching(
+            calls[verb],
+            [first, targets],
+            lambda logits, targets: cross_entropy_baseline(logits, targets)[::-1],
+            lambda _: [out, losses],
+        )

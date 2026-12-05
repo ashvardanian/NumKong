@@ -5,7 +5,7 @@
  *  @brief Element types and arithmetic helpers shared by every Metal kernel.
  *
  *  @sa c/numkong/types.h
- *  @sa include/numkong/types.hpp, which names the element types the same way
+ *  @sa cpp/numkong/types.hpp, which names the element types the same way
  *
  *  Every Metal source is compiled with this one concatenated ahead of it. The element types read
  *  one value of a row as @c float, or exactly as an integer, and write one back the way the serial
@@ -32,13 +32,17 @@ constexpr number_type_ round_up_to_multiple(number_type_ number, divisor_type_ d
 
 } // namespace nk
 
-/** 2 raised to @p x, clamped into [-125, 127], through a polynomial of its rounded-off fraction. */
-inline float nk_exp2_metal_(float x) {
+/** Splits 2 raised to @p x into a polynomial mantissa in [2^−½, 2^½] and @p whole = round(x), for x
+ *  clamped to ±100000, so 2ˣ = mantissa × 2^whole past F32's range: −∞ gives a zero mantissa, and
+ *  +∞ and NaN return themselves, all with a zero exponent. */
+inline float nk_exp2_split_metal_(float x, thread int &whole) {
 #pragma clang fp contract(off) reassociate(off)
-    x = x > 127.0f ? 127.0f : x;
-    x = x < -125.0f ? -125.0f : x;
-    int const whole = int(x >= 0 ? x + 0.5f : x - 0.5f);
-    float const reduced = x - float(whole);
+    uint const bits = as_type<uint>(x);
+    whole = 0;
+    if ((bits & 0x7F800000u) == 0x7F800000u) return bits == 0xFF800000u ? 0.0f : x;
+    float const clamped = clamp(x, -100000.0f, 100000.0f);
+    int const rounded = int(clamped >= 0 ? clamped + 0.5f : clamped - 0.5f);
+    float const reduced = clamped - float(rounded);
     float poly = 1.52527338e-5f;
     poly = poly * reduced + 1.54035304e-4f;
     poly = poly * reduced + 1.33335581e-3f;
@@ -47,7 +51,33 @@ inline float nk_exp2_metal_(float x) {
     poly = poly * reduced + 2.40226507e-1f;
     poly = poly * reduced + 6.93147181e-1f;
     poly = poly * reduced + 1.0f;
-    return poly * as_type<float>(uint(whole + 127) << 23);
+    whole = rounded;
+    return poly;
+}
+
+/** @p mantissa times two to the power of @p exponent for a normal or zero mantissa, rounded once:
+ *  its own exponent folds in, results past F32 are ±∞, and subnormal results form their bits as
+ *  integers, as Apple GPUs flush subnormal products. Zeros, infinities and NaNs pass. */
+inline float nk_f32_scale_metal_(float mantissa, int exponent) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const bits = as_type<uint>(mantissa), sign = bits & 0x80000000u, biased = (bits >> 23) & 0xFFu;
+    if (biased == 0 || biased == 0xFFu) return mantissa;
+    int const total = clamp(exponent + int(biased) - 127, -152, 128);
+    float const unit = as_type<float>((bits & 0x007FFFFFu) | 0x3F800000u);
+    if (total > 127) return as_type<float>(sign | 0x7F800000u);
+    if (total >= -126) return as_type<float>(sign | as_type<uint>(unit * as_type<float>(uint(total + 127) << 23)));
+    return as_type<float>(sign | uint(rint(unit * as_type<float>(uint(total + 149 + 127) << 23))));
+}
+
+/** 2 raised to @p x with IEEE's edges: NaN stays NaN, 128 and up give +∞ and −150 and down
+ *  0, and the rest reconstruct from @c nk_exp2_split_metal_ through @c nk_f32_scale_metal_
+ *  and the scale. */
+inline float nk_exp2_metal_(float x) {
+    if (x >= 128.0f) return INFINITY;
+    if (x <= -150.0f) return 0.0f;
+    int whole;
+    float const poly = nk_exp2_split_metal_(x, whole);
+    return nk_f32_scale_metal_(poly, whole);
 }
 
 /** Rounds @p value to an integer from @p low to @p high, ties to even and NaN to zero. */
@@ -78,16 +108,15 @@ inline uint nk_f32_from_scaled_integer_metal_(uint integer, int exponent) {
     return (uint(int(top) + exponent + 127) << 23) | ((integer << (23 - top)) & 0x7FFFFFu);
 }
 
-/** Widens one F16 code to F32 bits, exactly, keeping NaN payloads. */
-inline uint nk_f32_from_f16_metal_(uint code) {
-    uint const sign = (code & 0x8000u) << 16, exponent = (code >> 10) & 0x1Fu, mantissa = code & 0x3FFu;
-    if (exponent == 0x1F) return sign | 0x7F800000u | (mantissa << 13);
-    if (exponent) return sign | ((exponent + 112) << 23) | (mantissa << 13);
-    return sign | nk_f32_from_scaled_integer_metal_(mantissa, -24);
+/** Widens one F16 code to F32 bits, exactly, keeping NaN payloads like the serial cast. */
+inline uint nk_f16_to_f32_metal_(uint code) {
+    // The hardware widening matches the serial cast elsewhere, subnormals included, but quiets NaNs
+    return (code & 0x7FFFu) > 0x7C00u ? ((code & 0x8000u) << 16) | 0x7F800000u | ((code & 0x3FFu) << 13)
+                                      : as_type<uint>(float(as_type<half>(ushort(code))));
 }
 
 /** Widens one E4M3FN code to F32 bits, its NaN to the quiet NaN of its sign. */
-inline uint nk_f32_from_e4m3_metal_(uint code) {
+inline uint nk_e4m3_to_f32_metal_(uint code) {
     uint const sign = (code & 0x80u) << 24, exponent = (code >> 3) & 0xFu, mantissa = code & 7u;
     if (exponent == 0xF && mantissa == 7) return sign | 0x7FC00000u;
     if (exponent) return sign | ((exponent + 120) << 23) | (mantissa << 20);
@@ -95,12 +124,12 @@ inline uint nk_f32_from_e4m3_metal_(uint code) {
 }
 
 /** Widens one E5M2 code to F32 bits, a NaN to the quiet NaN of its sign. */
-inline uint nk_f32_from_e5m2_metal_(uint code) {
-    return (code & 0x7Fu) > 0x7Cu ? ((code & 0x80u) << 24) | 0x7FC00000u : nk_f32_from_f16_metal_(code << 8);
+inline uint nk_e5m2_to_f32_metal_(uint code) {
+    return (code & 0x7Fu) > 0x7Cu ? ((code & 0x80u) << 24) | 0x7FC00000u : nk_f16_to_f32_metal_(code << 8);
 }
 
 /** Widens one E2M3FN code, its low 6 bits, to F32 bits. */
-inline uint nk_f32_from_e2m3_metal_(uint code) {
+inline uint nk_e2m3_to_f32_metal_(uint code) {
     uint const exponent = (code >> 3) & 3u, mantissa = code & 7u;
     uint const magnitude = exponent ? ((exponent + 126) << 23) | (mantissa << 20)
                                     : nk_f32_from_scaled_integer_metal_(mantissa, -3);
@@ -108,7 +137,7 @@ inline uint nk_f32_from_e2m3_metal_(uint code) {
 }
 
 /** Widens one E3M2FN code, its low 6 bits, to F32 bits. */
-inline uint nk_f32_from_e3m2_metal_(uint code) {
+inline uint nk_e3m2_to_f32_metal_(uint code) {
     uint const exponent = (code >> 2) & 7u, mantissa = code & 3u;
     uint const magnitude = exponent ? ((exponent + 124) << 23) | (mantissa << 21)
                                     : nk_f32_from_scaled_integer_metal_(mantissa, -4);
@@ -116,46 +145,106 @@ inline uint nk_f32_from_e3m2_metal_(uint code) {
 }
 
 /** Widens the E2M1 code in the low 4 bits of @p nibble to F32 bits, keeping a signed zero. */
-inline uint nk_f32_from_e2m1_metal_(uint nibble) {
+inline uint nk_e2m1_nibble_to_f32_metal_(uint nibble) {
     uint const exponent = (nibble >> 1) & 3u, mantissa = nibble & 1u;
     uint const magnitude = exponent ? ((exponent + 126) << 23) | (mantissa << 22) : mantissa * 0x3F000000u;
     return ((nibble & 8u) << 28) | magnitude;
 }
 
 /** Widens one UE8M0 scale to F32 bits: 0x00 to zero and 0xFF to a NaN. */
-inline uint nk_f32_from_ue8m0_metal_(uint code) { return (code << 23) | (uint(code == 0xFF) << 22); }
+inline uint nk_ue8m0_to_f32_metal_(uint code) { return (code << 23) | (uint(code == 0xFF) << 22); }
+
+/*  Four codes widened to @c half for the matrix units, each exactly, through the integer decoders:
+ *  every E4M3, E3M2, E2M3 and E2M1 value is a normal @c half, and E5M2 is the top byte of one. */
+
+inline half4 nk_e4m3x4_to_f16x4_metal_(ushort4 codes) {
+    return half4(as_type<float4>(uint4(nk_e4m3_to_f32_metal_(codes.x), nk_e4m3_to_f32_metal_(codes.y),
+                                       nk_e4m3_to_f32_metal_(codes.z), nk_e4m3_to_f32_metal_(codes.w))));
+}
+
+inline half4 nk_e5m2x4_to_f16x4_metal_(ushort4 codes) { return as_type<half4>(codes << ushort(8)); }
+
+inline half4 nk_e3m2x4_to_f16x4_metal_(ushort4 codes) {
+    return half4(as_type<float4>(uint4(nk_e3m2_to_f32_metal_(codes.x), nk_e3m2_to_f32_metal_(codes.y),
+                                       nk_e3m2_to_f32_metal_(codes.z), nk_e3m2_to_f32_metal_(codes.w))));
+}
+
+inline half4 nk_e2m3x4_to_f16x4_metal_(ushort4 codes) {
+    return half4(as_type<float4>(uint4(nk_e2m3_to_f32_metal_(codes.x), nk_e2m3_to_f32_metal_(codes.y),
+                                       nk_e2m3_to_f32_metal_(codes.z), nk_e2m3_to_f32_metal_(codes.w))));
+}
+
+inline half4 nk_e2m1x4_to_f16x4_metal_(ushort4 nibbles) {
+    return half4(
+        as_type<float4>(uint4(nk_e2m1_nibble_to_f32_metal_(nibbles.x), nk_e2m1_nibble_to_f32_metal_(nibbles.y),
+                              nk_e2m1_nibble_to_f32_metal_(nibbles.z), nk_e2m1_nibble_to_f32_metal_(nibbles.w))));
+}
 
 /** One dimension's code of a row of nibble pairs, the high nibble first as in @c nk_i4x2_t, so
  *  dimensions 2k and 2k + 1 share byte k. */
-inline ushort nk_b4_load_(device uchar const *row, uint index) {
+inline ushort nk_b4_load_metal_(device uchar const *row, uint index) {
     return (ushort)((row[index >> 1] >> (~index & 1) * 4) & 15);
 }
 
-/** The square of one stored value of a widened format, both nibbles of a packed pair when two
- *  dimensions share a byte. Every widened format decodes through its integer decoder, as fast math
- *  may flush the @c half subnormals a rescaled bit pattern would pass through. The formats calling
- *  it widen into normal halves only, so every code widens exactly, while F16 and E5M2, whose
- *  smallest codes are half subnormals, decode their scalars straight into F32. */
-template <typename dtype_>
-inline float nk_widened_squares_(uint bits) {
-    float4 const values = dtype_::dimensions_per_value == 2
-                              ? float4(dtype_::widen(ushort4(bits & 0xF, (bits >> 4) & 0xF, 0, 0)))
-                              : float4(dtype_::widen(ushort4(bits & 0xFF, 0, 0, 0)));
-    return values.x * values.x + values.y * values.y;
+/** The four nibble codes from dimension 4 × @p index of a 16-byte chunk, the high nibble first. */
+inline ushort4 nk_b4x4_from_chunk_metal_(uint4 chunk, uint index) {
+    uchar4 const bytes = as_type<uchar4>(chunk[index / 2]);
+    uchar2 const pair = index & 1 ? bytes.zw : bytes.xy;
+    return ushort4(pair.x >> 4, pair.x & 15, pair.y >> 4, pair.y & 15);
 }
 
-/** One dimension of a widened format's row as @c float. */
-template <typename dtype_>
-inline float nk_widened_load_(device uchar const *row, uint index) {
-    ushort const code = dtype_::dimensions_per_value == 2 ? nk_b4_load_(row, index) : (ushort)row[index];
-    return (float)dtype_::widen(ushort4(code, 0, 0, 0)).x;
+/*  One dimension of a row, as the @c simt loads of <tt>dots/simt.cuh</tt> read it: floats widen
+ *  exactly to F32, integers to 32 bits. */
+
+inline float nk_f16_load_f32_metal_(device uchar const *row, uint index) {
+    device half const *values = (device half const *)row;
+    return as_type<float>(nk_f16_to_f32_metal_(as_type<ushort>(values[index])));
 }
+
+inline float nk_bf16_load_f32_metal_(device uchar const *row, uint index) {
+    device bfloat const *values = (device bfloat const *)row;
+    return float(values[index]);
+}
+
+inline float nk_e4m3_load_f32_metal_(device uchar const *row, uint index) {
+    return as_type<float>(nk_e4m3_to_f32_metal_(row[index]));
+}
+
+inline float nk_e5m2_load_f32_metal_(device uchar const *row, uint index) {
+    return as_type<float>(nk_e5m2_to_f32_metal_(row[index]));
+}
+
+inline float nk_e3m2_load_f32_metal_(device uchar const *row, uint index) {
+    return as_type<float>(nk_e3m2_to_f32_metal_(row[index]));
+}
+
+inline float nk_e2m3_load_f32_metal_(device uchar const *row, uint index) {
+    return as_type<float>(nk_e2m3_to_f32_metal_(row[index]));
+}
+
+inline float nk_e2m1_load_f32_metal_(device uchar const *row, uint index) {
+    return as_type<float>(nk_e2m1_nibble_to_f32_metal_(nk_b4_load_metal_(row, index)));
+}
+
+inline int nk_i8_load_i32_metal_(device uchar const *row, uint index) {
+    device char const *values = (device char const *)row;
+    return int(values[index]);
+}
+
+inline uint nk_u8_load_u32_metal_(device uchar const *row, uint index) { return row[index]; }
+
+inline int nk_i4_load_i32_metal_(device uchar const *row, uint index) {
+    return (int(nk_b4_load_metal_(row, index)) ^ 8) - 8;
+}
+
+inline uint nk_u4_load_u32_metal_(device uchar const *row, uint index) { return nk_b4_load_metal_(row, index); }
 
 /*  How the kernels read each dtype, named as in `types.hpp`: its stored @c raw_t, the dimensions
  *  one value holds, the @c dot_result_t the @c metal tile sums it in, and the @c norm_t of its
- *  packed squares. A float also names the @c stage_t that four codes widen into for multiplying.
- *  Every dtype counts the dimensions of a 16-byte chunk in @c chunk_values, and every dtype a
- *  kernel writes stores one dimension with @c store. */
+ *  squares. A float also names the @c stage_t its codes widen into for multiplying. Every dtype
+ *  counts the dimensions of a 16-byte chunk in @c chunk_values and widens the four from dimension
+ *  4 × @c index of one with @c quad, and every dtype a kernel writes stores a single dimension
+ *  through @c store. */
 namespace nk {
 
 struct f32_t {
@@ -183,11 +272,11 @@ struct i8_t {
     using norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static int load(device uchar const *row, uint index) { return (int)(char)row[index]; }
+    static int load(device uchar const *row, uint index) { return nk_i8_load_i32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = (uchar)nk_rint_saturated_metal_(value, -128.0f, 127.0f);
     }
-    static uint squares(uint bits) { return (uint)((int)(char)bits * (int)(char)bits); }
+    static int4 quad(uint4 chunk, uint index) { return int4(as_type<char4>(chunk[index])); }
 };
 
 struct u8_t {
@@ -196,11 +285,11 @@ struct u8_t {
     using norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static uint load(device uchar const *row, uint index) { return row[index]; }
+    static uint load(device uchar const *row, uint index) { return nk_u8_load_u32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = (uchar)nk_rint_saturated_metal_(value, 0.0f, 255.0f);
     }
-    static uint squares(uint bits) { return bits * bits; }
+    static uint4 quad(uint4 chunk, uint index) { return uint4(as_type<uchar4>(chunk[index])); }
 };
 
 struct i4x2_t {
@@ -209,11 +298,8 @@ struct i4x2_t {
     using norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
-    static int load(device uchar const *row, uint index) { return ((int)nk_b4_load_(row, index) ^ 8) - 8; }
-    static uint squares(uint bits) {
-        int const low = ((int)(bits & 15) ^ 8) - 8, high = ((int)((bits >> 4) & 15) ^ 8) - 8;
-        return (uint)(low * low + high * high);
-    }
+    static int load(device uchar const *row, uint index) { return nk_i4_load_i32_metal_(row, index); }
+    static int4 quad(uint4 chunk, uint index) { return (int4(nk_b4x4_from_chunk_metal_(chunk, index)) ^ 8) - 8; }
 };
 
 struct u4x2_t {
@@ -222,8 +308,8 @@ struct u4x2_t {
     using norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
-    static uint load(device uchar const *row, uint index) { return nk_b4_load_(row, index); }
-    static uint squares(uint bits) { return (bits & 15) * (bits & 15) + ((bits >> 4) & 15) * ((bits >> 4) & 15); }
+    static uint load(device uchar const *row, uint index) { return nk_u4_load_u32_metal_(row, index); }
+    static uint4 quad(uint4 chunk, uint index) { return uint4(nk_b4x4_from_chunk_metal_(chunk, index)); }
 };
 
 struct f16_t {
@@ -233,21 +319,14 @@ struct f16_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
-    static half4 widen(ushort4 codes) { return as_type<half4>(codes); }
-    static float load(device uchar const *row, uint index) {
-        device ushort const *codes = (device ushort const *)row;
-        return as_type<float>(nk_f32_from_f16_metal_(codes[index]));
-    }
+    static float load(device uchar const *row, uint index) { return nk_f16_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         uint const bits = as_type<uint>(value), payload = (bits & 0x7FFFFFu) >> 13;
         ((device ushort *)row)[index] = (bits & 0x7FFFFFFFu) > 0x7F800000u
                                             ? (ushort)(((bits >> 16) & 0x8000u) | 0x7C00u | max(payload, 1u))
                                             : as_type<ushort>((half)value);
     }
-    static float squares(uint bits) {
-        float const value = as_type<float>(nk_f32_from_f16_metal_(bits & 0xFFFFu));
-        return value * value;
-    }
+    static half4 quad(uint4 chunk, uint index) { return as_type<half4>(index ? chunk.zw : chunk.xy); }
 };
 
 struct bf16_t {
@@ -257,11 +336,7 @@ struct bf16_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
-    static bfloat4 widen(ushort4 codes) { return as_type<bfloat4>(codes); }
-    static float load(device uchar const *row, uint index) {
-        device bfloat const *elements = (device bfloat const *)row;
-        return (float)elements[index];
-    }
+    static float load(device uchar const *row, uint index) { return nk_bf16_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         uint const bits = as_type<uint>(value);
         // A NaN keeps its sign and top payload bits, as rounding could carry it into infinity
@@ -269,10 +344,7 @@ struct bf16_t {
                                                      ? (bits >> 16) | 0x40u
                                                      : (bits + 0x7FFFu + ((bits >> 16) & 1)) >> 16);
     }
-    static float squares(uint bits) {
-        float const value = as_type<float>(bits << 16);
-        return value * value;
-    }
+    static bfloat4 quad(uint4 chunk, uint index) { return as_type<bfloat4>(index ? chunk.zw : chunk.xy); }
 };
 
 /** E4M3FN: bias 7, and the two all-ones codes are NaN rather than infinities. */
@@ -283,15 +355,13 @@ struct e4m3_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static half4 widen(ushort4 codes) {
-        return half4(as_type<float4>(uint4(nk_f32_from_e4m3_metal_(codes.x), nk_f32_from_e4m3_metal_(codes.y),
-                                           nk_f32_from_e4m3_metal_(codes.z), nk_f32_from_e4m3_metal_(codes.w))));
-    }
-    static float load(device uchar const *row, uint index) { return nk_widened_load_<e4m3_t>(row, index); }
+    static float load(device uchar const *row, uint index) { return nk_e4m3_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = nk_minifloat_encode_metal_<3, 7, 7, 0x7E, 0x7F>(value);
     }
-    static float squares(uint bits) { return nk_widened_squares_<e4m3_t>(bits); }
+    static half4 quad(uint4 chunk, uint index) {
+        return nk_e4m3x4_to_f16x4_metal_(ushort4(as_type<uchar4>(chunk[index])));
+    }
 };
 
 /** E5M2 is the top byte of an IEEE half, infinities and NaNs included. */
@@ -302,16 +372,12 @@ struct e5m2_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static half4 widen(ushort4 codes) { return as_type<half4>(codes << ushort(8)); }
-    static float load(device uchar const *row, uint index) {
-        return as_type<float>(nk_f32_from_e5m2_metal_(row[index]));
-    }
+    static float load(device uchar const *row, uint index) { return nk_e5m2_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = nk_minifloat_encode_metal_<2, 15, 7, 0x7C, 0x7D>(value);
     }
-    static float squares(uint bits) {
-        float const value = as_type<float>(nk_f32_from_e5m2_metal_(bits & 0xFFu));
-        return value * value;
+    static half4 quad(uint4 chunk, uint index) {
+        return nk_e5m2x4_to_f16x4_metal_(ushort4(as_type<uchar4>(chunk[index])));
     }
 };
 
@@ -323,15 +389,13 @@ struct e3m2_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static half4 widen(ushort4 codes) {
-        return half4(as_type<float4>(uint4(nk_f32_from_e3m2_metal_(codes.x), nk_f32_from_e3m2_metal_(codes.y),
-                                           nk_f32_from_e3m2_metal_(codes.z), nk_f32_from_e3m2_metal_(codes.w))));
-    }
-    static float load(device uchar const *row, uint index) { return nk_widened_load_<e3m2_t>(row, index); }
+    static float load(device uchar const *row, uint index) { return nk_e3m2_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = nk_minifloat_encode_metal_<2, 3, 5, 0x1F, 0x1F>(value);
     }
-    static float squares(uint bits) { return nk_widened_squares_<e3m2_t>(bits); }
+    static half4 quad(uint4 chunk, uint index) {
+        return nk_e3m2x4_to_f16x4_metal_(ushort4(as_type<uchar4>(chunk[index])));
+    }
 };
 
 /** E2M3, OCP FP6 in the low six bits of a byte: bias 1, no infinities or NaNs. */
@@ -342,15 +406,13 @@ struct e2m3_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
-    static half4 widen(ushort4 codes) {
-        return half4(as_type<float4>(uint4(nk_f32_from_e2m3_metal_(codes.x), nk_f32_from_e2m3_metal_(codes.y),
-                                           nk_f32_from_e2m3_metal_(codes.z), nk_f32_from_e2m3_metal_(codes.w))));
-    }
-    static float load(device uchar const *row, uint index) { return nk_widened_load_<e2m3_t>(row, index); }
+    static float load(device uchar const *row, uint index) { return nk_e2m3_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         row[index] = nk_minifloat_encode_metal_<3, 1, 5, 0x1F, 0x1F>(value);
     }
-    static float squares(uint bits) { return nk_widened_squares_<e2m3_t>(bits); }
+    static half4 quad(uint4 chunk, uint index) {
+        return nk_e2m3x4_to_f16x4_metal_(ushort4(as_type<uchar4>(chunk[index])));
+    }
 };
 
 /** E2M1, OCP FP4, two to a byte with the high nibble first: bias 1, eight magnitudes up to 6. Its
@@ -362,16 +424,14 @@ struct e2m1x2_t {
     using norm_t = float;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
-    static half4 widen(ushort4 codes) {
-        return half4(as_type<float4>(uint4(nk_f32_from_e2m1_metal_(codes.x), nk_f32_from_e2m1_metal_(codes.y),
-                                           nk_f32_from_e2m1_metal_(codes.z), nk_f32_from_e2m1_metal_(codes.w))));
-    }
-    static float load(device uchar const *row, uint index) { return nk_widened_load_<e2m1x2_t>(row, index); }
+    static float load(device uchar const *row, uint index) { return nk_e2m1_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
         uint const code = nk_minifloat_encode_metal_<1, 1, 3, 7, 7>(value), shift = (~index & 1) * 4;
         row[index >> 1] = (uchar)((row[index >> 1] & ~(15u << shift)) | (code << shift));
     }
-    static float squares(uint bits) { return nk_widened_squares_<e2m1x2_t>(bits); }
+    static half4 quad(uint4 chunk, uint index) {
+        return nk_e2m1x4_to_f16x4_metal_(nk_b4x4_from_chunk_metal_(chunk, index));
+    }
 };
 
 } // namespace nk
@@ -462,37 +522,38 @@ float nk_cross_scaled_dot_metal_(nk_cross_scaled_sum_metal_t state, uint tensor_
         float2(product, isfinite(product) ? fma(dot, tensor, -product) : 0), dot_exponent + tensor_exponent));
 }
 
-/** The block scales of the block-scaled formats: UE4M3 for NVFP4, UE8M0 for the MX formats. */
-enum nk_cross_scale_metal_t { nk_cross_scale_e4m3_metal_k, nk_cross_scale_e8m0_metal_k };
-
-/** The product of the block scale codes @p a and @p b as a mantissa and a power of two in
- *  @p exponent: UE4M3 values multiply, UE8M0 exponents add, 0xFF giving a NaN and 0x00 a zero. */
-template <nk_cross_scale_metal_t scale_>
-float nk_cross_block_scale_metal_(uchar a, uchar b, thread int &exponent) {
+/** The product of the UE4M3 block scale codes @p a and @p b, the NVFP4 block scales, which
+ *  multiply. UE4M3 is unsigned, so the top bit is ignored as the serial decoders do. */
+float nk_cross_block_scale_ue4m3_metal_(uchar a, uchar b) {
 #pragma clang fp contract(off) reassociate(off)
-    exponent = 0;
-    // UE4M3 is unsigned, so the top bit is ignored as the serial decoders do
-    if (scale_ == nk_cross_scale_e4m3_metal_k)
-        return float(nk::e4m3_t::widen(ushort4(a & 0x7F))[0]) * float(nk::e4m3_t::widen(ushort4(b & 0x7F))[0]);
+    return as_type<float>(nk_e4m3_to_f32_metal_(a & 0x7F)) * as_type<float>(nk_e4m3_to_f32_metal_(b & 0x7F));
+}
+
+/** The product of the UE8M0 block scale codes @p a and @p b, the MX block scales, as a mantissa
+ *  and a power of two in @p exponent: exponents add, 0xFF giving a NaN and 0x00 a zero. */
+float nk_cross_block_scale_ue8m0_metal_(uchar a, uchar b, thread int &exponent) {
     exponent = int(a) + int(b) - 254;
     return a == 255 || b == 255 ? NAN : a == 0 || b == 0 ? 0.0f : 1.0f;
 }
 
-/** Adds a block's F32 @p dot times its two scales into @p state. */
-template <nk_cross_scale_metal_t scale_>
-void nk_cross_scaled_block_add_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
-                                      uchar b_scale) {
+/** Adds an NVFP4 block's F32 @p dot times its two UE4M3 scales into @p state. Block products fit
+ *  in 20 significant bits and cannot overflow F32, so a plain compensated sum carries them. */
+void nk_cross_scaled_block_add_ue4m3_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
+                                            uchar b_scale) {
+#pragma clang fp contract(off) reassociate(off)
+    float const product = dot * nk_cross_block_scale_ue4m3_metal_(a_scale, b_scale);
+    float const sum = state.sum.x + product, split = sum - state.sum.x;
+    float const error = (state.sum.x - (sum - split)) + (product - split) + state.sum.y;
+    float const rounded = sum + error;
+    state.sum = isfinite(product) && isfinite(state.sum.x) ? float2(rounded, error - (rounded - sum))
+                                                           : float2(state.sum.x + product, 0);
+}
+
+/** Adds an MX block's F32 @p dot times its two UE8M0 scales into @p state. */
+void nk_cross_scaled_block_add_ue8m0_metal_(thread nk_cross_scaled_sum_metal_t &state, float dot, uchar a_scale,
+                                            uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
     int exponent;
-    float const scale = nk_cross_block_scale_metal_<scale_>(a_scale, b_scale, exponent);
-    float const product = dot * scale;
-    if (scale_ == nk_cross_scale_e4m3_metal_k) {
-        // NVFP4 block products fit in 20 significant bits and cannot overflow F32.
-        float const sum = state.sum.x + product, split = sum - state.sum.x;
-        float const error = (state.sum.x - (sum - split)) + (product - split) + state.sum.y;
-        float const rounded = sum + error;
-        state.sum = isfinite(product) && isfinite(state.sum.x) ? float2(rounded, error - (rounded - sum))
-                                                               : float2(state.sum.x + product, 0);
-    }
-    else nk_cross_scaled_add_metal_(state, product, exponent);
+    float const scale = nk_cross_block_scale_ue8m0_metal_(a_scale, b_scale, exponent);
+    nk_cross_scaled_add_metal_(state, dot * scale, exponent);
 }

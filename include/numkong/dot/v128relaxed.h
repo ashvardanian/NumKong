@@ -71,12 +71,15 @@ nk_dot_f32_widened_v128relaxed_cycle:
 }
 
 #if NUMKONG_TARGET_V128RELAXED
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f32_v128relaxed(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     *result = nk_dot_f32_widened_v128relaxed_(a, b, n);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /** Dot product of @p n F16 pairs, each widened to F32 before the fused multiply-add. */
 NUMKONG_INLINE nk_f32_t nk_dot_f16_widened_v128relaxed_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n) {
@@ -103,12 +106,15 @@ nk_dot_f16_widened_v128relaxed_cycle:
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f16_v128relaxed(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     *result = nk_dot_f16_widened_v128relaxed_(a, b, n);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /** Dot product of @p n BF16 pairs, each widened to F32 before the fused multiply-add. */
 NUMKONG_INLINE nk_f32_t nk_dot_bf16_widened_v128relaxed_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n) {
@@ -139,8 +145,10 @@ nk_dot_bf16_widened_v128relaxed_cycle:
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_bf16_v128relaxed(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     *result = nk_dot_bf16_widened_v128relaxed_(a, b, n);
     return nk_success_k;
@@ -148,6 +156,7 @@ NUMKONG_API nk_status_t nk_dot_bf16_v128relaxed(nk_bf16_t const *a, nk_bf16_t co
 
 NUMKONG_API nk_status_t nk_dot_f64_v128relaxed(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_f64x2 = wasm_f64x2_splat(0.0);
     v128_t compensation_f64x2 = wasm_f64x2_splat(0.0);
@@ -175,6 +184,7 @@ nk_dot_f64_v128relaxed_cycle:
 
 NUMKONG_API nk_status_t nk_dot_i8_v128relaxed(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_i64_t sum_total = 0;
     nk_size_t i = 0;
@@ -225,6 +235,7 @@ NUMKONG_API nk_status_t nk_dot_i8_v128relaxed(nk_i8_t const *a, nk_i8_t const *b
 
 NUMKONG_API nk_status_t nk_dot_u8_v128relaxed(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_i64_t biased_sum_total = 0;
     nk_i64_t sum_a_total = 0;
@@ -281,6 +292,7 @@ NUMKONG_API nk_status_t nk_dot_u8_v128relaxed(nk_u8_t const *a, nk_u8_t const *b
 
 NUMKONG_API nk_status_t nk_dot_e2m3_v128relaxed(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                                 nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e2m3 using relaxed SIMD: wasm_i32x4_relaxed_dot_i8x16_i7x16_add.
     // Every e2m3 value × 16 is an exact integer in [-120, +120].
@@ -347,6 +359,7 @@ nk_dot_e2m3_v128relaxed_cycle:
 
 NUMKONG_API nk_status_t nk_dot_e3m2_v128relaxed(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                                 nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e3m2 using i16 arithmetic with widening multiply.
     // Every e3m2 value × 16 is an exact integer, but magnitudes reach 448, requiring i16.
@@ -443,6 +456,7 @@ nk_dot_e3m2_v128relaxed_cycle:
     *result = (nk_f32_t)nk_reduce_add_i32x4_v128_(sum_i32x4) / 256.0f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /*  Stateful GEMM kernels for batched dot products (4-way parallel accumulation).
  *  Used by nk_define_cross_packed_ / nk_define_cross_compensated_packed_ macros. */
@@ -774,8 +788,10 @@ NUMKONG_INLINE void nk_dot_e2m1x32_finalize_v128relaxed(                        
     result->f32s[3] = (nk_f32_t)nk_reduce_add_i32x4_v128_(state_d->sum_i32x4) * 0.25f;
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_dot_e2m1x32_state_v128relaxed_t state;
     nk_dot_e2m1x32_init_v128relaxed(&state);
@@ -794,6 +810,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_v128relaxed(nk_e2m1x2_t const *a, nk_e2m1x2_
     *result = (nk_f32_t)nk_reduce_add_i32x4_v128_(state.sum_i32x4) * 0.25f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_e3m2x16_state_v128relaxed_t {
     v128_t sum_i32x4;
@@ -866,8 +883,10 @@ NUMKONG_INLINE void nk_partial_load_e4m3x4_to_f32x4_v128relaxed_(void const *src
     *dst = nk_e4m3x4_to_f32x4_v128relaxed_(codes_vec);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e4m3_v128relaxed(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                                 nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
 
@@ -894,6 +913,7 @@ nk_dot_e4m3_v128relaxed_cycle:
 
 NUMKONG_API nk_status_t nk_dot_e5m2_v128relaxed(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                                 nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
 
@@ -920,6 +940,7 @@ nk_dot_e5m2_v128relaxed_cycle:
 
 NUMKONG_API nk_status_t nk_dot_u4_v128relaxed(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
     v128_t nibble_mask_u8x16 = wasm_u8x16_splat(0x0F);
@@ -957,6 +978,7 @@ nk_dot_u4_v128relaxed_cycle:
     *result = (nk_u32_t)nk_reduce_add_i32x4_v128_(sum_i32x4);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_u4x32_state_v128relaxed_t {
     v128_t sum_i32x4;
@@ -991,8 +1013,10 @@ NUMKONG_INLINE void nk_dot_u4x32_finalize_v128relaxed(                          
     result->u32s[3] = (nk_u32_t)nk_reduce_add_i32x4_v128_(state_d->sum_i32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i4_v128relaxed(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                               nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
     nk_u8_t const *a_bytes = (nk_u8_t const *)a;
@@ -1068,6 +1092,7 @@ NUMKONG_API nk_status_t nk_dot_i4_v128relaxed(nk_i4x2_t const *a, nk_i4x2_t cons
     *result = (nk_i32_t)(cd_total - 8 * (cx_total + dx_total) + 64 * n_simd_elements + tail_dot);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_i4x32_state_v128relaxed_t {
     v128_t biased_product_sum_i32x4;
@@ -1113,8 +1138,10 @@ NUMKONG_INLINE void nk_dot_i4x32_finalize_v128relaxed(                          
     result_vec->i32s[3] = nk_reduce_add_i32x4_v128_(state_d->biased_product_sum_i32x4) - 8 * b_sums_vec->i32s[3];
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_f32c_v128relaxed(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs,
                                                 nk_size_t count_pairs, nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_real_f64x2 = wasm_f64x2_splat(0.0);
     v128_t sum_imag_f64x2 = wasm_f64x2_splat(0.0);
@@ -1149,6 +1176,7 @@ NUMKONG_API nk_status_t nk_dot_f32c_v128relaxed(nk_f32c_t const *a_pairs, nk_f32
 
 NUMKONG_API nk_status_t nk_vdot_f32c_v128relaxed(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs,
                                                  nk_size_t count_pairs, nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_real_f64x2 = wasm_f64x2_splat(0.0);
     v128_t sum_imag_f64x2 = wasm_f64x2_splat(0.0);
@@ -1178,6 +1206,7 @@ NUMKONG_API nk_status_t nk_vdot_f32c_v128relaxed(nk_f32c_t const *a_pairs, nk_f3
 
 NUMKONG_API nk_status_t nk_dot_f64c_v128relaxed(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs,
                                                 nk_size_t count_pairs, nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_real_f64x2 = wasm_f64x2_splat(0.0), compensation_real_f64x2 = wasm_f64x2_splat(0.0);
     v128_t sum_imag_f64x2 = wasm_f64x2_splat(0.0), compensation_imag_f64x2 = wasm_f64x2_splat(0.0);
@@ -1201,6 +1230,7 @@ NUMKONG_API nk_status_t nk_dot_f64c_v128relaxed(nk_f64c_t const *a_pairs, nk_f64
 
 NUMKONG_API nk_status_t nk_vdot_f64c_v128relaxed(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs,
                                                  nk_size_t count_pairs, nk_f64c_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     v128_t sum_real_f64x2 = wasm_f64x2_splat(0.0), compensation_real_f64x2 = wasm_f64x2_splat(0.0);
     v128_t sum_imag_f64x2 = wasm_f64x2_splat(0.0), compensation_imag_f64x2 = wasm_f64x2_splat(0.0);
@@ -1221,6 +1251,7 @@ NUMKONG_API nk_status_t nk_vdot_f64c_v128relaxed(nk_f64c_t const *a_pairs, nk_f6
     result->imag = nk_dot_stable_sum_f64x2_v128_(sum_imag_f64x2, compensation_imag_f64x2);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 #endif // NUMKONG_TARGET_V128RELAXED
 

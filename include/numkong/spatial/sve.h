@@ -81,8 +81,10 @@ NUMKONG_INLINE void nk_squared_distance_f32_sve_(nk_f32_t const *a, nk_f32_t con
 }
 
 #if NUMKONG_TARGET_SVE
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f32_sve(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f32_sve_(a, b, n, result);
     return nk_success_k;
@@ -90,6 +92,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f32_sve(nk_f32_t const *a, nk_f32_t const
 
 NUMKONG_API nk_status_t nk_euclidean_f32_sve(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f32_sve_(a, b, n, result);
     *result = vget_lane_f64(vsqrt_f64(vdup_n_f64(*result)), 0);
@@ -98,6 +101,7 @@ NUMKONG_API nk_status_t nk_euclidean_f32_sve(nk_f32_t const *a, nk_f32_t const *
 
 NUMKONG_API nk_status_t nk_angular_f32_sve(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t i = 0;
     svfloat64_t ab_f64x = svdupq_n_f64(0.0, 0.0);
@@ -131,6 +135,7 @@ NUMKONG_API nk_status_t nk_angular_f32_sve(nk_f32_t const *a, nk_f32_t const *b,
     *result = nk_angular_normalize_f64_neon_(ab_f64, a2_f64, b2_f64);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Sums the squared differences of @p n F64 pairs with Neumaier compensation. */
 NUMKONG_INLINE void nk_squared_distance_f64_sve_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result) {
@@ -163,8 +168,10 @@ NUMKONG_INLINE void nk_squared_distance_f64_sve_(nk_f64_t const *a, nk_f64_t con
     *result = nk_dot_stable_sum_f64_sve_(predicate_all_b64x, sum_f64x, compensation_f64x);
 }
 
+#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_f64_sve_(a, b, n, result);
     return nk_success_k;
@@ -172,14 +179,17 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_sve(nk_f64_t const *a, nk_f64_t const
 
 NUMKONG_API nk_status_t nk_euclidean_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_squared_distance_f64_sve_(a, b, n, result);
-    *result = vget_lane_f64(vsqrt_f64(vdup_n_f64(*result)), 0);
+    nk_f64_t distance_sq;
+    nk_squared_distance_f64_sve_(a, b, n, &distance_sq);
+    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_angular_f64_sve(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Dot2 (Ogita-Rump-Oishi) for cross-product ab (may have cancellation),
     // simple FMA for self-products a2/b2 (all positive, no cancellation)
@@ -219,6 +229,7 @@ NUMKONG_API nk_status_t nk_angular_f64_sve(nk_f64_t const *a, nk_f64_t const *b,
     *result = nk_angular_normalize_f64_neon_(ab_f64, a2_f64, b2_f64);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_SVE
 
 #if defined(__clang__)

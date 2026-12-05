@@ -42,6 +42,10 @@ void bench_cross_x8664(bench_settings_t const &env) {
                                nk_dots_packed_f32_haswell);
         run_dots_packed<bf16_k>(env, "dots_packed_bf16_haswell", nk_dots_pack_size_bf16_haswell,
                                 nk_dots_pack_bf16_haswell, nk_dots_packed_bf16_haswell);
+        run_dots_packed_gradients<bf16_k>(env, "dots_packed_gradients_bf16_haswell",
+                                          nk_dots_packed_gradients_bf16_haswell);
+        run_dots_packed_gradients<f16_k>(env, "dots_packed_gradients_f16_haswell",
+                                         nk_dots_packed_gradients_f16_haswell);
         run_dots_packed<f16_k>(env, "dots_packed_f16_haswell", nk_dots_pack_size_f16_haswell, nk_dots_pack_f16_haswell,
                                nk_dots_packed_f16_haswell);
         run_dots_packed<e5m2_k>(env, "dots_packed_e5m2_haswell", nk_dots_pack_size_e5m2_haswell,
@@ -197,6 +201,10 @@ void bench_cross_x8664(bench_settings_t const &env) {
                                nk_dots_packed_f32_skylake);
         run_dots_packed<bf16_k>(env, "dots_packed_bf16_skylake", nk_dots_pack_size_bf16_skylake,
                                 nk_dots_pack_bf16_skylake, nk_dots_packed_bf16_skylake);
+        run_dots_packed_gradients<bf16_k>(env, "dots_packed_gradients_bf16_skylake",
+                                          nk_dots_packed_gradients_bf16_skylake);
+        run_dots_packed_gradients<f16_k>(env, "dots_packed_gradients_f16_skylake",
+                                         nk_dots_packed_gradients_f16_skylake);
         run_dots_packed<f16_k>(env, "dots_packed_f16_skylake", nk_dots_pack_size_f16_skylake, nk_dots_pack_f16_skylake,
                                nk_dots_packed_f16_skylake);
         run_dots_packed<e5m2_k>(env, "dots_packed_e5m2_skylake", nk_dots_pack_size_e5m2_skylake,

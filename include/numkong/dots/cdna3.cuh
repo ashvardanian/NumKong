@@ -160,6 +160,35 @@ NUMKONG_DEVICE void nk_cross_stage_norms_bf16_cdna3_(int row_squares, int column
         }
 }
 
+/** Rescans the BF16 norms of a tile's rows, and of its columns for a Gram matrix, whose F32 sums
+ *  near F32's range, before the 8 threads staging each line merge them: when the shares, merged as
+ *  @c nk_cross_write_statistics_cdna3_ merges them, near either end, the first thread takes the
+ *  fixed-point norm of the whole line and the others none. */
+NUMKONG_DEVICE void nk_cross_rescan_norms_bf16_cdna3_(int row_squares, int column_squares,
+                                                      nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                      nk_size_t first_column,
+                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+#pragma unroll
+    for (unsigned operand = 0; operand < 2; ++operand)
+#pragma unroll
+        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+            if (!(operand ? column_squares : row_squares)) continue;
+            nk_f32_t merged_norm = real_norms[operand][step];
+#pragma unroll
+            for (unsigned offset = 1; offset < 8; offset <<= 1)
+                merged_norm += nk_shuffle_xor_f32_rocm_(merged_norm, offset);
+            if (nk_reduce_moments_in_range_bf16_serial_(merged_norm, arguments->depth)) continue;
+            nk_size_t const line = (operand ? first_column : first_row) + (threadIdx.x >> 3) +
+                                   step * (nk_cross_threads_cdna3_k / 8);
+            nk_size_t const count = operand ? arguments->column_count : arguments->rows_end;
+            nk_byte_t const *lines = operand ? arguments->b : arguments->a;
+            nk_size_t const stride = operand ? arguments->b_stride : arguments->a_stride;
+            real_norms[operand][step] = (threadIdx.x & 7) || line >= count
+                                            ? 0
+                                            : nk_bf16_sumsq_fixed_simt_(lines + line * stride, arguments->depth);
+        }
+}
+
 NUMKONG_DEVICE void nk_cross_stage_norms_f16_cdna3_(int row_squares, int column_squares,
                                                     uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                     nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
@@ -474,6 +503,25 @@ NUMKONG_DEVICE void nk_cross_finish_tile_cdna3_(
                                       tile_row, tile_column, row, column, output);
             }
         }
+}
+
+/** @c nk_cross_rescan_cells_bf16_simt_ for a BF16 tile of @p shared statistics, whose stages fill
+ *  the 64 KiB of LDS that @c __syncthreads_or would take more of: every wavefront votes on every
+ *  norm, so all reach one verdict before the barrier. Every thread must reach it. */
+NUMKONG_DEVICE void nk_cross_rescan_cells_bf16_cdna3_(nk_diagonal_band_t band, nk_cross_metric_t metric,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_shared_cdna3_t const *shared, nk_size_t first_row,
+                                                      nk_size_t first_column) {
+    nk_fui32_t const *row_norms = shared->statistics, *column_norms = shared->statistics + nk_cross_tile_cdna3_k;
+    int outside = 0;
+    for (unsigned line = threadIdx.x % nk_warp_lanes_rocm_(); line < nk_cross_tile_cdna3_k;
+         line += nk_warp_lanes_rocm_())
+        outside |= !nk_cross_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f, arguments->depth);
+    if (!__any(outside)) return;
+    // The barrier orders the store's writes before any recount overwrites them
+    __syncthreads();
+    nk_cross_recount_cells_bf16_simt_(band, metric, arguments, first_row, first_column, nk_cross_tile_cdna3_k,
+                                      row_norms, column_norms);
 }
 
 #pragma endregion Tile
@@ -817,9 +865,12 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna3_(nk_cross_metric_t metric, nk_diago
                                          b_fragments);
             nk_dots_bf16_multiply_cdna3_(accumulators, a_fragments, b_fragments);
         }
+        nk_cross_rescan_norms_bf16_cdna3_(row_squares, column_squares, arguments, first_row, first_column, real_norms);
         nk_cross_finish_tile_cdna3_(nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, 1.0f, metric, band, arguments,
                                     &shared, first_row, first_column, slabs, accumulators, integer_norms, real_norms,
                                     sums);
+        if (metric != nk_cross_metric_dot_k)
+            nk_cross_rescan_cells_bf16_cdna3_(band, metric, arguments, &shared, first_row, first_column);
     }
 }
 
@@ -1022,73 +1073,111 @@ NUMKONG_DEVICE void nk_cross_tile_u4_cdna3_(nk_cross_metric_t metric, nk_diagona
 #pragma endregion Tiles
 
 #if NUMKONG_TARGET_CDNA3
+#if NUMKONG_FAMILY_DOTS
 
 #pragma region BF16
 
+#if NUMKONG_DTYPE_BF16
+/** Rescans the norms of a BF16 pack near F32's range, after the pack kernel wrote them. */
+static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
+    nk_dots_pack_bf16_cdna3_finish_kernel_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t,
+                                           nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
+                                           nk_size_t columns_end, nk_size_t depth_values_padded) {
+    nk_cross_pack_finish_bf16_simt_(b, column_count, depth, b_stride, b_packed, columns_begin, columns_end,
+                                    depth_values_padded);
+}
 nk_define_cross_pack_rocm_(bf16, cdna3, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_bf16_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
+                           (void const *)nk_dots_pack_bf16_cdna3_finish_kernel_)
 nk_define_cross_rocm_(dot, bf16, cdna3, cdna3, bf16, bf16, f32, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
 #pragma endregion BF16
 
 #pragma region F16
 
+#if NUMKONG_DTYPE_F16
 nk_define_cross_pack_rocm_(f16, cdna3, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_f16_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f16, cdna3, cdna3, f16, f16, f32, /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
+#endif
 
 #pragma endregion F16
 
 #pragma region Float8, Float6 and Float4
 
-nk_define_cross_pack_rocm_(e5m2, cdna3, e5m2, e5m2, nk_load_b8_simt_, f32, nk_e5m2_lane_sumsq_simt_, 16, 1)
+#if NUMKONG_DTYPE_E5M2
+nk_define_cross_pack_rocm_(e5m2, cdna3, e5m2, e5m2, nk_load_b8_simt_, f32, nk_e5m2_lane_sumsq_simt_, 16, 1,
+                           NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e5m2, cdna3, b32_cdna3, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_pack_rocm_(e4m3, cdna3, e4m3, e4m3, nk_load_b8_simt_, f32, nk_e4m3_lane_sumsq_simt_, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_cross_pack_rocm_(e4m3, cdna3, e4m3, e4m3, nk_load_b8_simt_, f32, nk_e4m3_lane_sumsq_simt_, 16, 1,
+                           NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e4m3, cdna3, b32_cdna3, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_pack_rocm_(e3m2, cdna3, e3m2, e3m2, nk_load_b8_simt_, f32, nk_e3m2_lane_sumsq_simt_, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_cross_pack_rocm_(e3m2, cdna3, e3m2, e3m2, nk_load_b8_simt_, f32, nk_e3m2_lane_sumsq_simt_, 16, 1,
+                           NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e3m2, cdna3, b32_cdna3, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_pack_rocm_(e2m3, cdna3, e2m3, e2m3, nk_load_b8_simt_, f32, nk_e2m3_lane_sumsq_simt_, 16, 1)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_cross_pack_rocm_(e2m3, cdna3, e2m3, e2m3, nk_load_b8_simt_, f32, nk_e2m3_lane_sumsq_simt_, 16, 1,
+                           NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m3, cdna3, b32_cdna3, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_pack_rocm_(e2m1, cdna3, e2m1x2, e2m1x2, nk_load_b8_simt_, f32, nk_e2m1_lane_sumsq_simt_, 32, 2)
+#endif
+#if NUMKONG_DTYPE_E2M1
+nk_define_cross_pack_rocm_(e2m1, cdna3, e2m1x2, e2m1x2, nk_load_b8_simt_, f32, nk_e2m1_lane_sumsq_simt_, 32, 2,
+                           NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m1, cdna3, b32_cdna3, e2m1x2, e2m1x2, f32, 32, 2)
+#endif
 
 #pragma endregion Float8, Float6 and Float4
 
 #pragma region I8
 
+#if NUMKONG_DTYPE_I8
 nk_define_cross_pack_rocm_(i8, cdna3, i8, i8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i8_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i8, cdna3, cdna3, i8, i8, i32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
+#endif
 
 #pragma endregion I8
 
 #pragma region I4
 
+#if NUMKONG_DTYPE_I4
 nk_define_cross_pack_rocm_(i4, cdna3, i4x2, i4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i4_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i4, cdna3, cdna3, i4x2, i4x2, i32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
+#endif
 
 #pragma endregion I4
 
 #pragma region U8
 
+#if NUMKONG_DTYPE_U8
 nk_define_cross_pack_rocm_(u8, cdna3, u8, u8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u8_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+                           /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u8, cdna3, cdna3, u8, u8, u32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
+#endif
 
 #pragma endregion U8
 
 #pragma region U4
 
+#if NUMKONG_DTYPE_U4
 nk_define_cross_pack_rocm_(u4, cdna3, u4x2, u4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u4_lane_sumsq_simt_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2)
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u4, cdna3, cdna3, u4x2, u4x2, u32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
+#endif
 
 #pragma endregion U4
+#endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_CDNA3
 

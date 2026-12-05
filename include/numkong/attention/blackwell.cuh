@@ -3385,12 +3385,12 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         nk_attention_packed_##input_type_name##_fallback_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {  \
         nk_attention_fallback_##input_value_type##_cuda_(&arguments);                                                  \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_attention_packed_workspace_size_##input_type_name##_##isa_suffix(                       \
+    NUMKONG_API nk_status_t nk_attention_packed_workspace_##input_type_name##_##isa_suffix(                            \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,            \
-        nk_size_t keys_before, nk_size_t keys_after, nk_size_t *bytes) {                                               \
+        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                  \
         nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),    \
-            nk_unused_(keys_before), nk_unused_(keys_after);                                                           \
-        *bytes = 0;                                                                                                    \
+            nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                       \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_attention_packed_##input_type_name##_##isa_suffix(                                      \
@@ -3400,6 +3400,10 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end,  \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                              \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        nk_status_t const reached = nk_attention_accessible_cuda_(                                                     \
+            head_count, depth, query_offsets, query_token_count, queries, query_stride,                                \
+            sizeof(nk_##input_value_type##_t), key_value_packed, output, output_stride, log_sum_exp, stream);          \
+        if (reached != nk_success_k) return reached;                                                                   \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type_name##_blackwell_(                                                     \
             masked ? (void const *)nk_attention_packed_##input_type_name##_narrow_masked_##isa_suffix##_kernel_        \
@@ -3428,6 +3432,9 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
     nk_status_t status = nk_attention_backward_validate_cuda_(&arguments);
     if (status != nk_success_k) return status;
     if (workspace_bytes && ((nk_size_t)workspace & (nk_default_alignment_k - 1))) return nk_misaligned_k;
+    nk_size_t const workspace_needed = nk_attention_backward_workspace_size_blackwell_(
+        arguments.head_count, arguments.key_value_head_count, arguments.depth, arguments.query_token_count);
+    if (workspace_bytes != 0 && workspace_bytes < workspace_needed) return nk_unexpected_dimensions_k;
     if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
     nk_size_t const depth = arguments.depth, group = arguments.head_count / arguments.key_value_head_count;
     int const tensor_cores = depth <= nk_attention_backward_depth_blackwell_k;
@@ -3447,8 +3454,6 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
                                                       arguments.query_gradient_stride, group) &&
                   nk_cross_map_blackwell_(&maps.planes_map, arguments.packed, 0x7FFFFFFF, depth * 2, depth * 2, 128,
                                           nk_attention_box_rows_blackwell_k);
-    nk_size_t const workspace_needed = nk_attention_backward_workspace_size_blackwell_(
-        arguments.head_count, arguments.key_value_head_count, depth, arguments.query_token_count);
     // The single pass reads O and dO by float4 and reduces dQ through TMA, both on 16-byte rows.
     maps.single = maps.mapped && workspace_needed != 0 &&
                   (((nk_size_t)arguments.key_gradient | (nk_size_t)arguments.value_gradient |
@@ -3457,7 +3462,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
                    15) == 0 &&
                   nk_attention_sums_map_blackwell_(&maps.sums_map, arguments.query_gradient, arguments.head_count,
                                                    depth, arguments.query_gradient_stride, group);
-    int const single = maps.single && workspace_bytes >= workspace_needed &&
+    int const single = maps.single && workspace_bytes != 0 &&
                        nk_attention_backward_describe_blackwell_(&maps, workspace);
     if (workspace_bytes != 0 && maps.single && !single) return nk_unexpected_dimensions_k;
     if (single) {
@@ -3491,6 +3496,7 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_launch_kernels_blackwell_(
 
 /*  Later generations read the helpers above and emit only their own kernels. */
 #if NUMKONG_TARGET_BLACKWELL
+#if NUMKONG_FAMILY_ATTENTION
 
 /** @ref nk_attention_backward_prepare_blackwell_ as the Blackwell tier's kernel. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -3529,6 +3535,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 
 #pragma region BF16
 
+#if NUMKONG_DTYPE_BF16
 nk_define_attention_pack_size_simt_(bf16, blackwell, 2)
 nk_define_attention_packed_shape_cuda_(bf16, blackwell)
 nk_define_attention_pack_blackwell_(bf16, blackwell, bf16)
@@ -3552,31 +3559,37 @@ static __global__ void __launch_bounds__(nk_attention_backward_threads_blackwell
 }
 nk_define_attention_backward_cuda_(bf16, blackwell, bf16, nk_attention_backward_launch_blackwell_,
                                    nk_attention_backward_workspace_size_blackwell_)
+#endif
 
 #pragma endregion BF16
 
 #pragma region F16
 
+#if NUMKONG_DTYPE_F16
 nk_define_attention_pack_size_simt_(f16, blackwell, 2)
 nk_define_attention_packed_shape_cuda_(f16, blackwell)
 nk_define_attention_pack_blackwell_(f16, blackwell, f16)
 nk_define_attention_tma_blackwell_(f16, blackwell, f16, 2, 0, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
                                    nk_attention_weights_f16_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion F16
 
 #pragma region E4M3
 
+#if NUMKONG_DTYPE_E4M3
 nk_define_attention_pack_size_simt_(e4m3, blackwell, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, blackwell)
 nk_define_attention_pack_blackwell_(e4m3, blackwell, e4m3)
 nk_define_attention_tma_blackwell_(e4m3, blackwell, e4m3, 1, 0, nk_mma_f8f6f4_blackwell_, nk_mma_f8f6f4_tmem_blackwell_,
                                    nk_attention_weights_e4m3_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion E4M3
 
 #pragma region I8
 
+#if NUMKONG_DTYPE_I8
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_blackwell(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
@@ -3611,8 +3624,10 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwell(nk_size_t key_value_head_
 nk_define_attention_packed_shape_cuda_(i8, blackwell)
 nk_define_attention_tma_blackwell_(i8, blackwell, i8, 1, 1, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
                                    nk_attention_weights_u8_blackwell_, /*format=*/0)
+#endif
 
 #pragma endregion I8
+#endif // NUMKONG_FAMILY_ATTENTION
 
 #endif // NUMKONG_TARGET_BLACKWELL
 

@@ -272,9 +272,11 @@ NUMKONG_INLINE v128_t nk_vincenty_f64x2_v128relaxed_(                           
 }
 
 #if NUMKONG_TARGET_V128RELAXED
+#if NUMKONG_FAMILY_GEOSPATIAL
 NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_v128relaxed(nk_i32_t const *a, nk_size_t rows, nk_i32_t const *b,
                                                           nk_size_t columns, nk_u64_t *results,
                                                           nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
@@ -309,6 +311,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_v128relaxed(nk_i32_t const *a, nk_
 NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_v128relaxed(nk_f64_t const *a, nk_size_t rows, nk_f64_t const *b,
                                                           nk_size_t columns, nk_f64_t *results,
                                                           nk_size_t results_stride, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
@@ -339,6 +342,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_v128relaxed(nk_f64_t const *a, nk_
 NUMKONG_API nk_status_t nk_haversines_packed_f64_v128relaxed(void const *a_packed, void const *b_packed,
                                                              nk_f64_t *results, nk_size_t results_stride,
                                                              nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t rows, columns, a_stride, b_stride;
     nk_f64_t const *a_packed_x = nk_geospatial_packed_axes_f64_serial_(a_packed, &rows, &a_stride);
@@ -372,6 +376,7 @@ NUMKONG_API nk_status_t nk_haversines_packed_f64_v128relaxed(void const *a_packe
 NUMKONG_API nk_status_t nk_vincentys_packed_f64_v128relaxed(void const *a_packed, void const *b_packed,
                                                             nk_f64_t *results, nk_size_t results_stride,
                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t rows, columns, a_stride, b_stride;
     nk_f64_t const *a_packed_longitudes = nk_geospatial_packed_axes_f64_serial_(a_packed, &rows, &a_stride);
@@ -403,6 +408,7 @@ NUMKONG_API nk_status_t nk_vincentys_packed_f64_v128relaxed(void const *a_packed
     }
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_GEOSPATIAL
 
 #endif // NUMKONG_TARGET_V128RELAXED
 

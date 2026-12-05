@@ -23,6 +23,7 @@ extern "C" {
 #endif
 
 #if NUMKONG_TARGET_GENOA // Kernels only: an empty pragma region would fail under -Werror
+#if NUMKONG_FAMILY_CURVED
 #if defined(__clang__)
 #pragma clang attribute push(                                                                        \
     __attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,avx512bf16,f16c,fma,bmi,bmi2"))), \
@@ -34,6 +35,7 @@ extern "C" {
 
 NUMKONG_API nk_status_t nk_bilinear_bf16_genoa(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, nk_size_t n,
                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 32;
     nk_size_t const tail_start = n - tail_length;
@@ -69,6 +71,7 @@ NUMKONG_API nk_status_t nk_bilinear_bf16_genoa(nk_bf16_t const *a, nk_bf16_t con
 
 NUMKONG_API nk_status_t nk_mahalanobis_bf16_genoa(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_size_t const tail_length = n % 32;
     nk_size_t const tail_start = n - tail_length;
@@ -117,6 +120,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_bf16_genoa(nk_bf16_t const *a, nk_bf16_t 
 
 NUMKONG_API nk_status_t nk_bilinear_bf16c_genoa(nk_bf16c_t const *a, nk_bf16c_t const *b, nk_bf16c_t const *c,
                                                 nk_size_t n, nk_f32c_t *results, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16C) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
 
     // We take into account, that FMS is the same as FMA with a negative multiplier.
@@ -185,6 +189,7 @@ NUMKONG_API nk_status_t nk_bilinear_bf16c_genoa(nk_bf16c_t const *a, nk_bf16c_t 
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // NUMKONG_FAMILY_CURVED
 #endif // NUMKONG_TARGET_GENOA
 
 #if defined(__cplusplus)

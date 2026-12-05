@@ -60,8 +60,7 @@ pub(crate) mod dtype {
     pub(crate) const U16: nk_dtype_t = 1 << 7;
     pub(crate) const U8: nk_dtype_t = 1 << 6;
 
-    // Block-scaled element / scale dtype codes, matching `nk_dtype_t`.
-    // Consumed by `crate::block_scaled` to build format descriptors.
+    // Block-scaled element and scale codes, which the format descriptors below pair up.
     pub(crate) const E2M1: nk_dtype_t = 1 << 24;
     pub(crate) const UE8M0: nk_dtype_t = 1 << 25;
     pub(crate) const UE4M3: nk_dtype_t = 1 << 26;
@@ -277,11 +276,11 @@ use crate::{
     types::{Ue4m3, Ue8m0, e2m1x2},
 };
 
-/// `#[repr(C)]` mirror of `nk_block_scaled_format_t`.
+/// The leading fields of `nk_block_scaled_format_t`, without its `block_bytes`, as this crate
+/// passes `nk_cast_best` the composite dtype and the operand references instead of the struct.
 ///
-/// Field order and types match the C struct exactly so a `*const` can be handed to
-/// `nk_cast_best`. The `tensor_scale_dtype` field is `nk_f32_k` for NVFP4 and
-/// `nk_dtype_unknown_k` (0) for the MX family; `block_size` is `0` for plain buffers.
+/// The `tensor_scale_dtype` field is `nk_f32_k` for NVFP4 and `nk_dtype_unknown_k` (0) for the MX
+/// family; `block_size` is `0` for plain buffers.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockScaledDescriptor {

@@ -7,9 +7,26 @@
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
 #include "harness.hpp"
-#include "numkong/dot.hpp" // `nk::dot`
+#include "numkong/dot.hpp"
 
 namespace ashvardanian::numkong::test {
+
+/** ⟨a,b⟩ accumulated in @p result_type_, the oracle of the dot kernels. */
+template <typename in_type_, typename result_type_>
+void dot_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
+    result_type_ sum {};
+    std::size_t const n = d / nk::dimensions_per_value<in_type_>();
+    for (std::size_t i = 0; i < n; i++) sum = fma_reference(a[i], b[i], sum);
+    *r = sum;
+}
+
+/** Conjugated ⟨a,b⟩ accumulated in @p result_type_, the oracle of the vdot kernels. */
+template <typename in_type_, typename result_type_>
+void vdot_reference(in_type_ const *a, in_type_ const *b, std::size_t d, result_type_ *r) noexcept {
+    result_type_ sum {};
+    for (std::size_t i = 0; i < d; i++) sum = fcma_reference(a[i], b[i], sum);
+    *r = sum;
+}
 
 /** Unified dot product test for all types: float, integer, and complex. Works with f32_t, f64_t,
  *  f16_t, bf16_t, e4m3_t, e5m2_t, i8_t, u8_t, f32c_t, f64c_t. */
@@ -20,10 +37,10 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     using result_t = typename scalar_t::dot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype()));
-    split_mix_generator_t generator(case_stream_key());
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
+    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(n), b = make_vector<scalar_t>(n);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
@@ -34,10 +51,48 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
         stats.expect_status(kernel(a.raw_values_data(), b.raw_values_data(), n, &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(
-            nk::dot<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference, no_tiers_k));
+        dot_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), n, &reference);
 
         stats.accumulate(result, reference);
+    }
+    // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
+    if constexpr (std::is_same_v<scalar_t, f16_t> || std::is_same_v<scalar_t, bf16_t>) {
+        std::size_t const depth = 4'194'303;
+        nk_f64_t const shallower = nk_dot_error_bound(scalar_t::dtype(), depth - 1).magnitude,
+                       deeper = nk_dot_error_bound(scalar_t::dtype(), depth).magnitude;
+        stats.expect_true(shallower <= deeper && std::isfinite(deeper),
+                          "the dot bound shrinks or turns infinite across n × u = 1");
+        auto deep_a = make_vector<scalar_t>(depth), deep_b = make_vector<scalar_t>(depth);
+        deep_a[0] = narrow<scalar_t>(4096.0), deep_b[0] = narrow<scalar_t>(4096.0);
+        deep_a[depth - 1] = narrow<scalar_t>(8.0), deep_b[depth - 1] = narrow<scalar_t>(1.0);
+        result_t result;
+        if (!stats.expect_status(
+                kernel(deep_a.raw_values_data(), deep_b.raw_values_data(), depth, &result.raw_, nullptr)))
+            return stats;
+        // A bound past n × u = ½ admits zero, so the exact 2²⁴ + 8 holds the result to its rounding
+        stats.accumulate_bounded(result, 0x1p24 + 8.0, 0.0);
+        // Past any bound, or the F32 range, only the value the reference rounds to passes
+        nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity(), past_range = 0x1.fffffep127 + 0x1p102;
+        error_stats_t rounded(nk_error_bound_t {0, 1, 0}), misrounded(nk_error_bound_t {0, 1, 0}),
+            clamped(nk_error_bound_t {0, 1, 0}), overflowed(nk_error_bound_t {0, 1, 0}),
+            saturated(nk_error_bound_t {0, 1, 0}), infinite(nk_error_bound_t {0, 1, 0}),
+            straddling(nk_error_bound_t {0, 1, 0}), unbounded(nk_error_bound_t {0, 1, 0});
+        rounded.accumulate_bounded(result_t(0x1p24f), 0x1p24 + 1.0, infinity);
+        misrounded.accumulate_bounded(result_t(0x1p24f + 2.0f), 0x1p24 + 1.0, infinity);
+        clamped.accumulate_bounded(result_t(0x1.fffffep127f), past_range, 0.0);
+        overflowed.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), past_range, 0.0);
+        // 2^128 lies 2^103 past the overflow midpoint, so IEEE rounds it to +Inf
+        saturated.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0.0);
+        infinite.accumulate_bounded(result_t(std::numeric_limits<float>::infinity()), 0x1p128, 0.0);
+        straddling.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, 0x1p104);
+        unbounded.accumulate_bounded(result_t(0x1.fffffep127f), 0x1p128, infinity);
+        stats.expect_true(!should_fail(rounded) && should_fail(misrounded),
+                          "an infinite bound judged a result by more than its rounding");
+        stats.expect_true(!should_fail(clamped) && should_fail(overflowed),
+                          "a reference rounding to F32_MAX took an overflowed result or refused it");
+        stats.expect_true(
+            should_fail(saturated) && should_fail(unbounded) && !should_fail(infinite) && !should_fail(straddling),
+            "a reference past the overflow midpoint took a saturated result or refused +Inf");
     }
     return stats;
 }
@@ -50,7 +105,7 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
     using result_t = typename scalar_t::vdot_result_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
-    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype()));
+    error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),
          b = make_vector<scalar_t>(test_run.settings.dense_dimensions);
@@ -64,8 +119,8 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
                                    &result.raw_, nullptr));
 
         reference_t reference;
-        stats.expect_status(nk::vdot<scalar_t, reference_t>(
-            a.values_data(), b.values_data(), test_run.settings.dense_dimensions, &reference, no_tiers_k));
+        vdot_reference<scalar_t, reference_t>(a.values_data(), b.values_data(), test_run.settings.dense_dimensions,
+                                              &reference);
 
         stats.accumulate(result, reference);
     }
@@ -97,7 +152,6 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_bf16c_serial", test_dot<bf16c_t>, nk_cap_serial_k, nk_dot_bf16c_serial);
     run_kernel_case("nk_vdot_bf16c_serial", test_vdot<bf16c_t>, nk_cap_serial_k, nk_vdot_bf16c_serial);
 
-#if !NUMKONG_HEADER_ONLY
     run_kernel_case("nk_dot_f64_best", test_dot<f64_t>, nk_cap_serial_k, cpu_best<nk_dot_f64_best>);
     run_kernel_case("nk_dot_f32_best", test_dot<f32_t>, nk_cap_serial_k, cpu_best<nk_dot_f32_best>);
     run_kernel_case("nk_dot_bf16_best", test_dot<bf16_t>, nk_cap_serial_k, cpu_best<nk_dot_bf16_best>);
@@ -120,7 +174,6 @@ void run_dot_cases() {
     run_kernel_case("nk_vdot_f16c_best", test_vdot<f16c_t>, nk_cap_serial_k, cpu_best<nk_vdot_f16c_best>);
     run_kernel_case("nk_dot_bf16c_best", test_dot<bf16c_t>, nk_cap_serial_k, cpu_best<nk_dot_bf16c_best>);
     run_kernel_case("nk_vdot_bf16c_best", test_vdot<bf16c_t>, nk_cap_serial_k, cpu_best<nk_vdot_bf16c_best>);
-#endif
 
 #if NUMKONG_TARGET_NEON
     run_kernel_case("nk_dot_f64_neon", test_dot<f64_t>, nk_cap_neon_k, nk_dot_f64_neon);

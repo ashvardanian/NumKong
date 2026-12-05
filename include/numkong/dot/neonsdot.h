@@ -126,8 +126,10 @@ extern "C" {
 #pragma GCC target("arch=armv8.2-a+dotprod")
 #endif
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_i32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     int32x4_t sum_i32x4 = vdupq_n_s32(0);
     nk_size_t idx_scalars = 0;
@@ -144,6 +146,7 @@ NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t con
 
 NUMKONG_API nk_status_t nk_dot_u8_neonsdot(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_u32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     uint32x4_t sum_u32x4 = vdupq_n_u32(0);
     nk_size_t idx_scalars = 0;
@@ -157,6 +160,7 @@ NUMKONG_API nk_status_t nk_dot_u8_neonsdot(nk_u8_t const *a_scalars, nk_u8_t con
     *result = sum;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /** Running state for 128-bit dot accumulation over i8 scalars on NEON. */
 typedef struct nk_dot_i8x16_state_neonsdot_t {
@@ -214,8 +218,10 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_neonsdot(                             
     result->u32x4 = vpaddq_u32(ab_u32x4, cd_u32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_i4_neonsdot(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // i4 values are packed as nibbles: two 4-bit signed values per byte.
     //
@@ -266,6 +272,7 @@ nk_dot_i4_neonsdot_cycle:
 
 NUMKONG_API nk_status_t nk_dot_u4_neonsdot(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                            nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // u4 values are packed as nibbles: two 4-bit unsigned values per byte.
     // Values are ∈ [0,15], so UDOT can be used directly.
@@ -310,6 +317,7 @@ nk_dot_u4_neonsdot_cycle:
     *result = vaddvq_u32(sum_u32x4);
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 typedef struct nk_dot_i4x32_state_neonsdot_t {
     int32x4_t product_sum_i32x4;
@@ -389,8 +397,10 @@ NUMKONG_INLINE void nk_dot_u4x32_finalize_neonsdot(                             
     result->u32x4 = vpaddq_u32(ab_u32x4, cd_u32x4);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m3_neonsdot(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e2m3 using SDOT (signed × signed i8 → i32).
     // Every e2m3 value × 16 is an exact integer in [-120, +120], fits signed i8.
@@ -444,6 +454,7 @@ nk_dot_e2m3_neonsdot_cycle:
 
 NUMKONG_API nk_status_t nk_dot_e3m2_neonsdot(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Integer dot product for e3m2 using i16 LUT via vqtbl2q_u8 (low bytes) + comparison (high byte) + SMLAL.
     // Every e3m2 value × 16 is an exact integer, but magnitudes reach 448, requiring i16.
@@ -511,6 +522,7 @@ nk_dot_e3m2_neonsdot_cycle:
     *result = (nk_f32_t)vaddvq_s32(total_i32x4) / 256.0f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /**
  *  @brief Running state for 128-bit dot accumulation over e2m3 scalars on NEON SDOT.
@@ -556,8 +568,10 @@ NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonsdot(                           
     result->f32x4 = vmulq_n_f32(vcvtq_f32_s32(sums_i32x4), scale);
 }
 
+#if NUMKONG_FAMILY_DOT
 NUMKONG_API nk_status_t nk_dot_e2m1_neonsdot(nk_e2m1x2_t const *a_pairs, nk_e2m1x2_t const *b_pairs,
                                              nk_size_t count_dimensions, nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     // Twice every E2M1 value is an exact i8 in [-12, +12], so one signed LUT feeds SDOT directly.
     static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
@@ -592,6 +606,7 @@ nk_dot_e2m1_neonsdot_cycle:
     *result = (nk_f32_t)vaddvq_s32(sum_i32x4) * 0.25f;
     return nk_success_k;
 }
+#endif // NUMKONG_FAMILY_DOT
 
 /**
  *  @brief Running state for 128-bit dot accumulation over e2m1 nibble pairs on NEON SDOT.

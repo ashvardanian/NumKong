@@ -81,13 +81,29 @@ void run_each_cases() {
                     nk_each_rmscast_u8_serial);
     run_kernel_case("nk_each_sum_f16_serial", test_sum<f16_t>, serial, nk_each_sum_f16_serial);
     run_kernel_case("nk_each_scale_f16_serial", test_scale<f16_t>, serial, nk_each_scale_f16_serial);
+    run_kernel_case("nk_each_swiglu_gradients_f32_serial", test_swiglu_gradients<f32_t>, serial,
+                    nk_each_swiglu_gradients_f32_serial);
+    run_kernel_case("nk_each_swiglu_gradients_f16_serial", test_swiglu_gradients<f16_t>, serial,
+                    nk_each_swiglu_gradients_f16_serial);
+    run_kernel_case("nk_each_swiglu_gradients_bf16_serial", test_swiglu_gradients<bf16_t>, serial,
+                    nk_each_swiglu_gradients_bf16_serial);
+    run_kernel_case("nk_each_rmsnorm_gradients_f32_serial", test_rmsnorm_gradients<f32_t>, serial,
+                    nk_each_rmsnorm_gradients_f32_serial);
+    run_kernel_case("nk_each_rmsnorm_gradients_f16_serial", test_rmsnorm_gradients<f16_t>, serial,
+                    nk_each_rmsnorm_gradients_f16_serial);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_serial", test_rmsnorm_gradients<bf16_t>, serial,
+                    nk_each_rmsnorm_gradients_bf16_serial);
+    run_kernel_case("nk_each_crossentropy_f32_serial", test_crossentropy<f32_t>, serial,
+                    nk_each_crossentropy_f32_serial);
+    run_kernel_case("nk_each_crossentropy_bf16_serial", test_crossentropy<bf16_t>, serial,
+                    nk_each_crossentropy_bf16_serial);
 
-#if !NUMKONG_HEADER_ONLY
     run_kernel_case("nk_each_scale_f32_best", test_scale<f32_t>, serial, cpu_best<nk_each_scale_f32_best>);
     run_kernel_case("nk_each_sum_f32_best", test_sum<f32_t>, serial, cpu_best<nk_each_sum_f32_best>);
     run_kernel_case("nk_each_blend_f32_best", test_blend<f32_t>, serial, cpu_best<nk_each_blend_f32_best>);
     run_kernel_case("nk_each_fma_f32_best", test_fma<f32_t>, serial, cpu_best<nk_each_fma_f32_best>);
     run_kernel_case("nk_each_swiglu_f32_best", test_swiglu<f32_t>, serial, cpu_best<nk_each_swiglu_f32_best>);
+    run_kernel_case("nk_each_rmsnorm_f32_best", test_rmsnorm<f32_t>, serial, cpu_best<nk_each_rmsnorm_f32_best>);
     run_kernel_case("nk_each_scale_e4m3_best", test_scale<e4m3_t>, serial, cpu_best<nk_each_scale_e4m3_best>);
     run_kernel_case("nk_each_scale_e5m2_best", test_scale<e5m2_t>, serial, cpu_best<nk_each_scale_e5m2_best>);
     run_kernel_case("nk_each_sum_e4m3_best", test_sum<e4m3_t>, serial, cpu_best<nk_each_sum_e4m3_best>);
@@ -96,6 +112,7 @@ void run_each_cases() {
     run_kernel_case("nk_each_blend_e5m2_best", test_blend<e5m2_t>, serial, cpu_best<nk_each_blend_e5m2_best>);
     run_kernel_case("nk_each_fma_e4m3_best", test_fma<e4m3_t>, serial, cpu_best<nk_each_fma_e4m3_best>);
     run_kernel_case("nk_each_swiglu_e4m3_best", test_swiglu<e4m3_t>, serial, cpu_best<nk_each_swiglu_e4m3_best>);
+    run_kernel_case("nk_each_rmsnorm_e4m3_best", test_rmsnorm<e4m3_t>, serial, cpu_best<nk_each_rmsnorm_e4m3_best>);
     run_kernel_case("nk_each_fma_e5m2_best", test_fma<e5m2_t>, serial, cpu_best<nk_each_fma_e5m2_best>);
     run_kernel_case("nk_each_sum_f32c_best", test_sum<f32c_t>, serial, cpu_best<nk_each_sum_f32c_best>);
     run_kernel_case("nk_each_sum_f64c_best", test_sum<f64c_t>, serial, cpu_best<nk_each_sum_f64c_best>);
@@ -105,10 +122,90 @@ void run_each_cases() {
     run_kernel_case("nk_each_blend_f64c_best", test_blend<f64c_t>, serial, cpu_best<nk_each_blend_f64c_best>);
     run_kernel_case("nk_each_fma_f32c_best", test_fma<f32c_t>, serial, cpu_best<nk_each_fma_f32c_best>);
     run_kernel_case("nk_each_fma_f64c_best", test_fma<f64c_t>, serial, cpu_best<nk_each_fma_f64c_best>);
+    run_kernel_case("nk_each_blend_f16_best", test_blend<f16_t>, serial, cpu_best<nk_each_blend_f16_best>);
+    run_kernel_case("nk_each_blend_i8_best", test_blend<i8_t>, serial, cpu_best<nk_each_blend_i8_best>);
+    run_kernel_case("nk_each_blend_u8_best", test_blend<u8_t>, serial, cpu_best<nk_each_blend_u8_best>);
+    run_kernel_case("nk_each_fma_f16_best", test_fma<f16_t>, serial, cpu_best<nk_each_fma_f16_best>);
+    run_kernel_case("nk_each_fma_i8_best", test_fma<i8_t>, serial, cpu_best<nk_each_fma_i8_best>);
+    run_kernel_case("nk_each_fma_u8_best", test_fma<u8_t>, serial, cpu_best<nk_each_fma_u8_best>);
+    run_kernel_case("nk_each_sum_f64_best", test_sum<f64_t>, serial, cpu_best<nk_each_sum_f64_best>);
+    run_kernel_case("nk_each_scale_f64_best", test_scale<f64_t>, serial, cpu_best<nk_each_scale_f64_best>);
+    run_kernel_case("nk_each_blend_f64_best", test_blend<f64_t>, serial, cpu_best<nk_each_blend_f64_best>);
+    run_kernel_case("nk_each_fma_f64_best", test_fma<f64_t>, serial, cpu_best<nk_each_fma_f64_best>);
+    run_kernel_case("nk_each_sum_bf16_best", test_sum<bf16_t>, serial, cpu_best<nk_each_sum_bf16_best>);
+    run_kernel_case("nk_each_scale_bf16_best", test_scale<bf16_t>, serial, cpu_best<nk_each_scale_bf16_best>);
+    run_kernel_case("nk_each_blend_bf16_best", test_blend<bf16_t>, serial, cpu_best<nk_each_blend_bf16_best>);
+    run_kernel_case("nk_each_fma_bf16_best", test_fma<bf16_t>, serial, cpu_best<nk_each_fma_bf16_best>);
     run_kernel_case("nk_each_swiglu_f16_best", test_swiglu<f16_t>, serial, cpu_best<nk_each_swiglu_f16_best>);
     run_kernel_case("nk_each_rmsnorm_f16_best", test_rmsnorm<f16_t>, serial, cpu_best<nk_each_rmsnorm_f16_best>);
     run_kernel_case("nk_each_swiglu_bf16_best", test_swiglu<bf16_t>, serial, cpu_best<nk_each_swiglu_bf16_best>);
-#endif
+    run_kernel_case("nk_each_rmsnorm_bf16_best", test_rmsnorm<bf16_t>, serial, cpu_best<nk_each_rmsnorm_bf16_best>);
+    run_kernel_case("nk_each_rmscast_bf16_best", test_rmsnorm<bf16_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_bf16_best>);
+    run_kernel_case("nk_each_rmscast_f16_best", test_rmsnorm<f16_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_f16_best>);
+    run_kernel_case("nk_each_rmscast_e4m3_best", test_rmsnorm<e4m3_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_e4m3_best>);
+    run_kernel_case("nk_each_rmscast_e5m2_best", test_rmsnorm<e5m2_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_e5m2_best>);
+    run_kernel_case("nk_each_rmscast_e2m3_best", test_rmsnorm<e2m3_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_e2m3_best>);
+    run_kernel_case("nk_each_rmscast_e3m2_best", test_rmsnorm<e3m2_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_e3m2_best>);
+    run_kernel_case("nk_each_rmscast_f32_best", test_rmsnorm<f32_t, host_backend_t, f64_t>, serial,
+                    cpu_best<nk_each_rmscast_f32_best>);
+    run_kernel_case("nk_each_rmscast_i8_best", test_rmsnorm<i8_t, host_backend_t, i32_t>, serial,
+                    cpu_best<nk_each_rmscast_i8_best>);
+    run_kernel_case("nk_each_rmscast_u8_best", test_rmsnorm<u8_t, host_backend_t, u32_t>, serial,
+                    cpu_best<nk_each_rmscast_u8_best>);
+    run_kernel_case("nk_each_sum_f16_best", test_sum<f16_t>, serial, cpu_best<nk_each_sum_f16_best>);
+    run_kernel_case("nk_each_scale_f16_best", test_scale<f16_t>, serial, cpu_best<nk_each_scale_f16_best>);
+    run_kernel_case("nk_each_sum_e2m3_best", test_sum<e2m3_t>, serial, cpu_best<nk_each_sum_e2m3_best>);
+    run_kernel_case("nk_each_scale_e2m3_best", test_scale<e2m3_t>, serial, cpu_best<nk_each_scale_e2m3_best>);
+    run_kernel_case("nk_each_blend_e2m3_best", test_blend<e2m3_t>, serial, cpu_best<nk_each_blend_e2m3_best>);
+    run_kernel_case("nk_each_fma_e2m3_best", test_fma<e2m3_t>, serial, cpu_best<nk_each_fma_e2m3_best>);
+    run_kernel_case("nk_each_sum_e3m2_best", test_sum<e3m2_t>, serial, cpu_best<nk_each_sum_e3m2_best>);
+    run_kernel_case("nk_each_scale_e3m2_best", test_scale<e3m2_t>, serial, cpu_best<nk_each_scale_e3m2_best>);
+    run_kernel_case("nk_each_blend_e3m2_best", test_blend<e3m2_t>, serial, cpu_best<nk_each_blend_e3m2_best>);
+    run_kernel_case("nk_each_fma_e3m2_best", test_fma<e3m2_t>, serial, cpu_best<nk_each_fma_e3m2_best>);
+    run_kernel_case("nk_each_sum_u8_best", test_sum<u8_t>, serial, cpu_best<nk_each_sum_u8_best>);
+    run_kernel_case("nk_each_scale_u8_best", test_scale<u8_t>, serial, cpu_best<nk_each_scale_u8_best>);
+    run_kernel_case("nk_each_sum_i8_best", test_sum<i8_t>, serial, cpu_best<nk_each_sum_i8_best>);
+    run_kernel_case("nk_each_scale_i8_best", test_scale<i8_t>, serial, cpu_best<nk_each_scale_i8_best>);
+    run_kernel_case("nk_each_sum_i16_best", test_sum<i16_t>, serial, cpu_best<nk_each_sum_i16_best>);
+    run_kernel_case("nk_each_scale_i16_best", test_scale<i16_t>, serial, cpu_best<nk_each_scale_i16_best>);
+    run_kernel_case("nk_each_fma_i16_best", test_fma<i16_t>, serial, cpu_best<nk_each_fma_i16_best>);
+    run_kernel_case("nk_each_sum_u16_best", test_sum<u16_t>, serial, cpu_best<nk_each_sum_u16_best>);
+    run_kernel_case("nk_each_scale_u16_best", test_scale<u16_t>, serial, cpu_best<nk_each_scale_u16_best>);
+    run_kernel_case("nk_each_fma_u16_best", test_fma<u16_t>, serial, cpu_best<nk_each_fma_u16_best>);
+    run_kernel_case("nk_each_sum_i32_best", test_sum<i32_t>, serial, cpu_best<nk_each_sum_i32_best>);
+    run_kernel_case("nk_each_scale_i32_best", test_scale<i32_t>, serial, cpu_best<nk_each_scale_i32_best>);
+    run_kernel_case("nk_each_fma_i32_best", test_fma<i32_t>, serial, cpu_best<nk_each_fma_i32_best>);
+    run_kernel_case("nk_each_sum_u32_best", test_sum<u32_t>, serial, cpu_best<nk_each_sum_u32_best>);
+    run_kernel_case("nk_each_scale_u32_best", test_scale<u32_t>, serial, cpu_best<nk_each_scale_u32_best>);
+    run_kernel_case("nk_each_fma_u32_best", test_fma<u32_t>, serial, cpu_best<nk_each_fma_u32_best>);
+    run_kernel_case("nk_each_sum_i64_best", test_sum<i64_t>, serial, cpu_best<nk_each_sum_i64_best>);
+    run_kernel_case("nk_each_scale_i64_best", test_scale<i64_t>, serial, cpu_best<nk_each_scale_i64_best>);
+    run_kernel_case("nk_each_fma_i64_best", test_fma<i64_t>, serial, cpu_best<nk_each_fma_i64_best>);
+    run_kernel_case("nk_each_sum_u64_best", test_sum<u64_t>, serial, cpu_best<nk_each_sum_u64_best>);
+    run_kernel_case("nk_each_scale_u64_best", test_scale<u64_t>, serial, cpu_best<nk_each_scale_u64_best>);
+    run_kernel_case("nk_each_fma_u64_best", test_fma<u64_t>, serial, cpu_best<nk_each_fma_u64_best>);
+    run_kernel_case("nk_each_swiglu_gradients_f32_best", test_swiglu_gradients<f32_t>, serial,
+                    cpu_best<nk_each_swiglu_gradients_f32_best>);
+    run_kernel_case("nk_each_swiglu_gradients_f16_best", test_swiglu_gradients<f16_t>, serial,
+                    cpu_best<nk_each_swiglu_gradients_f16_best>);
+    run_kernel_case("nk_each_swiglu_gradients_bf16_best", test_swiglu_gradients<bf16_t>, serial,
+                    cpu_best<nk_each_swiglu_gradients_bf16_best>);
+    run_kernel_case("nk_each_rmsnorm_gradients_f32_best", test_rmsnorm_gradients<f32_t>, serial,
+                    cpu_best<nk_each_rmsnorm_gradients_f32_best>);
+    run_kernel_case("nk_each_rmsnorm_gradients_f16_best", test_rmsnorm_gradients<f16_t>, serial,
+                    cpu_best<nk_each_rmsnorm_gradients_f16_best>);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_best", test_rmsnorm_gradients<bf16_t>, serial,
+                    cpu_best<nk_each_rmsnorm_gradients_bf16_best>);
+    run_kernel_case("nk_each_crossentropy_f32_best", test_crossentropy<f32_t>, serial,
+                    cpu_best<nk_each_crossentropy_f32_best>);
+    run_kernel_case("nk_each_crossentropy_bf16_best", test_crossentropy<bf16_t>, serial,
+                    cpu_best<nk_each_crossentropy_bf16_best>);
 
 #if NUMKONG_TARGET_NEON
     auto const neon = nk_cap_neon_k;
@@ -123,6 +220,20 @@ void run_each_cases() {
     run_kernel_case("nk_each_blend_f32_neon", test_blend<f32_t>, neon, nk_each_blend_f32_neon);
     run_kernel_case("nk_each_fma_f32_neon", test_fma<f32_t>, neon, nk_each_fma_f32_neon);
     run_kernel_case("nk_each_swiglu_f32_neon", test_swiglu<f32_t>, neon, nk_each_swiglu_f32_neon);
+    run_kernel_case("nk_each_swiglu_gradients_f32_neon", test_swiglu_gradients<f32_t>, neon,
+                    nk_each_swiglu_gradients_f32_neon);
+    run_kernel_case("nk_each_swiglu_gradients_f16_neon", test_swiglu_gradients<f16_t>, neon,
+                    nk_each_swiglu_gradients_f16_neon);
+    run_kernel_case("nk_each_swiglu_gradients_bf16_neon", test_swiglu_gradients<bf16_t>, neon,
+                    nk_each_swiglu_gradients_bf16_neon);
+    run_kernel_case("nk_each_rmsnorm_gradients_f32_neon", test_rmsnorm_gradients<f32_t>, neon,
+                    nk_each_rmsnorm_gradients_f32_neon);
+    run_kernel_case("nk_each_rmsnorm_gradients_f16_neon", test_rmsnorm_gradients<f16_t>, neon,
+                    nk_each_rmsnorm_gradients_f16_neon);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_neon", test_rmsnorm_gradients<bf16_t>, neon,
+                    nk_each_rmsnorm_gradients_bf16_neon);
+    run_kernel_case("nk_each_crossentropy_f32_neon", test_crossentropy<f32_t>, neon, nk_each_crossentropy_f32_neon);
+    run_kernel_case("nk_each_crossentropy_bf16_neon", test_crossentropy<bf16_t>, neon, nk_each_crossentropy_bf16_neon);
     run_kernel_case("nk_each_rmsnorm_f32_neon", test_rmsnorm<f32_t>, neon, nk_each_rmsnorm_f32_neon);
     // f16, bf16
     run_kernel_case("nk_each_scale_f16_neon", test_scale<f16_t>, neon, nk_each_scale_f16_neon);
@@ -264,6 +375,22 @@ void run_each_cases() {
     run_kernel_case("nk_each_swiglu_f16_haswell", test_swiglu<f16_t>, haswell, nk_each_swiglu_f16_haswell);
     run_kernel_case("nk_each_swiglu_bf16_haswell", test_swiglu<bf16_t>, haswell, nk_each_swiglu_bf16_haswell);
     run_kernel_case("nk_each_swiglu_e4m3_haswell", test_swiglu<e4m3_t>, haswell, nk_each_swiglu_e4m3_haswell);
+    run_kernel_case("nk_each_swiglu_gradients_f32_haswell", test_swiglu_gradients<f32_t>, haswell,
+                    nk_each_swiglu_gradients_f32_haswell);
+    run_kernel_case("nk_each_swiglu_gradients_f16_haswell", test_swiglu_gradients<f16_t>, haswell,
+                    nk_each_swiglu_gradients_f16_haswell);
+    run_kernel_case("nk_each_swiglu_gradients_bf16_haswell", test_swiglu_gradients<bf16_t>, haswell,
+                    nk_each_swiglu_gradients_bf16_haswell);
+    run_kernel_case("nk_each_rmsnorm_gradients_f32_haswell", test_rmsnorm_gradients<f32_t>, haswell,
+                    nk_each_rmsnorm_gradients_f32_haswell);
+    run_kernel_case("nk_each_rmsnorm_gradients_f16_haswell", test_rmsnorm_gradients<f16_t>, haswell,
+                    nk_each_rmsnorm_gradients_f16_haswell);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_haswell", test_rmsnorm_gradients<bf16_t>, haswell,
+                    nk_each_rmsnorm_gradients_bf16_haswell);
+    run_kernel_case("nk_each_crossentropy_f32_haswell", test_crossentropy<f32_t>, haswell,
+                    nk_each_crossentropy_f32_haswell);
+    run_kernel_case("nk_each_crossentropy_bf16_haswell", test_crossentropy<bf16_t>, haswell,
+                    nk_each_crossentropy_bf16_haswell);
     run_kernel_case("nk_each_rmsnorm_f32_haswell", test_rmsnorm<f32_t>, haswell, nk_each_rmsnorm_f32_haswell);
     run_kernel_case("nk_each_rmsnorm_f16_haswell", test_rmsnorm<f16_t>, haswell, nk_each_rmsnorm_f16_haswell);
     run_kernel_case("nk_each_rmsnorm_bf16_haswell", test_rmsnorm<bf16_t>, haswell, nk_each_rmsnorm_bf16_haswell);
@@ -313,6 +440,22 @@ void run_each_cases() {
     run_kernel_case("nk_each_swiglu_f16_skylake", test_swiglu<f16_t>, skylake, nk_each_swiglu_f16_skylake);
     run_kernel_case("nk_each_swiglu_bf16_skylake", test_swiglu<bf16_t>, skylake, nk_each_swiglu_bf16_skylake);
     run_kernel_case("nk_each_swiglu_e4m3_skylake", test_swiglu<e4m3_t>, skylake, nk_each_swiglu_e4m3_skylake);
+    run_kernel_case("nk_each_swiglu_gradients_f32_skylake", test_swiglu_gradients<f32_t>, skylake,
+                    nk_each_swiglu_gradients_f32_skylake);
+    run_kernel_case("nk_each_swiglu_gradients_f16_skylake", test_swiglu_gradients<f16_t>, skylake,
+                    nk_each_swiglu_gradients_f16_skylake);
+    run_kernel_case("nk_each_swiglu_gradients_bf16_skylake", test_swiglu_gradients<bf16_t>, skylake,
+                    nk_each_swiglu_gradients_bf16_skylake);
+    run_kernel_case("nk_each_rmsnorm_gradients_f32_skylake", test_rmsnorm_gradients<f32_t>, skylake,
+                    nk_each_rmsnorm_gradients_f32_skylake);
+    run_kernel_case("nk_each_rmsnorm_gradients_f16_skylake", test_rmsnorm_gradients<f16_t>, skylake,
+                    nk_each_rmsnorm_gradients_f16_skylake);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_skylake", test_rmsnorm_gradients<bf16_t>, skylake,
+                    nk_each_rmsnorm_gradients_bf16_skylake);
+    run_kernel_case("nk_each_crossentropy_f32_skylake", test_crossentropy<f32_t>, skylake,
+                    nk_each_crossentropy_f32_skylake);
+    run_kernel_case("nk_each_crossentropy_bf16_skylake", test_crossentropy<bf16_t>, skylake,
+                    nk_each_crossentropy_bf16_skylake);
     run_kernel_case("nk_each_rmsnorm_f32_skylake", test_rmsnorm<f32_t>, skylake, nk_each_rmsnorm_f32_skylake);
     run_kernel_case("nk_each_rmsnorm_f16_skylake", test_rmsnorm<f16_t>, skylake, nk_each_rmsnorm_f16_skylake);
     run_kernel_case("nk_each_rmsnorm_bf16_skylake", test_rmsnorm<bf16_t>, skylake, nk_each_rmsnorm_bf16_skylake);
@@ -339,6 +482,8 @@ void run_each_cases() {
 #if NUMKONG_TARGET_GENOA
     run_kernel_case("nk_each_rmsnorm_bf16_genoa", test_rmsnorm<bf16_t>, nk_cap_genoa_k, nk_each_rmsnorm_bf16_genoa);
     run_kernel_case("nk_each_rmsnorm_e4m3_genoa", test_rmsnorm<e4m3_t>, nk_cap_genoa_k, nk_each_rmsnorm_e4m3_genoa);
+    run_kernel_case("nk_each_rmsnorm_gradients_bf16_genoa", test_rmsnorm_gradients<bf16_t>, nk_cap_genoa_k,
+                    nk_each_rmsnorm_gradients_bf16_genoa);
 #endif // NUMKONG_TARGET_GENOA
 
 #if NUMKONG_TARGET_SAPPHIRE

@@ -22,13 +22,13 @@
  *  the C ABI one to one, keeping lengths, strides and task windows for sharded launches:
  *
  *  @code{.cpp}
- *  template <typename in_type_, typename result_type_ = typename in_type_::dot_result_t>
- *  status_t dot(in_type_ const *, in_type_ const *, std::size_t, result_type_ *,
- *               nk_capability_t = default_capabilities(), void * = nullptr);
+ *  template <typename in_type_>
+ *  status_t dot(in_type_ const *, in_type_ const *, std::size_t, typename in_type_::dot_result_t *,
+ *               nk_capability_t = default_capabilities(), nk_stream_t = nullptr);
  *  @endcode
  *
- *  The concept layer takes any contiguous run satisfying @c vector_of, or a matrix satisfying
- *  @c const_matrix_of, and returns the result with the @c status_t explaining it:
+ *  The concept layer takes any contiguous run satisfying @c a_vector_of, or a matrix satisfying
+ *  @c a_const_matrix_of, and returns the result with the @c status_t explaining it:
  *
  *  @code{.cpp}
  *  std::vector<nk::f32_t> a {1, 2, 3}, b {4, 5, 6};
@@ -43,20 +43,29 @@
  *
  *  @code{.cpp}
  *  auto [b_matrix, b_status] = nk::matrix<nk::f32_t>::zeros({256, 512});
- *  auto [packed, packed_status] = nk::packed_matrix<nk::f32_t>::make(b_matrix.view());
+ *  auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b_matrix.view());
  *  @endcode
+ *
+ *  The containers and scalar types live in the header-only @c numkong::types layer, and the verbs
+ *  here link the library. Converting, ordering or taking the square root of a scalar is a verb too,
+ *  like @c nk::cast, @c nk::to_f32, @c nk::order and @c nk::sqrt.
  *
  *  In HPC implementations, where pretty much every kernel and every datatype uses different
  *  Assembly instructions on different CPU generations/models, those higher-level abstractions
  *  aren't always productive for the primary implementation, but they can still be handy as a
- *  higher-level API for NumKong. Given a mask of no capability, they also verify the algorithms,
- *  upcasting to much larger number types like @c f118_t.
+ *  higher-level API for NumKong.
  */
 
 #ifndef NUMKONG_NUMKONG_HPP
 #define NUMKONG_NUMKONG_HPP
 
+#if defined(NUMKONG_HEADER_ONLY) && NUMKONG_HEADER_ONLY
+#error "The NumKong C++ SDK links the library; link numkong::cpp, not numkong::header"
+#endif
+
+#include "numkong/devices.hpp"
 #include "numkong/random.hpp"
+#include "numkong/scalar.hpp"
 #include "numkong/cast.hpp"
 #include "numkong/dot.hpp"
 #include "numkong/spatial.hpp"
@@ -69,6 +78,7 @@
 #include "numkong/sparse.hpp"
 #include "numkong/set.hpp"
 #include "numkong/shapes.hpp"
+#include "numkong/alignments.hpp"
 #include "numkong/trigonometry.hpp"
 #include "numkong/dots.hpp"
 #include "numkong/matrix.hpp"
