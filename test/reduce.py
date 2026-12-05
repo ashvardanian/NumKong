@@ -47,8 +47,8 @@ def baseline_moments(a, dtype=None):
     ("dtype", "result_dtype"), [("uint8", "uint64"), ("float16", "float32"), ("float32", "float64")]
 )
 @pytest.mark.parametrize(("shape", "axes", "keepdims"), [((5, 7, 3), (0, 1), False), ((2, 5, 7, 9), (0, 1, 2), True)])
-def test_moments_over_pixels_matches_numpy(dtype, result_dtype, shape, axes, keepdims, np_rng):
-    """Reduce interleaved pixels into two tensors of wide per-channel statistics."""
+def test_moments_along_axes_matches_numpy(dtype, result_dtype, shape, axes, keepdims, np_rng):
+    """Reduce interleaved channels into two tensors of per-channel moments."""
     pixels = np_rng.integers(0, 16, size=shape).astype(dtype)
     sums, squares = nk.moments(pixels, axis=axes, keepdims=keepdims)
     wide = pixels.astype(result_dtype)

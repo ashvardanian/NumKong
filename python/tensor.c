@@ -2388,61 +2388,6 @@ static int moments_slice(nk_tensor_view_t const *slice, reduce_args_t const *par
     return impl_reduce_moments(slice, parsed->capabilities, parsed->stream, out, &sum_dtype, out + 1, &sumsq_dtype);
 }
 
-NUMKONG_INLINE void moments_u8_c9(nk_u8_t const *pixels, size_t elements, Tensor *sum, Tensor *sumsq) {
-    nk_u64_t sums[9] = {0}, squares[9] = {0};
-    for (size_t pixel = 0; pixel < elements; pixel += 9)
-        for (size_t channel = 0; channel < 9; ++channel) {
-            nk_u64_t const value = pixels[pixel + channel];
-            sums[channel] += value;
-            squares[channel] += value * value;
-        }
-    memcpy(sum->data, sums, sizeof(sums));
-    memcpy(sumsq->data, squares, sizeof(squares));
-}
-
-NUMKONG_INLINE void moments_f32_pixels(char const *pixels, size_t elements, size_t channels, Tensor *sum,
-                                       Tensor *sumsq) {
-    nk_f64_t sums[9] = {0}, squares[9] = {0};
-    for (size_t pixel = 0; pixel < elements; pixel += channels)
-        for (size_t channel = 0; channel < channels; ++channel) {
-            nk_f32_t value;
-            memcpy(&value, pixels + (pixel + channel) * sizeof(value), sizeof(value));
-            nk_f64_t const wide = value;
-            sums[channel] += wide;
-            squares[channel] += wide * wide;
-        }
-    memcpy(sum->data, sums, channels * sizeof(*sums));
-    memcpy(sumsq->data, squares, channels * sizeof(*squares));
-}
-
-/** Reduce interleaved data once even when channel slices share cache lines. */
-static int try_moments_over_pixels(nk_tensor_view_t const *view, reduce_args_t const *parsed, Tensor *sum,
-                                   Tensor *sumsq) {
-    if (parsed->axis_count + 1 != view->rank || (size_t)parsed->axes[parsed->axis_count - 1] + 2 != view->rank ||
-        parsed->capabilities != nk_cap_cpus_k || parsed->stream || (view->dtype != nk_u8_k && view->dtype != nk_f32_k))
-        return 0;
-
-    size_t const channels = (size_t)view->shape[view->rank - 1];
-    // The strided SIMD kernel is faster for float32 RGB on x86.
-    int const apple_arm_rgb = NUMKONG_OS_APPLE_ && NUMKONG_ARCH_ARM64_ && channels == 3 && view->dtype == nk_f32_k;
-    if (channels != 9 && !apple_arm_rgb) return 0;
-    size_t elements;
-    Py_ssize_t stride;
-    size_t const element_size = nk_dtype_bytes_per_value(view->dtype);
-    if (uniform_stride_tail_dims(view->dtype, view->shape, view->strides, view->rank, &elements, &stride) !=
-            view->rank ||
-        stride != (Py_ssize_t)element_size)
-        return 0;
-
-    if (view->dtype == nk_u8_k) {
-        if (elements / channels > UINT64_MAX / (255u * 255u)) return 0;
-        moments_u8_c9((nk_u8_t const *)view->data, elements, sum, sumsq);
-    }
-    else if (channels == 3) moments_f32_pixels(view->data, elements, 3, sum, sumsq);
-    else moments_f32_pixels(view->data, elements, 9, sum, sumsq);
-    return 1;
-}
-
 static PyObject *moments_from_axes(nk_tensor_view_t const *view, reduce_args_t const *parsed) {
     if (parsed->out) return (PyErr_SetString(PyExc_TypeError, "moments does not support out"), NULL);
     if (!parsed->axis_count) return impl_moments_from_view(view, parsed->capabilities, parsed->stream);
@@ -2469,8 +2414,7 @@ static PyObject *moments_from_axes(nk_tensor_view_t const *view, reduce_args_t c
     reduce_output_t const outputs[] = {{sum->data, nk_dtype_bytes_per_value(sum_dtype)},
                                        {sumsq->data, nk_dtype_bytes_per_value(sumsq_dtype)}};
     size_t out_index = 0;
-    if (try_moments_over_pixels(view, parsed, sum, sumsq) ||
-        reduce_along_axes(view->data, view->shape, view->strides, view->rank, 0, parsed, 0, view->dtype, outputs, 2,
+    if (reduce_along_axes(view->data, view->shape, view->strides, view->rank, 0, parsed, 0, view->dtype, outputs, 2,
                           moments_slice, &out_index) == 0)
         result = PyTuple_Pack(2, sum, sumsq);
     Py_DECREF(sum);
