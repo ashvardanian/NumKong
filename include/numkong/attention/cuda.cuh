@@ -27,8 +27,9 @@ extern "C" {
 /** Inclusive block-wide prefix sum of one value per thread; the block total lands in @p total. */
 NUMKONG_DEVICE nk_u64_t nk_attention_block_scan_cuda_(nk_u64_t value, nk_u64_t *warp_totals, nk_u64_t *total) {
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, warps = blockDim.x >> 5;
-#pragma unroll
-    for (unsigned offset = 1; offset < 32; offset <<= 1) {
+#pragma unroll nk_warp_lanes_log2_cuda_k
+    for (unsigned step = 0; step != nk_warp_lanes_log2_cuda_k; ++step) {
+        unsigned const offset = 1u << step;
         nk_u64_t const other = nk_shuffle_up_u64_cuda_(value, offset);
         if (lane >= offset) value += other;
     }
@@ -392,8 +393,9 @@ NUMKONG_DEVICE int nk_attention_backward_next_cuda_(nk_attention_backward_argume
             items = (task_stop - tasks_begin) * task_items;
         }
         nk_u64_t inclusive = items;
-#pragma unroll
-        for (unsigned offset = 1; offset < 32; offset <<= 1) {
+#pragma unroll nk_warp_lanes_log2_cuda_k
+        for (unsigned step = 0; step != nk_warp_lanes_log2_cuda_k; ++step) {
+            unsigned const offset = 1u << step;
             nk_u64_t const other = nk_shuffle_up_u64_cuda_(inclusive, offset);
             if (lane >= offset) inclusive += other;
         }

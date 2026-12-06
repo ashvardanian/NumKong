@@ -169,6 +169,7 @@ __Modern CPUs already "unroll" in hardware.__
 Out-of-order engines with reorder buffers of 320–630 entries (Zen 4: 320, Golden Cove: 512, Apple Firestorm: ~630) can keep a dozen of loop iterations in-flight simultaneously.
 The physical register file is much larger than the ISA-visible architectural registers — Skylake has ~180 physical integer registers behind 16 architectural GPRs, and ~168 physical vector registers behind 32 architectural ZMMs.
 The register renaming unit maps the same `zmm0` in iteration N and iteration N+1 to different physical registers, extracting cross-iteration parallelism automatically — exactly the benefit that source-level unrolling was historically supposed to provide.
+Renaming cannot shorten a single accumulator's dependency chain, but beyond the first few hundred bytes the loads set the pace, not that chain.
 
 __Unrolling works against NumKong's goals.__
 Every unrolled copy is a distinct instruction in the binary.

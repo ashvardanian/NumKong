@@ -90,50 +90,50 @@ NUMKONG_DEVICE void nk_mma_e2m1_blackwellrtx_(nk_fui32_t accumulator[4], nk_u32_
 
 NUMKONG_DEVICE void nk_dots_e5m2_multiply_blackwellrtx_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                         nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_e5m2_blackwellrtx_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0],
                                       b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_e4m3_multiply_blackwellrtx_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                         nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_e4m3_blackwellrtx_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0],
                                       b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_e3m2_multiply_blackwellrtx_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                         nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_e3m2_blackwellrtx_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0],
                                       b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_e2m3_multiply_blackwellrtx_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                         nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_e2m3_blackwellrtx_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0],
                                       b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_e2m1_multiply_blackwellrtx_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                         nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_e2m1_blackwellrtx_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0],
                                       b[column_tile][1]);
 }
@@ -160,8 +160,8 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_blackwellrtx_(nk_cross_metric_t metric, n
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e5m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
@@ -199,8 +199,8 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_blackwellrtx_(nk_cross_metric_t metric, n
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e4m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
@@ -238,8 +238,8 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_blackwellrtx_(nk_cross_metric_t metric, n
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e3m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
@@ -277,8 +277,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_blackwellrtx_(nk_cross_metric_t metric, n
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
@@ -316,8 +316,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_blackwellrtx_(nk_cross_metric_t metric, n
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m1_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);

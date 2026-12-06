@@ -83,7 +83,7 @@ NUMKONG_DEVICE void nk_cast_f32x16_to_e4m3x16_ada_(uint4 const *from, uint4 *to)
     uint4 narrowed;
     nk_b128_vec_t const *const values = (nk_b128_vec_t const *)loaded;
     nk_e4m3_t *const codes = ((nk_b128_vec_t *)&narrowed)->e4m3s;
-#pragma unroll
+#pragma unroll 16
     for (unsigned offset = 0; offset != 16; ++offset)
         nk_f32_to_e4m3_ada_(values[offset / 4].f32s + offset % 4, codes + offset);
     *to = narrowed;
@@ -96,10 +96,10 @@ NUMKONG_DEVICE void nk_cast_e4m3x16_to_f32x16_ada_(uint4 const *from, uint4 *to)
     uint4 widened[4];
     nk_e4m3_t const *const codes = ((nk_b128_vec_t const *)&loaded)->e4m3s;
     nk_b128_vec_t *const values = (nk_b128_vec_t *)widened;
-#pragma unroll
+#pragma unroll 16
     for (unsigned offset = 0; offset != 16; ++offset)
         nk_e4m3_to_f32_ada_(codes + offset, values[offset / 4].f32s + offset % 4);
-#pragma unroll
+#pragma unroll 4
     for (unsigned quad = 0; quad != 4; ++quad) to[quad] = widened[quad];
 }
 

@@ -768,14 +768,14 @@ NUMKONG_DEVICE int nk_cross_tile_origin_blackwell_(nk_cross_tile_arguments_black
 
 NUMKONG_DEVICE void nk_cross_norm_words_f16_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                        nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) *real_sum = nk_dot_f16x2_blackwell_(words[word], words[word], *real_sum);
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) *real_sum = nk_dot_f16x2_blackwell_(words[word], words[word], *real_sum);
 }
 
 NUMKONG_DEVICE void nk_cross_norm_words_e5m2_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                         nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t low, high;
         nk_e5m2x4_to_f16x4_ampere_(words[word], &low, &high);
         *real_sum = nk_dot_f16x2_blackwell_(low, low, *real_sum);
@@ -785,8 +785,8 @@ NUMKONG_DEVICE void nk_cross_norm_words_e5m2_blackwell_(nk_u32_t const words[4],
 
 NUMKONG_DEVICE void nk_cross_norm_words_e4m3_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                         nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t low, high;
         nk_e4m3x4_to_f16x4_ampere_(words[word], &low, &high);
         *real_sum = nk_dot_f16x2_blackwell_(low, low, *real_sum);
@@ -796,8 +796,8 @@ NUMKONG_DEVICE void nk_cross_norm_words_e4m3_blackwell_(nk_u32_t const words[4],
 
 NUMKONG_DEVICE void nk_cross_norm_words_e3m2_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                         nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t low, high;
         nk_e3m2x4_to_f16x4_ampere_(words[word], &low, &high);
         *real_sum = nk_dot_f16x2_blackwell_(low, low, *real_sum);
@@ -807,8 +807,8 @@ NUMKONG_DEVICE void nk_cross_norm_words_e3m2_blackwell_(nk_u32_t const words[4],
 
 NUMKONG_DEVICE void nk_cross_norm_words_e2m3_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                         nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t const magnitudes = nk_e2m3x4_to_u8x4_magnitudes_simt_(words[word]);
         *integer_sum = __dp4a(magnitudes, magnitudes, *integer_sum);
     }
@@ -817,8 +817,8 @@ NUMKONG_DEVICE void nk_cross_norm_words_e2m3_blackwell_(nk_u32_t const words[4],
 NUMKONG_DEVICE void nk_cross_norm_words_e2m1_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                         nk_f32_t *real_sum) {
     // Squares of twice each magnitude, {0, 1, 4, 9, 16, 36, 64, 144}, 4 nibbles per lookup.
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t const low = __byte_perm(0x09040100u, 0x90402410u, words[word] & 0x7777u);
         nk_u32_t const high = __byte_perm(0x09040100u, 0x90402410u, (words[word] >> 16) & 0x7777u);
         *integer_sum = __dp4a(low, 0x01010101u, *integer_sum);
@@ -828,15 +828,15 @@ NUMKONG_DEVICE void nk_cross_norm_words_e2m1_blackwell_(nk_u32_t const words[4],
 
 NUMKONG_DEVICE void nk_cross_norm_words_i8_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                       nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word)
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word)
         *integer_sum = (nk_u32_t)__dp4a((int)words[word], (int)words[word], (int)*integer_sum);
 }
 
 NUMKONG_DEVICE void nk_cross_norm_words_i4_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                       nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t low, high;
         nk_i4x8_to_i8x8_simt_(words[word], &low, &high);
         *integer_sum = (nk_u32_t)__dp4a((int)low, (int)low, (int)*integer_sum);
@@ -846,14 +846,14 @@ NUMKONG_DEVICE void nk_cross_norm_words_i4_blackwell_(nk_u32_t const words[4], n
 
 NUMKONG_DEVICE void nk_cross_norm_words_u8_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                       nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) *integer_sum = __dp4a(words[word], words[word], *integer_sum);
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) *integer_sum = __dp4a(words[word], words[word], *integer_sum);
 }
 
 NUMKONG_DEVICE void nk_cross_norm_words_u4_blackwell_(nk_u32_t const words[4], nk_u32_t *integer_sum,
                                                       nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t low, high;
         nk_u4x8_to_u8x8_simt_(words[word], &low, &high);
         *integer_sum = __dp4a(low, low, *integer_sum);
@@ -867,8 +867,8 @@ NUMKONG_DEVICE void nk_cross_norm_words_u4_blackwell_(nk_u32_t const words[4], n
 NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -880,8 +880,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(unsigned char *operand, u
 NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                       nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -893,8 +893,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(unsigned char *operand, un
 NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -906,8 +906,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(unsigned char *operand, u
 NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -919,8 +919,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(unsigned char *operand, u
 NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -932,8 +932,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(unsigned char *operand, u
 NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -948,8 +948,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, u
 NUMKONG_DEVICE void nk_cross_stage_row_e2m3_blackwell_(unsigned char *operand, unsigned tile_row, int squares,
                                                        nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 16
+    for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
         uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
@@ -976,13 +976,13 @@ NUMKONG_DEVICE void nk_u8x4_to_f16x4_blackwell_(nk_u32_t codes, nk_u32_t subtrah
 NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_i8_blackwell_(words, integer_sum, NUMKONG_NULL);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word)
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word)
             nk_u8x4_to_f16x4_blackwell_(words[word] ^ 0x80808080u, subtrahend, &halves[8 * chunk + 2 * word],
                                         &halves[8 * chunk + 2 * word + 1]);
     }
@@ -990,13 +990,13 @@ NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(unsigned char const *raw, u
 
 NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t *byte_sum, nk_u32_t halves[32]) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u8_blackwell_(words, integer_sum, NUMKONG_NULL);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             *byte_sum = __dp4a(words[word], 0x01010101u, *byte_sum);
             nk_u8x4_to_f16x4_blackwell_(words[word], 0x64006400u, &halves[8 * chunk + 2 * word],
                                         &halves[8 * chunk + 2 * word + 1]);
@@ -1007,13 +1007,13 @@ NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(unsigned char const *raw, u
 NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
                                                             nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u8_blackwell_(words, integer_sum, NUMKONG_NULL);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word)
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word)
             nk_u8x4_to_f16x4_blackwell_(words[word], subtrahend, &halves[8 * chunk + 2 * word],
                                         &halves[8 * chunk + 2 * word + 1]);
     }
@@ -1022,13 +1022,13 @@ NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(unsigned char const 
 NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = (0x6400u | 8) * 0x00010001u;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 32));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_i4_blackwell_(words, integer_sum, NUMKONG_NULL);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             // Element 2i sits in the high nibble of byte i; flipping I4's sign bit adds 8.
             nk_u32_t const odd = (words[word] & 0x0F0F0F0Fu) ^ 0x08080808u,
                            even = ((words[word] >> 4) & 0x0F0F0F0Fu) ^ 0x08080808u;
@@ -1043,13 +1043,13 @@ NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, u
 NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, unsigned tile_row, int squares,
                                                      nk_u32_t *integer_sum, nk_u32_t halves[32]) {
     nk_u32_t const subtrahend = 0x64006400u;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 32));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u4_blackwell_(words, integer_sum, NUMKONG_NULL);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             // Element 2i sits in the high nibble of byte i.
             nk_u32_t const odd = words[word] & 0x0F0F0F0Fu, even = (words[word] >> 4) & 0x0F0F0F0Fu;
             nk_u8x4_to_f16x4_blackwell_(__byte_perm(even, odd, 0x5140), subtrahend, &halves[16 * chunk + 4 * word],
@@ -1064,8 +1064,8 @@ NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, u
  *  @p wide, which the products read from shared memory. */
 NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(unsigned char *wide, unsigned tile_row,
                                                           nk_u32_t const halves[32]) {
-#pragma unroll
-    for (unsigned part = 0; part < 8; ++part)
+#pragma unroll 8
+    for (unsigned part = 0; part != 8; ++part)
         *(uint4 *)(wide + nk_swizzled_offset_simt_(tile_row, part * 16, 128)) = make_uint4(
             halves[4 * part], halves[4 * part + 1], halves[4 * part + 2], halves[4 * part + 3]);
 }
@@ -1075,8 +1075,8 @@ NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(unsigned char *wide, u
 NUMKONG_DEVICE uint4 nk_cross_scale_group_blackwell_(unsigned char const *scales, nk_size_t count) {
     if (count >= 16 && ((nk_size_t)scales & 15) == 0) return __ldg((uint4 const *)scales);
     nk_u32_t words[4] = {0, 0, 0, 0};
-#pragma unroll
-    for (unsigned byte = 0; byte < 16; ++byte)
+#pragma unroll 16
+    for (unsigned byte = 0; byte != 16; ++byte)
         if (byte < count) words[byte / 4] |= (nk_u32_t)scales[byte] << (8 * (byte % 4));
     return make_uint4(words[0], words[1], words[2], words[3]);
 }
@@ -1592,8 +1592,8 @@ NUMKONG_DEVICE void nk_cross_multiply_bf16_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_bf16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1627,8 +1627,8 @@ NUMKONG_DEVICE void nk_cross_multiply_f16_blackwell_(nk_cross_schedule_blackwell
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_f16_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1662,8 +1662,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e5m2_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1697,8 +1697,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e4m3_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1732,8 +1732,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e3m2_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_e5m2_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1767,8 +1767,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e2m3_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_e4m3_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1802,8 +1802,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e2m1_blackwell_(nk_cross_schedule_blackwel
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_e2m1_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -1837,8 +1837,8 @@ NUMKONG_DEVICE void nk_cross_multiply_i8_blackwell_(nk_cross_schedule_blackwell_
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
@@ -1872,8 +1872,8 @@ NUMKONG_DEVICE void nk_cross_multiply_u8_blackwell_(nk_cross_schedule_blackwell_
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
@@ -1907,8 +1907,8 @@ NUMKONG_DEVICE void nk_cross_multiply_i4_blackwell_(nk_cross_schedule_blackwell_
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
@@ -1942,8 +1942,8 @@ NUMKONG_DEVICE void nk_cross_multiply_u4_blackwell_(nk_cross_schedule_blackwell_
             for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
                 nk_cross_operands_blackwell_t const operands = nk_cross_slab_begin_blackwell_(schedule, control, stages,
                                                                                               tensor_memory, &cursor);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_i8_blackwell_(accumulator, operands.widened + 8 * step, operands.b + 2 * step,
@@ -1979,8 +1979,8 @@ NUMKONG_DEVICE void nk_cross_multiply_nvfp4_blackwell_(nk_cross_schedule_blackwe
                                                                                               tensor_memory, &cursor);
                 if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 4);
                 else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 4);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_nvfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -2016,8 +2016,8 @@ NUMKONG_DEVICE void nk_cross_multiply_mxfp4_blackwell_(nk_cross_schedule_blackwe
                                                                                               tensor_memory, &cursor);
                 if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 2);
                 else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 2);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_mxfp4_blackwell_(accumulator, operands.a + 2 * step, operands.b + 2 * step,
@@ -2053,8 +2053,8 @@ NUMKONG_DEVICE void nk_cross_multiply_mxfp8e4m3_blackwell_(nk_cross_schedule_bla
                                                                                               tensor_memory, &cursor);
                 if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
                 else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_mxfp8e4m3_blackwell_(accumulator, operands.a + 2 * step,
@@ -2091,8 +2091,8 @@ NUMKONG_DEVICE void nk_cross_multiply_mxfp8e5m2_blackwell_(nk_cross_schedule_bla
                                                                                               tensor_memory, &cursor);
                 if (schedule->paired) nk_cross_copy_scales_pair_blackwell_(operands.scales, operands.scale_atoms, 1);
                 else nk_cross_copy_scales_blackwell_(operands.scales, operands.scale_atoms, 1);
-#pragma unroll
-                for (unsigned step = 0; step < nk_cross_slab_bytes_blackwell_k / 32; ++step) {
+#pragma unroll nk_cross_slab_bytes_blackwell_k / 32
+                for (unsigned step = 0; step != nk_cross_slab_bytes_blackwell_k / 32; ++step) {
                     nk_u32_t const accumulate = (nk_u32_t)((slab - first_slab) | step) != 0;
                     if (schedule->paired)
                         nk_cross_mma_pair_mxfp8e5m2_blackwell_(accumulator, operands.a + 2 * step,
@@ -2123,8 +2123,8 @@ NUMKONG_DEVICE void nk_cross_prepare_nvfp4_blackwell_(nk_cross_schedule_blackwel
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     unsigned const first_word = 0;
     nk_u32_t a_words[4], b_words[4];
-#pragma unroll
-    for (unsigned atom = 0; atom < 4; ++atom) {
+#pragma unroll 4
+    for (unsigned atom = 0; atom != 4; ++atom) {
         a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
         b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 4, a_words[atom],
@@ -2154,8 +2154,8 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp4_blackwell_(nk_cross_schedule_blackwel
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     unsigned const first_word = slab % 2 * 2;
     nk_u32_t a_words[2], b_words[2];
-#pragma unroll
-    for (unsigned atom = 0; atom < 2; ++atom) {
+#pragma unroll 2
+    for (unsigned atom = 0; atom != 2; ++atom) {
         a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
         b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 2, a_words[atom],
@@ -2189,8 +2189,9 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e4m3_blackwell_(nk_cross_schedule_blac
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     unsigned const first_word = slab % 4 * 1;
     nk_u32_t a_words[1], b_words[1];
-#pragma unroll
-    for (unsigned atom = 0; atom < 1; ++atom) {
+    // An MXFP8 slab carries a single scale atom, so the atom loop runs once.
+#pragma unroll 1
+    for (unsigned atom = 0; atom != 1; ++atom) {
         a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
         b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
@@ -2223,8 +2224,9 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e5m2_blackwell_(nk_cross_schedule_blac
     int const squares = schedule->metric != nk_cross_metric_dot_k;
     unsigned const first_word = slab % 4 * 1;
     nk_u32_t a_words[1], b_words[1];
-#pragma unroll
-    for (unsigned atom = 0; atom < 1; ++atom) {
+    // An MXFP8 slab carries a single scale atom, so the atom loop runs once.
+#pragma unroll 1
+    for (unsigned atom = 0; atom != 1; ++atom) {
         a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
         b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
@@ -2248,8 +2250,8 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e5m2_blackwell_(nk_cross_schedule_blac
 NUMKONG_DEVICE void nk_cross_prepare_pair_nvfp4_blackwell_(unsigned char *stage, uint4 a_group, uint4 b_low_group,
                                                            uint4 b_high_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
-#pragma unroll
-    for (unsigned atom = 0; atom < 4; ++atom)
+#pragma unroll 4
+    for (unsigned atom = 0; atom != 4; ++atom)
         nk_cross_stage_scale_pair_atom_blackwell_(
             stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 4, nk_cross_scale_word_blackwell_(a_group, atom),
             nk_cross_scale_word_blackwell_(b_low_group, atom), nk_cross_scale_word_blackwell_(b_high_group, atom));
@@ -2261,8 +2263,8 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp4_blackwell_(unsigned char *stage,
                                                            uint4 b_low_group, uint4 b_high_group, uint4 b_own_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
     unsigned const first_word = slab % 2 * 2;
-#pragma unroll
-    for (unsigned atom = 0; atom < 2; ++atom) {
+#pragma unroll 2
+    for (unsigned atom = 0; atom != 2; ++atom) {
         nk_u32_t const a_word = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
         nk_u32_t const b_low_word = nk_cross_scale_word_blackwell_(b_low_group, first_word + atom);
         nk_u32_t const b_high_word = nk_cross_scale_word_blackwell_(b_high_group, first_word + atom);
@@ -2308,18 +2310,18 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(unsigned char *st
 /** Converts 32 exact F32 chunk sums to I32 and adds the running sums at @p running, unless this is
  *  the first chunk, keeping the total there unless this is the last. */
 NUMKONG_DEVICE void nk_cross_fold_integer_sums_blackwell_(nk_u32_t bits[32], nk_u32_t running, int first, int last) {
-#pragma unroll
-    for (unsigned offset = 0; offset < 32; ++offset)
+#pragma unroll 32
+    for (unsigned offset = 0; offset != 32; ++offset)
         bits[offset] = (nk_u32_t)__float2int_rn(__uint_as_float(bits[offset]));
     if (!first) {
         nk_u32_t partials[32];
         nk_tmem_load_x32_blackwell_(running, partials);
-#pragma unroll
-        for (unsigned offset = 0; offset < 32; ++offset) bits[offset] += partials[offset];
+#pragma unroll 32
+        for (unsigned offset = 0; offset != 32; ++offset) bits[offset] += partials[offset];
     }
     if (last) return;
-#pragma unroll
-    for (unsigned quartet = 0; quartet < 8; ++quartet)
+#pragma unroll 8
+    for (unsigned quartet = 0; quartet != 8; ++quartet)
         nk_tmem_store_x4_blackwell_(running + quartet * 4, bits[quartet * 4], bits[quartet * 4 + 1],
                                     bits[quartet * 4 + 2], bits[quartet * 4 + 3]);
     nk_tmem_wait_store_blackwell_();
@@ -2339,8 +2341,8 @@ NUMKONG_DEVICE void nk_cross_finish_sums_blackwell_(nk_cross_schedule_blackwell_
     // Warp roles share no block-wide barrier, so each drain thread recounts its own row's cells
     int const recounts = schedule->input_dtype == nk_bf16_k && schedule->metric != nk_cross_metric_dot_k &&
                          row < shape->rows_end;
-#pragma unroll
-    for (unsigned offset = 0; offset < 32; ++offset) {
+#pragma unroll 32
+    for (unsigned offset = 0; offset != 32; ++offset) {
         if (schedule->offsets) bits[offset] += 128u * row_byte_sum;
         nk_f32_t const dot = __uint_as_float(bits[offset]) * dot_scale;
         nk_u32_t const column_norm = control->column_norms[tile_column + offset];
@@ -2381,14 +2383,14 @@ NUMKONG_DEVICE void nk_cross_store_sums_blackwell_(nk_diagonal_band_t band, nk_c
     nk_size_t const end = band_end < tile_columns_left ? band_end : tile_columns_left;
     if (begin == 0 && end == 32 && ((nk_size_t)output & 15) == 0) {
         uint4 *output_quartets = (uint4 *)output;
-#pragma unroll
-        for (unsigned quartet = 0; quartet < 8; ++quartet)
+#pragma unroll 8
+        for (unsigned quartet = 0; quartet != 8; ++quartet)
             output_quartets[quartet] = make_uint4(bits[4 * quartet], bits[4 * quartet + 1], bits[4 * quartet + 2],
                                                   bits[4 * quartet + 3]);
         return;
     }
-#pragma unroll
-    for (unsigned offset = 0; offset < 32; ++offset)
+#pragma unroll 32
+    for (unsigned offset = 0; offset != 32; ++offset)
         if (offset >= begin && offset < end) output[offset] = bits[offset];
 }
 
@@ -2401,8 +2403,8 @@ NUMKONG_DEVICE void nk_cross_store_box_blackwell_(nk_cross_tile_arguments_blackw
     unsigned const lane = threadIdx.x % 32;
     if (lane == 0) nk_bulk_wait_reads_but_one_blackwell_();
     __syncwarp();
-#pragma unroll
-    for (unsigned quartet = 0; quartet < 8; ++quartet)
+#pragma unroll 8
+    for (unsigned quartet = 0; quartet != 8; ++quartet)
         *(uint4 *)(box + nk_swizzled_offset_simt_(lane, quartet * 16, 128)) = make_uint4(
             bits[4 * quartet], bits[4 * quartet + 1], bits[4 * quartet + 2], bits[4 * quartet + 3]);
     nk_fence_async_shared_blackwell_();
@@ -2440,8 +2442,8 @@ NUMKONG_DEVICE void nk_cross_drain_accumulator_blackwell_(nk_cross_schedule_blac
         nk_tmem_load_x32_blackwell_(lanes + accumulator + tile_column, bits);
         // A depth of zero issues no products, leaving the accumulator unwritten.
         if (!schedule->slabs)
-#pragma unroll
-            for (unsigned offset = 0; offset < 32; ++offset) bits[offset] = 0;
+#pragma unroll 32
+            for (unsigned offset = 0; offset != 32; ++offset) bits[offset] = 0;
         if (integer)
             nk_cross_fold_integer_sums_blackwell_(bits, lanes + 2 * schedule->tile_columns + tile_column, chunk == 0,
                                                   last);

@@ -329,6 +329,9 @@ NUMKONG_DEVICE nk_u64_t nk_shuffle_up_u64_rocm_(nk_u64_t value, unsigned offset)
     return __shfl_up((unsigned long long)value, offset, 32);
 }
 
+/** Steps of a scan across the groups of 32 lanes @c nk_shuffle_up_u64_rocm_ shuffles within. */
+enum { nk_shuffle_up_lanes_log2_rocm_k = 5 };
+
 /*  Arithmetic rounded one operation at a time, which HIP-Clang never contracts into an FMA that
  *  would break compensated sums' error terms, as its own @c __dmul_rn may be. */
 NUMKONG_DEVICE nk_f64_t nk_f64_add_rn_rocm_(nk_f64_t a, nk_f64_t b) {

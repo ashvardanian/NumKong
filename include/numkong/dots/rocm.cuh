@@ -106,8 +106,8 @@ NUMKONG_DEVICE void nk_cross_load_values_f64_rocm_(nk_f64_t a_slab[nk_cross_slab
                                                    nk_f64_t b_values[nk_cross_thread_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_thread_tile_simt_k; ++step)
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned step = 0; step != nk_cross_thread_tile_simt_k; ++step)
         a_values[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
         b_values[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
 }
@@ -118,14 +118,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_f64_rocm_(
     nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
     nk_f64_t compensations[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_f64_t a_values[nk_cross_thread_tile_simt_k], b_values[nk_cross_thread_tile_simt_k];
         nk_cross_load_values_f64_rocm_(a_slab, b_slab, offset, a_values, b_values);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 nk_cross_step_dot2_rocm_(a_values[row_step], b_values[column_step], &sums[row_step][column_step],
                                          &compensations[row_step][column_step]);
     }
@@ -138,8 +138,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_f64_rocm_(nk_diagonal_band_t band,
                                                    nk_f64_t const b_values[nk_cross_loads_simt_k],
                                                    nk_f64_t a_norms[nk_cross_loads_simt_k][2],
                                                    nk_f64_t b_norms[nk_cross_loads_simt_k][2]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_step_dot2_rocm_(a_values[step], a_values[step], &a_norms[step][0], &a_norms[step][1]);
         if (nk_cross_symmetric_simt_(band))
             nk_cross_step_dot2_rocm_(b_values[step], b_values[step], &b_norms[step][0], &b_norms[step][1]);
@@ -153,10 +153,11 @@ NUMKONG_DEVICE void nk_cross_publish_norms_f64_rocm_(nk_diagonal_band_t band,
                                                      nk_f64_t b_norms[nk_cross_loads_simt_k][2],
                                                      nk_f64_t norms[2][nk_cross_tile_simt_k]) {
     nk_f64_t a_rounded[nk_cross_loads_simt_k], b_rounded[nk_cross_loads_simt_k];
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
-#pragma unroll
-        for (unsigned offset = nk_cross_slab_simt_k / 2; offset != 0; offset >>= 1) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_slab_log2_simt_k
+        for (unsigned level = 0; level != nk_cross_slab_log2_simt_k; ++level) {
+            unsigned const offset = nk_cross_slab_simt_k >> (level + 1);
             nk_cross_merge_lanes_f64_rocm_(offset, &a_norms[step][0], &a_norms[step][1]);
             if (nk_cross_symmetric_simt_(band))
                 nk_cross_merge_lanes_f64_rocm_(offset, &b_norms[step][0], &b_norms[step][1]);
@@ -193,10 +194,10 @@ NUMKONG_DEVICE void nk_cross_tile_f64_rocm_(nk_cross_metric_t metric, nk_diagona
         }
         if (metric != nk_cross_metric_dot_k)
             nk_cross_publish_norms_f64_rocm_(band, arguments, first_column, a_norms, b_norms, norms);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step] = nk_f64_compensated_sum_rocm_(sums[row_step][column_step],
                                                                            compensations[row_step][column_step]);
         nk_cross_store_tile_f64_simt_(band, metric, arguments, first_row, first_column, sums, norms);
@@ -206,10 +207,11 @@ NUMKONG_DEVICE void nk_cross_tile_f64_rocm_(nk_cross_metric_t metric, nk_diagona
 /** Merges the F64 norms of the threads staging each row across its lanes. */
 NUMKONG_DEVICE void nk_cross_merge_norms_f64_rocm_(nk_diagonal_band_t band, nk_f64_t a_norms[nk_cross_loads_simt_k],
                                                    nk_f64_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
-#pragma unroll
-        for (unsigned offset = nk_cross_slab_simt_k / 2; offset != 0; offset >>= 1) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step)
+#pragma unroll nk_cross_slab_log2_simt_k
+        for (unsigned level = 0; level != nk_cross_slab_log2_simt_k; ++level) {
+            unsigned const offset = nk_cross_slab_simt_k >> (level + 1);
             a_norms[step] = nk_f64_add_rn_rocm_(a_norms[step], nk_shuffle_xor_f64_rocm_(a_norms[step], offset));
             if (nk_cross_symmetric_simt_(band))
                 b_norms[step] = nk_f64_add_rn_rocm_(b_norms[step], nk_shuffle_xor_f64_rocm_(b_norms[step], offset));
@@ -268,8 +270,8 @@ NUMKONG_DEVICE void nk_cross_load_words_b32_rocm_(nk_u32_t a_slab[nk_cross_slab_
                                                   nk_u32_t b_words[nk_cross_thread_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_thread_tile_simt_k; ++step)
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned step = 0; step != nk_cross_thread_tile_simt_k; ++step)
         a_words[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
         b_words[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
 }
@@ -277,10 +279,11 @@ NUMKONG_DEVICE void nk_cross_load_words_b32_rocm_(nk_u32_t a_slab[nk_cross_slab_
 /** Adds lane <tt>lane ^ offset</tt>'s sums of the norms into this one in F32. */
 NUMKONG_DEVICE void nk_cross_merge_norms_f32_rocm_(nk_diagonal_band_t band, nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                    nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
-#pragma unroll
-        for (unsigned offset = nk_cross_slab_simt_k / 2; offset != 0; offset >>= 1) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step)
+#pragma unroll nk_cross_slab_log2_simt_k
+        for (unsigned level = 0; level != nk_cross_slab_log2_simt_k; ++level) {
+            unsigned const offset = nk_cross_slab_simt_k >> (level + 1);
             a_norms[step].f += nk_shuffle_xor_f32_rocm_(a_norms[step].f, offset);
             if (nk_cross_symmetric_simt_(band)) b_norms[step].f += nk_shuffle_xor_f32_rocm_(b_norms[step].f, offset);
         }
@@ -289,10 +292,11 @@ NUMKONG_DEVICE void nk_cross_merge_norms_f32_rocm_(nk_diagonal_band_t band, nk_f
 /** Adds lane <tt>lane ^ offset</tt>'s sums of the norms into this one, wrapping. */
 NUMKONG_DEVICE void nk_cross_merge_norms_u32_rocm_(nk_diagonal_band_t band, nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                    nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
-#pragma unroll
-        for (unsigned offset = nk_cross_slab_simt_k / 2; offset != 0; offset >>= 1) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step)
+#pragma unroll nk_cross_slab_log2_simt_k
+        for (unsigned level = 0; level != nk_cross_slab_log2_simt_k; ++level) {
+            unsigned const offset = nk_cross_slab_simt_k >> (level + 1);
             a_norms[step].u += nk_shuffle_xor_u32_rocm_(a_norms[step].u, offset);
             if (nk_cross_symmetric_simt_(band)) b_norms[step].u += nk_shuffle_xor_u32_rocm_(b_norms[step].u, offset);
         }
@@ -305,8 +309,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_f32x1_rocm_(nk_diagonal_band_t band,
                                                      nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                      nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                      nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].f = __fmaf_rn(__uint_as_float(a_words[step]), __uint_as_float(a_words[step]), a_norms[step].f);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].f = __fmaf_rn(__uint_as_float(b_words[step]), __uint_as_float(b_words[step]),
@@ -319,14 +323,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_f32x1_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].f = __fmaf_rn(__uint_as_float(a_words[row_step]),
                                                           __uint_as_float(b_words[column_step]),
                                                           sums[row_step][column_step].f);
@@ -341,8 +345,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_f16x2_rocm_(nk_diagonal_band_t band,
                                                      nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                      nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                      nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].f = nk_dot_f16x2_rocm_(a_words[step], a_words[step], a_norms[step].f);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].f = nk_dot_f16x2_rocm_(b_words[step], b_words[step], b_norms[step].f);
@@ -355,14 +359,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_f16x2_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].f = nk_dot_f16x2_rocm_(a_words[row_step], b_words[column_step],
                                                                    sums[row_step][column_step].f);
     }
@@ -375,8 +379,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_i8x4_rocm_(nk_diagonal_band_t band,
                                                     nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                     nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].i = nk_dot_i8x4_rocm_(a_words[step], a_words[step], a_norms[step].i);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].i = nk_dot_i8x4_rocm_(b_words[step], b_words[step], b_norms[step].i);
@@ -388,14 +392,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_i8x4_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].i = nk_dot_i8x4_rocm_(a_words[row_step], b_words[column_step],
                                                                   sums[row_step][column_step].i);
     }
@@ -408,8 +412,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_u8x4_rocm_(nk_diagonal_band_t band,
                                                     nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                     nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].u = nk_dot_u8x4_rocm_(a_words[step], a_words[step], a_norms[step].u);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].u = nk_dot_u8x4_rocm_(b_words[step], b_words[step], b_norms[step].u);
@@ -421,14 +425,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_u8x4_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].u = nk_dot_u8x4_rocm_(a_words[row_step], b_words[column_step],
                                                                   sums[row_step][column_step].u);
     }
@@ -441,8 +445,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_i4x8_rocm_(nk_diagonal_band_t band,
                                                     nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                     nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].i = nk_dot_i4x8_rocm_(a_words[step], a_words[step], a_norms[step].i);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].i = nk_dot_i4x8_rocm_(b_words[step], b_words[step], b_norms[step].i);
@@ -454,14 +458,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_i4x8_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].i = nk_dot_i4x8_rocm_(a_words[row_step], b_words[column_step],
                                                                   sums[row_step][column_step].i);
     }
@@ -474,8 +478,8 @@ NUMKONG_DEVICE void nk_cross_stage_norms_u4x8_rocm_(nk_diagonal_band_t band,
                                                     nk_u32_t const b_words[nk_cross_loads_simt_k],
                                                     nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].u = nk_dot_u4x8_rocm_(a_words[step], a_words[step], a_norms[step].u);
         if (nk_cross_symmetric_simt_(band))
             b_norms[step].u = nk_dot_u4x8_rocm_(b_words[step], b_words[step], b_norms[step].u);
@@ -487,14 +491,14 @@ NUMKONG_DEVICE void nk_cross_fold_slab_u4x8_rocm_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_u32_t a_words[nk_cross_thread_tile_simt_k], b_words[nk_cross_thread_tile_simt_k];
         nk_cross_load_words_b32_rocm_(a_slab, b_slab, offset, a_words, b_words);
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step].u = nk_dot_u4x8_rocm_(a_words[row_step], b_words[column_step],
                                                                   sums[row_step][column_step].u);
     }

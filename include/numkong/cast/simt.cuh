@@ -632,7 +632,7 @@ NUMKONG_DEVICE void nk_cast_f32x8_to_bf16x8_simt_(uint4 const *from, uint4 *to) 
     uint4 narrowed;
     nk_b128_vec_t const *const values = (nk_b128_vec_t const *)loaded;
     nk_bf16_t *const halves = ((nk_b128_vec_t *)&narrowed)->bf16s;
-#pragma unroll
+#pragma unroll 8
     for (unsigned offset = 0; offset != 8; ++offset)
         nk_f32_to_bf16_simt_(values[offset / 4].f32s + offset % 4, halves + offset);
     *to = narrowed;
@@ -644,7 +644,7 @@ NUMKONG_DEVICE void nk_cast_f32x16_to_e4m3x16_simt_(uint4 const *from, uint4 *to
     uint4 narrowed;
     nk_b128_vec_t const *const values = (nk_b128_vec_t const *)loaded;
     nk_e4m3_t *const codes = ((nk_b128_vec_t *)&narrowed)->e4m3s;
-#pragma unroll
+#pragma unroll 16
     for (unsigned offset = 0; offset != 16; ++offset)
         nk_f32_to_e4m3_simt_(values[offset / 4].f32s + offset % 4, codes + offset);
     *to = narrowed;
@@ -656,10 +656,10 @@ NUMKONG_DEVICE void nk_cast_e4m3x16_to_f32x16_simt_(uint4 const *from, uint4 *to
     uint4 widened[4];
     nk_e4m3_t const *const codes = ((nk_b128_vec_t const *)&loaded)->e4m3s;
     nk_b128_vec_t *const values = (nk_b128_vec_t *)widened;
-#pragma unroll
+#pragma unroll 16
     for (unsigned offset = 0; offset != 16; ++offset)
         nk_e4m3_to_f32_simt_(codes + offset, values[offset / 4].f32s + offset % 4);
-#pragma unroll
+#pragma unroll 4
     for (unsigned quad = 0; quad != 4; ++quad) to[quad] = widened[quad];
 }
 
@@ -671,7 +671,7 @@ NUMKONG_DEVICE void nk_cast_bf16x8_to_f32x8_simt_(uint4 const *from, uint4 *to) 
     nk_bf16_t const *const halves = ((nk_b128_vec_t const *)&loaded)->bf16s;
     nk_b128_vec_t *const values = (nk_b128_vec_t *)widened;
     nk_f32_t value;
-#pragma unroll
+#pragma unroll 8
     for (unsigned offset = 0; offset != 8; ++offset) {
         nk_bf16_to_f32_simt_(halves + offset, &value);
         values[offset / 4].f32s[offset % 4] = value;

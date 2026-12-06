@@ -335,6 +335,9 @@ NUMKONG_INLINE nk_status_t nk_allocator_init_pinned_cuda_(nk_allocator_t *alloca
 /** Lanes of a warp, 32 on every NVIDIA device. */
 NUMKONG_DEVICE unsigned nk_warp_lanes_cuda_(void) { return 32; }
 
+/** Steps of a scan or butterfly across the 32 lanes of a warp. */
+enum { nk_warp_lanes_log2_cuda_k = 5 };
+
 /** Lane <tt>lane ^ offset</tt>'s @p value, from across the whole warp with <tt>shfl.sync.bfly</tt>. */
 NUMKONG_DEVICE nk_u32_t nk_shuffle_xor_u32_cuda_(nk_u32_t value, unsigned offset) {
     return __shfl_xor_sync(0xFFFFFFFFu, value, offset);

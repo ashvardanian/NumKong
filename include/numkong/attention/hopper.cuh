@@ -37,6 +37,7 @@ enum {
     nk_attention_swizzle_rows_hopper_k = 64,
     nk_attention_swizzle_bytes_hopper_k = 64,
     nk_attention_block_bytes_hopper_k = nk_attention_swizzle_rows_hopper_k * nk_attention_swizzle_bytes_hopper_k,
+    nk_attention_blocks_hopper_k = nk_attention_wide_depth_ampere_k / 64,
 };
 
 #pragma endregion Configuration
@@ -190,7 +191,7 @@ NUMKONG_DEVICE void nk_attention_stage_columns_hopper_(unsigned char *shared, un
 /** Where one warpgroup's work item sits: its output blocks, the shared buffers that stage them, and
  *  the packed planes they come from. */
 typedef struct {
-    unsigned max_blocks, row_bytes, depth_steps, depth_padded, depth_blocks;
+    unsigned row_bytes, depth_steps, depth_padded, depth_blocks;
     unsigned char *keys_shared, *values_shared, *queries_shared;
     nk_u32_t queries_address, keys_address, values_address;
     unsigned char const *keys_plane, *values_plane;
@@ -201,21 +202,17 @@ typedef struct {
 } nk_attention_frame_hopper_t;
 
 /**
- *  @brief Places one work item on one warpgroup: how many 64-column output blocks it holds per
- *      @p width, its shared buffers, and the panels its rows see.
+ *  @brief Places one work item on one warpgroup: its shared buffers and the panels its rows see.
  *  @param[in] mask Whether panels crossing the band's edges mask their scores, see
  *      @c nk_attention_mask_t; panels past the segment's keys always do.
  *  @param[in] element_bytes Bytes of one input element: 2 keeps V position-major, 1 transposes it.
  */
-NUMKONG_DEVICE nk_attention_frame_hopper_t nk_attention_frame_hopper_(nk_attention_width_t width,
-                                                                      nk_attention_mask_t mask, unsigned element_bytes,
+NUMKONG_DEVICE nk_attention_frame_hopper_t nk_attention_frame_hopper_(nk_attention_mask_t mask, unsigned element_bytes,
                                                                       nk_attention_arguments_t const *arguments,
                                                                       nk_attention_work_t const *work,
                                                                       unsigned char *shared) {
     nk_attention_frame_hopper_t frame;
     unsigned const warp = threadIdx.x >> 5;
-    frame.max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
-                                                         : nk_attention_wide_depth_ampere_k / 64;
     nk_size_t const depth = arguments->depth;
     frame.row_bytes = (unsigned)nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     frame.depth_steps = frame.row_bytes / nk_attention_step_bytes_k;
@@ -300,8 +297,8 @@ NUMKONG_DEVICE void nk_attention_softmax_hopper_(nk_cross_epilogue_t epilogue, n
                                                  nk_f32_t correction[2]) {
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-#pragma unroll
-    for (unsigned index = 0; index < 32; ++index)
+#pragma unroll 32
+    for (unsigned index = 0; index != 32; ++index)
         tile_scores[index].f = (epilogue == nk_cross_epilogue_i32_to_f32_k ? (nk_f32_t)tile_scores[index].i
                                                                            : tile_scores[index].f) *
                                scale2;
@@ -309,27 +306,27 @@ NUMKONG_DEVICE void nk_attention_softmax_hopper_(nk_cross_epilogue_t epilogue, n
     if (nk_attention_tile_coverage_simt_(frame->band, frame->warp_first, frame->warp_rows, panel_position,
                                          nk_attention_panel_k, frame->length) != nk_diagonal_band_inside_k) {
         nk_u32_t visible[2][2] = {{0, 0}, {0, 0}};
-#pragma unroll
-        for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
             unsigned const local = warp * 16 + group + half * 8;
             if (local >= work->row_count) continue;
             nk_i64_t const row = nk_attention_row_position_simt_(work, local, frame->length);
             visible[half][0] = nk_diagonal_band_row_mask_simt_(frame->band, row, panel_position, frame->length);
             visible[half][1] = nk_diagonal_band_row_mask_simt_(frame->band, row, panel_position + 32, frame->length);
         }
-#pragma unroll
-        for (unsigned index = 0; index < 32; ++index) {
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index) {
             unsigned const offset = (index >> 2) * 8 + quad * 2 + (index & 1);
             if (!((visible[(index >> 1) & 1][offset >> 5] >> (offset & 31)) & 1))
                 tile_scores[index].f = negative_infinity;
         }
     }
     nk_f32_t subtrahend[2];
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
         nk_f32_t chunk_max = negative_infinity;
-#pragma unroll
-        for (unsigned tile = 0; tile < 8; ++tile)
+#pragma unroll 8
+        for (unsigned tile = 0; tile != 8; ++tile)
             chunk_max = fmaxf(chunk_max,
                               fmaxf(tile_scores[tile * 4 + half * 2].f, tile_scores[tile * 4 + half * 2 + 1].f));
         chunk_max = fmaxf(chunk_max, __shfl_xor_sync(0xFFFFFFFFu, chunk_max, 1));
@@ -341,38 +338,40 @@ NUMKONG_DEVICE void nk_attention_softmax_hopper_(nk_cross_epilogue_t epilogue, n
         row_max[half] = new_max;
         row_sum[half] *= correction[half];
     }
-#pragma unroll
-    for (unsigned index = 0; index < 32; ++index)
+#pragma unroll 32
+    for (unsigned index = 0; index != 32; ++index)
         tile_scores[index].f = nk_f32_exp2_cuda_(tile_scores[index].f - subtrahend[(index >> 1) & 1]);
 }
 
 /** Writes the rows' outputs and log-sum-exps, @p unit being what the dtype's weights add for a
  *  probability of one. */
-NUMKONG_DEVICE void nk_attention_finish_hopper_(nk_attention_frame_hopper_t const *frame, nk_fui32_t output[],
-                                                nk_f32_t row_max[2], nk_f32_t row_sum[2], nk_f32_t unit,
-                                                nk_attention_arguments_t const *arguments,
+NUMKONG_DEVICE void nk_attention_finish_hopper_(nk_attention_frame_hopper_t const *frame, unsigned max_blocks,
+                                                nk_fui32_t output[], nk_f32_t row_max[2], nk_f32_t row_sum[2],
+                                                nk_f32_t unit, nk_attention_arguments_t const *arguments,
                                                 nk_attention_work_t const *work) {
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
     nk_size_t const depth = arguments->depth;
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
         row_sum[half] += __shfl_xor_sync(0xFFFFFFFFu, row_sum[half], 1);
         row_sum[half] += __shfl_xor_sync(0xFFFFFFFFu, row_sum[half], 2);
     }
 
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
         unsigned const local = warp * 16 + group + half * 8;
         if (local >= work->row_count) continue;
         nk_f32_t *destination = nk_attention_output_row_simt_(arguments, work, local);
         nk_f32_t const inverse = row_sum[half] > 0 ? arguments->output_scale / row_sum[half] : 0.0f;
-#pragma unroll
-        for (unsigned tile = 0; tile < frame->max_blocks * 8; ++tile)
-#pragma unroll
-            for (unsigned element = 0; element < 2; ++element) {
+#pragma unroll nk_attention_blocks_hopper_k * 8
+        for (unsigned tile = 0; tile != nk_attention_blocks_hopper_k * 8; ++tile) {
+            if (tile >= max_blocks * 8) continue;
+#pragma unroll 2
+            for (unsigned element = 0; element != 2; ++element) {
                 unsigned const column = tile * 8 + quad * 2 + element;
                 if (column < depth) destination[column] = output[tile * 4 + half * 2 + element].f * inverse;
             }
+        }
         nk_f32_t *const log_sum_exp_slot = quad == 0 ? nk_attention_log_sum_exp_slot_simt_(arguments, work, local)
                                                      : NUMKONG_NULL;
         if (log_sum_exp_slot) *log_sum_exp_slot = nk_attention_log_sum_exp_simt_(row_max[half], row_sum[half], unit);
@@ -396,7 +395,9 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
                                                     nk_attention_work_t const *work, unsigned char *shared) {
 
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
-    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(width, mask, 2, arguments, work, shared);
+    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(mask, 2, arguments, work, shared);
+    unsigned const max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
+                                                                  : nk_attention_blocks_hopper_k;
     // Retires the previous item's reads of every buffer this item refills.
     __syncthreads();
 
@@ -408,9 +409,12 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
     nk_attention_stage_queries_b16_hopper_(&frame, arguments, work);
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
-    nk_fui32_t output[nk_attention_wide_depth_ampere_k / 64 * 32];
-#pragma unroll
-    for (unsigned index = 0; index < frame.max_blocks * 32; ++index) output[index].u = 0;
+    nk_fui32_t output[nk_attention_blocks_hopper_k * 32];
+#pragma unroll nk_attention_blocks_hopper_k * 32
+    for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+        if (index >= max_blocks * 32) continue;
+        output[index].u = 0;
+    }
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -423,13 +427,13 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
         nk_commit_async_ampere_();
 
         nk_fui32_t tile_scores[32];
-#pragma unroll
-        for (unsigned index = 0; index < 32; ++index) tile_scores[index].u = 0;
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index) tile_scores[index].u = 0;
         nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_f32_k);
         nk_wgmma_fence_hopper_();
-#pragma unroll
-        for (unsigned step = 0; step < frame.max_blocks * 4; ++step) {
-            if (step >= frame.depth_steps) continue;
+#pragma unroll nk_attention_blocks_hopper_k * 4
+        for (unsigned step = 0; step != nk_attention_blocks_hopper_k * 4; ++step) {
+            if (step >= max_blocks * 4 || step >= frame.depth_steps) continue;
             // K-major rows, the leading offset unread, each step starting where row 0 holds it.
             nk_u32_t const offset = (step >> 1) * nk_attention_block_bytes_hopper_k + (step & 1) * 32;
             nk_attention_scores_bf16_hopper_(
@@ -446,10 +450,10 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
         nk_attention_softmax_hopper_(nk_cross_epilogue_f32_k, tile_scores, &frame, work, scale2, panel_position,
                                      row_max, row_sum, correction);
         nk_u32_t probabilities[4][4];
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 4; ++position_group)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 nk_f32_t const four[4] = {tile_scores[position_group * 8 + half * 2].f,
                                           tile_scores[position_group * 8 + half * 2 + 1].f,
                                           tile_scores[position_group * 8 + 4 + half * 2].f,
@@ -459,9 +463,11 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
                 probabilities[position_group][half] = packed[0];
                 probabilities[position_group][half + 2] = packed[1];
             }
-#pragma unroll
-        for (unsigned index = 0; index < frame.max_blocks * 32; ++index)
+#pragma unroll nk_attention_blocks_hopper_k * 32
+        for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+            if (index >= max_blocks * 32) continue;
             output[index].f *= correction[(index >> 1) & 1];
+        }
 
         nk_wait_async_ampere_(0);
         nk_fence_proxy_async_hopper_();
@@ -472,17 +478,17 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
                                             frame.row_bytes);
         nk_commit_async_ampere_();
 
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 4; ++position_group)
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
             nk_wgmma_fence_operands_hopper_((nk_fui32_t *)probabilities[position_group], 4, nk_cross_epilogue_i32_k);
-        nk_wgmma_fence_operands_hopper_(output, frame.max_blocks * 32, nk_cross_epilogue_f32_k);
+        nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
         nk_wgmma_fence_hopper_();
         // N-major rows of 32 columns, the next 32 a block on, in 8-row groups 512 bytes apart.
-#pragma unroll
-        for (unsigned block = 0; block < frame.max_blocks; ++block) {
-            if (block >= frame.depth_blocks) continue;
-#pragma unroll
-            for (unsigned position_group = 0; position_group < 4; ++position_group) {
+#pragma unroll nk_attention_blocks_hopper_k
+        for (unsigned block = 0; block != nk_attention_blocks_hopper_k; ++block) {
+            if (block >= max_blocks || block >= frame.depth_blocks) continue;
+#pragma unroll 4
+            for (unsigned position_group = 0; position_group != 4; ++position_group) {
                 nk_u32_t const address = frame.values_address + block * 2 * nk_attention_block_bytes_hopper_k +
                                          position_group * 16 * nk_attention_swizzle_bytes_hopper_k;
                 nk_attention_values_bf16_hopper_(output + block * 32, probabilities[position_group],
@@ -493,11 +499,11 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
         }
         nk_wgmma_commit_hopper_();
         nk_wgmma_wait_hopper_();
-        nk_wgmma_fence_operands_hopper_(output, frame.max_blocks * 32, nk_cross_epilogue_f32_k);
+        nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
     }
 
-    nk_attention_finish_hopper_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(), arguments,
-                                work);
+    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
+                                arguments, work);
 }
 
 /**
@@ -509,7 +515,9 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
                                                     nk_attention_work_t const *work, unsigned char *shared) {
 
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
-    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(width, mask, 1, arguments, work, shared);
+    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(mask, 1, arguments, work, shared);
+    unsigned const max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
+                                                                  : nk_attention_blocks_hopper_k;
     // Retires the previous item's reads of every buffer this item refills.
     __syncthreads();
 
@@ -521,9 +529,12 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
     nk_attention_stage_queries_b8_hopper_(&frame, arguments, work);
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
-    nk_fui32_t output[nk_attention_wide_depth_ampere_k / 64 * 32];
-#pragma unroll
-    for (unsigned index = 0; index < frame.max_blocks * 32; ++index) output[index].u = 0;
+    nk_fui32_t output[nk_attention_blocks_hopper_k * 32];
+#pragma unroll nk_attention_blocks_hopper_k * 32
+    for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+        if (index >= max_blocks * 32) continue;
+        output[index].u = 0;
+    }
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -537,13 +548,13 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
         nk_commit_async_ampere_();
 
         nk_fui32_t tile_scores[32];
-#pragma unroll
-        for (unsigned index = 0; index < 32; ++index) tile_scores[index].u = 0;
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index) tile_scores[index].u = 0;
         nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_f32_k);
         nk_wgmma_fence_hopper_();
-#pragma unroll
-        for (unsigned step = 0; step < frame.max_blocks * 4; ++step) {
-            if (step >= frame.depth_steps) continue;
+#pragma unroll nk_attention_blocks_hopper_k * 4
+        for (unsigned step = 0; step != nk_attention_blocks_hopper_k * 4; ++step) {
+            if (step >= max_blocks * 4 || step >= frame.depth_steps) continue;
             // K-major rows, the leading offset unread, each step starting where row 0 holds it.
             nk_u32_t const offset = (step >> 1) * nk_attention_block_bytes_hopper_k + (step & 1) * 32;
             nk_attention_scores_e4m3_hopper_(
@@ -560,10 +571,10 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
         nk_attention_softmax_hopper_(nk_cross_epilogue_f32_k, tile_scores, &frame, work, scale2, panel_position,
                                      row_max, row_sum, correction);
         nk_u32_t probabilities[4][4];
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 4; ++position_group)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 nk_f32_t const four[4] = {tile_scores[position_group * 8 + half * 2].f,
                                           tile_scores[position_group * 8 + half * 2 + 1].f,
                                           tile_scores[position_group * 8 + 4 + half * 2].f,
@@ -582,19 +593,19 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
                                             frame.row_bytes);
         nk_commit_async_ampere_();
 
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 2; ++position_group)
+#pragma unroll 2
+        for (unsigned position_group = 0; position_group != 2; ++position_group)
             nk_wgmma_fence_operands_hopper_((nk_fui32_t *)probabilities[position_group], 4, nk_cross_epilogue_i32_k);
-#pragma unroll
-        for (unsigned block = 0; block < frame.max_blocks; ++block) {
-            if (block >= frame.depth_blocks) continue;
+#pragma unroll nk_attention_blocks_hopper_k
+        for (unsigned block = 0; block != nk_attention_blocks_hopper_k; ++block) {
+            if (block >= max_blocks || block >= frame.depth_blocks) continue;
             nk_fui32_t sums[32];
-#pragma unroll
-            for (unsigned index = 0; index < 32; ++index) sums[index].u = 0;
+#pragma unroll 32
+            for (unsigned index = 0; index != 32; ++index) sums[index].u = 0;
             nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_f32_k);
             nk_wgmma_fence_hopper_();
-#pragma unroll
-            for (unsigned step = 0; step < 2; ++step)
+#pragma unroll 2
+            for (unsigned step = 0; step != 2; ++step)
                 nk_attention_values_e4m3_hopper_(
                     sums, probabilities[step],
                     nk_smem_descriptor_hopper_(
@@ -604,15 +615,15 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
             nk_wgmma_commit_hopper_();
             nk_wgmma_wait_hopper_();
             nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_f32_k);
-#pragma unroll
-            for (unsigned index = 0; index < 32; ++index)
+#pragma unroll 32
+            for (unsigned index = 0; index != 32; ++index)
                 output[block * 32 + index].f = fmaf(output[block * 32 + index].f, correction[(index >> 1) & 1],
                                                     sums[index].f);
         }
     }
 
-    nk_attention_finish_hopper_(&frame, output, row_max, row_sum, nk_attention_weight_unit_e4m3_ada_(), arguments,
-                                work);
+    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_e4m3_ada_(),
+                                arguments, work);
 }
 
 /**
@@ -625,7 +636,9 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
                                                   nk_attention_work_t const *work, unsigned char *shared) {
 
     nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
-    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(width, mask, 1, arguments, work, shared);
+    nk_attention_frame_hopper_t const frame = nk_attention_frame_hopper_(mask, 1, arguments, work, shared);
+    unsigned const max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
+                                                                  : nk_attention_blocks_hopper_k;
     // Retires the previous item's reads of every buffer this item refills.
     __syncthreads();
 
@@ -637,9 +650,12 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
     nk_attention_stage_queries_b8_hopper_(&frame, arguments, work);
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
-    nk_fui32_t output[nk_attention_wide_depth_ampere_k / 64 * 32];
-#pragma unroll
-    for (unsigned index = 0; index < frame.max_blocks * 32; ++index) output[index].u = 0;
+    nk_fui32_t output[nk_attention_blocks_hopper_k * 32];
+#pragma unroll nk_attention_blocks_hopper_k * 32
+    for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+        if (index >= max_blocks * 32) continue;
+        output[index].u = 0;
+    }
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -653,13 +669,13 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
         nk_commit_async_ampere_();
 
         nk_fui32_t tile_scores[32];
-#pragma unroll
-        for (unsigned index = 0; index < 32; ++index) tile_scores[index].u = 0;
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index) tile_scores[index].u = 0;
         nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_i32_to_f32_k);
         nk_wgmma_fence_hopper_();
-#pragma unroll
-        for (unsigned step = 0; step < frame.max_blocks * 4; ++step) {
-            if (step >= frame.depth_steps) continue;
+#pragma unroll nk_attention_blocks_hopper_k * 4
+        for (unsigned step = 0; step != nk_attention_blocks_hopper_k * 4; ++step) {
+            if (step >= max_blocks * 4 || step >= frame.depth_steps) continue;
             // K-major rows, the leading offset unread, each step starting where row 0 holds it.
             nk_u32_t const offset = (step >> 1) * nk_attention_block_bytes_hopper_k + (step & 1) * 32;
             nk_attention_scores_i8_hopper_(
@@ -676,10 +692,10 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
         nk_attention_softmax_hopper_(nk_cross_epilogue_i32_to_f32_k, tile_scores, &frame, work, scale2, panel_position,
                                      row_max, row_sum, correction);
         nk_u32_t probabilities[4][4];
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 4; ++position_group)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 nk_f32_t const four[4] = {tile_scores[position_group * 8 + half * 2].f,
                                           tile_scores[position_group * 8 + half * 2 + 1].f,
                                           tile_scores[position_group * 8 + 4 + half * 2].f,
@@ -698,19 +714,19 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
                                             frame.row_bytes);
         nk_commit_async_ampere_();
 
-#pragma unroll
-        for (unsigned position_group = 0; position_group < 2; ++position_group)
+#pragma unroll 2
+        for (unsigned position_group = 0; position_group != 2; ++position_group)
             nk_wgmma_fence_operands_hopper_((nk_fui32_t *)probabilities[position_group], 4, nk_cross_epilogue_i32_k);
-#pragma unroll
-        for (unsigned block = 0; block < frame.max_blocks; ++block) {
-            if (block >= frame.depth_blocks) continue;
+#pragma unroll nk_attention_blocks_hopper_k
+        for (unsigned block = 0; block != nk_attention_blocks_hopper_k; ++block) {
+            if (block >= max_blocks || block >= frame.depth_blocks) continue;
             nk_fui32_t sums[32];
-#pragma unroll
-            for (unsigned index = 0; index < 32; ++index) sums[index].u = 0;
+#pragma unroll 32
+            for (unsigned index = 0; index != 32; ++index) sums[index].u = 0;
             nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_i32_to_f32_k);
             nk_wgmma_fence_hopper_();
-#pragma unroll
-            for (unsigned step = 0; step < 2; ++step)
+#pragma unroll 2
+            for (unsigned step = 0; step != 2; ++step)
                 nk_attention_values_u8i8_hopper_(
                     sums, probabilities[step],
                     nk_smem_descriptor_hopper_(
@@ -720,15 +736,15 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
             nk_wgmma_commit_hopper_();
             nk_wgmma_wait_hopper_();
             nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_i32_to_f32_k);
-#pragma unroll
-            for (unsigned index = 0; index < 32; ++index)
+#pragma unroll 32
+            for (unsigned index = 0; index != 32; ++index)
                 output[block * 32 + index].f = fmaf(output[block * 32 + index].f, correction[(index >> 1) & 1],
                                                     (nk_f32_t)sums[index].i);
         }
     }
 
-    nk_attention_finish_hopper_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_ampere_(), arguments,
-                                work);
+    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_u8_ampere_(),
+                                arguments, work);
 }
 
 /** Dynamic shared memory of a launch, aligned up to the 512-byte boundary the 64-byte swizzle

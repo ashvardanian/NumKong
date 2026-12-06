@@ -61,12 +61,20 @@ extern "C" {
 enum {
     nk_attention_tile_rows_blackwell_k = 128,
     nk_attention_panel_blackwell_k = 128,
+    // The 32-column chunks of a panel's scores after the first, which a maximum folds into it.
+    nk_attention_later_chunks_blackwell_k = nk_attention_panel_blackwell_k / 32 - 1,
     // Copies span half a panel, as the pack pads every plane only to a multiple of 64 positions.
     nk_attention_box_rows_blackwell_k = 64,
     nk_attention_block_bytes_blackwell_k = nk_attention_panel_blackwell_k * 128,
     nk_attention_stages_blackwell_k = 8,
+    // Rows a packing thread loads before it stores any, keeping that many loads in flight.
+    nk_attention_rows_in_flight_blackwell_k = 4,
     nk_attention_narrow_depth_blackwell_k = 128,
     nk_attention_wide_depth_blackwell_k = 256,
+    // 32-byte steps of S along the deepest staged row, a wide head's 16-bit operands.
+    nk_attention_depth_steps_blackwell_k = nk_attention_wide_depth_blackwell_k * 2 / 32,
+    // Steps of P · V per panel: 32 bytes of 16-bit weights each, or 32 of E4M3's in two parts.
+    nk_attention_value_steps_blackwell_k = nk_attention_panel_blackwell_k / 16,
     nk_attention_tensor_columns_blackwell_k = 512,
     // Tensor-memory columns: tile t keeps S from 128 t, with P over its first columns, and O from
     // 256 + 128 t, which a wide head's only tile extends to the last column.
@@ -160,8 +168,8 @@ typedef struct {
     /** Bytes of a staged row as the products read it, and the 32-byte steps of S along it. */
     unsigned staged_bytes, depth_steps;
 
-    /** The columns of O, the steps of P · V per panel and the bytes each moves along V. */
-    unsigned value_columns, value_steps, value_step_bytes;
+    /** The columns of O and the bytes each step of P · V moves along V. */
+    unsigned value_columns, value_step_bytes;
 
     /** Parts each weight of P splits into, each a product of its own: 2 for E4M3, else 1. */
     unsigned weight_parts;
@@ -283,10 +291,10 @@ NUMKONG_DEVICE nk_f32_t nk_tmem_load_extreme_x32_blackwell_(nk_u32_t address, in
     nk_u32_t values[32];
     nk_tmem_load_x32_blackwell_(address, values);
     nk_f32_t extreme = __uint_as_float(values[0]);
-#pragma unroll
-    for (unsigned offset = 1; offset < 32; ++offset)
-        extreme = smallest ? fminf(extreme, __uint_as_float(values[offset]))
-                           : fmaxf(extreme, __uint_as_float(values[offset]));
+#pragma unroll 31
+    for (unsigned offset = 0; offset != 31; ++offset)
+        extreme = smallest ? fminf(extreme, __uint_as_float(values[offset + 1]))
+                           : fmaxf(extreme, __uint_as_float(values[offset + 1]));
     return extreme;
 }
 
@@ -421,8 +429,8 @@ NUMKONG_DEVICE void nk_attention_weights_bf16_blackwell_(nk_f32_t const probabil
                                                          nk_u64_t *sums) {
     packed[0] = nk_f32x2_to_bf16x2_ampere_(probabilities[0], probabilities[1]);
     packed[1] = nk_f32x2_to_bf16x2_ampere_(probabilities[2], probabilities[3]);
-#pragma unroll
-    for (unsigned word = 0; word < 2; ++word)
+#pragma unroll 2
+    for (unsigned word = 0; word != 2; ++word)
         *sums = nk_f32x2_add_blackwell_(*sums, ((nk_u64_t)(packed[word] & 0xFFFF0000u) << 32) | (packed[word] << 16));
 }
 
@@ -431,8 +439,8 @@ NUMKONG_DEVICE void nk_attention_weights_f16_blackwell_(nk_f32_t const probabili
                                                         nk_u64_t *sums) {
     packed[0] = nk_f32x2_to_f16x2_ampere_(probabilities[0], probabilities[1]);
     packed[1] = nk_f32x2_to_f16x2_ampere_(probabilities[2], probabilities[3]);
-#pragma unroll
-    for (unsigned word = 0; word < 2; ++word)
+#pragma unroll 2
+    for (unsigned word = 0; word != 2; ++word)
         *sums = nk_f32x2_add_blackwell_(
             *sums, nk_f32x2_blackwell_(__half2float(__ushort_as_half((unsigned short)(packed[word] & 0xFFFFu))),
                                        __half2float(__ushort_as_half((unsigned short)(packed[word] >> 16)))));
@@ -476,8 +484,8 @@ NUMKONG_DEVICE void nk_attention_weights_u8_blackwell_(nk_f32_t const probabilit
     nk_u64_t const scale = nk_f32x2_blackwell_(255.0f, 255.0f), half = nk_f32x2_blackwell_(0.5f, 0.5f);
     nk_u64_t const shift = nk_f32x2_blackwell_(8388608.0f, 8388608.0f);
     nk_u64_t const unshift = nk_f32x2_blackwell_(-8388608.0f, -8388608.0f);
-#pragma unroll
-    for (unsigned word = 0; word < 2; ++word) {
+#pragma unroll 2
+    for (unsigned word = 0; word != 2; ++word) {
         nk_u64_t const scaled = nk_f32x2_fma_blackwell_(
             nk_f32x2_blackwell_(probabilities[2 * word], probabilities[2 * word + 1]), scale, half);
         nk_u64_t const weights = nk_f32x2_add_blackwell_(nk_f32x2_add_down_blackwell_(scaled, shift), unshift);
@@ -522,8 +530,9 @@ NUMKONG_DEVICE int nk_attention_next_work_blackwell_(nk_attention_schedule_t *ta
     while (tasks->chunk_first < tasks->segment_end) {
         nk_u64_t const items = nk_attention_segment_items_simt_(tasks, tasks->chunk_first + lane, rows);
         nk_u64_t inclusive = items;
-#pragma unroll
-        for (unsigned offset = 1; offset < 32; offset <<= 1) {
+#pragma unroll nk_warp_lanes_log2_cuda_k
+        for (unsigned step = 0; step != nk_warp_lanes_log2_cuda_k; ++step) {
+            unsigned const offset = 1u << step;
             nk_u64_t const other = nk_shuffle_up_u64_cuda_(inclusive, offset);
             if (lane >= offset) inclusive += other;
         }
@@ -599,7 +608,6 @@ NUMKONG_DEVICE nk_attention_schedule_blackwell_t nk_attention_schedule_blackwell
     schedule.depth_steps = schedule.staged_bytes / 32;
     schedule.value_columns = schedule.staged_bytes / operand_bytes;
     schedule.weight_parts = operand_bytes == 1 ? 2 : 1;
-    schedule.value_steps = nk_attention_panel_blackwell_k * operand_bytes / 32 * schedule.weight_parts;
     schedule.value_step_bytes = 32 / operand_bytes * 128;
     schedule.queries_bytes = nk_attention_tile_rows_blackwell_k *
                              nk_attention_staged_bytes_blackwell_(kernel->element_bytes, kernel->widens, kernel->width);
@@ -883,8 +891,8 @@ NUMKONG_DEVICE nk_f32_t nk_attention_masked_maximum_blackwell_(nk_u32_t scores, 
     for (unsigned chunk = 0; chunk < nk_attention_panel_blackwell_k; chunk += 32) {
         nk_u32_t bits[32];
         nk_tmem_load_x32_blackwell_(scores + chunk, bits);
-#pragma unroll
-        for (unsigned offset = 0; offset < 32; ++offset) {
+#pragma unroll 32
+        for (unsigned offset = 0; offset != 32; ++offset) {
             nk_f32_t const score = (visible[chunk / 32] >> offset) & 1 ? __uint_as_float(bits[offset]) * scale2
                                                                        : negative_infinity;
             maxima[offset & 3] = fmaxf(maxima[offset & 3], score);
@@ -903,8 +911,9 @@ NUMKONG_DEVICE void nk_attention_rescale_blackwell_(nk_attention_schedule_blackw
     for (unsigned column = 0; column < schedule->value_columns; column += 32) {
         nk_u32_t bits[32];
         nk_tmem_load_x32_blackwell_(output + column, bits);
-#pragma unroll
-        for (unsigned offset = 0; offset < 32; offset += 2) {
+#pragma unroll 16
+        for (unsigned step = 0; step != 16; ++step) {
+            unsigned const offset = step * 2;
             nk_u64_t const pair = nk_f32x2_mul_blackwell_(((nk_u64_t)bits[offset + 1] << 32) | bits[offset], factors);
             bits[offset] = (nk_u32_t)pair, bits[offset + 1] = (nk_u32_t)(pair >> 32);
         }
@@ -932,22 +941,22 @@ NUMKONG_DEVICE void nk_attention_store_output_blackwell_(nk_attention_arguments_
         nk_u32_t bits[32];
         if (seen) nk_tmem_load_x32_blackwell_(output + column, bits);
         else
-#pragma unroll
-            for (unsigned offset = 0; offset < 32; ++offset) bits[offset] = 0;
+#pragma unroll 32
+            for (unsigned offset = 0; offset != 32; ++offset) bits[offset] = 0;
         if (!inside) continue;
-#pragma unroll
-        for (unsigned offset = 0; offset < 32; ++offset)
+#pragma unroll 32
+        for (unsigned offset = 0; offset != 32; ++offset)
             bits[offset] = __float_as_uint(__uint_as_float(bits[offset]) * multiplier);
         if (aligned && column + 32 <= depth) {
             uint4 *destination_quartets = (uint4 *)(destination + column);
-#pragma unroll
-            for (unsigned quartet = 0; quartet < 8; ++quartet)
+#pragma unroll 8
+            for (unsigned quartet = 0; quartet != 8; ++quartet)
                 destination_quartets[quartet] = make_uint4(bits[4 * quartet], bits[4 * quartet + 1],
                                                            bits[4 * quartet + 2], bits[4 * quartet + 3]);
             continue;
         }
-#pragma unroll
-        for (unsigned offset = 0; offset < 32; ++offset)
+#pragma unroll 32
+        for (unsigned offset = 0; offset != 32; ++offset)
             if (column + offset < depth) destination[column + offset] = __uint_as_float(bits[offset]);
     }
 }
@@ -969,13 +978,15 @@ NUMKONG_DEVICE void nk_attention_stage_output_blackwell_(nk_attention_schedule_b
     for (unsigned column = 0; column < schedule->value_columns; column += 32) {
         nk_u32_t bits[32];
         nk_tmem_load_x32_blackwell_(output + column, bits);
-#pragma unroll
-        for (unsigned quartet = 0; quartet < 8 && column / 4 + quartet < chunks; ++quartet)
+#pragma unroll 8
+        for (unsigned quartet = 0; quartet != 8; ++quartet) {
+            if (column / 4 + quartet >= chunks) continue;
             row[nk_attention_staged_chunk_blackwell_(column / 4 + quartet, local, chunks)] = make_uint4(
                 __float_as_uint(__uint_as_float(bits[4 * quartet]) * multiplier),
                 __float_as_uint(__uint_as_float(bits[4 * quartet + 1]) * multiplier),
                 __float_as_uint(__uint_as_float(bits[4 * quartet + 2]) * multiplier),
                 __float_as_uint(__uint_as_float(bits[4 * quartet + 3]) * multiplier));
+        }
     }
 }
 
@@ -1015,8 +1026,8 @@ NUMKONG_DEVICE void nk_attention_reduce_output_blackwell_(nk_attention_schedule_
         // Every share's reads go out before any is used, so their latencies overlap.
         nk_f32_t log_sum_exps[nk_attention_cluster_limit_blackwell_k];
         float4 rows[nk_attention_cluster_limit_blackwell_k];
-#pragma unroll
-        for (unsigned share = 0; share < nk_attention_cluster_limit_blackwell_k; ++share)
+#pragma unroll nk_attention_cluster_limit_blackwell_k
+        for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
             if (share < item->shares) {
                 log_sum_exps[share] = nk_load_shared_cluster_f32_blackwell_(
                     nk_cluster_address_blackwell_(log_sum_exps_address + local * 4, share));
@@ -1024,16 +1035,16 @@ NUMKONG_DEVICE void nk_attention_reduce_output_blackwell_(nk_attention_schedule_
                     nk_cluster_address_blackwell_(staging_address + offset, share));
             }
         nk_f32_t maximum = negative_infinity, total = 0;
-#pragma unroll
-        for (unsigned share = 0; share < nk_attention_cluster_limit_blackwell_k; ++share)
+#pragma unroll nk_attention_cluster_limit_blackwell_k
+        for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
             if (share < item->shares) maximum = fmaxf(maximum, log_sum_exps[share]);
-#pragma unroll
-        for (unsigned share = 0; share < nk_attention_cluster_limit_blackwell_k; ++share)
+#pragma unroll nk_attention_cluster_limit_blackwell_k
+        for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
             if (share < item->shares) total += expf(log_sum_exps[share] - maximum);
         nk_f32_t const joint = maximum == negative_infinity ? maximum : maximum + logf(total);
         float4 sum = make_float4(0, 0, 0, 0);
-#pragma unroll
-        for (unsigned share = 0; share < nk_attention_cluster_limit_blackwell_k; ++share)
+#pragma unroll nk_attention_cluster_limit_blackwell_k
+        for (unsigned share = 0; share != nk_attention_cluster_limit_blackwell_k; ++share)
             if (share < item->shares) {
                 nk_f32_t const weight = joint == negative_infinity ? 0.0f : expf(log_sum_exps[share] - joint);
                 sum.x += weight * rows[share].x, sum.y += weight * rows[share].y;
@@ -1436,11 +1447,11 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_blackwell_(nk_u32_t tensor_memor
         nk_u32_t score_bits[32], gradient_bits[32], weight_words[16], gradient_words[16];
         nk_tmem_load_x32_blackwell_(scores + chunk, score_bits);
         nk_tmem_load_x32_blackwell_(gradients + chunk, gradient_bits);
-#pragma unroll
-        for (unsigned pair = 0; pair < 16; ++pair) {
+#pragma unroll 16
+        for (unsigned pair = 0; pair != 16; ++pair) {
             nk_f32_t weight[2], score_gradient[2];
-#pragma unroll
-            for (unsigned index = 0; index < 2; ++index) {
+#pragma unroll 2
+            for (unsigned index = 0; index != 2; ++index) {
                 unsigned const column = chunk + pair * 2 + index;
                 unsigned const position = position_first + (transposed ? lane : column);
                 nk_f32_t const log_sum_exp2 = transposed ? rows->log_sum_exp2[column] : lane_log_sum_exp2;
@@ -1924,8 +1935,8 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
         unsigned const live = folded_end - folded_first < rows ? folded_end - folded_first : rows;
         float4 gradients[nk_attention_backward_prepared_loads_blackwell_k],
             outputs[nk_attention_backward_prepared_loads_blackwell_k];
-#pragma unroll
-        for (unsigned load = 0; load < nk_attention_backward_prepared_loads_blackwell_k; ++load) {
+#pragma unroll nk_attention_backward_prepared_loads_blackwell_k
+        for (unsigned load = 0; load != nk_attention_backward_prepared_loads_blackwell_k; ++load) {
             unsigned const row = load * rows_per_load + row_in_load;
             unsigned const folded = folded_first + (row < live ? row : 0);
             nk_size_t const offset = (token_first + folded / group32) * arguments->output_stride;
@@ -1936,8 +1947,8 @@ NUMKONG_DEVICE void nk_attention_backward_prepare_single_blackwell_(
             gradients[load] = *(float4 const *)(gradient_row + column);
             outputs[load] = *(float4 const *)(output_row + column);
         }
-#pragma unroll
-        for (unsigned load = 0; load < nk_attention_backward_prepared_loads_blackwell_k; ++load) {
+#pragma unroll nk_attention_backward_prepared_loads_blackwell_k
+        for (unsigned load = 0; load != nk_attention_backward_prepared_loads_blackwell_k; ++load) {
             float4 const gradient = gradients[load], output = outputs[load];
             unsigned const row = load * rows_per_load + row_in_load, folded = folded_first + row;
             nk_size_t const token = token_first + folded / group32, head = head_first + folded % group32;
@@ -2186,20 +2197,20 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_columns_blackwell_(nk_attention_
                                                                    nk_u32_t const gradient_bits[32], nk_u64_t scales2,
                                                                    nk_u64_t scales, nk_u32_t weight_words[16],
                                                                    nk_u32_t gradient_words[16]) {
-#pragma unroll
-    for (unsigned quad = 0; quad < 8; ++quad) {
+#pragma unroll 8
+    for (unsigned quad = 0; quad != 8; ++quad) {
         ulonglong2 const offsets = *(ulonglong2 const *)(rows->negated_log_sum_exp2 + column + quad * 4);
         ulonglong2 const dots = *(ulonglong2 const *)(rows->negated_scaled_dot + column + quad * 4);
         nk_u32_t const key_begin = masked ? *(nk_u32_t const *)(rows->key_begin + column + quad * 4) : 0;
         nk_u32_t const key_end = masked ? *(nk_u32_t const *)(rows->key_end + column + quad * 4) : 0;
-#pragma unroll
-        for (unsigned pair = 0; pair < 2; ++pair) {
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair) {
             unsigned const bit = quad * 4 + pair * 2;
             nk_u64_t const exponents = nk_f32x2_fma_blackwell_(((nk_u64_t)score_bits[bit + 1] << 32) | score_bits[bit],
                                                                scales2, pair ? offsets.y : offsets.x);
             nk_f32_t weight[2];
-#pragma unroll
-            for (unsigned index = 0; index < 2; ++index) {
+#pragma unroll 2
+            for (unsigned index = 0; index != 2; ++index) {
                 nk_f32_t const power = nk_f32_exp2_cuda_(index ? nk_f32x2_high_blackwell_(exponents)
                                                                : nk_f32x2_low_blackwell_(exponents));
                 unsigned const shift = 8 * (pair * 2 + index);
@@ -2240,8 +2251,8 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
     nk_barrier_sync_blackwell_(1, nk_attention_backward_single_compute_threads_blackwell_k);
     nk_tmem_fence_after_blackwell_();
     unsigned char *const row_bytes = score_gradients + half * nk_attention_block_bytes_blackwell_k + lane * 128;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         nk_u32_t gradient_bits[32], weight_words[16], gradient_words[16];
         nk_tmem_load_x32_blackwell_(
             lanes + nk_attention_backward_single_gradients_column_blackwell_k + column_first + chunk * 32,
@@ -2256,8 +2267,8 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
                                                            weight_words, gradient_words);
         nk_tmem_store_x16_blackwell_(
             lanes + nk_attention_backward_scores_column_blackwell_k + column_first / 2 + chunk * 16, weight_words);
-#pragma unroll
-        for (unsigned part = 0; part < 4; ++part)
+#pragma unroll 4
+        for (unsigned part = 0; part != 4; ++part)
             *(uint4 *)(row_bytes + (((chunk * 4 + part) ^ (lane & 7)) * 16)) = make_uint4(
                 gradient_words[part * 4], gradient_words[part * 4 + 1], gradient_words[part * 4 + 2],
                 gradient_words[part * 4 + 3]);
@@ -2287,8 +2298,8 @@ NUMKONG_DEVICE void nk_attention_backward_drain_single_blackwell_(
         unsigned char *const row = boxed ? staging + column / 32 * nk_attention_block_bytes_blackwell_k + lane * 128
                                          : staging + lane * depth * 4 + column * 4;
         unsigned const swizzle = boxed ? lane & 7 : 0;
-#pragma unroll
-        for (unsigned part = 0; part < 8; ++part)
+#pragma unroll 8
+        for (unsigned part = 0; part != 8; ++part)
             *(uint4 *)(row + ((part ^ swizzle) * 16)) = make_uint4(bits[part * 4], bits[part * 4 + 1],
                                                                    bits[part * 4 + 2], bits[part * 4 + 3]);
     }
@@ -2351,8 +2362,8 @@ NUMKONG_DEVICE void nk_attention_backward_store_single_blackwell_(nk_u32_t tenso
         nk_u32_t bits[32];
         nk_tmem_load_x32_blackwell_(lanes + chunk, bits);
         if (!destination) continue;
-#pragma unroll
-        for (unsigned part = 0; part < 8; ++part)
+#pragma unroll 8
+        for (unsigned part = 0; part != 8; ++part)
             *(float4 *)(destination + half * half_columns + chunk + part * 4) =
                 accumulated ? make_float4(__uint_as_float(bits[part * 4]), __uint_as_float(bits[part * 4 + 1]),
                                           __uint_as_float(bits[part * 4 + 2]), __uint_as_float(bits[part * 4 + 3]))
@@ -2795,6 +2806,50 @@ NUMKONG_INLINE int nk_attention_backward_describe_blackwell_(nk_attention_backwa
 
 #pragma region Pack
 
+/** Stores the rows in flight that fall within the @p padded rows of the K and V planes. */
+NUMKONG_DEVICE void nk_attention_pack_store_rows_blackwell_(
+    nk_byte_t *keys_column, nk_byte_t *values_column,
+    uint4 const keys_quartets[nk_attention_rows_in_flight_blackwell_k],
+    uint4 const values_quartets[nk_attention_rows_in_flight_blackwell_k], unsigned position, unsigned rows_per_pass,
+    unsigned padded, nk_size_t row_bytes) {
+#pragma unroll nk_attention_rows_in_flight_blackwell_k
+    for (unsigned step = 0; step != nk_attention_rows_in_flight_blackwell_k; ++step) {
+        nk_size_t const row = position + step * rows_per_pass;
+        if (row >= padded) continue;
+        *(uint4 *)(keys_column + row * row_bytes) = keys_quartets[step];
+        *(uint4 *)(values_column + row * row_bytes) = values_quartets[step];
+    }
+}
+
+/** Widens the I8 codes of the rows in flight to F16 and stores those within the @p padded rows. */
+NUMKONG_DEVICE void nk_attention_pack_store_codes_blackwell_(
+    nk_byte_t *keys_column, nk_byte_t *values_column, uint4 const keys_codes[nk_attention_rows_in_flight_blackwell_k],
+    uint4 const values_codes[nk_attention_rows_in_flight_blackwell_k], unsigned position, unsigned rows_per_pass,
+    unsigned padded, nk_size_t row_bytes, nk_u32_t subtrahend) {
+#pragma unroll nk_attention_rows_in_flight_blackwell_k
+    for (unsigned step = 0; step != nk_attention_rows_in_flight_blackwell_k; ++step) {
+        nk_size_t const row = position + step * rows_per_pass;
+        if (row >= padded) continue;
+        nk_u32_t const key_words[4] = {keys_codes[step].x, keys_codes[step].y, keys_codes[step].z, keys_codes[step].w};
+        nk_u32_t const value_words[4] = {values_codes[step].x, values_codes[step].y, values_codes[step].z,
+                                         values_codes[step].w};
+        nk_u32_t key_halves[8], value_halves[8];
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
+            nk_u8x4_to_f16x4_blackwell_(key_words[word] ^ 0x80808080u, subtrahend, &key_halves[2 * word],
+                                        &key_halves[2 * word + 1]);
+            nk_u8x4_to_f16x4_blackwell_(value_words[word] ^ 0x80808080u, subtrahend, &value_halves[2 * word],
+                                        &value_halves[2 * word + 1]);
+        }
+        uint4 *const keys_row = (uint4 *)(keys_column + row * row_bytes);
+        uint4 *const values_row = (uint4 *)(values_column + row * row_bytes);
+        keys_row[0] = make_uint4(key_halves[0], key_halves[1], key_halves[2], key_halves[3]);
+        keys_row[1] = make_uint4(key_halves[4], key_halves[5], key_halves[6], key_halves[7]);
+        values_row[0] = make_uint4(value_halves[0], value_halves[1], value_halves[2], value_halves[3]);
+        values_row[1] = make_uint4(value_halves[4], value_halves[5], value_halves[6], value_halves[7]);
+    }
+}
+
 /** Copies the K and V planes of each @b (segment,kv_head) task, both position-major, one block per
  *  task, at offsets the key counts alone give, zeroing every padded element, so one tensor map
  *  reaches every plane. */
@@ -2830,7 +2885,8 @@ NUMKONG_DEVICE void nk_attention_pack_rows_blackwell_(
         unsigned char const *values_first = values + key_offsets[segment] * value_stride + head * depth_bytes;
         if (chunked) {
             if (lane_row >= rows_per_pass) continue;
-            unsigned const padded = (unsigned)(plane_bytes / row_bytes), pass = 4 * rows_per_pass;
+            unsigned const padded = (unsigned)(plane_bytes / row_bytes),
+                           pass = nk_attention_rows_in_flight_blackwell_k * rows_per_pass;
             unsigned const share = (unsigned)nk_size_round_up_to_multiple_(nk_size_divide_round_up_(padded, splits),
                                                                            pass);
             unsigned const first = (unsigned)part * share;
@@ -2839,21 +2895,17 @@ NUMKONG_DEVICE void nk_attention_pack_rows_blackwell_(
             unsigned char const *keys_source = keys_first + chunk * 16, *values_source = values_first + chunk * 16;
             for (unsigned position = first + lane_row; position < padded && position < first + share;
                  position += pass) {
-                uint4 keys_quartets[4], values_quartets[4];
-#pragma unroll
-                for (unsigned step = 0; step < 4; ++step) {
+                uint4 keys_quartets[nk_attention_rows_in_flight_blackwell_k],
+                    values_quartets[nk_attention_rows_in_flight_blackwell_k];
+#pragma unroll nk_attention_rows_in_flight_blackwell_k
+                for (unsigned step = 0; step != nk_attention_rows_in_flight_blackwell_k; ++step) {
                     nk_size_t const row = position + step * rows_per_pass;
                     int const inside = live_column && row < length;
                     keys_quartets[step] = inside ? __ldg((uint4 const *)(keys_source + row * key_stride)) : zero;
                     values_quartets[step] = inside ? __ldg((uint4 const *)(values_source + row * value_stride)) : zero;
                 }
-#pragma unroll
-                for (unsigned step = 0; step < 4; ++step) {
-                    nk_size_t const row = position + step * rows_per_pass;
-                    if (row >= padded) break;
-                    *(uint4 *)(keys_column + row * row_bytes) = keys_quartets[step];
-                    *(uint4 *)(values_column + row * row_bytes) = values_quartets[step];
-                }
+                nk_attention_pack_store_rows_blackwell_(keys_column, values_column, keys_quartets, values_quartets,
+                                                        position, rows_per_pass, padded, row_bytes);
             }
         }
         else
@@ -2904,38 +2956,19 @@ NUMKONG_DEVICE void nk_attention_pack_rows_i8_blackwell_(unsigned char const *ke
             unsigned char *keys_column = keys_plane + chunk * 32, *values_column = values_plane + chunk * 32;
             unsigned char const *keys_source = keys_first + chunk * 16, *values_source = values_first + chunk * 16;
             uint4 const zero = make_uint4(0, 0, 0, 0);
-            for (unsigned position = lane_row; position < padded; position += 4 * rows_per_pass) {
-                uint4 keys_codes[4], values_codes[4];
-#pragma unroll
-                for (unsigned step = 0; step < 4; ++step) {
+            for (unsigned position = lane_row; position < padded;
+                 position += nk_attention_rows_in_flight_blackwell_k * rows_per_pass) {
+                uint4 keys_codes[nk_attention_rows_in_flight_blackwell_k],
+                    values_codes[nk_attention_rows_in_flight_blackwell_k];
+#pragma unroll nk_attention_rows_in_flight_blackwell_k
+                for (unsigned step = 0; step != nk_attention_rows_in_flight_blackwell_k; ++step) {
                     nk_size_t const row = position + step * rows_per_pass;
                     int const inside = live_column && row < length;
                     keys_codes[step] = inside ? __ldg((uint4 const *)(keys_source + row * key_stride)) : zero;
                     values_codes[step] = inside ? __ldg((uint4 const *)(values_source + row * value_stride)) : zero;
                 }
-#pragma unroll
-                for (unsigned step = 0; step < 4; ++step) {
-                    nk_size_t const row = position + step * rows_per_pass;
-                    if (row >= padded) break;
-                    nk_u32_t const key_words[4] = {keys_codes[step].x, keys_codes[step].y, keys_codes[step].z,
-                                                   keys_codes[step].w};
-                    nk_u32_t const value_words[4] = {values_codes[step].x, values_codes[step].y, values_codes[step].z,
-                                                     values_codes[step].w};
-                    nk_u32_t key_halves[8], value_halves[8];
-#pragma unroll
-                    for (unsigned word = 0; word < 4; ++word) {
-                        nk_u8x4_to_f16x4_blackwell_(key_words[word] ^ 0x80808080u, subtrahend, &key_halves[2 * word],
-                                                    &key_halves[2 * word + 1]);
-                        nk_u8x4_to_f16x4_blackwell_(value_words[word] ^ 0x80808080u, subtrahend,
-                                                    &value_halves[2 * word], &value_halves[2 * word + 1]);
-                    }
-                    uint4 *const keys_row = (uint4 *)(keys_column + row * row_bytes);
-                    uint4 *const values_row = (uint4 *)(values_column + row * row_bytes);
-                    keys_row[0] = make_uint4(key_halves[0], key_halves[1], key_halves[2], key_halves[3]);
-                    keys_row[1] = make_uint4(key_halves[4], key_halves[5], key_halves[6], key_halves[7]);
-                    values_row[0] = make_uint4(value_halves[0], value_halves[1], value_halves[2], value_halves[3]);
-                    values_row[1] = make_uint4(value_halves[4], value_halves[5], value_halves[6], value_halves[7]);
-                }
+                nk_attention_pack_store_codes_blackwell_(keys_column, values_column, keys_codes, values_codes, position,
+                                                         rows_per_pass, padded, row_bytes, subtrahend);
             }
         }
         else {
@@ -3007,6 +3040,14 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
             segment_count, key_stride, value_stride, key_value_packed, tasks_begin, tasks_end, stream);               \
     }
 
+/** Zeroes the probabilities of the 4 columns from @p first_column that @p visible hides. */
+NUMKONG_DEVICE void nk_attention_mask_weights_blackwell_(nk_f32_t probabilities[4], nk_u32_t visible,
+                                                         unsigned first_column) {
+#pragma unroll 4
+    for (unsigned index = 0; index != 4; ++index)
+        if (!((visible >> (first_column + index)) & 1)) probabilities[index] = 0;
+}
+
 /**
  *  @brief Generates one dtype's tile roles, kernels and public entry point for the TMA attention.
  *  @param[in] isa_suffix The capability the roles, kernels and entry point are named for, whose
@@ -3043,11 +3084,13 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         nk_u64_t const b = nk_smem_descriptor_blackwell_(keys, nk_smem_swizzle_128_blackwell_k, 16, 1024);             \
         unsigned const steps =                                                                                         \
             nk_attention_staged_bytes_blackwell_(kernel->element_bytes, kernel->widens, kernel->width) / 32;           \
-        _Pragma("unroll") for (unsigned step = 0; step < steps; ++step) {                                              \
+        _Pragma("unroll nk_attention_depth_steps_blackwell_k") for (unsigned step = 0;                                 \
+                                                                    step != nk_attention_depth_steps_blackwell_k;      \
+                                                                    ++step) {                                          \
+            if (step >= steps || step >= schedule->depth_steps || !elected) continue;                                  \
             /* Each 32-byte step starts where row 0 holds it: a block on every fourth step */                          \
             nk_u32_t const offset = step / 4 * nk_attention_block_bytes_blackwell_k + step % 4 * 32;                   \
-            if (step < schedule->depth_steps && elected)                                                               \
-                scores_fn(accumulator, a + offset / 16, b + offset / 16, schedule->scores_instruction, step != 0);     \
+            scores_fn(accumulator, a + offset / 16, b + offset / 16, schedule->scores_instruction, step != 0);         \
         }                                                                                                              \
         if (elected) nk_attention_commit_blackwell_(&control->scored[slot]);                                           \
     }                                                                                                                  \
@@ -3071,8 +3114,10 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         if (progress->panels[tile])                                                                                    \
             nk_attention_wait_blackwell_(&control->corrected[tile], (progress->panels[tile] - 1) & 1);                 \
         nk_tmem_fence_after_blackwell_();                                                                              \
-        _Pragma("unroll") for (unsigned step = 0; step < schedule->value_steps; ++step) {                              \
-            if (step == schedule->value_steps / 2) {                                                                   \
+        _Pragma("unroll nk_attention_value_steps_blackwell_k") for (unsigned step = 0;                                 \
+                                                                    step != nk_attention_value_steps_blackwell_k;      \
+                                                                    ++step) {                                          \
+            if (step == nk_attention_value_steps_blackwell_k / 2) {                                                    \
                 nk_attention_wait_blackwell_(&control->weighed[slot], weighing);                                       \
                 nk_tmem_fence_after_blackwell_();                                                                      \
             }                                                                                                          \
@@ -3170,8 +3215,10 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         /* A negative scale makes the smallest score the largest */                                                    \
         int const smallest = scale2 < 0;                                                                               \
         nk_f32_t extreme = nk_tmem_load_extreme_x32_##isa_suffix##_(scores, smallest);                                 \
-        _Pragma("unroll") for (unsigned chunk = 32; chunk < nk_attention_panel_blackwell_k; chunk += 32) {             \
-            nk_f32_t const other = nk_tmem_load_extreme_x32_##isa_suffix##_(scores + chunk, smallest);                 \
+        _Pragma("unroll nk_attention_later_chunks_blackwell_k") for (unsigned chunk = 0;                               \
+                                                                     chunk != nk_attention_later_chunks_blackwell_k;   \
+                                                                     ++chunk) {                                        \
+            nk_f32_t const other = nk_tmem_load_extreme_x32_##isa_suffix##_(scores + (chunk + 1) * 32, smallest);      \
             extreme = smallest ? fminf(extreme, other) : fmaxf(extreme, other);                                        \
         }                                                                                                              \
         return extreme * scale2;                                                                                       \
@@ -3191,19 +3238,17 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
         _Pragma("unroll 1") for (unsigned chunk = 0; chunk < nk_attention_panel_blackwell_k; chunk += 32) {            \
             nk_u32_t bits[32], words[16];                                                                              \
             nk_tmem_load_x32_blackwell_(scores + chunk, bits);                                                         \
-            _Pragma("unroll") for (unsigned group = 0; group < 8; ++group) {                                           \
+            _Pragma("unroll 8") for (unsigned group = 0; group != 8; ++group) {                                        \
                 nk_f32_t probabilities[4];                                                                             \
                 nk_u32_t packed[2];                                                                                    \
-                _Pragma("unroll") for (unsigned pair = 0; pair < 2; ++pair) {                                          \
+                _Pragma("unroll 2") for (unsigned pair = 0; pair != 2; ++pair) {                                       \
                     unsigned const offset = group * 4 + pair * 2;                                                      \
                     nk_u64_t const exponents = nk_f32x2_fma_blackwell_(                                                \
                         ((nk_u64_t)bits[offset + 1] << 32) | bits[offset], multiplier, addend);                        \
                     probabilities[pair * 2] = nk_f32_exp2_cuda_(nk_f32x2_low_blackwell_(exponents));                   \
                     probabilities[pair * 2 + 1] = nk_f32_exp2_cuda_(nk_f32x2_high_blackwell_(exponents));              \
                 }                                                                                                      \
-                _Pragma("unroll") for (unsigned index = 0; masked && index < 4; ++index) {                             \
-                    if (!((visible[chunk / 32] >> (group * 4 + index)) & 1)) probabilities[index] = 0;                 \
-                }                                                                                                      \
+                if (masked) nk_attention_mask_weights_blackwell_(probabilities, visible[chunk / 32], group * 4);       \
                 weights_fn(probabilities, packed, &sums);                                                              \
                 /* An E4M3 weight's high and low parts land 8 columns apart, a product each */                         \
                 if (kernel->element_bytes == 1 && !kernel->widens)                                                     \

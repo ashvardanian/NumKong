@@ -199,7 +199,7 @@ NUMKONG_DEVICE void nk_rmsds_stage_f16_blackwell_(nk_rmsds_shared_blackwell_t *s
     nk_size_t const header_bytes = nk_size_round_up_to_multiple_(sizeof(nk_shapes_packed_header_f32_t),
                                                                  nk_shapes_alignment_k);
     unsigned const chunks_per_side = nk_rmsds_operand_rows_blackwell_k * 8;
-#pragma unroll
+#pragma unroll nk_rmsds_thread_chunks_blackwell_k
     for (unsigned slot = 0; slot != nk_rmsds_thread_chunks_blackwell_k; ++slot) {
         unsigned const index = threadIdx.x + slot * nk_shapes_threads_blackwell_k;
         unsigned const side = index >= chunks_per_side, within = index - side * chunks_per_side;

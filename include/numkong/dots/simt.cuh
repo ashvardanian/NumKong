@@ -47,6 +47,7 @@ enum {
     nk_cross_tile_simt_k = 64,
     nk_cross_thread_tile_simt_k = 4,
     nk_cross_slab_simt_k = 16,
+    nk_cross_slab_log2_simt_k = 4,
     nk_cross_loads_simt_k = nk_cross_tile_simt_k * nk_cross_slab_simt_k / nk_cross_threads_simt_k,
     nk_cross_grid_side_simt_k = nk_cross_tile_simt_k / nk_cross_thread_tile_simt_k,
     nk_cross_pack_groups_k = 8,
@@ -528,16 +529,16 @@ NUMKONG_DEVICE void nk_f16x2_norm_update_simt_(nk_u32_t halves, nk_f32_t *real_s
 }
 
 NUMKONG_DEVICE void nk_bf16_norm_update_simt_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_f32_t const low = __uint_as_float(words[word] << 16), high = __uint_as_float(words[word] & 0xFFFF0000u);
         *real_sum = __fmaf_rn(high, high, __fmaf_rn(low, low, *real_sum));
     }
 }
 
 NUMKONG_DEVICE void nk_f16_norm_update_simt_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) nk_f16x2_norm_update_simt_(words[word], real_sum);
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) nk_f16x2_norm_update_simt_(words[word], real_sum);
 }
 
 /** A thread's accumulated squared norm in the 32 bits the epilogue reads: integers as summed,
@@ -655,8 +656,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_f64_simt_(nk_cross_tile_arguments_t cons
                                                   nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                   nk_f64_t a_values[nk_cross_loads_simt_k],
                                                   nk_f64_t b_values[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab,
                                                               arguments->depth, step);
         nk_f64_t const a_value = cell.a_row ? nk_f64_load_f64_simt_(cell.a_row, cell.word) : 0;
@@ -741,8 +742,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_f32_parts_simt_(
     nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_cross_f32_parts_simt_t a_parts[nk_cross_loads_simt_k], nk_cross_f32_parts_simt_t b_parts[nk_cross_loads_simt_k],
     int *nonfinite) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab,
                                                               arguments->depth, step);
         nk_u32_t const *a_words = (nk_u32_t const *)cell.a_row, *b_words = (nk_u32_t const *)cell.b_row;
@@ -761,17 +762,17 @@ NUMKONG_DEVICE void nk_cross_fold_slab_anchored_f32_simt_(
     nk_cross_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned offset = 0; offset < nk_cross_slab_simt_k; ++offset) {
+#pragma unroll nk_cross_slab_simt_k
+    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
         nk_cross_f32_parts_simt_t a_values[nk_cross_thread_tile_simt_k], b_values[nk_cross_thread_tile_simt_k];
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_thread_tile_simt_k; ++step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned step = 0; step != nk_cross_thread_tile_simt_k; ++step)
             a_values[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
             b_values[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 nk_cross_step_anchored_f32_simt_(a_values[row_step], b_values[column_step],
                                                  &anchored[row_step][column_step]);
     }
@@ -784,8 +785,8 @@ NUMKONG_DEVICE void nk_cross_accumulate_norms_anchored_f32_simt_(
     nk_cross_f32_parts_simt_t const b_parts[nk_cross_loads_simt_k],
     nk_cross_anchored_i64_simt_t a_norms[nk_cross_loads_simt_k],
     nk_cross_anchored_i64_simt_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_f32_parts_simt_t a_unshifted = a_parts[step], b_shifted = b_parts[step];
         a_unshifted.mantissa >>= nk_cross_anchored_shift_simt_k;
         b_shifted.mantissa = (nk_i32_t)((nk_u32_t)b_shifted.mantissa << nk_cross_anchored_shift_simt_k);
@@ -801,13 +802,13 @@ NUMKONG_DEVICE void nk_cross_flush_tile_anchored_i64_simt_(
     nk_cross_anchored_i64_simt_t a_anchored_norms[nk_cross_loads_simt_k],
     nk_cross_anchored_i64_simt_t b_anchored_norms[nk_cross_loads_simt_k], nk_f64_t a_norms[nk_cross_loads_simt_k],
     nk_f64_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
             nk_cross_flush_anchored_i64_simt_(&anchored[row_step][column_step], &sums[row_step][column_step]);
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step)
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step)
         nk_cross_flush_anchored_i64_simt_(&a_anchored_norms[step], &a_norms[step]),
             nk_cross_flush_anchored_i64_simt_(&b_anchored_norms[step], &b_norms[step]);
 }
@@ -820,10 +821,10 @@ NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
     nk_f64_t b_norms[nk_cross_loads_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             nk_size_t const row = first_row + thread_row + nk_cross_grid_side_simt_k * row_step;
             nk_size_t const column = first_column + thread_column + nk_cross_grid_side_simt_k * column_step;
             if (row >= arguments->rows_end || column >= arguments->column_count) continue;
@@ -835,8 +836,8 @@ NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
             sums[row_step][column_step] = sum;
         }
     if (threadIdx.x % nk_cross_slab_simt_k) return;
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_size_t const tile_row = threadIdx.x / nk_cross_slab_simt_k +
                                    step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
         nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
@@ -864,8 +865,8 @@ NUMKONG_DEVICE void nk_cross_publish_norms_f64_simt_(nk_diagonal_band_t band,
     // Zero-depth tiles skip the slab loop's barriers, so this one retires the last epilogue reads.
     __syncthreads();
     if (threadIdx.x % nk_cross_slab_simt_k == 0)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+        for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
             unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
                                       step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
             norms[0][tile_row] = a_norms[step];
@@ -887,16 +888,16 @@ NUMKONG_DEVICE void nk_cross_store_tile_f64_simt_(
     nk_f64_t norms[2][nk_cross_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
         unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_f64_t *output = (nk_f64_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
@@ -1053,8 +1054,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_bf16_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_bf16_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_bf16_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1070,8 +1071,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_f16_f32x1_simt_(nk_cross_tile_arguments_
                                                         nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                         nk_u32_t a_words[nk_cross_loads_simt_k],
                                                         nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_f16_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_f16_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1086,8 +1087,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e5m2_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e5m2_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e5m2_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1102,8 +1103,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e4m3_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e4m3_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e4m3_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1118,8 +1119,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e3m2_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e3m2_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e3m2_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1134,8 +1135,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e2m3_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e2m3_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e2m3_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1150,8 +1151,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e2m1_f32x1_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e2m1_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e2m1_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1167,8 +1168,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_f16_f16x2_simt_(nk_cross_tile_arguments_
                                                         nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                         nk_u32_t a_words[nk_cross_loads_simt_k],
                                                         nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_f16_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_f16_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1183,8 +1184,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e5m2_f16x2_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_e5m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
                                            : 0;
@@ -1201,8 +1202,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e4m3_f16x2_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_e4m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
                                            : 0;
@@ -1219,8 +1220,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e3m2_f16x2_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_e3m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
                                            : 0;
@@ -1237,8 +1238,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e2m3_f16x2_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_e2m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
                                            : 0;
@@ -1255,8 +1256,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_e2m1_f16x2_simt_(
     nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_e2m1_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
                                            : 0;
@@ -1274,8 +1275,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_i8_b8x4_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1291,8 +1292,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_u8_b8x4_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1308,8 +1309,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_i4_i4x4_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_i4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_i4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1325,8 +1326,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_u4_u4x4_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_u4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_u4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1342,8 +1343,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_i4_b4x8_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1359,8 +1360,8 @@ NUMKONG_DEVICE void nk_cross_stage_slab_u4_b4x8_simt_(nk_cross_tile_arguments_t 
                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? nk_cross_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
         nk_u32_t const b_word = cell.b_row ? nk_cross_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
@@ -1383,8 +1384,8 @@ NUMKONG_DEVICE void nk_cross_rescan_norms_bf16_simt_(nk_diagonal_band_t band,
                                                      nk_size_t first_column, nk_fui32_t a_norms[nk_cross_loads_simt_k],
                                                      nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
     if (threadIdx.x % nk_cross_slab_simt_k) return;
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
                                   step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
         a_norms[step].f = nk_cross_line_norm_bf16_simt_(arguments->a, arguments->a_stride, first_row + tile_row,
@@ -1405,8 +1406,8 @@ NUMKONG_DEVICE void nk_cross_publish_norms_b32_simt_(nk_diagonal_band_t band,
     // Zero-depth tiles skip the slab loop's barriers, so this one retires the last epilogue reads.
     __syncthreads();
     if (threadIdx.x % nk_cross_slab_simt_k == 0)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_cross_loads_simt_k
+        for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
             unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
                                       step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
             norms[0][tile_row] = a_norms[step];
@@ -1428,16 +1429,16 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
     nk_fui32_t norms[2][nk_cross_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
         unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_fui32_t *output = (nk_fui32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
@@ -1503,16 +1504,16 @@ NUMKONG_DEVICE void nk_cross_store_tile_integer_simt_(
     nk_fui32_t norms[2][nk_cross_tile_simt_k]) {
     unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
     unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll
-    for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
         unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_fui32_t *output = (nk_fui32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-        for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step) {
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
             unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;

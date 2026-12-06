@@ -264,7 +264,6 @@ void nk_cross_store_f32_apple10_(nk_cross_metric_metal_t metric, thread tile_typ
         return;
     }
     device uint *c = (device uint *)arguments.c;
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
         if (!tile.is_valid_element(index)) continue;
         auto const cell = tile.get_multidimensional_index(index);
@@ -294,7 +293,6 @@ void nk_cross_store_i32_apple10_(nk_cross_metric_metal_t metric, thread tile_typ
         return;
     }
     device uint *c = (device uint *)arguments.c;
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
         if (!tile.is_valid_element(index)) continue;
         auto const cell = tile.get_multidimensional_index(index);
@@ -351,7 +349,6 @@ void nk_cross_tile_i8_apple10_(nk_cross_metric_metal_t metric, constant nk_cross
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), int>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
     multiply.run(a_tile, b_tile, tile);
@@ -387,7 +384,6 @@ void nk_cross_tile_u8_apple10_(nk_cross_metric_metal_t metric, constant nk_cross
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), int>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
     multiply.run(a_tile, b_tile, tile);
@@ -423,7 +419,6 @@ void nk_cross_tile_f16_apple10_(nk_cross_metric_metal_t metric, constant nk_cros
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
     multiply.run(a_tile, b_tile, tile);
@@ -460,7 +455,6 @@ void nk_cross_tile_bf16_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
     multiply.run(a_tile, b_tile, tile);
@@ -501,7 +495,6 @@ void nk_cross_tile_e4m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
     stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
         b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
@@ -553,7 +546,6 @@ void nk_cross_tile_e5m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
     stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
         b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
@@ -605,7 +597,6 @@ void nk_cross_tile_e3m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
     stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
         b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
@@ -657,7 +648,6 @@ void nk_cross_tile_e2m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
     stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
         b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
@@ -709,7 +699,6 @@ void nk_cross_tile_e2m1_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
     stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
         b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 

@@ -264,7 +264,7 @@ typedef struct {
             inputs[0] = a_chunks[chunk];                                                                          \
             inputs[1] = operands > 1 ? b_chunks[chunk] : inputs[0];                                               \
             inputs[2] = operands > 2 ? c_chunks[chunk] : inputs[0];                                               \
-            _Pragma("unroll") for (unsigned offset = 0; offset != chunk_values; ++offset)                         \
+            _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)            \
                 nk_each_##verb##_##input_type##_##isa_suffix##_value_(                                            \
                     input_vectors[0].input_type##s + offset, input_vectors[1].input_type##s + offset,             \
                     input_vectors[2].input_type##s + offset, alpha, beta, output_vector->input_type##s + offset); \
@@ -336,10 +336,10 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
         nk_##element_type##_t value, result;                                                                           \
         uint4 const *gamma_chunks = (uint4 const *)gamma;                                                              \
         if (gamma) {                                                                                                   \
-            _Pragma("unroll") for (unsigned quad = 0; quad != chunk_values / 4; ++quad)                                \
+            _Pragma("unroll chunk_values / 4") for (unsigned quad = 0; quad != chunk_values / 4; ++quad)               \
                 gains[quad] = gamma_chunks[quad];                                                                      \
         }                                                                                                              \
-        _Pragma("unroll") for (unsigned offset = 0; offset != chunk_values; ++offset) {                                \
+        _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset) {                   \
             load_and_convert(pieces[offset / piece_values].input_type##s + offset % piece_values, &value);             \
             result = value * scale * factor * (gamma ? gain_vectors[offset / 4].f32s[offset % 4] : 1.0f);              \
             convert_and_store(&result, outputs + offset);                                                              \
@@ -370,26 +370,28 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
             nk_##output_type##_t *y = (nk_##output_type##_t *)(arguments.y + row * arguments.y_stride) + first;        \
             nk_##reduction_type##_t sum = 0;                                                                           \
             nk_##element_type##_t value;                                                                               \
-            _Pragma("unroll") for (unsigned piece = 0; piece != nk_each_kept_pieces_simt_k; ++piece) {                 \
+            _Pragma("unroll nk_each_kept_pieces_simt_k") for (unsigned piece = 0; piece != nk_each_kept_pieces_simt_k; \
+                                                              ++piece) {                                               \
                 nk_size_t const chunk = threadIdx.x + piece / chunk_pieces * blockDim.x;                               \
                 if (chunk >= chunks) continue;                                                                         \
                 uint4 const bits = *(uint4 const *)(x + chunk * chunk_values + piece % chunk_pieces * piece_values);   \
                 nk_b128_vec_t const vector = {.u32s = {bits.x, bits.y, bits.z, bits.w}};                               \
                 kept[piece] = vector;                                                                                  \
             }                                                                                                          \
-            _Pragma("unroll") for (unsigned piece = 0; piece != nk_each_kept_pieces_simt_k; ++piece) {                 \
-                if (threadIdx.x + piece / chunk_pieces * blockDim.x >= chunks) break;                                  \
-                _Pragma("unroll") for (unsigned offset = 0; offset != piece_values; ++offset) {                        \
+            _Pragma("unroll nk_each_kept_pieces_simt_k") for (unsigned piece = 0; piece != nk_each_kept_pieces_simt_k; \
+                                                              ++piece) {                                               \
+                if (threadIdx.x + piece / chunk_pieces * blockDim.x >= chunks) continue;                               \
+                _Pragma("unroll piece_values") for (unsigned offset = 0; offset != piece_values; ++offset) {           \
                     load_and_convert(kept[piece].input_type##s + offset, &value);                                      \
                     sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                     \
                 }                                                                                                      \
             }                                                                                                          \
             for (nk_size_t chunk = threadIdx.x + kept_chunks * blockDim.x; chunk < chunks; chunk += blockDim.x)        \
-                _Pragma("unroll") for (unsigned piece = 0; piece != chunk_pieces; ++piece) {                           \
+                _Pragma("unroll chunk_pieces") for (unsigned piece = 0; piece != chunk_pieces; ++piece) {              \
                     uint4 const bits = *(uint4 const *)(x + chunk * chunk_values + piece * piece_values);              \
                     nk_b128_vec_t const vector = {.u32s = {bits.x, bits.y, bits.z, bits.w}};                           \
                     loaded[0] = vector;                                                                                \
-                    _Pragma("unroll") for (unsigned offset = 0; offset != piece_values; ++offset) {                    \
+                    _Pragma("unroll piece_values") for (unsigned offset = 0; offset != piece_values; ++offset) {       \
                         load_and_convert(loaded[0].input_type##s + offset, &value);                                    \
                         sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                 \
                     }                                                                                                  \
@@ -458,15 +460,15 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                                   power;                                                                               \
                 }                                                                                                      \
             }                                                                                                          \
-            _Pragma("unroll") for (unsigned slot = 0; slot != kept_chunks; ++slot) {                                   \
+            _Pragma("unroll kept_chunks") for (unsigned slot = 0; slot != kept_chunks; ++slot) {                       \
                 nk_size_t const chunk = threadIdx.x + slot * blockDim.x;                                               \
-                if (chunk >= chunks) break;                                                                            \
+                if (chunk >= chunks) continue;                                                                         \
                 nk_each_##verb##_##output_type##_##isa_suffix##_chunk_(                                                \
                     kept + slot * chunk_pieces, gamma ? gamma + chunk * chunk_values : NUMKONG_NULL, scale, factor,    \
                     y + chunk * chunk_values);                                                                         \
             }                                                                                                          \
             for (nk_size_t chunk = threadIdx.x + kept_chunks * blockDim.x; chunk < chunks; chunk += blockDim.x) {      \
-                _Pragma("unroll") for (unsigned piece = 0; piece != chunk_pieces; ++piece) {                           \
+                _Pragma("unroll chunk_pieces") for (unsigned piece = 0; piece != chunk_pieces; ++piece) {              \
                     uint4 const bits = *(uint4 const *)(x + chunk * chunk_values + piece * piece_values);              \
                     nk_b128_vec_t const vector = {.u32s = {bits.x, bits.y, bits.z, bits.w}};                           \
                     loaded[piece] = vector;                                                                            \

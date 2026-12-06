@@ -149,7 +149,7 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_rocm_(void const *kernel, nk_s
             for (nk_size_t chunk = lane; chunk < chunks; chunk += nk_each_team_lanes_simt_k) {                         \
                 inputs[0] = gate_chunks[chunk];                                                                        \
                 if (up) inputs[1] = up_chunks[chunk];                                                                  \
-                _Pragma("unroll") for (unsigned offset = 0; offset != chunk_values; ++offset)                          \
+                _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)             \
                     nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                               \
                         input_vectors[0].input_type##s + offset,                                                       \
                         up ? input_vectors[1].input_type##s + offset : NUMKONG_NULL, arguments.gate_scale,             \

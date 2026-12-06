@@ -85,8 +85,8 @@ NUMKONG_DEVICE void nk_attention_values_i8_cdna4_(nk_fui32_t output[4], nk_u32_t
 
 NUMKONG_DEVICE void nk_attention_weights_f16_cdna4_(nk_f32_t const probabilities[16], nk_u32_t packed[4],
                                                     nk_f32_t *sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t const low = nk_f32_to_f16_cdna4_(probabilities[word * 2]);
         nk_u32_t const high = nk_f32_to_f16_cdna4_(probabilities[word * 2 + 1]);
         packed[word] = low | (high << 16);
@@ -139,12 +139,12 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
     nk_fui32_t output[2][nk_attention_tiles_cdna3_k][4];
-#pragma unroll
-    for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element) output[tile][depth_tile][element].u = 0;
+#pragma unroll 2
+    for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element) output[tile][depth_tile][element].u = 0;
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -160,25 +160,20 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
         nk_attention_coverage_cdna3_(&frame, work, panel_position, active, masked, visible);
 
         nk_fui32_t tile_scores[2][4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element) tile_scores[tile][position_tile][element].u = 0;
-#pragma unroll
-        for (unsigned step = 0; step < nk_attention_steps_cdna3_k; ++step) {
+        nk_attention_clear_scores_cdna3_(tile_scores);
+#pragma unroll nk_attention_steps_cdna3_k
+        for (unsigned step = 0; step != nk_attention_steps_cdna3_k; ++step) {
             if (!((frame.step_mask >> step) & 1)) continue;
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile) {
+#pragma unroll 4
+            for (unsigned position_tile = 0; position_tile != 4; ++position_tile) {
                 unsigned const position = (unsigned)nk_attention_slot_position_simt_(
                     nk_attention_tile_slot_b16_cdna3_(position_tile, column));
                 nk_u32_t keys[8];
                 nk_attention_load_fragment_cdna3_(frame.keys_shared + position * frame.row_stride,
                                                   step * frame.step_bytes + group * frame.step_words * 4,
                                                   frame.row_bytes, frame.step_words, keys);
-#pragma unroll
-                for (unsigned tile = 0; tile < 2; ++tile)
+#pragma unroll 2
+                for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
                         nk_attention_scores_bf16_cdna4_(tile_scores[tile][position_tile], keys, queries[tile][step]);
             }
@@ -186,27 +181,17 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
 
         nk_u32_t probabilities[2][2][4];
         nk_f32_t correction[2] = {1.0f, 1.0f};
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile) {
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile) {
             nk_attention_scale_cdna3_(nk_cross_epilogue_f32_k, tile_scores[tile], scale2);
-            if (masked[tile])
-#pragma unroll
-                for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                    for (unsigned element = 0; element < 4; ++element) {
-                        unsigned const offset = (unsigned)nk_attention_slot_position_simt_(
-                            nk_attention_tile_slot_b16_cdna3_(position_tile, group * 4 + element));
-                        nk_u32_t const word = offset < 32 ? visible[tile][0] : visible[tile][1];
-                        if (!((word >> (offset & 31)) & 1))
-                            tile_scores[tile][position_tile][element].f = negative_infinity;
-                    }
+            if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 2);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
-#pragma unroll
-            for (unsigned value_step = 0; value_step < 2; ++value_step) {
+#pragma unroll 2
+            for (unsigned value_step = 0; value_step != 2; ++value_step) {
                 nk_f32_t step_probabilities[16];
-#pragma unroll
-                for (unsigned index = 0; index < 16; ++index) {
+#pragma unroll 16
+                for (unsigned index = 0; index != 16; ++index) {
                     unsigned const position_tile = value_step * 2 + (index / 4 & 1);
                     step_probabilities[index] = nk_f32_exp2_rocm_(tile_scores[tile][position_tile][index % 4].f -
                                                                   subtrahend);
@@ -217,29 +202,29 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
 
         // This lane's 4 rows of P · V output take the corrections the lanes of those rows hold.
         nk_f32_t row_corrections[2][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element)
                 row_corrections[tile][element] = nk_shuffle_f32_cdna3_(correction[tile], group * 4 + element);
 
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile) {
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile) {
             if (!((frame.tile_mask >> depth_tile) & 1)) continue;
             unsigned char const *values_row = frame.values_shared + (depth_tile * 16 + column) * frame.value_stride;
-#pragma unroll
-            for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 2
+            for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 4
+                for (unsigned element = 0; element != 4; ++element)
                     output[tile][depth_tile][element].f *= row_corrections[tile][element];
-#pragma unroll
-            for (unsigned value_step = 0; value_step < 2; ++value_step) {
+#pragma unroll 2
+            for (unsigned value_step = 0; value_step != 2; ++value_step) {
                 unsigned const slot = value_step * 32 + group * 8;
                 nk_u32_t values[4];
                 uint4 const halves = *(uint4 const *)(values_row + slot * 2);
                 values[0] = halves.x, values[1] = halves.y, values[2] = halves.z, values[3] = halves.w;
-#pragma unroll
-                for (unsigned tile = 0; tile < 2; ++tile)
+#pragma unroll 2
+                for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
                         nk_attention_values_bf16_cdna4_(output[tile][depth_tile], probabilities[tile][value_step],
                                                         values);
@@ -293,12 +278,12 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
     nk_fui32_t output[2][nk_attention_tiles_cdna3_k][4];
-#pragma unroll
-    for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element) output[tile][depth_tile][element].u = 0;
+#pragma unroll 2
+    for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element) output[tile][depth_tile][element].u = 0;
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -314,25 +299,20 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
         nk_attention_coverage_cdna3_(&frame, work, panel_position, active, masked, visible);
 
         nk_fui32_t tile_scores[2][4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element) tile_scores[tile][position_tile][element].u = 0;
-#pragma unroll
-        for (unsigned step = 0; step < nk_attention_steps_cdna3_k; ++step) {
+        nk_attention_clear_scores_cdna3_(tile_scores);
+#pragma unroll nk_attention_steps_cdna3_k
+        for (unsigned step = 0; step != nk_attention_steps_cdna3_k; ++step) {
             if (!((frame.step_mask >> step) & 1)) continue;
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile) {
+#pragma unroll 4
+            for (unsigned position_tile = 0; position_tile != 4; ++position_tile) {
                 unsigned const position = (unsigned)nk_attention_slot_position_simt_(
                     nk_attention_tile_slot_b16_cdna3_(position_tile, column));
                 nk_u32_t keys[8];
                 nk_attention_load_fragment_cdna3_(frame.keys_shared + position * frame.row_stride,
                                                   step * frame.step_bytes + group * frame.step_words * 4,
                                                   frame.row_bytes, frame.step_words, keys);
-#pragma unroll
-                for (unsigned tile = 0; tile < 2; ++tile)
+#pragma unroll 2
+                for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
                         nk_attention_scores_e4m3_cdna4_(tile_scores[tile][position_tile], keys, queries[tile][step]);
             }
@@ -340,27 +320,17 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
 
         nk_u32_t probabilities[2][2][4];
         nk_f32_t correction[2] = {1.0f, 1.0f};
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile) {
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile) {
             nk_attention_scale_cdna3_(nk_cross_epilogue_f32_k, tile_scores[tile], scale2);
-            if (masked[tile])
-#pragma unroll
-                for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                    for (unsigned element = 0; element < 4; ++element) {
-                        unsigned const offset = (unsigned)nk_attention_slot_position_simt_(
-                            nk_attention_tile_slot_b16_cdna3_(position_tile, group * 4 + element));
-                        nk_u32_t const word = offset < 32 ? visible[tile][0] : visible[tile][1];
-                        if (!((word >> (offset & 31)) & 1))
-                            tile_scores[tile][position_tile][element].f = negative_infinity;
-                    }
+            if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 2);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
-#pragma unroll
-            for (unsigned value_step = 0; value_step < 2; ++value_step) {
+#pragma unroll 2
+            for (unsigned value_step = 0; value_step != 2; ++value_step) {
                 nk_f32_t step_probabilities[16];
-#pragma unroll
-                for (unsigned index = 0; index < 16; ++index) {
+#pragma unroll 16
+                for (unsigned index = 0; index != 16; ++index) {
                     unsigned const position_tile = value_step * 2 + (index / 4 & 1);
                     step_probabilities[index] = nk_f32_exp2_rocm_(tile_scores[tile][position_tile][index % 4].f -
                                                                   subtrahend);
@@ -371,29 +341,29 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
 
         // This lane's 4 rows of P · V output take the corrections the lanes of those rows hold.
         nk_f32_t row_corrections[2][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element)
                 row_corrections[tile][element] = nk_shuffle_f32_cdna3_(correction[tile], group * 4 + element);
 
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile) {
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile) {
             if (!((frame.tile_mask >> depth_tile) & 1)) continue;
             unsigned char const *values_row = frame.values_shared + (depth_tile * 16 + column) * frame.value_stride;
-#pragma unroll
-            for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 2
+            for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 4
+                for (unsigned element = 0; element != 4; ++element)
                     output[tile][depth_tile][element].f *= row_corrections[tile][element];
-#pragma unroll
-            for (unsigned value_step = 0; value_step < 2; ++value_step) {
+#pragma unroll 2
+            for (unsigned value_step = 0; value_step != 2; ++value_step) {
                 unsigned const slot = value_step * 32 + group * 8;
                 nk_u32_t values[4];
                 uint2 const codes = *(uint2 const *)(values_row + slot);
                 values[0] = codes.x, values[1] = codes.y, values[2] = 0, values[3] = 0;
-#pragma unroll
-                for (unsigned tile = 0; tile < 2; ++tile)
+#pragma unroll 2
+                for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
                         nk_attention_values_e4m3_cdna4_(output[tile][depth_tile], probabilities[tile][value_step],
                                                         values);
@@ -448,12 +418,12 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
 
     nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
     nk_fui32_t output[2][nk_attention_tiles_cdna3_k][4];
-#pragma unroll
-    for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element) output[tile][depth_tile][element].u = 0;
+#pragma unroll 2
+    for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element) output[tile][depth_tile][element].u = 0;
     nk_f32_t const scale2 = arguments->scale2 * arguments->score_scale;
 
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
@@ -469,25 +439,20 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
         nk_attention_coverage_cdna3_(&frame, work, panel_position, active, masked, visible);
 
         nk_fui32_t tile_scores[2][4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element) tile_scores[tile][position_tile][element].u = 0;
-#pragma unroll
-        for (unsigned step = 0; step < nk_attention_steps_cdna3_k; ++step) {
+        nk_attention_clear_scores_cdna3_(tile_scores);
+#pragma unroll nk_attention_steps_cdna3_k
+        for (unsigned step = 0; step != nk_attention_steps_cdna3_k; ++step) {
             if (!((frame.step_mask >> step) & 1)) continue;
-#pragma unroll
-            for (unsigned position_tile = 0; position_tile < 4; ++position_tile) {
+#pragma unroll 4
+            for (unsigned position_tile = 0; position_tile != 4; ++position_tile) {
                 unsigned const position = (unsigned)nk_attention_slot_position_simt_(
                     nk_attention_tile_slot_b8_cdna3_(position_tile, column));
                 nk_u32_t keys[8];
                 nk_attention_load_fragment_cdna3_(frame.keys_shared + position * frame.row_stride,
                                                   step * frame.step_bytes + group * frame.step_words * 4,
                                                   frame.row_bytes, frame.step_words, keys);
-#pragma unroll
-                for (unsigned tile = 0; tile < 2; ++tile)
+#pragma unroll 2
+                for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
                         nk_attention_scores_i8_cdna4_(tile_scores[tile][position_tile], keys, queries[tile][step]);
             }
@@ -495,40 +460,30 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
 
         nk_u32_t probabilities[2][2][4];
         nk_f32_t correction[2] = {1.0f, 1.0f};
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile) {
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile) {
             nk_attention_scale_cdna3_(nk_cross_epilogue_i32_to_f32_k, tile_scores[tile], scale2);
-            if (masked[tile])
-#pragma unroll
-                for (unsigned position_tile = 0; position_tile < 4; ++position_tile)
-#pragma unroll
-                    for (unsigned element = 0; element < 4; ++element) {
-                        unsigned const offset = (unsigned)nk_attention_slot_position_simt_(
-                            nk_attention_tile_slot_b8_cdna3_(position_tile, group * 4 + element));
-                        nk_u32_t const word = offset < 32 ? visible[tile][0] : visible[tile][1];
-                        if (!((word >> (offset & 31)) & 1))
-                            tile_scores[tile][position_tile][element].f = negative_infinity;
-                    }
+            if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 1);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
             // P · V takes 64 positions a step for 8-bit weights.
             nk_f32_t step_probabilities[16];
-#pragma unroll
-            for (unsigned index = 0; index < 16; ++index)
+#pragma unroll 16
+            for (unsigned index = 0; index != 16; ++index)
                 step_probabilities[index] = nk_f32_exp2_rocm_(tile_scores[tile][index / 4][index % 4].f - subtrahend);
             nk_attention_weights_u8_cdna3_(step_probabilities, probabilities[tile][0], &row_sum[tile]);
         }
 
         // This lane's 4 rows of P · V output take the corrections the lanes of those rows hold.
         nk_f32_t row_corrections[2][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 2; ++tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element)
                 row_corrections[tile][element] = nk_shuffle_f32_cdna3_(correction[tile], group * 4 + element);
 
-#pragma unroll
-        for (unsigned depth_tile = 0; depth_tile < nk_attention_tiles_cdna3_k; ++depth_tile) {
+#pragma unroll nk_attention_tiles_cdna3_k
+        for (unsigned depth_tile = 0; depth_tile != nk_attention_tiles_cdna3_k; ++depth_tile) {
             if (!((frame.tile_mask >> depth_tile) & 1)) continue;
             unsigned char const *values_row = frame.values_shared + (depth_tile * 16 + column) * frame.value_stride;
             nk_u32_t values[4];
@@ -536,18 +491,18 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
             values[0] = codes.x, values[1] = codes.y, values[2] = codes.z, values[3] = codes.w;
             // Σ V over the panel's 64 slots of this depth column restores the weights' offset.
             nk_i32_t values_sum = 0;
-#pragma unroll
-            for (unsigned word = 0; word < 4; ++word)
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word)
                 values_sum = nk_dot_i8x4_cdna3_(values[word], 0x01010101u, values_sum);
             values_sum += nk_shuffle_xor_i32_rocm_(values_sum, 16);
             values_sum += nk_shuffle_xor_i32_rocm_(values_sum, 32);
-#pragma unroll
-            for (unsigned tile = 0; tile < 2; ++tile) {
+#pragma unroll 2
+            for (unsigned tile = 0; tile != 2; ++tile) {
                 if (!active[tile]) continue;
                 nk_fui32_t sums[4] = {{0}, {0}, {0}, {0}};
                 nk_attention_values_i8_cdna4_(sums, probabilities[tile][0], values);
-#pragma unroll
-                for (unsigned element = 0; element < 4; ++element)
+#pragma unroll 4
+                for (unsigned element = 0; element != 4; ++element)
                     output[tile][depth_tile][element].f = fmaf(
                         output[tile][depth_tile][element].f, row_corrections[tile][element],
                         (nk_f32_t)(nk_i32_t)((nk_u32_t)sums[element].i + 128u * values_sum));

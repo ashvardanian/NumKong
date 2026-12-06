@@ -44,6 +44,10 @@ elseif (MSVC)
         target_compile_options(numkong_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>")
     endif ()
 endif ()
+# HIP's Clang sits beside any host compiler, so a device unroll it drops fails apart from the host's branch.
+if (NUMKONG_WERROR)
+    target_compile_options(numkong_warnings INTERFACE "$<$<COMPILE_LANG_AND_ID:HIP,Clang>:-Werror=pass-failed>")
+endif ()
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|AppleClang|IntelLLVM)$")
     add_compile_options(-ferror-limit=1 -Wno-tautological-constant-compare)

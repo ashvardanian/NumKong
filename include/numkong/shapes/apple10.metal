@@ -91,7 +91,6 @@ kernel void nk_rmsds_packed_f16_apple10_kernel_(
     stage_t a_tile(&stages[0][0][0], extents<int32_t, side, side>()),
         b_tile(&stages[1][0][0], extents<int32_t, side, side>());
     auto product = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-#pragma unroll
     for (uint16_t index = 0; index < product.get_capacity(); ++index)
         if (product.is_valid_element(index)) product[index] = 0;
 

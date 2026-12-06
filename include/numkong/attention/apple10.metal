@@ -365,15 +365,15 @@ inline bool nk_attention_outputs_f16_apple10_(thread float *output, thread nk_at
                   dextents<int32_t, 2>(int32_t(a.depth), int32_t(min(work.length - key_first, 64ul))),
                   array<int32_t, 2> {1, int32_t(a.depth)});
     tile_t tile = multiply.get_destination_cooperative_tensor<weights_t, rows_t, float>();
-#pragma unroll
-    for (uint16_t i = 0; i < 32; ++i) {
+#pragma unroll 32
+    for (uint16_t i = 0; i != 32; ++i) {
         if (!tile.is_valid_element(i)) continue;
         array<int, 2> const cell = tile.get_multidimensional_index(i);
         tile[i] = output[i] * corrections[cell[1]];
     }
     multiply.run(weights, values, tile);
-#pragma unroll
-    for (uint16_t i = 0; i < 32; ++i)
+#pragma unroll 32
+    for (uint16_t i = 0; i != 32; ++i)
         if (tile.is_valid_element(i)) output[i] = tile[i];
     return true;
 }
@@ -413,15 +413,15 @@ inline bool nk_attention_outputs_bf16_apple10_(thread float *output, thread nk_a
                   dextents<int32_t, 2>(int32_t(a.depth), int32_t(min(work.length - key_first, 64ul))),
                   array<int32_t, 2> {1, int32_t(a.depth)});
     tile_t tile = multiply.get_destination_cooperative_tensor<weights_t, rows_t, float>();
-#pragma unroll
-    for (uint16_t i = 0; i < 32; ++i) {
+#pragma unroll 32
+    for (uint16_t i = 0; i != 32; ++i) {
         if (!tile.is_valid_element(i)) continue;
         array<int, 2> const cell = tile.get_multidimensional_index(i);
         tile[i] = output[i] * corrections[cell[1]];
     }
     multiply.run(weights, values, tile);
-#pragma unroll
-    for (uint16_t i = 0; i < 32; ++i)
+#pragma unroll 32
+    for (uint16_t i = 0; i != 32; ++i)
         if (tile.is_valid_element(i)) output[i] = tile[i];
     return true;
 }

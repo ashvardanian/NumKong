@@ -34,6 +34,7 @@ enum {
     nk_cross_slab_bytes_ampere_k = 64,
     nk_cross_stages_ampere_k = 3,
     nk_cross_stage_bytes_ampere_k = nk_cross_tile_ampere_k * nk_cross_slab_bytes_ampere_k,
+    nk_cross_loads_ampere_k = nk_cross_stage_bytes_ampere_k / 16 / nk_cross_threads_ampere_k,
 };
 
 /** Shared memory of a tile: the ring of stages, A then B in each, whose first stage holds the row
@@ -150,6 +151,7 @@ enum {
     nk_cross_tile_f32_ampere_k = nk_cross_tile_ampere_k,
     nk_cross_norm_steps_f32_ampere_k = (int)nk_cross_tile_ampere_k * (int)nk_cross_slab_simt_k /
                                        nk_cross_threads_f32_ampere_k,
+    nk_cross_loads_f32_ampere_k = nk_cross_stage_bytes_ampere_k / 16 / nk_cross_threads_f32_ampere_k,
 };
 
 /** Shared memory of an F32 tile: two stages of F32 slabs, A then B in each, and the squared norms
@@ -361,12 +363,12 @@ NUMKONG_DEVICE void nk_cross_staged_words_ampere_(unsigned char const *stage, un
 
 NUMKONG_DEVICE void nk_cross_stage_norm_bf16_ampere_(unsigned char const *stage, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_f32_t const low = __uint_as_float(words[word] << 16), high = __uint_as_float(words[word] & 0xFFFF0000u);
             slab_sum = __fmaf_rn(high, high, __fmaf_rn(low, low, slab_sum));
         }
@@ -376,24 +378,24 @@ NUMKONG_DEVICE void nk_cross_stage_norm_bf16_ampere_(unsigned char const *stage,
 
 NUMKONG_DEVICE void nk_cross_stage_norm_f16_ampere_(unsigned char const *stage, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) nk_f16x2_norm_update_simt_(words[word], &slab_sum);
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) nk_f16x2_norm_update_simt_(words[word], &slab_sum);
     }
     if (slab_sum != 0) *real_sum += slab_sum;
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_e5m2_ampere_(unsigned char const *stage, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t low, high;
             nk_e5m2x4_to_f16x4_ampere_(words[word], &low, &high);
             nk_f16x2_norm_update_simt_(low, &slab_sum);
@@ -405,12 +407,12 @@ NUMKONG_DEVICE void nk_cross_stage_norm_e5m2_ampere_(unsigned char const *stage,
 
 NUMKONG_DEVICE void nk_cross_stage_norm_e4m3_ampere_(unsigned char const *stage, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t low, high;
             nk_e4m3x4_to_f16x4_ampere_(words[word], &low, &high);
             nk_f16x2_norm_update_simt_(low, &slab_sum);
@@ -422,12 +424,12 @@ NUMKONG_DEVICE void nk_cross_stage_norm_e4m3_ampere_(unsigned char const *stage,
 
 NUMKONG_DEVICE void nk_cross_stage_norm_e3m2_ampere_(unsigned char const *stage, nk_f32_t *real_sum) {
     nk_f32_t slab_sum = 0;
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t low, high;
             nk_e3m2x4_to_f16x4_ampere_(words[word], &low, &high);
             nk_f16x2_norm_update_simt_(low, &slab_sum);
@@ -438,12 +440,12 @@ NUMKONG_DEVICE void nk_cross_stage_norm_e3m2_ampere_(unsigned char const *stage,
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_e2m3_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t const magnitudes = nk_e2m3x4_to_u8x4_magnitudes_simt_(words[word]);
             *integer_sum = __dp4a(magnitudes, magnitudes, *integer_sum);
         }
@@ -451,12 +453,12 @@ NUMKONG_DEVICE void nk_cross_stage_norm_e2m3_ampere_(unsigned char const *stage,
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_e2m1_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             // Squares of twice each magnitude, {0, 1, 4, 9, 16, 36, 64, 144}, 4 nibbles per lookup.
             nk_u32_t const low = __byte_perm(0x09040100u, 0x90402410u, words[word] & 0x7777u);
             nk_u32_t const high = __byte_perm(0x09040100u, 0x90402410u, (words[word] >> 16) & 0x7777u);
@@ -467,24 +469,24 @@ NUMKONG_DEVICE void nk_cross_stage_norm_e2m1_ampere_(unsigned char const *stage,
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_i8_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             *integer_sum = (nk_u32_t)__dp4a((int)words[word], (int)words[word], (int)*integer_sum);
         }
     }
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_i4_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t low, high;
             nk_i4x8_to_i8x8_simt_(words[word], &low, &high);
             *integer_sum = (nk_u32_t)__dp4a((int)low, (int)low, (int)*integer_sum);
@@ -494,22 +496,22 @@ NUMKONG_DEVICE void nk_cross_stage_norm_i4_ampere_(unsigned char const *stage, n
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_u8_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) { *integer_sum = __dp4a(words[word], words[word], *integer_sum); }
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) { *integer_sum = __dp4a(words[word], words[word], *integer_sum); }
     }
 }
 
 NUMKONG_DEVICE void nk_cross_stage_norm_u4_ampere_(unsigned char const *stage, nk_u32_t *integer_sum) {
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 4; ++chunk) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
         nk_u32_t words[4];
         nk_cross_staged_words_ampere_(stage, chunk, words);
-#pragma unroll
-        for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
             nk_u32_t low, high;
             nk_u4x8_to_u8x8_simt_(words[word], &low, &high);
             *integer_sum = __dp4a(low, low, *integer_sum);
@@ -527,8 +529,9 @@ NUMKONG_DEVICE void nk_cross_stage_norm_u4_ampere_(unsigned char const *stage, n
 NUMKONG_DEVICE void nk_cross_stage_ampere_(unsigned char *a_stage, unsigned char *b_stage,
                                            nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
                                            nk_size_t first_column, nk_size_t slab_offset) {
-#pragma unroll
-    for (unsigned chunk = threadIdx.x; chunk < nk_cross_stage_bytes_ampere_k / 16; chunk += nk_cross_threads_ampere_k) {
+#pragma unroll nk_cross_loads_ampere_k
+    for (unsigned step = 0; step != nk_cross_loads_ampere_k; ++step) {
+        unsigned const chunk = threadIdx.x + step * nk_cross_threads_ampere_k;
         unsigned const tile_row = chunk >> 2, column = chunk & 3;
         unsigned const swizzled = nk_swizzled_offset_simt_(tile_row, column << 4, nk_cross_slab_bytes_ampere_k);
         nk_size_t const byte = slab_offset + (column << 4);
@@ -561,20 +564,20 @@ NUMKONG_DEVICE int nk_cross_tile_origin_ampere_(nk_diagonal_band_t band, nk_cros
 }
 
 NUMKONG_DEVICE void nk_cross_accumulators_clear_ampere_(nk_fui32_t accumulators[4][8][4]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-            for (unsigned element = 0; element < 4; ++element) accumulators[row_tile][column_tile][element].u = 0;
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 4
+            for (unsigned element = 0; element != 4; ++element) accumulators[row_tile][column_tile][element].u = 0;
 }
 
 /** Fills all but one stage of the ring ahead of the first slab. */
 NUMKONG_DEVICE void nk_cross_prologue_ampere_(nk_cross_shared_ampere_t *shared,
                                               nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
                                               nk_size_t first_column) {
-#pragma unroll
-    for (unsigned stage = 0; stage + 1 < nk_cross_stages_ampere_k; ++stage) {
+#pragma unroll nk_cross_stages_ampere_k - 1
+    for (unsigned stage = 0; stage != nk_cross_stages_ampere_k - 1; ++stage) {
         if (stage < arguments->depth_slabs)
             nk_cross_stage_ampere_(shared->stages[stage][0], shared->stages[stage][1], arguments, first_row,
                                    first_column, stage * nk_cross_slab_bytes_ampere_k);
@@ -601,8 +604,8 @@ NUMKONG_DEVICE void nk_cross_load_fragments_ampere_(unsigned char const *a_stage
                                                     nk_u32_t b_fragments[8][2]) {
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         unsigned const row = warp_row + row_tile * 16 + (lane & 7) + ((lane >> 3) & 1) * 8;
         unsigned const chunk = sub_slab * 2 + (lane >> 4);
         nk_load_matrices_x4_ampere_(
@@ -610,8 +613,8 @@ NUMKONG_DEVICE void nk_cross_load_fragments_ampere_(unsigned char const *a_stage
                                       nk_swizzled_offset_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)),
             a_fragments[row_tile]);
     }
-#pragma unroll
-    for (unsigned column_pair = 0; column_pair < 4; ++column_pair) {
+#pragma unroll 4
+    for (unsigned column_pair = 0; column_pair != 4; ++column_pair) {
         unsigned const row = warp_column + column_pair * 16 + (lane & 7) + (lane >> 4) * 8;
         unsigned const chunk = sub_slab * 2 + ((lane >> 3) & 1);
         nk_u32_t pair[4];
@@ -656,10 +659,10 @@ NUMKONG_DEVICE void nk_cross_tile_store_ampere_(nk_cross_shared_ampere_t *shared
     }
 
     unsigned const group = lane >> 2, quad = lane & 3;
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
             unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
             nk_size_t const row = first_row + tile_row;
             if (row >= arguments->rows_end) continue;
@@ -670,10 +673,10 @@ NUMKONG_DEVICE void nk_cross_tile_store_ampere_(nk_cross_shared_ampere_t *shared
             nk_u32_t *output_u32 = (nk_u32_t *)output;
             nk_fui32_t row_norm_shared;
             row_norm_shared.u = metric == nk_cross_metric_dot_k ? 0 : norms[tile_row].u;
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                for (unsigned pair = 0; pair < 2; ++pair) {
+#pragma unroll 8
+            for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+                for (unsigned pair = 0; pair != 2; ++pair) {
                     unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
                     nk_size_t const column = first_column + tile_column;
                     if (column < column_begin || column >= column_end) continue;
@@ -706,19 +709,19 @@ NUMKONG_DEVICE void nk_cross_tile_store_ampere_(nk_cross_shared_ampere_t *shared
 
 NUMKONG_DEVICE void nk_dots_bf16_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_bf16_ampere_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0], b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_f16_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                  nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0], b[column_tile][1]);
 }
 
@@ -727,22 +730,22 @@ NUMKONG_DEVICE void nk_dots_f16_multiply_ampere_(nk_fui32_t accumulators[4][8][4
 NUMKONG_DEVICE void nk_dots_e5m2_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e5m2x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e5m2x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                                b_high[column_tile][0]);
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -754,22 +757,22 @@ NUMKONG_DEVICE void nk_dots_e5m2_multiply_ampere_(nk_fui32_t accumulators[4][8][
 NUMKONG_DEVICE void nk_dots_e4m3_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e4m3x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e4m3x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                                b_high[column_tile][0]);
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -781,22 +784,22 @@ NUMKONG_DEVICE void nk_dots_e4m3_multiply_ampere_(nk_fui32_t accumulators[4][8][
 NUMKONG_DEVICE void nk_dots_e3m2_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e3m2x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e3m2x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                                b_high[column_tile][0]);
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -809,13 +812,13 @@ NUMKONG_DEVICE void nk_dots_e3m2_multiply_ampere_(nk_fui32_t accumulators[4][8][
  *  16 × 8 output. */
 NUMKONG_DEVICE void nk_dots_e2m3_packed_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                          nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t const a_scaled[4] = {
             nk_e2m3x4_to_i8x4_ampere_(a[row_tile][0]), nk_e2m3x4_to_i8x4_ampere_(a[row_tile][1]),
             nk_e2m3x4_to_i8x4_ampere_(a[row_tile][2]), nk_e2m3x4_to_i8x4_ampere_(a[row_tile][3])};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], a_scaled, b[column_tile][0], b[column_tile][1]);
     }
 }
@@ -824,10 +827,10 @@ NUMKONG_DEVICE void nk_dots_e2m3_packed_multiply_ampere_(nk_fui32_t accumulators
 NUMKONG_DEVICE void nk_dots_e2m3_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
     nk_u32_t b_scaled[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             b_scaled[column_tile][depth_half] = nk_e2m3x4_to_i8x4_ampere_(b[column_tile][depth_half]);
     nk_dots_e2m3_packed_multiply_ampere_(accumulators, a, b_scaled);
 }
@@ -835,22 +838,22 @@ NUMKONG_DEVICE void nk_dots_e2m3_multiply_ampere_(nk_fui32_t accumulators[4][8][
 NUMKONG_DEVICE void nk_dots_e2m1_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                   nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e2m1x8_to_i8x8_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                       &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e2m1x8_to_i8x8_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                               b_high[column_tile][0]);
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -861,19 +864,19 @@ NUMKONG_DEVICE void nk_dots_e2m1_multiply_ampere_(nk_fui32_t accumulators[4][8][
 
 NUMKONG_DEVICE void nk_dots_i8_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                 nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0], b[column_tile][1]);
 }
 
 NUMKONG_DEVICE void nk_dots_u8_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                 nk_u32_t const b[8][2]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_mma_u8_ampere_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile][0], b[column_tile][1]);
 }
 
@@ -882,22 +885,22 @@ NUMKONG_DEVICE void nk_dots_u8_multiply_ampere_(nk_fui32_t accumulators[4][8][4]
 NUMKONG_DEVICE void nk_dots_i4_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                 nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_i4x8_to_i8x8_simt_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                   &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_i4x8_to_i8x8_simt_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                               b_high[column_tile][0]);
             nk_mma_i8_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -909,22 +912,22 @@ NUMKONG_DEVICE void nk_dots_i4_multiply_ampere_(nk_fui32_t accumulators[4][8][4]
 NUMKONG_DEVICE void nk_dots_u4_multiply_ampere_(nk_fui32_t accumulators[4][8][4], nk_u32_t const a[4][4],
                                                 nk_u32_t const b[8][2]) {
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_u4x8_to_u8x8_simt_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                   &b_high[column_tile][depth_half]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_u4x8_to_u8x8_simt_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_u8_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                               b_high[column_tile][0]);
             nk_mma_u8_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -955,8 +958,8 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_bf16_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1008,8 +1011,8 @@ NUMKONG_DEVICE void nk_cross_tile_f16_ampere_(nk_cross_metric_t metric, nk_diago
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_f16_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1050,8 +1053,8 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e5m2_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1092,8 +1095,8 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e4m3_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1134,8 +1137,8 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e3m2_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1176,8 +1179,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m3_packed_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1218,8 +1221,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_symmetric_ampere_(nk_cross_metric_t metri
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m3_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1260,8 +1263,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_ampere_(nk_cross_metric_t metric, nk_diag
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m1_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1302,8 +1305,8 @@ NUMKONG_DEVICE void nk_cross_tile_i8_ampere_(nk_cross_metric_t metric, nk_diagon
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_i8_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1344,8 +1347,8 @@ NUMKONG_DEVICE void nk_cross_tile_i4_ampere_(nk_cross_metric_t metric, nk_diagon
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_i4_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1386,8 +1389,8 @@ NUMKONG_DEVICE void nk_cross_tile_u8_ampere_(nk_cross_metric_t metric, nk_diagon
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_u8_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1428,8 +1431,8 @@ NUMKONG_DEVICE void nk_cross_tile_u4_ampere_(nk_cross_metric_t metric, nk_diagon
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_u4_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1530,8 +1533,8 @@ NUMKONG_DEVICE void nk_cross_prepare_row_f64_ampere_(nk_cross_residue_arguments_
         nk_u32_t digits[4];
         digits[0] = (nk_u32_t)low_bits & 0x1FFFFFu, digits[1] = (nk_u32_t)(low_bits >> 21);
         digits[2] = (nk_u32_t)high_bits & 0x1FFFFFu, digits[3] = (nk_u32_t)(high_bits >> 21);
-#pragma unroll
-        for (unsigned modulus = 0; modulus < nk_cross_moduli_f64_ampere_k; ++modulus)
+#pragma unroll nk_cross_moduli_f64_ampere_k
+        for (unsigned modulus = 0; modulus != nk_cross_moduli_f64_ampere_k; ++modulus)
             residues[modulus * arguments->plane_bytes + index] = (unsigned char)nk_cross_residue_f64_ampere_(
                 &arguments->moduli, modulus, digits, value < 0);
     }
@@ -1555,18 +1558,18 @@ NUMKONG_DEVICE nk_f64_t nk_cross_reconstruct_f64_ampere_(nk_cross_moduli_f64_amp
                                                          unsigned char const *residues, nk_size_t stride,
                                                          nk_i32_t exponent, int *zero) {
     nk_u64_t sums[nk_cross_limbs_f64_ampere_k] = {0};
-#pragma unroll
-    for (unsigned index = 0; index < nk_cross_moduli_f64_ampere_k; ++index) {
+#pragma unroll nk_cross_moduli_f64_ampere_k
+    for (unsigned index = 0; index != nk_cross_moduli_f64_ampere_k; ++index) {
         nk_u64_t const residue = residues[index * stride];
-#pragma unroll
-        for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb)
+#pragma unroll nk_cross_limbs_f64_ampere_k
+        for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb)
             sums[limb] += residue * moduli->weights[index][limb];
     }
     // S = Σ residue · weight stays below 6144 M, 197 bits.
     nk_u32_t limbs[nk_cross_limbs_f64_ampere_k + 1];
     nk_u64_t carry = 0;
-#pragma unroll
-    for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb)
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb)
         carry += sums[limb], limbs[limb] = (nk_u32_t)carry, carry >>= 32;
     limbs[nk_cross_limbs_f64_ampere_k] = (nk_u32_t)carry;
     // The top three limbs estimate S / M to within one, and S − q M then lands in [−M, 2M).
@@ -1575,8 +1578,8 @@ NUMKONG_DEVICE nk_f64_t nk_cross_reconstruct_f64_ampere_(nk_cross_moduli_f64_amp
     nk_u64_t const quotient = (nk_u64_t)floor(estimate * moduli->product_inverse);
     nk_u64_t product_carry = 0;
     nk_i64_t borrow = 0;
-#pragma unroll
-    for (unsigned limb = 0; limb <= nk_cross_limbs_f64_ampere_k; ++limb) {
+#pragma unroll nk_cross_limbs_f64_ampere_k + 1
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k + 1; ++limb) {
         nk_u64_t const subtrahend = product_carry +
                                     (limb < nk_cross_limbs_f64_ampere_k ? quotient * moduli->product[limb] : 0);
         product_carry = subtrahend >> 32;
@@ -1587,43 +1590,46 @@ NUMKONG_DEVICE nk_f64_t nk_cross_reconstruct_f64_ampere_(nk_cross_moduli_f64_amp
     int const negative_difference = borrow != 0;
     borrow = 0;
     nk_u32_t reduced[nk_cross_limbs_f64_ampere_k];
-#pragma unroll
-    for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb) {
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb) {
         nk_i64_t const term = negative_difference ? (nk_i64_t)moduli->product[limb] : -(nk_i64_t)moduli->product[limb];
         nk_i64_t const sum = (nk_i64_t)limbs[limb] + term + borrow;
         reduced[limb] = (nk_u32_t)sum, borrow = sum >> 32;
     }
     int const keep_reduced = negative_difference || borrow == 0;
-#pragma unroll
-    for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb)
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb)
         limbs[limb] = keep_reduced ? reduced[limb] : limbs[limb];
     // The residue in [0, M) is the integer itself below M / 2, and M less its magnitude above.
     nk_u32_t complement[nk_cross_limbs_f64_ampere_k];
     borrow = 0;
-#pragma unroll
-    for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb) {
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb) {
         nk_i64_t const difference = (nk_i64_t)moduli->product[limb] - (nk_i64_t)limbs[limb] + borrow;
         complement[limb] = (nk_u32_t)difference, borrow = difference >> 32;
     }
     int greater = 0, decided = 0;
-#pragma unroll
-    for (unsigned limb = nk_cross_limbs_f64_ampere_k; limb-- != 0;) {
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned index = 0; index != nk_cross_limbs_f64_ampere_k; ++index) {
+        unsigned const limb = nk_cross_limbs_f64_ampere_k - 1 - index;
         greater = decided ? greater : limbs[limb] > complement[limb];
         decided = decided || limbs[limb] != complement[limb];
     }
     int const negative = greater;
     nk_u32_t magnitude[nk_cross_limbs_f64_ampere_k];
-#pragma unroll
-    for (unsigned limb = 0; limb < nk_cross_limbs_f64_ampere_k; ++limb)
+#pragma unroll nk_cross_limbs_f64_ampere_k
+    for (unsigned limb = 0; limb != nk_cross_limbs_f64_ampere_k; ++limb)
         magnitude[limb] = negative ? complement[limb] : limbs[limb];
     // Whole limbs shift up until the top one leads, then 64 bits and a sticky bit round once.
     nk_i32_t limb_shift = 0;
-#pragma unroll
-    for (unsigned step = 0; step + 1 < nk_cross_limbs_f64_ampere_k; ++step) {
+#pragma unroll nk_cross_limbs_f64_ampere_k - 1
+    for (unsigned step = 0; step != nk_cross_limbs_f64_ampere_k - 1; ++step) {
         int const empty = magnitude[nk_cross_limbs_f64_ampere_k - 1] == 0;
-#pragma unroll
-        for (unsigned limb = nk_cross_limbs_f64_ampere_k - 1; limb != 0; --limb)
+#pragma unroll nk_cross_limbs_f64_ampere_k - 1
+        for (unsigned index = 0; index != nk_cross_limbs_f64_ampere_k - 1; ++index) {
+            unsigned const limb = nk_cross_limbs_f64_ampere_k - 1 - index;
             magnitude[limb] = empty ? magnitude[limb - 1] : magnitude[limb];
+        }
         magnitude[0] = empty ? 0 : magnitude[0];
         limb_shift += empty;
     }
@@ -1694,6 +1700,28 @@ NUMKONG_DEVICE void nk_cross_finish_tile_f64_ampere_(nk_cross_residue_arguments_
     }
 }
 
+/** Stores this warp's sums of a residue product, reduced modulo @p modulus, as the tile's
+ *  residues. */
+NUMKONG_DEVICE void nk_cross_store_residues_f64_ampere_(nk_fui32_t const accumulators[4][8][4], nk_u32_t modulus,
+                                                        nk_u32_t reciprocal, nk_byte_t *residues) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
+    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
+                unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
+                unsigned const tile_column = warp_column + column_tile * 8 + quad * 2;
+                nk_fui32_t const *pair = &accumulators[row_tile][column_tile][half * 2];
+                nk_u32_t const low = nk_cross_reduce_f64_ampere_(pair[0].i, modulus, reciprocal);
+                nk_u32_t const high = nk_cross_reduce_f64_ampere_(pair[1].i, modulus, reciprocal);
+                *(unsigned short *)(residues + tile_row * nk_cross_tile_ampere_k +
+                                    tile_column) = (unsigned short)(low | (high << 8));
+            }
+}
+
 /** The residue products of [128,128] output tiles, one I8 GEMM per modulus on the I8 tile's
  *  pipeline, then their reconstruction. */
 NUMKONG_DEVICE void nk_cross_tile_residues_f64_ampere_(nk_cross_residue_arguments_f64_ampere_t const *arguments) {
@@ -1706,8 +1734,6 @@ NUMKONG_DEVICE void nk_cross_tile_residues_f64_ampere_(nk_cross_residue_argument
     plane.column_tiles = arguments->residue_column_tiles, plane.tiles = arguments->residue_tiles;
     unsigned char *scratch = arguments->scratch +
                              (nk_size_t)blockIdx.x * nk_cross_moduli_f64_ampere_k * nk_cross_tile_outputs_f64_ampere_k;
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
 
     for (nk_size_t tile = blockIdx.x; tile < plane.tiles; tile += gridDim.x) {
         // The previous tile's reconstruction reads its residues until every thread is done.
@@ -1724,8 +1750,8 @@ NUMKONG_DEVICE void nk_cross_tile_residues_f64_ampere_(nk_cross_residue_argument
                 nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
                 __syncthreads();
                 unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                     nk_dots_i8_multiply_ampere_(accumulators, a_fragments, b_fragments);
@@ -1736,21 +1762,8 @@ NUMKONG_DEVICE void nk_cross_tile_residues_f64_ampere_(nk_cross_residue_argument
             }
             nk_u32_t const modulus = arguments->moduli.moduli[index];
             nk_u32_t const reciprocal = arguments->moduli.reciprocals[index];
-            unsigned char *residues = scratch + index * nk_cross_tile_outputs_f64_ampere_k;
-#pragma unroll
-            for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                    for (unsigned half = 0; half < 2; ++half) {
-                        unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
-                        unsigned const tile_column = warp_column + column_tile * 8 + quad * 2;
-                        nk_fui32_t const *pair = &accumulators[row_tile][column_tile][half * 2];
-                        nk_u32_t const low = nk_cross_reduce_f64_ampere_(pair[0].i, modulus, reciprocal);
-                        nk_u32_t const high = nk_cross_reduce_f64_ampere_(pair[1].i, modulus, reciprocal);
-                        *(unsigned short *)(residues + tile_row * nk_cross_tile_ampere_k +
-                                            tile_column) = (unsigned short)(low | (high << 8));
-                    }
+            nk_cross_store_residues_f64_ampere_(accumulators, modulus, reciprocal,
+                                                scratch + index * nk_cross_tile_outputs_f64_ampere_k);
             // The last slab's ring reads retire before the next modulus refills the ring, and the
             // last modulus's residues land before any thread rebuilds from them.
             __syncthreads();
@@ -1792,10 +1805,10 @@ NUMKONG_DEVICE void nk_cross_tile_fallback_f64_ampere_(nk_cross_metric_t metric,
             nk_cross_round_norms_f64_cuda_(band, a_norms, b_norms, a_rounded, b_rounded);
             nk_cross_publish_norms_f64_simt_(band, arguments, first_column, a_rounded, b_rounded, norms);
         }
-#pragma unroll
-        for (unsigned row_step = 0; row_step < nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll
-            for (unsigned column_step = 0; column_step < nk_cross_thread_tile_simt_k; ++column_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
                 sums[row_step][column_step] = nk_f64_compensated_sum_cuda_(sums[row_step][column_step],
                                                                            compensations[row_step][column_step]);
         nk_cross_store_tile_f64_simt_(band, metric, arguments, first_row, first_column, sums, norms);
@@ -1817,9 +1830,9 @@ NUMKONG_DEVICE void nk_cross_tile_fallback_f64_ampere_(nk_cross_metric_t metric,
 NUMKONG_DEVICE void nk_cross_stage_f32_ampere_(unsigned char *a_stage, unsigned char *b_stage,
                                                nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
                                                nk_size_t first_column, nk_size_t slab_offset) {
-#pragma unroll
-    for (unsigned chunk = threadIdx.x; chunk < nk_cross_stage_bytes_ampere_k / 16;
-         chunk += nk_cross_threads_f32_ampere_k) {
+#pragma unroll nk_cross_loads_f32_ampere_k
+    for (unsigned step = 0; step != nk_cross_loads_f32_ampere_k; ++step) {
+        unsigned const chunk = threadIdx.x + step * nk_cross_threads_f32_ampere_k;
         unsigned const tile_row = chunk >> 2, column = chunk & 3;
         unsigned const swizzled = nk_swizzled_offset_simt_(tile_row, column << 4, nk_cross_slab_bytes_ampere_k);
         nk_size_t const byte = slab_offset + (column << 4);
@@ -1850,8 +1863,8 @@ NUMKONG_DEVICE void nk_cross_norms_f32_ampere_(unsigned char const *rows, nk_siz
     nk_f64_t sums[nk_cross_norm_steps_f32_ampere_k] = {0}, compensations[nk_cross_norm_steps_f32_ampere_k] = {0};
     // Rows past the end alias the last one, whose norm is never stored, so loads need no predicate.
     nk_f32_t const *elements[nk_cross_norm_steps_f32_ampere_k];
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_norm_steps_f32_ampere_k; ++step) {
+#pragma unroll nk_cross_norm_steps_f32_ampere_k
+    for (unsigned step = 0; step != nk_cross_norm_steps_f32_ampere_k; ++step) {
         nk_size_t const row = first + tile_row + step * rows_per_step;
         elements[step] = (nk_f32_t const *)(rows + (row < count ? row : count - 1) * stride);
     }
@@ -1859,30 +1872,30 @@ NUMKONG_DEVICE void nk_cross_norms_f32_ampere_(unsigned char const *rows, nk_siz
     nk_size_t index = offset;
     for (; index + 3 * nk_cross_slab_simt_k < depth; index += 4 * nk_cross_slab_simt_k) {
         nk_f32_t values[4][nk_cross_norm_steps_f32_ampere_k];
-#pragma unroll
-        for (unsigned unrolled = 0; unrolled < 4; ++unrolled)
-#pragma unroll
-            for (unsigned step = 0; step < nk_cross_norm_steps_f32_ampere_k; ++step)
+#pragma unroll 4
+        for (unsigned unrolled = 0; unrolled != 4; ++unrolled)
+#pragma unroll nk_cross_norm_steps_f32_ampere_k
+            for (unsigned step = 0; step != nk_cross_norm_steps_f32_ampere_k; ++step)
                 values[unrolled][step] = elements[step][index + unrolled * nk_cross_slab_simt_k];
-#pragma unroll
-        for (unsigned unrolled = 0; unrolled < 4; ++unrolled)
-#pragma unroll
-            for (unsigned step = 0; step < nk_cross_norm_steps_f32_ampere_k; ++step) {
+#pragma unroll 4
+        for (unsigned unrolled = 0; unrolled != 4; ++unrolled)
+#pragma unroll nk_cross_norm_steps_f32_ampere_k
+            for (unsigned step = 0; step != nk_cross_norm_steps_f32_ampere_k; ++step) {
                 nk_f64_t const value = values[unrolled][step];
                 nk_cross_step_dot2_f64_cuda_(value, value, &sums[step], &compensations[step]);
             }
     }
     for (; index < depth; index += nk_cross_slab_simt_k)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_norm_steps_f32_ampere_k; ++step) {
+#pragma unroll nk_cross_norm_steps_f32_ampere_k
+        for (unsigned step = 0; step != nk_cross_norm_steps_f32_ampere_k; ++step) {
             nk_f64_t const value = elements[step][index];
             nk_cross_step_dot2_f64_cuda_(value, value, &sums[step], &compensations[step]);
         }
-#pragma unroll
-    for (unsigned step = 0; step < nk_cross_norm_steps_f32_ampere_k; ++step) {
-#pragma unroll
-        for (unsigned lanes = nk_cross_slab_simt_k / 2; lanes != 0; lanes >>= 1)
-            nk_cross_merge_lanes_dot2_f64_cuda_(lanes, &sums[step], &compensations[step]);
+#pragma unroll nk_cross_norm_steps_f32_ampere_k
+    for (unsigned step = 0; step != nk_cross_norm_steps_f32_ampere_k; ++step) {
+#pragma unroll nk_cross_slab_log2_simt_k
+        for (unsigned level = 0; level != nk_cross_slab_log2_simt_k; ++level)
+            nk_cross_merge_lanes_dot2_f64_cuda_(nk_cross_slab_simt_k >> (level + 1), &sums[step], &compensations[step]);
         if (offset == 0)
             norms[tile_row + step * rows_per_step] = nk_f64_compensated_sum_cuda_(sums[step], compensations[step]);
     }
@@ -1895,28 +1908,28 @@ NUMKONG_DEVICE void nk_dots_f32_multiply_ampere_(nk_f64_t accumulators[8][4][2],
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     unsigned const group = lane >> 2, quad = lane & 3;
     unsigned const warp_row = (warp >> 2) * 64 + group, warp_column = (warp & 3) * 32 + group;
-#pragma unroll
-    for (unsigned step = 0; step < 4; ++step) {
+#pragma unroll 4
+    for (unsigned step = 0; step != 4; ++step) {
         unsigned const byte = step * 16 + quad * 4;
         nk_f64_t a_values[8], b_values[4];
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 8; ++row_tile) {
+#pragma unroll 8
+        for (unsigned row_tile = 0; row_tile != 8; ++row_tile) {
             unsigned const offset = nk_swizzled_offset_simt_(warp_row + row_tile * 8, byte,
                                                              nk_cross_slab_bytes_ampere_k);
             nk_f32_t const value = *(nk_f32_t const *)(a_stage + offset);
             a_values[row_tile] = (nk_f64_t)value;
         }
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile) {
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const offset = nk_swizzled_offset_simt_(warp_column + column_tile * 8, byte,
                                                              nk_cross_slab_bytes_ampere_k);
             nk_f32_t const value = *(nk_f32_t const *)(b_stage + offset);
             b_values[column_tile] = (nk_f64_t)value;
         }
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 8; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 8
+        for (unsigned row_tile = 0; row_tile != 8; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mma_f64_ampere_(accumulators[row_tile][column_tile], a_values[row_tile], b_values[column_tile]);
     }
 }
@@ -1930,18 +1943,18 @@ NUMKONG_DEVICE void nk_cross_store_f32_ampere_(nk_cross_shared_f32_ampere_t cons
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     unsigned const group = lane >> 2, quad = lane & 3;
     unsigned const warp_row = (warp >> 2) * 64 + group, warp_column = (warp & 3) * 32 + quad * 2;
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 8; ++row_tile) {
+#pragma unroll 8
+    for (unsigned row_tile = 0; row_tile != 8; ++row_tile) {
         unsigned const tile_row = warp_row + row_tile * 8;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_f64_t *output = (nk_f64_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
-#pragma unroll
-            for (unsigned pair = 0; pair < 2; ++pair) {
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+#pragma unroll 2
+            for (unsigned pair = 0; pair != 2; ++pair) {
                 unsigned const tile_column = warp_column + column_tile * 8 + pair;
                 nk_size_t const column = first_column + tile_column;
                 if (column < column_begin || column >= column_end) continue;
@@ -1984,10 +1997,10 @@ NUMKONG_DEVICE void nk_cross_tile_f32_ampere_(nk_cross_metric_t metric, nk_diago
                 shared.norms[1][threadIdx.x] = column < arguments->column_count ? column_norms[column] : 0;
             }
         }
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 8; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 8
+        for (unsigned row_tile = 0; row_tile != 8; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 accumulators[row_tile][column_tile][0] = 0, accumulators[row_tile][column_tile][1] = 0;
         for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
             unsigned const stage = slab & 1;
@@ -2089,8 +2102,8 @@ NUMKONG_DEVICE void nk_cross_scaled_codes_ampere_(nk_cross_tile_arguments_t cons
                                                   nk_size_t first_column, nk_size_t blocks, nk_size_t first,
                                                   unsigned count, unsigned char codes[2][8]) {
     nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;
-#pragma unroll
-    for (unsigned block = 0; block < 8; ++block) {
+#pragma unroll 8
+    for (unsigned block = 0; block != 8; ++block) {
         int const inside = block < count && first + block < blocks;
         codes[0][block] = inside && row < arguments->rows_end
                               ? arguments->a_scales[row * arguments->a_scales_stride + first + block]
@@ -2113,8 +2126,8 @@ NUMKONG_DEVICE nk_i32_t nk_cross_scaled_base_ue8m0_ampere_(unsigned char const *
                                                            nk_i32_t *spread) {
     unsigned low = 255, high = 0;
     for (nk_size_t first = 0; first < blocks; first += 16) {
-#pragma unroll
-        for (unsigned block = 0; block < 16; ++block) {
+#pragma unroll 16
+        for (unsigned block = 0; block != 16; ++block) {
             unsigned const code = first + block < blocks ? scales[first + block] : 0;
             // Codes 0 and 255 are zero and NaN scales, which no rebasing covers
             if (code != 0 && code != 255) low = code < low ? code : low, high = code > high ? code : high;
@@ -2151,10 +2164,10 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_ue8m0_ampere_(nk_cross_scaled_shared_
 /** Stores this thread's A and B row's 8 UE4M3 scales of one slab as F16 into stage @p stage. */
 NUMKONG_DEVICE void nk_cross_scaled_store_nvfp4_ampere_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
                                                         unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side)
-#pragma unroll
-        for (unsigned pair = 0; pair < 4; ++pair) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side)
+#pragma unroll 4
+        for (unsigned pair = 0; pair != 4; ++pair) {
             nk_i32_t exponent;
             nk_f32_t const first = nk_ue4m3_split_simt_(codes[side][pair * 2], &exponent);
             nk_f32_t const second = nk_ue4m3_split_simt_(codes[side][pair * 2 + 1], &exponent);
@@ -2168,8 +2181,8 @@ NUMKONG_DEVICE void nk_e2m1x8_scaled_to_f16x8_ampere_(nk_u32_t codes, nk_u32_t s
     nk_e2m1x4_to_f16x4_ampere_(codes, &pairs[0], &pairs[1]);
     nk_e2m1x4_to_f16x4_ampere_(codes >> 16, &pairs[2], &pairs[3]);
     nk_u32_t const scales = __byte_perm(scale, 0, 0x1010);
-#pragma unroll
-    for (unsigned pair = 0; pair < 4; ++pair) pairs[pair] = nk_f16x2_multiply_ampere_(pairs[pair], scales);
+#pragma unroll 4
+    for (unsigned pair = 0; pair != 4; ++pair) pairs[pair] = nk_f16x2_multiply_ampere_(pairs[pair], scales);
 }
 
 /*  Each fragment register holds 8 codes of one row, depths 8 · quad on of its 32-deep chunk, so of
@@ -2184,33 +2197,58 @@ NUMKONG_DEVICE void nk_dots_nvfp4_multiply_ampere_(nk_fui32_t accumulators[4][8]
     // Rows of 4 words each hold a slab's 8 16-bit scales, A rows then B rows
     nk_u16_t const *a_scales = (nk_u16_t const *)shared->scales[stage][0],
                    *b_scales = (nk_u16_t const *)shared->scales[stage][1];
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         unsigned const block = sub_slab * 4 + chunk * 2 + (quad >> 1);
         nk_u32_t b_pairs[8][4];
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_e2m1x8_scaled_to_f16x8_ampere_(b[column_tile][chunk],
                                               b_scales[(warp_column + column_tile * 8 + group) * 8 + block],
                                               b_pairs[column_tile]);
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
             unsigned const top = warp_row + row_tile * 16 + group;
             nk_u32_t top_pairs[4], bottom_pairs[4];
             nk_e2m1x8_scaled_to_f16x8_ampere_(a[row_tile][chunk * 2], a_scales[top * 8 + block], top_pairs);
             nk_e2m1x8_scaled_to_f16x8_ampere_(a[row_tile][chunk * 2 + 1], a_scales[(top + 8) * 8 + block],
                                               bottom_pairs);
-#pragma unroll
-            for (unsigned step = 0; step < 2; ++step) {
+#pragma unroll 2
+            for (unsigned step = 0; step != 2; ++step) {
                 nk_u32_t const fragment[4] = {top_pairs[step], bottom_pairs[step], top_pairs[step + 2],
                                               bottom_pairs[step + 2]};
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+                for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
                     nk_mma_f16_ampere_(accumulators[row_tile][column_tile], fragment, b_pairs[column_tile][step],
                                        b_pairs[column_tile][step + 2]);
             }
         }
     }
+}
+
+/** Writes this thread's columns of output row @p row from @p half of its row tile's
+ *  @p accumulators. */
+NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_scaled_factors_cuda_t const *factors,
+                                                      nk_fui32_t const accumulators[8][4], unsigned half, nk_size_t row,
+                                                      nk_size_t first_column) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, quad = lane & 3;
+    unsigned const warp_column = (warp & 1) * 64;
+    nk_size_t column_begin, column_end;
+    nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair) {
+            nk_size_t const column = first_column + warp_column + column_tile * 8 + quad * 2 + pair;
+            if (column < column_begin || column >= column_end) continue;
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_cuda_(accumulators[column_tile][half * 2 + pair].f, 0, 0, 0, 0, factors, &dot,
+                                       &a_sumsq, &b_sumsq);
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
 }
 
 NUMKONG_DEVICE void nk_cross_tile_nvfp4_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
@@ -2219,8 +2257,7 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_ampere_(nk_cross_metric_t metric, nk_dia
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_cuda_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 16;
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, warp_row = (warp >> 1) * 64;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last reads of the ring must retire before this tile refills it.
@@ -2239,8 +2276,8 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_ampere_(nk_cross_metric_t metric, nk_dia
             // The next slab's codes and scales load while this one multiplies.
             nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 8, 8, codes);
-#pragma unroll
-            for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+            for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                 nk_u32_t a_fragments[4][4], b_fragments[8][2];
                 nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab, a_fragments,
                                                 b_fragments);
@@ -2248,27 +2285,14 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_ampere_(nk_cross_metric_t metric, nk_dia
             }
             nk_cross_scaled_store_nvfp4_ampere_(&shared, stage ^ 1, codes);
         }
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 nk_size_t const row = first_row + warp_row + row_tile * 16 + half * 8 + group;
                 if (row >= arguments->rows_end) continue;
-                nk_size_t column_begin, column_end;
-                nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,
-                                                 &column_end);
-                nk_f32_t *output = (nk_f32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                    for (unsigned pair = 0; pair < 2; ++pair) {
-                        nk_size_t const column = first_column + warp_column + column_tile * 8 + quad * 2 + pair;
-                        if (column < column_begin || column >= column_end) continue;
-                        nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
-                        nk_cross_scaled_wide_cuda_(accumulators[row_tile][column_tile][half * 2 + pair].f, 0, 0, 0, 0,
-                                                   &factors, &dot, &a_sumsq, &b_sumsq);
-                        output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
-                    }
+                nk_cross_scaled_row_nvfp4_ampere_(metric, band, arguments, &factors, accumulators[row_tile], half, row,
+                                                  first_column);
             }
     }
 }
@@ -2281,11 +2305,11 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_ampere_(nk_cross_metric_t metric, nk_dia
  *  @p stage. */
 NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_ampere_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
                                                         unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned pair = 0; pair < 2; ++pair)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair)
             shared->scales[stage][side][threadIdx.x][pair] =
                 nk_f32_to_bf16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][pair * 2], base)) |
                 (nk_f32_to_bf16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][pair * 2 + 1], base)) << 16);
@@ -2297,8 +2321,8 @@ NUMKONG_DEVICE void nk_e2m1x8_scaled_to_bf16x8_ampere_(nk_u32_t codes, nk_u32_t 
     nk_e2m1x4_to_bf16x4_ampere_(codes, &pairs[0], &pairs[1]);
     nk_e2m1x4_to_bf16x4_ampere_(codes >> 16, &pairs[2], &pairs[3]);
     nk_u32_t const scales = __byte_perm(scale, 0, 0x1010);
-#pragma unroll
-    for (unsigned pair = 0; pair < 4; ++pair) pairs[pair] = nk_bf16x2_multiply_ampere_(pairs[pair], scales);
+#pragma unroll 4
+    for (unsigned pair = 0; pair != 4; ++pair) pairs[pair] = nk_bf16x2_multiply_ampere_(pairs[pair], scales);
 }
 
 /*  Each 32-deep chunk is one MXFP4 block, so every register of a chunk shares one scale. */
@@ -2311,28 +2335,28 @@ NUMKONG_DEVICE void nk_dots_mxfp4_multiply_ampere_(nk_fui32_t accumulators[4][8]
     // Rows of 4 words each hold a slab's 8 16-bit scales, A rows then B rows
     nk_u16_t const *a_scales = (nk_u16_t const *)shared->scales[stage][0],
                    *b_scales = (nk_u16_t const *)shared->scales[stage][1];
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         unsigned const block = sub_slab * 2 + chunk;
         nk_u32_t b_pairs[8][4];
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_e2m1x8_scaled_to_bf16x8_ampere_(b[column_tile][chunk],
                                                b_scales[(warp_column + column_tile * 8 + group) * 8 + block],
                                                b_pairs[column_tile]);
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
             unsigned const top = warp_row + row_tile * 16 + group;
             nk_u32_t top_pairs[4], bottom_pairs[4];
             nk_e2m1x8_scaled_to_bf16x8_ampere_(a[row_tile][chunk * 2], a_scales[top * 8 + block], top_pairs);
             nk_e2m1x8_scaled_to_bf16x8_ampere_(a[row_tile][chunk * 2 + 1], a_scales[(top + 8) * 8 + block],
                                                bottom_pairs);
-#pragma unroll
-            for (unsigned step = 0; step < 2; ++step) {
+#pragma unroll 2
+            for (unsigned step = 0; step != 2; ++step) {
                 nk_u32_t const fragment[4] = {top_pairs[step], bottom_pairs[step], top_pairs[step + 2],
                                               bottom_pairs[step + 2]};
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+                for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
                     nk_mma_bf16_ampere_(accumulators[row_tile][column_tile], fragment, b_pairs[column_tile][step],
                                         b_pairs[column_tile][step + 2]);
             }
@@ -2344,11 +2368,11 @@ NUMKONG_DEVICE void nk_dots_mxfp4_multiply_ampere_(nk_fui32_t accumulators[4][8]
  *  @p stage, for tiles whose rows and columns all fit F16. */
 NUMKONG_DEVICE void nk_cross_scaled_store_narrow_mxfp4_ampere_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
                                                                unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned pair = 0; pair < 2; ++pair)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair)
             shared->scales[stage][side][threadIdx.x][pair] =
                 nk_f32_to_f16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][pair * 2], base)) |
                 (nk_f32_to_f16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][pair * 2 + 1], base)) << 16);
@@ -2366,33 +2390,68 @@ NUMKONG_DEVICE void nk_dots_mxfp4_narrow_multiply_ampere_(nk_fui32_t accumulator
     // Rows of 4 words each hold a slab's 8 16-bit scales, A rows then B rows
     nk_u16_t const *a_scales = (nk_u16_t const *)shared->scales[stage][0],
                    *b_scales = (nk_u16_t const *)shared->scales[stage][1];
-#pragma unroll
-    for (unsigned chunk = 0; chunk < 2; ++chunk) {
+#pragma unroll 2
+    for (unsigned chunk = 0; chunk != 2; ++chunk) {
         unsigned const block = sub_slab * 2 + chunk;
         nk_u32_t b_pairs[8][4];
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
             nk_e2m1x8_scaled_to_f16x8_ampere_(b[column_tile][chunk],
                                               b_scales[(warp_column + column_tile * 8 + group) * 8 + block],
                                               b_pairs[column_tile]);
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
             unsigned const top = warp_row + row_tile * 16 + group;
             nk_u32_t top_pairs[4], bottom_pairs[4];
             nk_e2m1x8_scaled_to_f16x8_ampere_(a[row_tile][chunk * 2], a_scales[top * 8 + block], top_pairs);
             nk_e2m1x8_scaled_to_f16x8_ampere_(a[row_tile][chunk * 2 + 1], a_scales[(top + 8) * 8 + block],
                                               bottom_pairs);
-#pragma unroll
-            for (unsigned step = 0; step < 2; ++step) {
+#pragma unroll 2
+            for (unsigned step = 0; step != 2; ++step) {
                 nk_u32_t const fragment[4] = {top_pairs[step], bottom_pairs[step], top_pairs[step + 2],
                                               bottom_pairs[step + 2]};
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
+#pragma unroll 8
+                for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
                     nk_mma_f16_ampere_(accumulators[row_tile][column_tile], fragment, b_pairs[column_tile][step],
                                        b_pairs[column_tile][step + 2]);
             }
         }
     }
+}
+
+/** Writes this thread's columns of output row @p row, tile row @p tile_row, from @p half of its row
+ *  tile's @p accumulators, summing in full the products whose scales spread too far apart. */
+NUMKONG_DEVICE void nk_cross_scaled_row_mxfp4_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_scaled_shared_ampere_t const *shared,
+                                                      nk_cross_scaled_factors_cuda_t const *factors,
+                                                      nk_fui32_t const accumulators[8][4], unsigned half, nk_size_t row,
+                                                      unsigned tile_row, nk_size_t first_column) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, quad = lane & 3;
+    unsigned const warp_column = (warp & 1) * 64;
+    nk_size_t const depth = arguments->depth;
+    nk_size_t column_begin, column_end;
+    nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair) {
+            unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_cuda_(accumulators[column_tile][half * 2 + pair].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], 0, 0, factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0)) {
+                dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
 }
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
@@ -2401,8 +2460,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_dia
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_cuda_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const depth = arguments->depth, blocks = depth / 32;
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, warp_row = (warp >> 1) * 64;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last reads of the ring and of the bases must retire before refills.
@@ -2428,8 +2486,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_dia
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 4, 4, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2448,8 +2506,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_dia
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 4, 4, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2460,39 +2518,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_dia
         }
         // Without slabs the rebasing still needs a barrier before other threads' rows read it.
         __syncthreads();
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
                 nk_size_t const row = first_row + tile_row;
                 if (row >= arguments->rows_end) continue;
-                nk_size_t column_begin, column_end;
-                nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,
-                                                 &column_end);
-                nk_f32_t *output = (nk_f32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                    for (unsigned pair = 0; pair < 2; ++pair) {
-                        unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
-                        nk_size_t const column = first_column + tile_column;
-                        if (column < column_begin || column >= column_end) continue;
-                        nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
-                        nk_cross_scaled_wide_cuda_(accumulators[row_tile][column_tile][half * 2 + pair].f,
-                                                   shared.bases[0][tile_row], shared.bases[1][tile_column], 0, 0,
-                                                   &factors, &dot, &a_sumsq, &b_sumsq);
-                        if (nk_cross_scaled_exceeds_simt_(shared.spreads[0][tile_row], shared.spreads[1][tile_column],
-                                                          0)) {
-                            dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
-                                arguments->a + row * arguments->a_stride,
-                                arguments->a_scales + row * arguments->a_scales_stride,
-                                arguments->b + column * arguments->b_stride,
-                                arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
-                            nk_cross_scaled_apply_factors_cuda_(&factors, &dot, &a_sumsq, &b_sumsq);
-                        }
-                        output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
-                    }
+                nk_cross_scaled_row_mxfp4_ampere_(metric, band, arguments, &shared, &factors, accumulators[row_tile],
+                                                  half, row, tile_row, first_column);
             }
     }
 }
@@ -2505,11 +2539,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_ampere_(nk_cross_metric_t metric, nk_dia
  *  widening, as F32 into stage @p stage. */
 NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_ampere_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
                                                             unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned block = 0; block < 2; ++block)
+#pragma unroll 2
+        for (unsigned block = 0; block != 2; ++block)
             shared->scales[stage][side][threadIdx.x][block] = __float_as_uint(
                 nk_relative_ue8m0_to_f32_ampere_(codes[side][block], base) * 256.0f);
     }
@@ -2524,26 +2558,26 @@ NUMKONG_DEVICE void nk_dots_mxfp8e4m3_multiply_ampere_(nk_fui32_t accumulators[4
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
     unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e4m3x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
     }
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         unsigned const top = warp_row + row_tile * 16 + group;
         nk_f32_t const top_scale = __uint_as_float(shared->scales[stage][0][top][sub_slab]);
         nk_f32_t const bottom_scale = __uint_as_float(shared->scales[stage][0][top + 8][sub_slab]);
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e4m3x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_fui32_t partial[4] = {{0}, {0}, {0}, {0}};
             nk_mma_f16_ampere_(partial, first, b_low[column_tile][0], b_high[column_tile][0]);
             nk_mma_f16_ampere_(partial, second, b_low[column_tile][1], b_high[column_tile][1]);
@@ -2564,11 +2598,11 @@ NUMKONG_DEVICE void nk_dots_mxfp8e4m3_multiply_ampere_(nk_fui32_t accumulators[4
  *  widening, as F16 pairs into stage @p stage, for tiles whose rows and columns all fit F16. */
 NUMKONG_DEVICE void nk_cross_scaled_store_narrow_mxfp8e4m3_ampere_(nk_cross_scaled_shared_ampere_t *shared,
                                                                    unsigned stage, unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned block = 0; block < 2; ++block)
+#pragma unroll 2
+        for (unsigned block = 0; block != 2; ++block)
             shared->scales[stage][side][threadIdx.x][block] = __byte_perm(
                 nk_f32_to_f16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][block], base) * 256.0f), 0,
                 0x1010);
@@ -2585,33 +2619,33 @@ NUMKONG_DEVICE void nk_dots_mxfp8e4m3_narrow_multiply_ampere_(nk_fui32_t accumul
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2;
     unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
         nk_u32_t const scale = shared->scales[stage][1][warp_column + column_tile * 8 + group][sub_slab];
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half) {
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half) {
             nk_e4m3x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
             b_low[column_tile][depth_half] = nk_f16x2_multiply_ampere_(b_low[column_tile][depth_half], scale);
             b_high[column_tile][depth_half] = nk_f16x2_multiply_ampere_(b_high[column_tile][depth_half], scale);
         }
     }
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         unsigned const top = warp_row + row_tile * 16 + group;
         nk_u32_t const scales[2] = {shared->scales[stage][0][top][sub_slab],
                                     shared->scales[stage][0][top + 8][sub_slab]};
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment) {
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment) {
             nk_e4m3x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
             a_low[fragment] = nk_f16x2_multiply_ampere_(a_low[fragment], scales[fragment & 1]);
             a_high[fragment] = nk_f16x2_multiply_ampere_(a_high[fragment], scales[fragment & 1]);
         }
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                                b_high[column_tile][0]);
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -2620,14 +2654,48 @@ NUMKONG_DEVICE void nk_dots_mxfp8e4m3_narrow_multiply_ampere_(nk_fui32_t accumul
     }
 }
 
+/** Writes this thread's columns of output row @p row, tile row @p tile_row, from @p half of its row
+ *  tile's @p accumulators, summing in full the products whose scales spread too far apart. */
+NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_scaled_shared_ampere_t const *shared,
+                                                          nk_cross_scaled_factors_cuda_t const *factors,
+                                                          nk_fui32_t const accumulators[8][4], unsigned half,
+                                                          nk_size_t row, unsigned tile_row, nk_size_t first_column) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, quad = lane & 3;
+    unsigned const warp_column = (warp & 1) * 64;
+    nk_size_t const depth = arguments->depth;
+    nk_size_t column_begin, column_end;
+    nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair) {
+            unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_cuda_(accumulators[column_tile][half * 2 + pair].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], 0, 0, factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0)) {
+                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+}
+
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                     nk_cross_tile_arguments_t const *arguments) {
     __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_cuda_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const depth = arguments->depth, blocks = depth / 32;
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, warp_row = (warp >> 1) * 64;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last reads of the ring and of the bases must retire before refills.
@@ -2653,8 +2721,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2673,8 +2741,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2686,39 +2754,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk
         }
         // Without slabs the rebasing still needs a barrier before other threads' rows read it.
         __syncthreads();
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
                 nk_size_t const row = first_row + tile_row;
                 if (row >= arguments->rows_end) continue;
-                nk_size_t column_begin, column_end;
-                nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,
-                                                 &column_end);
-                nk_f32_t *output = (nk_f32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                    for (unsigned pair = 0; pair < 2; ++pair) {
-                        unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
-                        nk_size_t const column = first_column + tile_column;
-                        if (column < column_begin || column >= column_end) continue;
-                        nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
-                        nk_cross_scaled_wide_cuda_(accumulators[row_tile][column_tile][half * 2 + pair].f,
-                                                   shared.bases[0][tile_row], shared.bases[1][tile_column], 0, 0,
-                                                   &factors, &dot, &a_sumsq, &b_sumsq);
-                        if (nk_cross_scaled_exceeds_simt_(shared.spreads[0][tile_row], shared.spreads[1][tile_column],
-                                                          0)) {
-                            dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
-                                arguments->a + row * arguments->a_stride,
-                                arguments->a_scales + row * arguments->a_scales_stride,
-                                arguments->b + column * arguments->b_stride,
-                                arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
-                            nk_cross_scaled_apply_factors_cuda_(&factors, &dot, &a_sumsq, &b_sumsq);
-                        }
-                        output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
-                    }
+                nk_cross_scaled_row_mxfp8e4m3_ampere_(metric, band, arguments, &shared, &factors,
+                                                      accumulators[row_tile], half, row, tile_row, first_column);
             }
     }
 }
@@ -2730,11 +2774,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_ampere_(nk_cross_metric_t metric, nk
  *  stage @p stage. */
 NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_ampere_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
                                                             unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned block = 0; block < 2; ++block)
+#pragma unroll 2
+        for (unsigned block = 0; block != 2; ++block)
             shared->scales[stage][side][threadIdx.x][block] = __float_as_uint(
                 nk_relative_ue8m0_to_f32_ampere_(codes[side][block], base));
     }
@@ -2749,26 +2793,26 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_multiply_ampere_(nk_fui32_t accumulators[4
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
     unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half)
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half)
             nk_e5m2x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
     }
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         unsigned const top = warp_row + row_tile * 16 + group;
         nk_f32_t const top_scale = __uint_as_float(shared->scales[stage][0][top][sub_slab]);
         nk_f32_t const bottom_scale = __uint_as_float(shared->scales[stage][0][top + 8][sub_slab]);
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment)
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment)
             nk_e5m2x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_fui32_t partial[4] = {{0}, {0}, {0}, {0}};
             nk_mma_f16_ampere_(partial, first, b_low[column_tile][0], b_high[column_tile][0]);
             nk_mma_f16_ampere_(partial, second, b_low[column_tile][1], b_high[column_tile][1]);
@@ -2789,11 +2833,11 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_multiply_ampere_(nk_fui32_t accumulators[4
  *  pairs into stage @p stage, for tiles whose rows and columns all fit F16. */
 NUMKONG_DEVICE void nk_cross_scaled_store_narrow_mxfp8e5m2_ampere_(nk_cross_scaled_shared_ampere_t *shared,
                                                                    unsigned stage, unsigned char const codes[2][8]) {
-#pragma unroll
-    for (unsigned side = 0; side < 2; ++side) {
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
         nk_i32_t const base = shared->bases[side][threadIdx.x];
-#pragma unroll
-        for (unsigned block = 0; block < 2; ++block)
+#pragma unroll 2
+        for (unsigned block = 0; block != 2; ++block)
             shared->scales[stage][side][threadIdx.x][block] = __byte_perm(
                 nk_f32_to_f16_bits_ampere_(nk_relative_ue8m0_to_f32_ampere_(codes[side][block], base)), 0, 0x1010);
     }
@@ -2809,33 +2853,33 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_narrow_multiply_ampere_(nk_fui32_t accumul
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2;
     unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
     nk_u32_t b_low[8][2], b_high[8][2];
-#pragma unroll
-    for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
         nk_u32_t const scale = shared->scales[stage][1][warp_column + column_tile * 8 + group][sub_slab];
-#pragma unroll
-        for (unsigned depth_half = 0; depth_half < 2; ++depth_half) {
+#pragma unroll 2
+        for (unsigned depth_half = 0; depth_half != 2; ++depth_half) {
             nk_e5m2x4_to_f16x4_ampere_(b[column_tile][depth_half], &b_low[column_tile][depth_half],
                                        &b_high[column_tile][depth_half]);
             b_low[column_tile][depth_half] = nk_f16x2_multiply_ampere_(b_low[column_tile][depth_half], scale);
             b_high[column_tile][depth_half] = nk_f16x2_multiply_ampere_(b_high[column_tile][depth_half], scale);
         }
     }
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile) {
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) {
         unsigned const top = warp_row + row_tile * 16 + group;
         nk_u32_t const scales[2] = {shared->scales[stage][0][top][sub_slab],
                                     shared->scales[stage][0][top + 8][sub_slab]};
         nk_u32_t a_low[4], a_high[4];
-#pragma unroll
-        for (unsigned fragment = 0; fragment < 4; ++fragment) {
+#pragma unroll 4
+        for (unsigned fragment = 0; fragment != 4; ++fragment) {
             nk_e5m2x4_to_f16x4_ampere_(a[row_tile][fragment], &a_low[fragment], &a_high[fragment]);
             a_low[fragment] = nk_f16x2_multiply_ampere_(a_low[fragment], scales[fragment & 1]);
             a_high[fragment] = nk_f16x2_multiply_ampere_(a_high[fragment], scales[fragment & 1]);
         }
         nk_u32_t const first[4] = {a_low[0], a_low[1], a_high[0], a_high[1]};
         nk_u32_t const second[4] = {a_low[2], a_low[3], a_high[2], a_high[3]};
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 8; ++column_tile) {
+#pragma unroll 8
+        for (unsigned column_tile = 0; column_tile != 8; ++column_tile) {
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], first, b_low[column_tile][0],
                                b_high[column_tile][0]);
             nk_mma_f16_ampere_(accumulators[row_tile][column_tile], second, b_low[column_tile][1],
@@ -2844,14 +2888,48 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_narrow_multiply_ampere_(nk_fui32_t accumul
     }
 }
 
+/** Writes this thread's columns of output row @p row, tile row @p tile_row, from @p half of its row
+ *  tile's @p accumulators, summing in full the products whose scales spread too far apart. */
+NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e5m2_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_scaled_shared_ampere_t const *shared,
+                                                          nk_cross_scaled_factors_cuda_t const *factors,
+                                                          nk_fui32_t const accumulators[8][4], unsigned half,
+                                                          nk_size_t row, unsigned tile_row, nk_size_t first_column) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, quad = lane & 3;
+    unsigned const warp_column = (warp & 1) * 64;
+    nk_size_t const depth = arguments->depth;
+    nk_size_t column_begin, column_end;
+    nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 8
+    for (unsigned column_tile = 0; column_tile != 8; ++column_tile)
+#pragma unroll 2
+        for (unsigned pair = 0; pair != 2; ++pair) {
+            unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_cuda_(accumulators[column_tile][half * 2 + pair].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], 0, 0, factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0)) {
+                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+}
+
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_ampere_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                     nk_cross_tile_arguments_t const *arguments) {
     __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_cuda_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const depth = arguments->depth, blocks = depth / 32;
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
-    unsigned const warp_row = (warp >> 1) * 64, warp_column = (warp & 1) * 64;
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, warp_row = (warp >> 1) * 64;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last reads of the ring and of the bases must retire before refills.
@@ -2877,8 +2955,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_ampere_(nk_cross_metric_t metric, nk
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2897,8 +2975,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_ampere_(nk_cross_metric_t metric, nk
                 // The next slab's codes and scales load while this one multiplies.
                 nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
-#pragma unroll
-                for (unsigned sub_slab = 0; sub_slab < 2; ++sub_slab) {
+#pragma unroll 2
+                for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
                     nk_u32_t a_fragments[4][4], b_fragments[8][2];
                     nk_cross_load_fragments_ampere_(shared.codes[stage][0], shared.codes[stage][1], sub_slab,
                                                     a_fragments, b_fragments);
@@ -2910,39 +2988,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_ampere_(nk_cross_metric_t metric, nk
         }
         // Without slabs the rebasing still needs a barrier before other threads' rows read it.
         __syncthreads();
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
                 unsigned const tile_row = warp_row + row_tile * 16 + half * 8 + group;
                 nk_size_t const row = first_row + tile_row;
                 if (row >= arguments->rows_end) continue;
-                nk_size_t column_begin, column_end;
-                nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,
-                                                 &column_end);
-                nk_f32_t *output = (nk_f32_t *)((unsigned char *)arguments->c + row * arguments->c_stride);
-#pragma unroll
-                for (unsigned column_tile = 0; column_tile < 8; ++column_tile)
-#pragma unroll
-                    for (unsigned pair = 0; pair < 2; ++pair) {
-                        unsigned const tile_column = warp_column + column_tile * 8 + quad * 2 + pair;
-                        nk_size_t const column = first_column + tile_column;
-                        if (column < column_begin || column >= column_end) continue;
-                        nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
-                        nk_cross_scaled_wide_cuda_(accumulators[row_tile][column_tile][half * 2 + pair].f,
-                                                   shared.bases[0][tile_row], shared.bases[1][tile_column], 0, 0,
-                                                   &factors, &dot, &a_sumsq, &b_sumsq);
-                        if (nk_cross_scaled_exceeds_simt_(shared.spreads[0][tile_row], shared.spreads[1][tile_column],
-                                                          0)) {
-                            dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
-                                arguments->a + row * arguments->a_stride,
-                                arguments->a_scales + row * arguments->a_scales_stride,
-                                arguments->b + column * arguments->b_stride,
-                                arguments->b_scales + column * arguments->b_scales_stride, depth, &a_sumsq, &b_sumsq);
-                            nk_cross_scaled_apply_factors_cuda_(&factors, &dot, &a_sumsq, &b_sumsq);
-                        }
-                        output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
-                    }
+                nk_cross_scaled_row_mxfp8e5m2_ampere_(metric, band, arguments, &shared, &factors,
+                                                      accumulators[row_tile], half, row, tile_row, first_column);
             }
     }
 }

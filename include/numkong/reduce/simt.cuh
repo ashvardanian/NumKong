@@ -121,7 +121,7 @@ NUMKONG_DEVICE nk_u64_t nk_reduce_raw_simt_(nk_dtype_t dtype, nk_reduce_argument
  *  @c nk_reduce_batch_simt_k of them, before any is used, keeping them all in flight. */
 NUMKONG_DEVICE void nk_reduce_batch_simt_(nk_dtype_t dtype, nk_reduce_arguments_t const *arguments, nk_size_t first,
                                           nk_size_t step, nk_size_t limit, nk_u64_t *raws) {
-#pragma unroll
+#pragma unroll nk_reduce_batch_simt_k
     for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot)
         raws[slot] = first + slot * step < limit ? nk_reduce_raw_simt_(dtype, arguments, first + slot * step) : 0;
 }
@@ -229,10 +229,10 @@ NUMKONG_DEVICE void nk_reduce_minmax_simt_(nk_dtype_t dtype, nk_reduce_arguments
          first += nk_reduce_lanes_simt_() * nk_reduce_batch_simt_k) {
         nk_u64_t raws[nk_reduce_batch_simt_k];
         nk_reduce_batch_simt_(dtype, arguments, first, nk_reduce_lanes_simt_(), arguments->count, raws);
-#pragma unroll
+#pragma unroll nk_reduce_batch_simt_k
         for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) {
             nk_size_t const index = first + slot * nk_reduce_lanes_simt_();
-            if (index >= arguments->count) break;
+            if (index >= arguments->count) continue;
             if (!nk_reduce_order_simt_(dtype, raws[slot], &key)) continue;
             if (state.min_index == NUMKONG_SIZE_MAX || key < state.min_key)
                 state.min_key = key, state.min_index = index;
@@ -486,51 +486,53 @@ NUMKONG_DEVICE void nk_reduce_moments_finish_bf16_simt_(nk_reduce_arguments_t co
  *  @p load_and_convert, and adds them to its @c nk_reduce_<accumulator>_moments_t , which the
  *  block merges in shared memory before thread 0 adds it to the outputs. A non-null
  *  @p finish_kernel, BF16's alone, runs as one block after the grid. */
-#define nk_define_reduce_moments_simt_(input_type, input_value_type, dimensions_per_value, accumulator, sum_type, \
-                                       sumsq_type, isa_suffix, vendor, load_and_convert, finish_kernel)           \
-    static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                         \
-        nk_reduce_moments_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                \
-        __shared__ nk_reduce_##accumulator##_moments_t states[nk_reduce_threads_simt_k];                          \
-        nk_reduce_##accumulator##_moments_t state = {0};                                                          \
-        nk_size_t const lanes = nk_reduce_lanes_simt_();                                                          \
-        nk_size_t const values = nk_size_divide_round_up_(arguments.count, dimensions_per_value);                 \
-        for (nk_size_t first = nk_reduce_lane_simt_(); first < values; first += lanes * nk_reduce_batch_simt_k) { \
-            nk_##input_value_type##_t batch[nk_reduce_batch_simt_k];                                              \
-            _Pragma("unroll") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) {                   \
-                if (first + slot * lanes >= values) break;                                                        \
-                unsigned char const *address = arguments.data + (first + slot * lanes) * arguments.stride;        \
-                if (arguments.aligned) batch[slot] = *(nk_##input_value_type##_t const *)address;                 \
-                else nk_reduce_copy_simt_(batch + slot, address, sizeof(*batch));                                 \
-            }                                                                                                     \
-            _Pragma("unroll") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) {                   \
-                nk_size_t const index = first + slot * lanes;                                                     \
-                nk_##sum_type##_t dimensions[dimensions_per_value];                                               \
-                if (index >= values) break;                                                                       \
-                load_and_convert(batch + slot, dimensions);                                                       \
-                _Pragma("unroll") for (unsigned dimension = 0; dimension != dimensions_per_value; ++dimension) {  \
-                    if (index * dimensions_per_value + dimension < arguments.count)                               \
-                        nk_reduce_##accumulator##_moments_add_simt_(&state, dimensions[dimension]);               \
-                }                                                                                                 \
-            }                                                                                                     \
-        }                                                                                                         \
-        states[threadIdx.x] = state;                                                                              \
-        __syncthreads();                                                                                          \
-        for (unsigned half = blockDim.x / 2; half; half >>= 1) {                                                  \
-            if (threadIdx.x < half)                                                                               \
-                nk_reduce_##accumulator##_moments_merge_simt_(&states[threadIdx.x], &states[threadIdx.x + half]); \
-            __syncthreads();                                                                                      \
-        }                                                                                                         \
-        if (threadIdx.x) return;                                                                                  \
-        nk_reduce_##accumulator##_moments_store_simt_(&states[0], &arguments);                                    \
-    }                                                                                                             \
-    NUMKONG_API nk_status_t nk_reduce_moments_##input_type##_##isa_suffix(                                        \
-        nk_##input_value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##sum_type##_t *sum,         \
-        nk_##sumsq_type##_t *sumsq, nk_stream_t stream) {                                                         \
-        return nk_reduce_moments_launch_##vendor##_(                                                              \
-            (void const *)&nk_reduce_moments_##input_type##_##isa_suffix##_kernel_, finish_kernel,                \
-            nk_reduce_arguments_simt_(sizeof(nk_##input_value_type##_t), data, count, stride, sum, NUMKONG_NULL,  \
-                                      sumsq, NUMKONG_NULL),                                                       \
-            sizeof(nk_##sum_type##_t), sizeof(nk_##sumsq_type##_t), stream);                                      \
+#define nk_define_reduce_moments_simt_(input_type, input_value_type, dimensions_per_value, accumulator, sum_type,      \
+                                       sumsq_type, isa_suffix, vendor, load_and_convert, finish_kernel)                \
+    static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                              \
+        nk_reduce_moments_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                     \
+        __shared__ nk_reduce_##accumulator##_moments_t states[nk_reduce_threads_simt_k];                               \
+        nk_reduce_##accumulator##_moments_t state = {0};                                                               \
+        nk_size_t const lanes = nk_reduce_lanes_simt_();                                                               \
+        nk_size_t const values = nk_size_divide_round_up_(arguments.count, dimensions_per_value);                      \
+        unsigned const value_dimensions = dimensions_per_value;                                                        \
+        for (nk_size_t first = nk_reduce_lane_simt_(); first < values; first += lanes * nk_reduce_batch_simt_k) {      \
+            nk_##input_value_type##_t batch[nk_reduce_batch_simt_k];                                                   \
+            _Pragma("unroll nk_reduce_batch_simt_k") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) { \
+                if (first + slot * lanes >= values) continue;                                                          \
+                nk_byte_t const *address = arguments.data + (first + slot * lanes) * arguments.stride;                 \
+                if (arguments.aligned) batch[slot] = *(nk_##input_value_type##_t const *)address;                      \
+                else nk_reduce_copy_simt_(batch + slot, address, sizeof(*batch));                                      \
+            }                                                                                                          \
+            _Pragma("unroll nk_reduce_batch_simt_k") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) { \
+                nk_size_t const index = first + slot * lanes;                                                          \
+                nk_##sum_type##_t dimensions[dimensions_per_value];                                                    \
+                if (index >= values) continue;                                                                         \
+                load_and_convert(batch + slot, dimensions);                                                            \
+                _Pragma("unroll value_dimensions") for (unsigned dimension = 0; dimension != value_dimensions;         \
+                                                        ++dimension) {                                                 \
+                    if (index * dimensions_per_value + dimension < arguments.count)                                    \
+                        nk_reduce_##accumulator##_moments_add_simt_(&state, dimensions[dimension]);                    \
+                }                                                                                                      \
+            }                                                                                                          \
+        }                                                                                                              \
+        states[threadIdx.x] = state;                                                                                   \
+        __syncthreads();                                                                                               \
+        for (unsigned half = blockDim.x / 2; half; half >>= 1) {                                                       \
+            if (threadIdx.x < half)                                                                                    \
+                nk_reduce_##accumulator##_moments_merge_simt_(&states[threadIdx.x], &states[threadIdx.x + half]);      \
+            __syncthreads();                                                                                           \
+        }                                                                                                              \
+        if (threadIdx.x) return;                                                                                       \
+        nk_reduce_##accumulator##_moments_store_simt_(&states[0], &arguments);                                         \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_reduce_moments_##input_type##_##isa_suffix(                                             \
+        nk_##input_value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##sum_type##_t *sum,              \
+        nk_##sumsq_type##_t *sumsq, nk_stream_t stream) {                                                              \
+        return nk_reduce_moments_launch_##vendor##_(                                                                   \
+            (void const *)&nk_reduce_moments_##input_type##_##isa_suffix##_kernel_, finish_kernel,                     \
+            nk_reduce_arguments_simt_(sizeof(nk_##input_value_type##_t), data, count, stride, sum, NUMKONG_NULL,       \
+                                      sumsq, NUMKONG_NULL),                                                            \
+            sizeof(nk_##sum_type##_t), sizeof(nk_##sumsq_type##_t), stream);                                           \
     }
 
 /** Generates the entry point and the min/max and finishing kernels of @p input_type for

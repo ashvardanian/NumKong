@@ -44,8 +44,8 @@ NUMKONG_DEVICE nk_i32x4_cdna3_t nk_i32x4_load_cdna4_(nk_u32_t const words[4]) {
 /** Up to 8 words of Float8, Float6 or Float4 codes; the MFMA reads as many as the format needs. */
 NUMKONG_DEVICE nk_i32x8_cdna4_t nk_i32x8_load_cdna4_(nk_u32_t const *words, unsigned count) {
     nk_i32x8_cdna4_t vector = {0, 0, 0, 0, 0, 0, 0, 0};
-#pragma unroll
-    for (unsigned index = 0; index < 8; ++index)
+#pragma unroll 8
+    for (unsigned index = 0; index != 8; ++index)
         if (index < count) vector[index] = (int)words[index];
     return vector;
 }
@@ -122,10 +122,10 @@ NUMKONG_DEVICE nk_u32_t nk_b8x4_to_b6x4_cdna4_(nk_u32_t codes) {
 /** Thirty-two 6-bit codes, one per byte, as the 192-bit stream a Float6 MFMA operand holds. */
 NUMKONG_DEVICE void nk_b8x32_to_b6x32_cdna4_(nk_u32_t const codes[8], nk_u32_t packed[6]) {
     nk_u32_t dense[8];
-#pragma unroll
-    for (unsigned word = 0; word < 8; ++word) dense[word] = nk_b8x4_to_b6x4_cdna4_(codes[word]);
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 8
+    for (unsigned word = 0; word != 8; ++word) dense[word] = nk_b8x4_to_b6x4_cdna4_(codes[word]);
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
         nk_u32_t const *quad = dense + half * 4;
         packed[half * 3 + 0] = quad[0] | (quad[1] << 24);
         packed[half * 3 + 1] = (quad[1] >> 8) | (quad[2] << 16);
@@ -140,8 +140,8 @@ NUMKONG_DEVICE void nk_b8x32_to_b6x32_cdna4_(nk_u32_t const codes[8], nk_u32_t p
 #pragma region Norms
 
 NUMKONG_DEVICE void nk_e5m2_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned byte = 0; byte < 16; ++byte) {
+#pragma unroll 16
+    for (unsigned byte = 0; byte != 16; ++byte) {
         nk_e5m2_t const code = (nk_e5m2_t)(words[byte / 4] >> (byte % 4 * 8));
         nk_f32_t value;
         nk_e5m2_to_f32_simt_(&code, &value);
@@ -150,8 +150,8 @@ NUMKONG_DEVICE void nk_e5m2_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t
 }
 
 NUMKONG_DEVICE void nk_e4m3_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned byte = 0; byte < 16; ++byte) {
+#pragma unroll 16
+    for (unsigned byte = 0; byte != 16; ++byte) {
         nk_u32_t const code = (words[byte / 4] >> (byte % 4 * 8)) & 0xFFu;
         // S.1111.111 is E4M3's NaN, which the F16 widening would read as 480.
         nk_f32_t const value = (code & 0x7Fu) == 0x7Fu ? __int_as_float(0x7FC00000) : nk_e4m3_to_scaled_f32_simt_(code);
@@ -160,16 +160,16 @@ NUMKONG_DEVICE void nk_e4m3_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t
 }
 
 NUMKONG_DEVICE void nk_e3m2_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned byte = 0; byte < 16; ++byte) {
+#pragma unroll 16
+    for (unsigned byte = 0; byte != 16; ++byte) {
         nk_f32_t const value = nk_e3m2_to_scaled_f32_simt_((words[byte / 4] >> (byte % 4 * 8)) & 0xFFu);
         *real_sum = __fmaf_rn(value, value, *real_sum);
     }
 }
 
 NUMKONG_DEVICE void nk_e2m3_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t const magnitudes = nk_e2m3x4_to_u8x4_magnitudes_simt_(words[word]);
         *integer_sum = nk_dot_u8x4_rocm_(magnitudes, magnitudes, *integer_sum);
     }
@@ -177,8 +177,8 @@ NUMKONG_DEVICE void nk_e2m3_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t
 
 NUMKONG_DEVICE void nk_e2m1_norm_update_cdna4_(nk_u32_t const words[4], nk_u32_t *integer_sum, nk_f32_t *real_sum) {
     // Squares of twice each magnitude, {0, 1, 4, 9, 16, 36, 64, 144}, 4 nibbles a lookup.
-#pragma unroll
-    for (unsigned word = 0; word < 4; ++word) {
+#pragma unroll 4
+    for (unsigned word = 0; word != 4; ++word) {
         nk_u32_t const low = nk_byte_permute_rocm_(0x90402410u, 0x09040100u, words[word] & 0x07070707u);
         nk_u32_t const high = nk_byte_permute_rocm_(0x90402410u, 0x09040100u, (words[word] >> 4) & 0x07070707u);
         *integer_sum = nk_dot_u8x4_rocm_(low, 0x01010101u, *integer_sum);
@@ -191,10 +191,10 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e5m2_cdna4_(int row_squares, int column
                                                      uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                      nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
-#pragma unroll
-    for (unsigned operand = 0; operand < 2; ++operand)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll 2
+    for (unsigned operand = 0; operand != 2; ++operand)
+#pragma unroll nk_cross_loads_cdna3_k
+        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -206,10 +206,10 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e4m3_cdna4_(int row_squares, int column
                                                      uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                      nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
-#pragma unroll
-    for (unsigned operand = 0; operand < 2; ++operand)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll 2
+    for (unsigned operand = 0; operand != 2; ++operand)
+#pragma unroll nk_cross_loads_cdna3_k
+        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -221,10 +221,10 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e3m2_cdna4_(int row_squares, int column
                                                      uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                      nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
-#pragma unroll
-    for (unsigned operand = 0; operand < 2; ++operand)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll 2
+    for (unsigned operand = 0; operand != 2; ++operand)
+#pragma unroll nk_cross_loads_cdna3_k
+        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -236,10 +236,10 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e2m3_cdna4_(int row_squares, int column
                                                      uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                      nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
-#pragma unroll
-    for (unsigned operand = 0; operand < 2; ++operand)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll 2
+    for (unsigned operand = 0; operand != 2; ++operand)
+#pragma unroll nk_cross_loads_cdna3_k
+        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -251,10 +251,10 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e2m1_cdna4_(int row_squares, int column
                                                      uint4 const chunks[2][nk_cross_loads_cdna3_k],
                                                      nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
-#pragma unroll
-    for (unsigned operand = 0; operand < 2; ++operand)
-#pragma unroll
-        for (unsigned step = 0; step < nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll 2
+    for (unsigned operand = 0; operand != 2; ++operand)
+#pragma unroll nk_cross_loads_cdna3_k
+        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -271,92 +271,92 @@ NUMKONG_DEVICE void nk_cross_stage_norms_e2m1_cdna4_(int row_squares, int column
 
 NUMKONG_DEVICE void nk_dots_bf16_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half)
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_bf16_cdna4_(accumulators[row_tile][column_tile], a[row_tile] + half * 4,
                                     b[column_tile] + half * 4);
 }
 
 NUMKONG_DEVICE void nk_dots_f16_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                 nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half)
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_f16_cdna4_(accumulators[row_tile][column_tile], a[row_tile] + half * 4,
                                    b[column_tile] + half * 4);
 }
 
 NUMKONG_DEVICE void nk_dots_e5m2_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
             nk_mfma_e5m2_cdna4_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile]);
 }
 
 NUMKONG_DEVICE void nk_dots_e4m3_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
             nk_mfma_e4m3_cdna4_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile]);
 }
 
 NUMKONG_DEVICE void nk_dots_e3m2_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
     nk_u32_t a_packed[4][6], b_packed[4][6];
-#pragma unroll
-    for (unsigned tile = 0; tile < 4; ++tile)
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile)
         nk_b8x32_to_b6x32_cdna4_(a[tile], a_packed[tile]), nk_b8x32_to_b6x32_cdna4_(b[tile], b_packed[tile]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
             nk_mfma_e3m2_cdna4_(accumulators[row_tile][column_tile], a_packed[row_tile], b_packed[column_tile]);
 }
 
 NUMKONG_DEVICE void nk_dots_e2m3_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
     nk_u32_t a_packed[4][6], b_packed[4][6];
-#pragma unroll
-    for (unsigned tile = 0; tile < 4; ++tile)
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile)
         nk_b8x32_to_b6x32_cdna4_(a[tile], a_packed[tile]), nk_b8x32_to_b6x32_cdna4_(b[tile], b_packed[tile]);
-#pragma unroll
-    for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-        for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
             nk_mfma_e2m3_cdna4_(accumulators[row_tile][column_tile], a_packed[row_tile], b_packed[column_tile]);
 }
 
 NUMKONG_DEVICE void nk_dots_e2m1_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half)
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_e2m1_cdna4_(accumulators[row_tile][column_tile], a[row_tile] + half * 4,
                                     b[column_tile] + half * 4);
 }
 
 NUMKONG_DEVICE void nk_dots_i8_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half)
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_i8_cdna4_(accumulators[row_tile][column_tile], a[row_tile] + half * 4,
                                   b[column_tile] + half * 4);
 }
@@ -364,19 +364,19 @@ NUMKONG_DEVICE void nk_dots_i8_multiply_cdna4_(nk_fui32_t accumulators[4][4][4],
 /** U8 codes offset by −128 into I8 by flipping each byte's top bit, which the epilogue undoes. */
 NUMKONG_DEVICE void nk_dots_u8_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned half = 0; half < 2; ++half) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
         nk_u32_t a_offset[4][4], b_offset[4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 4; ++tile)
-#pragma unroll
-            for (unsigned word = 0; word < 4; ++word)
+#pragma unroll 4
+        for (unsigned tile = 0; tile != 4; ++tile)
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word)
                 a_offset[tile][word] = a[tile][half * 4 + word] ^ 0x80808080u,
                 b_offset[tile][word] = b[tile][half * 4 + word] ^ 0x80808080u;
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_i8_cdna4_(accumulators[row_tile][column_tile], a_offset[row_tile], b_offset[column_tile]);
     }
 }
@@ -384,20 +384,20 @@ NUMKONG_DEVICE void nk_dots_u8_multiply_cdna4_(nk_fui32_t accumulators[4][4][4],
 /** Widens nibble fragments into I8, 2 words of nibbles becoming the 4 words of one MFMA. */
 NUMKONG_DEVICE void nk_dots_i4_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned step = 0; step < 4; ++step) {
+#pragma unroll 4
+    for (unsigned step = 0; step != 4; ++step) {
         nk_u32_t a_widened[4][4], b_widened[4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 4; ++tile) {
+#pragma unroll 4
+        for (unsigned tile = 0; tile != 4; ++tile) {
             nk_i4x8_to_i8x8_simt_(a[tile][step * 2], &a_widened[tile][0], &a_widened[tile][1]);
             nk_i4x8_to_i8x8_simt_(a[tile][step * 2 + 1], &a_widened[tile][2], &a_widened[tile][3]);
             nk_i4x8_to_i8x8_simt_(b[tile][step * 2], &b_widened[tile][0], &b_widened[tile][1]);
             nk_i4x8_to_i8x8_simt_(b[tile][step * 2 + 1], &b_widened[tile][2], &b_widened[tile][3]);
         }
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_i8_cdna4_(accumulators[row_tile][column_tile], a_widened[row_tile], b_widened[column_tile]);
     }
 }
@@ -405,20 +405,20 @@ NUMKONG_DEVICE void nk_dots_i4_multiply_cdna4_(nk_fui32_t accumulators[4][4][4],
 /** Widens nibble fragments into I8, 2 words of nibbles becoming the 4 words of one MFMA. */
 NUMKONG_DEVICE void nk_dots_u4_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
-#pragma unroll
-    for (unsigned step = 0; step < 4; ++step) {
+#pragma unroll 4
+    for (unsigned step = 0; step != 4; ++step) {
         nk_u32_t a_widened[4][4], b_widened[4][4];
-#pragma unroll
-        for (unsigned tile = 0; tile < 4; ++tile) {
+#pragma unroll 4
+        for (unsigned tile = 0; tile != 4; ++tile) {
             nk_u4x8_to_u8x8_simt_(a[tile][step * 2], &a_widened[tile][0], &a_widened[tile][1]);
             nk_u4x8_to_u8x8_simt_(a[tile][step * 2 + 1], &a_widened[tile][2], &a_widened[tile][3]);
             nk_u4x8_to_u8x8_simt_(b[tile][step * 2], &b_widened[tile][0], &b_widened[tile][1]);
             nk_u4x8_to_u8x8_simt_(b[tile][step * 2 + 1], &b_widened[tile][2], &b_widened[tile][3]);
         }
-#pragma unroll
-        for (unsigned row_tile = 0; row_tile < 4; ++row_tile)
-#pragma unroll
-            for (unsigned column_tile = 0; column_tile < 4; ++column_tile)
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
                 nk_mfma_i8_cdna4_(accumulators[row_tile][column_tile], a_widened[row_tile], b_widened[column_tile]);
     }
 }

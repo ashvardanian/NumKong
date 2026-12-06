@@ -651,8 +651,8 @@ inline void nk_attention_rescale_metal_(thread float &maximum, float panel_maxim
                                         thread float *values) {
     float const correction = maximum == panel_maximum ? 1 : nk_exp2_metal_(maximum - panel_maximum);
     maximum = panel_maximum, sum *= correction;
-#pragma unroll
-    for (uint index = 0; index < 8; ++index) values[index] *= correction;
+#pragma unroll 8
+    for (uint index = 0; index != 8; ++index) values[index] *= correction;
 }
 
 /** Publishes a row's weight @p sum and the lane's @p values to the four simdgroups sharing it, and
@@ -1129,7 +1129,7 @@ nk_define_attention_pack_metal_(mxfp8e5m2, metal, e5m2, 1, 32, ue8m0, bf16)
     inline float nk_attention_cached_score_##input_type##_metal_(thread float const *query, device uchar const *keys,  \
                                                                  uint depth, uint lane) {                              \
         _Pragma("clang fp contract(off) reassociate(off)") float sum = 0;                                              \
-        _Pragma("unroll") for (uint index = 0; index < 8; ++index) {                                                   \
+        _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                                \
             uint const channel = lane + index * 32;                                                                    \
             if (channel < depth) sum = fma(query[index], float(plane_load(keys, channel)), sum);                       \
         }                                                                                                              \
@@ -1138,7 +1138,7 @@ nk_define_attention_pack_metal_(mxfp8e5m2, metal, e5m2, 1, 32, ue8m0, bf16)
     inline void nk_attention_cache_query_##input_type##_metal_(                                                        \
         thread nk_attention_query_##query_kind##_metal_t const &query, uint depth, uint lane,                          \
         thread float *query_values) {                                                                                  \
-        _Pragma("unroll") for (uint index = 0; index < 8; ++index) {                                                   \
+        _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                                \
             uint const channel = lane + index * 32;                                                                    \
             if (channel < depth) query_values[index] = query_load(query, channel);                                     \
         }                                                                                                              \
@@ -1166,7 +1166,7 @@ nk_define_attention_pack_metal_(mxfp8e5m2, metal, e5m2, 1, 32, ue8m0, bf16)
             float const weight = nk_attention_weight_##weights_kind##_metal_(scratch[key], maximum);                   \
             sum += weight;                                                                                             \
             device uchar const *value_row = value_rows + key * row_bytes;                                              \
-            _Pragma("unroll") for (uint index = 0; index < 8; ++index) {                                               \
+            _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                            \
                 uint const channel = lane + index * 32;                                                                \
                 if (channel < depth)                                                                                   \
                     values[index] = fma(weight, float(plane_load(value_row, channel)), values[index]);                 \
@@ -1190,7 +1190,7 @@ nk_define_attention_pack_metal_(mxfp8e5m2, metal, e5m2, 1, 32, ue8m0, bf16)
     inline void nk_attention_write_row_##input_type##_metal_(                                                          \
         thread nk_attention_query_##query_kind##_metal_t const &query, thread float const *values,                     \
         device float *destination, float inverse, uint depth, uint lane) {                                             \
-        _Pragma("unroll") for (uint index = 0; index < 8; ++index) {                                                   \
+        _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                                \
             uint const channel = lane + index * 32;                                                                    \
             if (channel < depth)                                                                                       \
                 destination[channel] = nk_attention_output_##query_kind##_metal_(query, values[index] * inverse);      \
@@ -1761,12 +1761,13 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
         threadgroup nk_attention_stage_##stage_kind##_metal_t *right, threadgroup float *scores,                       \
         threadgroup float const *corrections, uint thread_index, uint warp) {                                          \
         if (nk_attention_outputs_##plane_type##_##isa##_(output, work, a, key_first, left, corrections)) return;       \
-        _Pragma("unroll") for (uint depth_first = 0; depth_first < 128; depth_first += 32) {                           \
+        _Pragma("unroll 4") for (uint depth_chunk = 0; depth_chunk != 4; ++depth_chunk) {                              \
+            uint const depth_first = depth_chunk * 32;                                                                 \
             if (depth_first >= a.depth) continue;                                                                      \
             nk_attention_values_##plane_type##_##isa##_(work, a, key_first, depth_first, left, right, scores,          \
                                                         thread_index, warp);                                           \
-            _Pragma("unroll") for (uint index = 0; index < 8; ++index) {                                               \
-                uint const cell = thread_index + index * 128, slot = depth_first / 32 * 8 + index;                     \
+            _Pragma("unroll 8") for (uint index = 0; index != 8; ++index) {                                            \
+                uint const cell = thread_index + index * 128, slot = depth_chunk * 8 + index;                          \
                 output[slot] = output[slot] * corrections[cell / 32] + scores[cell];                                   \
             }                                                                                                          \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
@@ -1841,7 +1842,7 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
                                                                      thread_index, warp);                              \
         }                                                                                                              \
         if (resident) {                                                                                                \
-            _Pragma("unroll") for (uint slot = 0; slot < 32; ++slot) {                                                 \
+            _Pragma("unroll 32") for (uint slot = 0; slot != 32; ++slot) {                                             \
                 uint row, channel;                                                                                     \
                 if (!nk_attention_cell_##plane_type##_##isa##_(a, slot, thread_index, row, channel)) continue;         \
                 uint const local = row_first + row;                                                                    \
@@ -2193,19 +2194,19 @@ inline void nk_attention_backward_stage_key_row_metal_(
     }
 }
 
-/** Q · K and dO · V of a staged row against a key and value a simdgroup holds in registers. */
-inline float2 nk_attention_backward_cached_dots_metal_(threadgroup float const *query_tile,
-                                                       threadgroup float const *gradient_tile,
-                                                       thread float const *key_cached, thread float const *value_cached,
+/** Q · K and dO · V of two staged rows against the two a simdgroup holds in registers, x pairing
+ *  @p x_tile with @p x_cached and y @p y_tile with @p y_cached: a query row and its output gradient
+ *  against a key and value, or a key and value against a query row and its output gradient. */
+inline float2 nk_attention_backward_cached_dots_metal_(threadgroup float const *x_tile, threadgroup float const *y_tile,
+                                                       thread float const *x_cached, thread float const *y_cached,
                                                        uint depth, uint lane) {
 #pragma clang fp contract(off) reassociate(off)
     float2 dots = 0;
-#pragma unroll
-    for (uint index = 0; index < 8; ++index) {
+#pragma unroll 8
+    for (uint index = 0; index != 8; ++index) {
         uint const channel = lane + index * 32;
         if (channel < depth)
-            dots = fma(float2(query_tile[channel], gradient_tile[channel]),
-                       float2(key_cached[index], value_cached[index]), dots);
+            dots = fma(float2(x_tile[channel], y_tile[channel]), float2(x_cached[index], y_cached[index]), dots);
     }
     return dots;
 }
@@ -2230,13 +2231,24 @@ inline void nk_attention_backward_cached_sums_metal_(float weight, float score_g
                                                      threadgroup float const *gradient_tile, uint depth, uint lane,
                                                      thread float *key_sums, thread float *value_sums) {
 #pragma clang fp contract(off) reassociate(off)
-#pragma unroll
-    for (uint index = 0; index < 8; ++index) {
+#pragma unroll 8
+    for (uint index = 0; index != 8; ++index) {
         uint const channel = lane + index * 32;
         if (channel < depth) {
             value_sums[index] = fma(weight, gradient_tile[channel], value_sums[index]);
             key_sums[index] = fma(score_gradient, query_tile[channel], key_sums[index]);
         }
+    }
+}
+
+/** Adds dQ += dS · K of a staged key into the sums a simdgroup holds in registers. */
+inline void nk_attention_backward_cached_query_sums_metal_(float score_gradient, threadgroup float const *key_tile,
+                                                           uint depth, uint lane, thread float *query_sums) {
+#pragma clang fp contract(off) reassociate(off)
+#pragma unroll 8
+    for (uint index = 0; index != 8; ++index) {
+        uint const channel = lane + index * 32;
+        if (channel < depth) query_sums[index] = fma(score_gradient, key_tile[channel], query_sums[index]);
     }
 }
 
@@ -2335,8 +2347,8 @@ inline void nk_attention_backward_keys_bf16_metal_(device uchar const *queries, 
             device float *value_gradient_row = (device float *)(value_gradient + gradient_offset);
             float key_cached[8] = {0}, value_cached[8] = {0}, key_sums[8] = {0}, value_sums[8] = {0};
             if (resident) {
-#pragma unroll
-                for (uint index = 0; index < 8; ++index) {
+#pragma unroll 8
+                for (uint index = 0; index != 8; ++index) {
                     uint const channel = lane + index * 32;
                     if (live && channel < depth) {
                         key_cached[index] = nk::bf16_t::load(key, channel);
@@ -2363,8 +2375,8 @@ inline void nk_attention_backward_keys_bf16_metal_(device uchar const *queries, 
                 threadgroup_barrier(mem_flags::mem_threadgroup);
             }
             if (resident) {
-#pragma unroll
-                for (uint index = 0; index < 8; ++index) {
+#pragma unroll 8
+                for (uint index = 0; index != 8; ++index) {
                     uint const channel = lane + index * 32;
                     if (live && channel < depth) {
                         key_gradient_row[channel] = key_sums[index];
@@ -2373,6 +2385,37 @@ inline void nk_attention_backward_keys_bf16_metal_(device uchar const *queries, 
                 }
             }
         }
+    }
+}
+
+/** Stages the K and V rows from @p panel_begin to @p panel_end eight at a time and adds each key
+ *  from @p begin to @p end against the query row a simdgroup holds in registers: P = 2^(score₂ −
+ *  lse₂) and dS = P · (dO · V − D) · scale, then dQ += dS · K into @p query_sums. */
+inline void nk_attention_backward_add_query_keys_metal_(
+    thread nk_attention_work_metal_t const &work, constant nk_attention_backward_arguments_metal_t &b, ulong row_bytes,
+    ulong panel_begin, ulong panel_end, ulong begin, ulong end, float dot, float log_sum_exp2,
+    thread float const *query_cached, thread float const *gradient_cached, thread float *query_sums,
+    threadgroup float *keys_tile, threadgroup float *values_tile, uint warp, uint lane) {
+#pragma clang fp contract(off) reassociate(off)
+    uint const depth = uint(b.attention.depth);
+    for (ulong panel = panel_begin; panel < panel_end; panel += 8) {
+        device uchar const *key = work.keys + (panel + warp) * row_bytes;
+        device uchar const *value = work.values + (panel + warp) * row_bytes;
+        for (uint channel = lane; panel + warp < panel_end && channel < depth; channel += 32) {
+            keys_tile[warp * 256 + channel] = nk::bf16_t::load(key, channel);
+            values_tile[warp * 256 + channel] = nk::bf16_t::load(value, channel);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint staged = 0; begin < end && staged < 8; ++staged) {
+            if (panel + staged < begin || panel + staged >= end) continue;
+            threadgroup float const *key_tile = keys_tile + staged * 256;
+            float2 const dots = simd_sum(nk_attention_backward_cached_dots_metal_(
+                key_tile, values_tile + staged * 256, query_cached, gradient_cached, depth, lane));
+            float const weight = nk_exp2_metal_(dots.x * b.attention.scale2 - log_sum_exp2);
+            float const score_gradient = weight * (dots.y - dot) * b.scale;
+            nk_attention_backward_cached_query_sums_metal_(score_gradient, key_tile, depth, lane, query_sums);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 }
 
@@ -2420,8 +2463,8 @@ inline void nk_attention_backward_queries_bf16_metal_(device uchar const *querie
             }
             if (resident) {
                 float query_cached[8] = {0}, gradient_cached[8] = {0}, sums[8] = {0};
-#pragma unroll
-                for (uint index = 0; index < 8; ++index) {
+#pragma unroll 8
+                for (uint index = 0; index != 8; ++index) {
                     uint const channel = lane + index * 32;
                     if (live && channel < depth) {
                         query_cached[index] = nk::bf16_t::load(query, channel);
@@ -2432,39 +2475,11 @@ inline void nk_attention_backward_queries_bf16_metal_(device uchar const *querie
                 nk_attention_tile_keys_metal_(a, work.first_position + long(block / group_size),
                                               work.first_position + long((min(block + 8, entries) - 1) / group_size),
                                               work.length, panel_begin, panel_end);
-                for (ulong panel = panel_begin; panel < panel_end; panel += 8) {
-                    device uchar const *key = work.keys + (panel + warp) * row_bytes;
-                    device uchar const *value = work.values + (panel + warp) * row_bytes;
-                    for (uint channel = lane; panel + warp < panel_end && channel < depth; channel += 32) {
-                        keys_tile[warp * 256 + channel] = nk::bf16_t::load(key, channel);
-                        values_tile[warp * 256 + channel] = nk::bf16_t::load(value, channel);
-                    }
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    for (uint staged = 0; live && staged < 8; ++staged) {
-                        if (panel + staged < begin || panel + staged >= end) continue;
-                        threadgroup float const *key_tile = keys_tile + staged * 256;
-                        threadgroup float const *value_tile = values_tile + staged * 256;
-                        float2 dots = 0;
-#pragma unroll
-                        for (uint index = 0; index < 8; ++index) {
-                            uint const channel = lane + index * 32;
-                            if (channel < depth)
-                                dots = fma(float2(query_cached[index], gradient_cached[index]),
-                                           float2(key_tile[channel], value_tile[channel]), dots);
-                        }
-                        dots = simd_sum(dots);
-                        float const weight = nk_exp2_metal_(dots.x * a.scale2 - log_sum_exp2);
-                        float const score_gradient = weight * (dots.y - dot) * b.scale;
-#pragma unroll
-                        for (uint index = 0; index < 8; ++index) {
-                            uint const channel = lane + index * 32;
-                            if (channel < depth) sums[index] = fma(score_gradient, key_tile[channel], sums[index]);
-                        }
-                    }
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                }
-#pragma unroll
-                for (uint index = 0; index < 8; ++index) {
+                nk_attention_backward_add_query_keys_metal_(work, b, row_bytes, panel_begin, panel_end, begin, end, dot,
+                                                            log_sum_exp2, query_cached, gradient_cached, sums,
+                                                            keys_tile, values_tile, warp, lane);
+#pragma unroll 8
+                for (uint index = 0; index != 8; ++index) {
                     uint const channel = lane + index * 32;
                     if (live && channel < depth) query_gradient_row[channel] = sums[index];
                 }
