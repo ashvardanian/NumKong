@@ -22,13 +22,25 @@ extern "C" {
 
 #pragma region Type Punned Loads and Stores
 
-/** A native-order word at any address. */
-NUMKONG_INLINE void nk_load_u16_serial_(void const *src, nk_u16_t *dst) { *dst = *(nk_u16_unaligned_t const *)src; }
-NUMKONG_INLINE void nk_load_u32_serial_(void const *src, nk_u32_t *dst) { *dst = *(nk_u32_unaligned_t const *)src; }
-NUMKONG_INLINE void nk_load_u64_serial_(void const *src, nk_u64_t *dst) { *dst = *(nk_u64_unaligned_t const *)src; }
-NUMKONG_INLINE void nk_store_u16_serial_(nk_u16_t const *src, void *dst) { *(nk_u16_unaligned_t *)dst = *src; }
-NUMKONG_INLINE void nk_store_u32_serial_(nk_u32_t const *src, void *dst) { *(nk_u32_unaligned_t *)dst = *src; }
-NUMKONG_INLINE void nk_store_u64_serial_(nk_u64_t const *src, void *dst) { *(nk_u64_unaligned_t *)dst = *src; }
+/** A native-order word at any address, may-alias on both sides to reach into vector unions. */
+NUMKONG_INLINE void nk_load_u16_serial_(void const *src, nk_u16_t *dst) {
+    *(nk_u16_unaligned_t *)dst = *(nk_u16_unaligned_t const *)src;
+}
+NUMKONG_INLINE void nk_load_u32_serial_(void const *src, nk_u32_t *dst) {
+    *(nk_u32_unaligned_t *)dst = *(nk_u32_unaligned_t const *)src;
+}
+NUMKONG_INLINE void nk_load_u64_serial_(void const *src, nk_u64_t *dst) {
+    *(nk_u64_unaligned_t *)dst = *(nk_u64_unaligned_t const *)src;
+}
+NUMKONG_INLINE void nk_store_u16_serial_(nk_u16_t const *src, void *dst) {
+    *(nk_u16_unaligned_t *)dst = *(nk_u16_unaligned_t const *)src;
+}
+NUMKONG_INLINE void nk_store_u32_serial_(nk_u32_t const *src, void *dst) {
+    *(nk_u32_unaligned_t *)dst = *(nk_u32_unaligned_t const *)src;
+}
+NUMKONG_INLINE void nk_store_u64_serial_(nk_u64_t const *src, void *dst) {
+    *(nk_u64_unaligned_t *)dst = *(nk_u64_unaligned_t const *)src;
+}
 
 /** Reads the first @p bytes, at most 16, as two native words in memory order, zeros past them,
  *  never reading beyond. */
@@ -57,7 +69,7 @@ NUMKONG_INLINE void nk_partial_load_b128_words_serial_(void const *source, nk_u6
             first = head_u32 | (nk_u64_t)tail_u32 << (8 * (bytes - 4));
     else nk_load_u64_serial_(s, &first), nk_load_u64_serial_(s + bytes - 8, &second), second >>= 8 * (16 - bytes);
 #endif
-    *low = first, *high = second;
+    *(nk_u64_unaligned_t *)low = first, *(nk_u64_unaligned_t *)high = second;
 }
 
 /** Writes the first @p bytes, at most 16, of two native words in memory order, never writing
@@ -66,7 +78,7 @@ NUMKONG_INLINE void nk_partial_store_b128_words_serial_(nk_u64_t const *low, nk_
                                                         nk_size_t bytes) {
     nk_byte_t *d = (nk_byte_t *)destination;
     nk_size_t const offset = bytes > 8 ? 8 : 0, rest = bytes - offset;
-    nk_u64_t const word = offset ? *high : *low;
+    nk_u64_t const word = offset ? *(nk_u64_unaligned_t const *)high : *(nk_u64_unaligned_t const *)low;
     nk_u32_t head_u32, tail_u32;
     nk_u16_t head_u16, tail_u16;
     if (offset) nk_store_u64_serial_(low, d), d += offset;
