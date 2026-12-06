@@ -107,20 +107,42 @@ NUMKONG_INLINE void nk_partial_store_b32x8_haswell_(nk_b256_vec_t const *source,
     _mm256_maskstore_epi32((int *)destination, mask_i32x8, source->ymm);
 }
 
-/** Loads @p count of at most 16 bytes: whole dwords by maskload, the last 1 to 3 blended in from
- *  a register. */
+/** Loads @p count of at most 8 bytes as two overlapping words, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b8x8_haswell_(void const *source, nk_b64_vec_t *destination, nk_size_t count) {
+    nk_byte_t const *bytes = (nk_byte_t const *)source;
+    nk_u64_t word = 0;
+    if (count < 2) {
+        if (count) word = bytes[0];
+    }
+    else if (count < 4) {
+        nk_u64_t const first = *(nk_u16_unaligned_t const *)bytes;
+        nk_u64_t const last = *(nk_u16_unaligned_t const *)(bytes + count - 2);
+        word = first | last << (8 * (count - 2));
+    }
+    else if (count < 8) {
+        nk_u64_t const first = *(nk_u32_unaligned_t const *)bytes;
+        nk_u64_t const last = *(nk_u32_unaligned_t const *)(bytes + count - 4);
+        word = first | last << (8 * (count - 4));
+    }
+    else word = *(nk_u64_unaligned_t const *)bytes;
+    destination->u64 = word;
+}
+
+/** Loads @p count of at most 16 bytes: past 8, the first 8 plus the 8 ending at @p count shifted
+ *  past the bytes the first already holds. */
 NUMKONG_INLINE void nk_partial_load_b8x16_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
     nk_byte_t const *bytes = (nk_byte_t const *)source;
-    nk_size_t const dwords = count / 4, tail = count % 4;
-    nk_byte_t const *last = bytes + 4 * dwords;
-    __m128i const lanes_i32x4 = _mm_setr_epi32(0, 1, 2, 3);
-    __m128i const dwords_i32x4 = _mm_set1_epi32((int)dwords);
-    __m128i const values_i32x4 = _mm_maskload_epi32((int const *)bytes, _mm_cmpgt_epi32(dwords_i32x4, lanes_i32x4));
-    int word = 0;
-    if (tail & 2) word = _mm_extract_epi16(_mm_loadu_si16(last), 0);
-    if (tail & 1) word |= last[tail & 2] << (8 * (tail & 2));
-    __m128i const word_i32x4 = _mm_and_si128(_mm_set1_epi32(word), _mm_cmpeq_epi32(dwords_i32x4, lanes_i32x4));
-    destination->xmm = _mm_or_si128(values_i32x4, word_i32x4);
+    if (count <= 8) {
+        nk_b64_vec_t low_vec;
+        nk_partial_load_b8x8_haswell_(bytes, &low_vec, count);
+        destination->xmm = _mm_cvtsi64_si128((long long)low_vec.u64);
+    }
+    else if (count < 16) {
+        __m128i const last_i64x2 = _mm_loadl_epi64((__m128i const *)(bytes + count - 8));
+        __m128i const high_i64x2 = _mm_srl_epi64(last_i64x2, _mm_cvtsi32_si128((int)(8 * (16 - count))));
+        destination->xmm = _mm_unpacklo_epi64(_mm_loadl_epi64((__m128i const *)bytes), high_i64x2);
+    }
+    else destination->xmm = _mm_loadu_si128((__m128i const *)bytes);
 }
 
 /** Stores @p count of at most 16 bytes: whole dwords by maskstore, the last 1 to 3 permuted out
@@ -137,21 +159,19 @@ NUMKONG_INLINE void nk_partial_store_b8x16_haswell_(nk_b128_vec_t const *source,
     if (tail & 1) last[tail & 2] = (nk_byte_t)(_mm_cvtsi128_si32(word_i32x4) >> (8 * (tail & 2)));
 }
 
-/** Loads @p count of at most 32 bytes: whole dwords by maskload, the last 1 to 3 blended in from
- *  a register. */
+/** Loads @p count of at most 32 bytes, zeros past them. */
 NUMKONG_INLINE void nk_partial_load_b8x32_haswell_(void const *source, nk_b256_vec_t *destination, nk_size_t count) {
     nk_byte_t const *bytes = (nk_byte_t const *)source;
-    nk_size_t const dwords = count / 4, tail = count % 4;
-    nk_byte_t const *last = bytes + 4 * dwords;
-    __m256i const lanes_i32x8 = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-    __m256i const dwords_i32x8 = _mm256_set1_epi32((int)dwords);
-    __m256i const values_i32x8 = _mm256_maskload_epi32((int const *)bytes,
-                                                       _mm256_cmpgt_epi32(dwords_i32x8, lanes_i32x8));
-    int word = 0;
-    if (tail & 2) word = _mm_extract_epi16(_mm_loadu_si16(last), 0);
-    if (tail & 1) word |= last[tail & 2] << (8 * (tail & 2));
-    __m256i const word_i32x8 = _mm256_and_si256(_mm256_set1_epi32(word), _mm256_cmpeq_epi32(dwords_i32x8, lanes_i32x8));
-    destination->ymm = _mm256_or_si256(values_i32x8, word_i32x8);
+    nk_b128_vec_t low_vec, high_vec;
+    if (count <= 16) {
+        nk_partial_load_b8x16_haswell_(bytes, &low_vec, count);
+        high_vec.xmm = _mm_setzero_si128();
+    }
+    else {
+        low_vec.xmm = _mm_loadu_si128((__m128i const *)bytes);
+        nk_partial_load_b8x16_haswell_(bytes + 16, &high_vec, count - 16);
+    }
+    destination->ymm = _mm256_inserti128_si256(_mm256_castsi128_si256(low_vec.xmm), high_vec.xmm, 1);
 }
 
 /** Stores @p count of at most 32 bytes: whole dwords by maskstore, the last 1 to 3 permuted out
