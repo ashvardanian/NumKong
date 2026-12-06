@@ -261,10 +261,10 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
                           "a tied cube near the range packed a non-finite frame or radius");
     }
 
-    // An f16 pack counts its points in 32 bits and sizes its bytes in an nk_size_t, so a count past
-    // either is refused before reading the points or writing the pack
+    // An f16 pack counts its points in 32 bits and sizes its bytes in an nk_size_t, so 2³² points,
+    // or as many as an nk_size_t holds, are refused before reading the points or writing the pack
     if constexpr (std::is_same_v<scalar_t, f16_t>) {
-        nk_size_t const count = static_cast<nk_size_t>(nk_u64_t {1} << (sizeof(nk_size_t) == 8 ? 32 : 31));
+        nk_size_t const count = static_cast<nk_size_t>(nk::min_of<nk_u64_t>(nk_u64_t {1} << 32, NUMKONG_SIZE_MAX));
         nk_size_t bytes = 0;
         raw_t const point[3] = {};
         std::byte untouched[64];
