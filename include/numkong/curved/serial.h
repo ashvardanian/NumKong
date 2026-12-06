@@ -162,18 +162,18 @@ nk_define_bilinear_complex_(bf16c, f32, f32, nk_bf16_to_f32_serial_) // nk_bilin
 #if NUMKONG_DTYPE_BF16
 nk_define_mahalanobis_(bf16, f32, f32, nk_bf16_to_f32_serial_)       // nk_mahalanobis_bf16_serial
 #endif
-#endif                                                        // NUMKONG_FAMILY_CURVED
-#endif                                                        // NUMKONG_TARGET_SERIAL
 
-#undef nk_define_bilinear_
-#undef nk_define_bilinear_complex_
-#undef nk_define_mahalanobis_
+/*  The F64 kernels compensate both levels of accumulation. */
 
-#if NUMKONG_TARGET_SERIAL
-#if NUMKONG_FAMILY_CURVED
-NUMKONG_API nk_status_t nk_bilinear_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
-                                               nk_f64_t *result, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_bilinear_f64_serial( //
+    nk_f64_t const *a,                          //
+    nk_f64_t const *b,                          //
+    nk_f64_t const *c,                          //
+    nk_size_t n,                                //
+    nk_f64_t *result,                           //
+    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     nk_f64_t outer_sum = 0, outer_comp = 0;
     for (nk_size_t row = 0; row != n; ++row) {
@@ -241,6 +241,10 @@ NUMKONG_API nk_status_t nk_mahalanobis_f64_serial(nk_f64_t const *a, nk_f64_t co
 }
 #endif // NUMKONG_FAMILY_CURVED
 #endif // NUMKONG_TARGET_SERIAL
+
+#undef nk_define_bilinear_
+#undef nk_define_bilinear_complex_
+#undef nk_define_mahalanobis_
 
 #if defined(__cplusplus)
 } // extern "C"

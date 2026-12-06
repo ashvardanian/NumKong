@@ -118,10 +118,10 @@ nk_angular_e4m3_diamond_cycle:
     nk_f32_t dot_f32 = nk_reduce_add_f32x16_skylake_(dot_f32x16);
     nk_f32_t a_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(a_norm_sq_f32x16);
     nk_f32_t b_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(b_norm_sq_f32x16);
+
     *result = nk_angular_normalize_f32_haswell_(dot_f32, a_norm_sq_f32, b_norm_sq_f32);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two e5m2 vectors. */
 NUMKONG_INLINE void nk_squared_distance_e5m2_diamond_(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n,
@@ -151,10 +151,10 @@ nk_sqeuclidean_e5m2_diamond_cycle:
     if (n) goto nk_sqeuclidean_e5m2_diamond_cycle;
 
     __m512 sum_sq_f32x16 = _mm512_add_ps(a_sq_f32x16, b_sq_f32x16);
+
     *result = nk_reduce_add_f32x16_skylake_(_mm512_fnmadd_ps(_mm512_set1_ps(2.0f), ab_f32x16, sum_sq_f32x16));
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_e5m2_diamond(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
@@ -203,10 +203,10 @@ nk_angular_e5m2_diamond_cycle:
     nk_f32_t dot_f32 = nk_reduce_add_f32x16_skylake_(dot_f32x16);
     nk_f32_t a_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(a_norm_sq_f32x16);
     nk_f32_t b_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(b_norm_sq_f32x16);
+
     *result = nk_angular_normalize_f32_haswell_(dot_f32, a_norm_sq_f32, b_norm_sq_f32);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two f16 vectors. */
 NUMKONG_INLINE void nk_squared_distance_f16_diamond_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
@@ -234,10 +234,10 @@ nk_sqeuclidean_f16_diamond_cycle:
     if (n) goto nk_sqeuclidean_f16_diamond_cycle;
 
     __m512 sum_sq_f32x16 = _mm512_add_ps(a_sq_f32x16, b_sq_f32x16);
+
     *result = nk_reduce_add_f32x16_skylake_(_mm512_fnmadd_ps(_mm512_set1_ps(2.0f), ab_f32x16, sum_sq_f32x16));
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_f16_diamond(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;

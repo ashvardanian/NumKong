@@ -223,7 +223,6 @@ NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_neonbfdot(nk_size_t rows, 
     workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 /** Writes @p tile_columns of at most 4 columns of C for @p block_count rows of @p a, walking depth
  *  in panels and carrying each output's accumulator in @p states from one panel to the next. */
@@ -235,6 +234,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
     // Four 2048-deep B panels take 16 KiB, leaving L1 room for A's rows and the accumulators
     nk_size_t const panel_depth = 2048;
     nk_size_t const aligned_depth = depth / 8 * 8, tail_dimensions = depth - aligned_depth;
+
     for (nk_size_t state = 0; state != block_count * 4; ++state) nk_dot_bf16x8_init_neonbfdot(&states[state]);
     nk_size_t depth_begin = 0;
     do {
@@ -250,6 +250,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
                                                depth_begin, depth_end, panel_tail, &states[row * 4]);
         depth_begin = depth_end;
     } while (depth_begin != aligned_depth);
+
     for (nk_size_t row = 0; row != block_count; ++row) {
         nk_b128_vec_t result_vec;
         nk_dots_packed_bf16_finalize_neonbfdot_(&states[row * 4],
@@ -261,7 +262,6 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
     }
 }
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_packed_bf16_neonbfdot(nk_bf16_t const *a, void const *b_packed, nk_f32_t *c,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                       nk_size_t a_stride, nk_size_t c_stride, void *workspace,

@@ -98,15 +98,16 @@ NUMKONG_API nk_status_t nk_angulars_packed_f16_graniteamx( //
     nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 NUMKONG_INLINE void nk_euclideans_packed_finalize_f16_graniteamx_(nk_f16_t const *a, void const *b_packed, nk_f32_t *c,
                                                                   nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                   nk_size_t a_stride_elements, nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_f32_t const *b_norms = (nk_f32_t const *)((char const *)b_packed + header->norms_byte_offset);
+
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_f16_skylake_(a + row * a_stride_elements, depth,
                                                                    sizeof(nk_f16_t));
@@ -115,7 +116,6 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_f16_graniteamx_(nk_f16_t const
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_euclideans_packed_f16_graniteamx( //
     nk_f16_t const *a, void const *b_packed, nk_f32_t *c,    //
     nk_size_t rows, nk_size_t columns, nk_size_t depth,      //
@@ -127,9 +127,9 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f16_graniteamx( //
     nk_status_t const status = nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 #pragma endregion F16 Packed
 
@@ -147,6 +147,7 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_f16_graniteamx_(nk_f16_t cons
     }
 
     nk_f32_t column_norms_cache[256];
+
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
@@ -172,7 +173,6 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_f16_graniteamx_(nk_f16_t cons
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_angulars_symmetric_f16_graniteamx( //
     nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth,
     nk_size_t stride, //
@@ -189,9 +189,9 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f16_graniteamx( //
     if (status != nk_success_k) return status;
     nk_angulars_symmetric_finalize_f16_graniteamx_(vectors, vector_count, depth, stride_elements, result, result_stride,
                                                    rows_begin, rows_end);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 NUMKONG_INLINE void nk_euclideans_symmetric_finalize_f16_graniteamx_(nk_f16_t const *vectors, nk_size_t vector_count,
                                                                      nk_size_t depth, nk_size_t stride_elements,
@@ -205,6 +205,7 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_f16_graniteamx_(nk_f16_t co
     }
 
     nk_f32_t column_norms_cache[256];
+
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
@@ -230,7 +231,6 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_f16_graniteamx_(nk_f16_t co
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_euclideans_symmetric_f16_graniteamx( //
     nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth,
     nk_size_t stride, //
@@ -247,9 +247,9 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_f16_graniteamx( //
     if (status != nk_success_k) return status;
     nk_euclideans_symmetric_finalize_f16_graniteamx_(vectors, vector_count, depth, stride_elements, result,
                                                      result_stride, rows_begin, rows_end);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 #pragma endregion F16 Symmetric
 
@@ -260,6 +260,7 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e5m2_graniteamx_(nk_e5m2_t const
                                                                  nk_size_t a_stride_elements, nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_f32_t const *b_norms = (nk_f32_t const *)((char const *)b_packed + header->norms_byte_offset);
+
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_e5m2_skylake_(a + row * a_stride_elements, depth,
                                                                     sizeof(nk_e5m2_t));
@@ -268,7 +269,6 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_e5m2_graniteamx_(nk_e5m2_t const
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_e5m2_graniteamx(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
@@ -317,9 +317,9 @@ NUMKONG_API nk_status_t nk_angulars_packed_e5m2_graniteamx( //
                                                                c_stride);
     if (status != nk_success_k || depth == 0) return status;
     nk_angulars_packed_finalize_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 NUMKONG_INLINE void nk_euclideans_packed_finalize_e5m2_graniteamx_(nk_e5m2_t const *a, void const *b_packed,
                                                                    nk_f32_t *c, nk_size_t rows, nk_size_t columns,
@@ -327,6 +327,7 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e5m2_graniteamx_(nk_e5m2_t con
                                                                    nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_f32_t const *b_norms = (nk_f32_t const *)((char const *)b_packed + header->norms_byte_offset);
+
     for (nk_size_t row = 0; row < rows; row++) {
         nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_e5m2_skylake_(a + row * a_stride_elements, depth,
                                                                     sizeof(nk_e5m2_t));
@@ -335,7 +336,6 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_e5m2_graniteamx_(nk_e5m2_t con
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_euclideans_packed_e5m2_graniteamx( //
     nk_e5m2_t const *a, void const *b_packed, nk_f32_t *c,    //
     nk_size_t rows, nk_size_t columns, nk_size_t depth,       //
@@ -348,9 +348,9 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e5m2_graniteamx( //
                                                                c_stride);
     if (status != nk_success_k || depth == 0) return status;
     nk_euclideans_packed_finalize_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride_elements, c_stride);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 #pragma endregion E5M2 Packed
 
@@ -368,6 +368,7 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_e5m2_graniteamx_(nk_e5m2_t co
     }
 
     nk_f32_t column_norms_cache[256];
+
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
@@ -393,7 +394,6 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_e5m2_graniteamx_(nk_e5m2_t co
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_angulars_symmetric_e5m2_graniteamx( //
     nk_e5m2_t const *vectors, nk_size_t vector_count, nk_size_t depth,
     nk_size_t stride, //
@@ -410,9 +410,9 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_e5m2_graniteamx( //
     if (status != nk_success_k) return status;
     nk_angulars_symmetric_finalize_e5m2_graniteamx_(vectors, vector_count, depth, stride_elements, result,
                                                     result_stride, rows_begin, rows_end);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIALS
 
 NUMKONG_INLINE void nk_euclideans_symmetric_finalize_e5m2_graniteamx_(nk_e5m2_t const *vectors, nk_size_t vector_count,
                                                                       nk_size_t depth, nk_size_t stride_elements,
@@ -426,6 +426,7 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_e5m2_graniteamx_(nk_e5m2_t 
     }
 
     nk_f32_t column_norms_cache[256];
+
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
@@ -451,7 +452,6 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_e5m2_graniteamx_(nk_e5m2_t 
     }
 }
 
-#if NUMKONG_FAMILY_SPATIALS
 NUMKONG_API nk_status_t nk_euclideans_symmetric_e5m2_graniteamx( //
     nk_e5m2_t const *vectors, nk_size_t vector_count, nk_size_t depth,
     nk_size_t stride, //

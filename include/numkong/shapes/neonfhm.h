@@ -324,7 +324,6 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_neonfhm(void const *const *a_pa
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Σ‖xᵢ′‖² of a pack of @c f16 points, 8 points per step through the zero padding, FMLAL widening
  *  each half of a register. */
@@ -333,6 +332,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_neonfhm_(void const *packed) {
     nk_size_t axis_stride;
     nk_u16_t const *axes = (nk_u16_t const *)nk_shapes_packed_axes_f16_serial_(packed, &axis_stride);
     float32x4_t norm_f32x4 = vdupq_n_f32(0);
+
     for (int axis = 0; axis != 3; ++axis)
         for (nk_size_t index = 0; index < count; index += 8) {
             float16x8_t const values_f16x8 = vreinterpretq_f16_u16(vld1q_u16(axes + axis * axis_stride + index));
@@ -358,6 +358,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_neonfhm_(void const *row_packed, void 
     nk_u16_t const *b_axes = (nk_u16_t const *)nk_shapes_packed_axes_f16_serial_(column_packed, &axis_stride);
     float32x4_t sums_f32x4[9];
     float16x8_t a_f16x8[3], b_f16x8[3];
+
     for (int cell = 0; cell != 9; ++cell) sums_f32x4[cell] = vdupq_n_f32(0);
     for (nk_size_t index = 0; index < count; index += 8) {
         for (int axis = 0; axis != 3; ++axis) {
@@ -381,7 +382,6 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_neonfhm_(void const *row_packed, void 
     return unit * nk_sqrt_f32_neon_(residual / (nk_f32_t)count);
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_rmsds_packed_f16_neonfhm(void const *const *a_packed, nk_size_t rows,
                                                     void const *const *b_packed, nk_size_t columns,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,

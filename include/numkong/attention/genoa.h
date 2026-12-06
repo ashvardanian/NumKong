@@ -117,7 +117,6 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_genoa(void const *key_val
     nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_ATTENTION
 
 NUMKONG_INLINE void nk_attention_pack_bf16_genoa_(                                     //
     nk_bf16_t const *keys, nk_bf16_t const *values,                                    //
@@ -138,6 +137,7 @@ NUMKONG_INLINE void nk_attention_pack_bf16_genoa_(                              
 
     nk_size_t payload_segment = 0;
     nk_u64_t payload_offset = 0;
+
     for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
         nk_size_t const segment_idx = task_idx / key_value_head_count,
                         key_value_head_idx = task_idx % key_value_head_count;
@@ -181,6 +181,7 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_genoa_(                              
 
     nk_size_t payload_segment = 0;
     nk_u64_t payload_offset = 0;
+
     for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
         nk_size_t const segment_idx = task_idx / key_value_head_count,
                         key_value_head_idx = task_idx % key_value_head_count;
@@ -205,7 +206,6 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_genoa_(                              
     }
 }
 
-#if NUMKONG_FAMILY_ATTENTION
 NUMKONG_API nk_status_t nk_attention_pack_bf16_genoa(nk_size_t key_value_head_count, nk_size_t depth,
                                                      nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
                                                      nk_size_t segment_count, nk_bf16_t const *keys,

@@ -1737,7 +1737,6 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_neon(void const *const 
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Σ‖xᵢ′‖² of a pack of @c f16 points, 4 points per step through the zero padding. */
 NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_neon_(void const *packed) {
@@ -1745,6 +1744,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_neon_(void const *packed) {
     nk_size_t axis_stride;
     nk_f16_t const *axes = nk_shapes_packed_axes_f16_serial_(packed, &axis_stride);
     float32x4_t norm_f32x4 = vdupq_n_f32(0);
+
     for (int axis = 0; axis != 3; ++axis)
         for (nk_size_t index = 0; index < count; index += 4) {
             float32x4_t const values_f32x4 = nk_load_f16x4_as_f32_neon_(axes + axis * axis_stride + index);
@@ -1768,6 +1768,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_neon_(void const *row_packed, void con
     nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_serial_(row_packed, &axis_stride);
     nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_serial_(column_packed, &axis_stride);
     float32x4_t sums_f32x4[9], a_f32x4[3], b_f32x4[3];
+
     for (int cell = 0; cell != 9; ++cell) sums_f32x4[cell] = vdupq_n_f32(0);
     for (nk_size_t index = 0; index < count; index += 4) {
         for (int axis = 0; axis != 3; ++axis) {
@@ -1888,7 +1889,6 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_neon_(void const *row_packed, void con
     return unit * nk_sqrt_f64_neon_(nk_dot_stable_sum_f64x2_neon_(sum_f64x2, compensation_f64x2) / (nk_f64_t)count);
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_neon(void const *const *a_packed, nk_size_t rows,
                                                  void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                  nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
@@ -1997,6 +1997,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_neon(nk_si
                                                                            nk_workspace_t *workspace,
                                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+
     nk_unused_(stream);
     workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
@@ -2031,7 +2032,6 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_neon(nk_size_
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Loads the first @p count of 4 values through a zeroed copy, so the tail stays in lanes. */
 NUMKONG_INLINE float32x4_t nk_warpingprocrustes_load_f32x4_neon_(nk_f32_t const *source, nk_size_t count) {
@@ -2057,6 +2057,7 @@ NUMKONG_INLINE void nk_warpingprocrustes_store_f32x4_neon_(nk_f32_t *target, nk_
 /** @copydoc nk_warpingprocrustes_stage_f32_serial_ */
 NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_neon_(nk_warpingprocrustes_row_f32_t const *row) {
     float32x4_t const x_f32x4 = vdupq_n_f32(row->x), y_f32x4 = vdupq_n_f32(row->y), z_f32x4 = vdupq_n_f32(row->z);
+
     for (nk_size_t column = 0; column < row->columns; column += 4) {
         nk_size_t const count = row->columns - column < 4 ? row->columns - column : 4;
         float32x4_t const diagonal_f32x4 = nk_warpingprocrustes_load_f32x4_neon_(row->previous + column, count),
@@ -2113,7 +2114,6 @@ NUMKONG_INLINE void nk_warpingprocrustes_search_f32_neon_(nk_warpingprocrustes_v
     }
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_neon(void const *const *a_packed, nk_size_t rows,
                                                              void const *const *b_packed, nk_size_t columns,
                                                              nk_size_t row_points, nk_size_t column_points,

@@ -312,10 +312,10 @@ nk_angular_bf16_v128_cycle:
     nk_f32_t ab = nk_reduce_add_f32x4_v128_(ab_f32x4);
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
+
     *result = nk_angular_rescan_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 #pragma endregion BF16 Floats
 #pragma region I8 and U8 Integers
@@ -391,10 +391,10 @@ nk_sqeuclidean_i8_v128_cycle:
     *result = nk_reduce_add_u32x4_v128_(sum_u32x4);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_v128(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_u8_v128_(a, b, n, result);
     return nk_success_k;

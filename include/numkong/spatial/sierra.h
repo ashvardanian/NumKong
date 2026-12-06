@@ -55,6 +55,7 @@ NUMKONG_API nk_status_t nk_angular_i8_sierra(nk_i8_t const *a, nk_i8_t const *b,
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
 
     nk_size_t i = 0;
+
     for (; i + 32 <= n; i += 32) {
         __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
@@ -78,7 +79,6 @@ NUMKONG_API nk_status_t nk_angular_i8_sierra(nk_i8_t const *a, nk_i8_t const *b,
                                                 (nk_f32_t)b_norm_sq_i32);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two i8 vectors. */
 NUMKONG_INLINE void nk_squared_distance_i8_sierra_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result) {
@@ -89,6 +89,7 @@ NUMKONG_INLINE void nk_squared_distance_i8_sierra_(nk_i8_t const *a, nk_i8_t con
     __m256i b_norm_sq_i32x8 = _mm256_setzero_si256();
 
     nk_size_t i = 0;
+
     for (; i + 32 <= n; i += 32) {
         __m256i a_i8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i b_i8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
@@ -111,7 +112,6 @@ NUMKONG_INLINE void nk_squared_distance_i8_sierra_(nk_i8_t const *a, nk_i8_t con
     *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_sierra(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
@@ -140,6 +140,7 @@ NUMKONG_API nk_status_t nk_angular_u8_sierra(nk_u8_t const *a, nk_u8_t const *b,
     __m256i b_norm_sq_u32x8 = _mm256_setzero_si256();
 
     nk_size_t i = 0;
+
     for (; i + 32 <= n; i += 32) {
         __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
@@ -163,7 +164,6 @@ NUMKONG_API nk_status_t nk_angular_u8_sierra(nk_u8_t const *a, nk_u8_t const *b,
                                                 (nk_f32_t)b_norm_sq_i32);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two u8 vectors. */
 NUMKONG_INLINE void nk_squared_distance_u8_sierra_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
@@ -174,6 +174,7 @@ NUMKONG_INLINE void nk_squared_distance_u8_sierra_(nk_u8_t const *a, nk_u8_t con
     __m256i b_norm_sq_u32x8 = _mm256_setzero_si256();
 
     nk_size_t i = 0;
+
     for (; i + 32 <= n; i += 32) {
         __m256i a_u8x32 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i b_u8x32 = _mm256_loadu_si256((__m256i const *)(b + i));
@@ -196,7 +197,6 @@ NUMKONG_INLINE void nk_squared_distance_u8_sierra_(nk_u8_t const *a, nk_u8_t con
     *result = (nk_u32_t)(a_norm_sq_i32 + b_norm_sq_i32 - 2 * dot_product_i32);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_sierra(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
@@ -285,10 +285,10 @@ nk_angular_e2m3_sierra_cycle:
     nk_i32_t dot_i32 = nk_reduce_add_i32x8_haswell_(ab_i32x8);
     nk_i32_t a_norm_i32 = nk_reduce_add_i32x8_haswell_(a_norm_i32x8);
     nk_i32_t b_norm_i32 = nk_reduce_add_i32x8_haswell_(b_norm_i32x8);
+
     *result = nk_angular_normalize_f32_haswell_((nk_f32_t)dot_i32, (nk_f32_t)a_norm_i32, (nk_f32_t)b_norm_i32);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two e2m3 vectors. */
 NUMKONG_INLINE void nk_squared_distance_e2m3_sierra_(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
@@ -357,10 +357,10 @@ nk_sqeuclidean_e2m3_sierra_cycle:
     nk_i32_t dot_i32 = nk_reduce_add_i32x8_haswell_(ab_i32x8);
     nk_i32_t a_norm_i32 = nk_reduce_add_i32x8_haswell_(a_norm_i32x8);
     nk_i32_t b_norm_i32 = nk_reduce_add_i32x8_haswell_(b_norm_i32x8);
+
     *result = (nk_f32_t)(a_norm_i32 + b_norm_i32 - 2 * dot_i32) / 256.0f;
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_e2m3_sierra(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                                    nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
@@ -374,10 +374,10 @@ NUMKONG_API nk_status_t nk_euclidean_e2m3_sierra(nk_e2m3_t const *a, nk_e2m3_t c
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_squared_distance_e2m3_sierra_(a, b, n, result);
+
     *result = _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(*result)));
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Squared Euclidean distance between two e3m2 vectors. */
 NUMKONG_INLINE void nk_squared_distance_e3m2_sierra_(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
@@ -462,10 +462,10 @@ nk_sqeuclidean_e3m2_sierra_cycle:
     sum_i32x8 = _mm256_add_epi32(sum_i32x8, _mm256_madd_epi16(diff_high_i16x16, diff_high_i16x16));
 
     if (count_scalars) goto nk_sqeuclidean_e3m2_sierra_cycle;
+
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(sum_i32x8) / 256.0f;
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_e3m2_sierra(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                                    nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;

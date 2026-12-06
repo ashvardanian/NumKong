@@ -4254,11 +4254,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_neon(              //
     nk_reduce_moments_chunked_f16_neon_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 /** Maps F16 or BF16 bits onto I16, so integer order follows the sign-magnitude float order. */
 NUMKONG_INLINE int16x8_t nk_fp16x8_to_comparable_i16x8_neon_(uint16x8_t raw_u16x8) {
     uint16x8_t sign_u16x8 = vreinterpretq_u16_s16(vshrq_n_s16(vreinterpretq_s16_u16(raw_u16x8), 15));
+
     return vreinterpretq_s16_u16(veorq_u16(raw_u16x8, vshrq_n_u16(sign_u16x8, 1)));
 }
 
@@ -4271,6 +4271,7 @@ NUMKONG_INLINE nk_size_t nk_reduce_earliest_i16x8_neon_(int16x8_t extrema_i16x8,
     uint16x8_t lane_indices_u16x8 = vcombine_u16(vreinterpret_u16_u64(vcreate_u64(0x0003000200010000ULL)),
                                                  vreinterpret_u16_u64(vcreate_u64(0x0007000600050004ULL)));
     nk_u16_t lane = vminvq_u16(vbslq_u16(both_match_u16x8, lane_indices_u16x8, vdupq_n_u16(0xFFFF)));
+
     return (nk_size_t)cycle * 8 + (nk_size_t)lane;
 }
 
@@ -4337,7 +4338,6 @@ NUMKONG_INLINE void nk_reduce_minmax_chunked_fp16_neon_(               //
     }
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_minmax_f16_neon(               //
     nk_f16_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f16_t *min_value_ptr, nk_size_t *min_index_ptr,           //

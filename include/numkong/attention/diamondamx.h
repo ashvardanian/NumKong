@@ -136,9 +136,9 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_diamondamx(void const *ke
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_diamondamx_k)) return nk_pack_mismatch_k;
     nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_ATTENTION
 
 /** Raw 1-byte packing shared by E4M3-native and I8: K transposed, V quad-interleaved. */
 NUMKONG_INLINE void nk_attention_pack_quad_diamondamx_(                                          //
@@ -168,6 +168,7 @@ NUMKONG_INLINE void nk_attention_pack_quad_diamondamx_(                         
 
     nk_size_t tile_segment = 0;
     nk_u64_t tile_offset = 0;
+
     for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
         nk_size_t const segment_idx = task_idx / key_value_head_count, h = task_idx % key_value_head_count;
         for (; tile_segment < segment_idx; tile_segment++)
@@ -243,7 +244,6 @@ NUMKONG_INLINE void nk_attention_pack_quad_diamondamx_(                         
     nk_compiler_barrier_sapphireamx_();
 }
 
-#if NUMKONG_FAMILY_ATTENTION
 NUMKONG_API nk_status_t nk_attention_pack_e4m3_diamondamx(
     nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
     nk_size_t segment_count, nk_e4m3_t const *keys, nk_size_t key_stride, nk_e4m3_t const *values,

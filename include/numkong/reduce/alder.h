@@ -204,7 +204,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_u8_alder(         //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_i16_alder_( //
     nk_i16_t const *data, nk_size_t count,                   //
@@ -213,6 +212,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i16_alder_( //
     __m256i sum_i64x4 = _mm256_setzero_si256();
     __m256i sumsq_i64x4 = _mm256_setzero_si256();
     nk_size_t idx = 0;
+
     for (; idx + 16 <= count; idx += 16) {
         __m256i data_i16x16 = _mm256_loadu_si256((__m256i const *)(data + idx));
         __m256i sum_i32x8 = _mm256_dpwssd_avx_epi32(_mm256_setzero_si256(), data_i16x16, ones_i16x16);
@@ -248,6 +248,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_i16_alder_(             //
     nk_size_t idx_scalars = 0;
     nk_size_t total_scalars = count * stride_elements;
     nk_size_t step = nk_size_round_up_to_multiple_(16, stride_elements);
+
     for (; idx_scalars + stride_elements + 15 <= total_scalars; idx_scalars += step) {
         __m256i data_i16x16 = _mm256_loadu_si256((__m256i const *)(data + idx_scalars));
         data_i16x16 = _mm256_and_si256(data_i16x16, stride_mask_i16x16);
@@ -269,7 +270,6 @@ NUMKONG_INLINE void nk_reduce_moments_strided_i16_alder_(             //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_i16_alder(         //
     nk_i16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
@@ -299,7 +299,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_i16_alder(         //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_u16_alder_( //
     nk_u16_t const *data, nk_size_t count,                   //
@@ -307,6 +306,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u16_alder_( //
     __m256i sum_u32x8 = _mm256_setzero_si256();
     __m256i sumsq_u64x4 = _mm256_setzero_si256();
     nk_size_t idx = 0;
+
     for (; idx + 8 <= count; idx += 8) {
         __m256i data_u32x8 = _mm256_cvtepu16_epi32(_mm_loadu_si128((__m128i const *)(data + idx)));
         sum_u32x8 = _mm256_add_epi32(sum_u32x8, data_u32x8);
@@ -343,6 +343,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_u16_alder_(             //
     nk_size_t idx_scalars = 0;
     nk_size_t total_scalars = count * stride_elements;
     nk_size_t step = nk_size_round_up_to_multiple_(16, stride_elements);
+
     for (; idx_scalars + stride_elements + 15 <= total_scalars; idx_scalars += step) {
         __m256i data_u16x16 = _mm256_loadu_si256((__m256i const *)(data + idx_scalars));
         data_u16x16 = _mm256_and_si256(data_u16x16, stride_mask_i16x16);
@@ -374,7 +375,6 @@ NUMKONG_INLINE void nk_reduce_moments_strided_u16_alder_(             //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_u16_alder(         //
     nk_u16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_stream_t stream) {
@@ -403,7 +403,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_u16_alder(         //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 /**
  *  @section reduce_alder_e3m2_moments E3M2 moments via integer VNNI DPWSSD
@@ -433,6 +432,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_e3m2_alder_( //
     __m256i sum_i32x8 = _mm256_setzero_si256();
     __m256i sumsq_i32x8 = _mm256_setzero_si256();
     nk_size_t idx = 0;
+
     for (; idx + 32 <= count; idx += 32) {
         __m256i data_u8x32 = _mm256_loadu_si256((__m256i const *)(data + idx));
         __m256i magnitude_u8x32 = _mm256_and_si256(data_u8x32, magnitude_mask_u8x32);
@@ -519,6 +519,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e3m2_alder_(             //
     nk_size_t idx_scalars = 0;
     nk_size_t total_scalars = count * stride_elements;
     nk_size_t step = nk_size_round_up_to_multiple_(32, stride_elements);
+
     for (; idx_scalars + stride_elements + 31 <= total_scalars; idx_scalars += step) {
         __m256i data_u8x32 = _mm256_loadu_si256((__m256i const *)(data + idx_scalars));
         data_u8x32 = _mm256_and_si256(data_u8x32, stride_mask_u8x32);
@@ -560,7 +561,6 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e3m2_alder_(             //
     *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_e3m2_alder(         //
     nk_e3m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum, nk_f32_t *sumsq, nk_stream_t stream) {
@@ -588,7 +588,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_e3m2_alder(         //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_alder_(             //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride_elements, //
@@ -609,6 +608,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_alder_(             //
     nk_size_t idx_scalars = 0;
     nk_size_t total_scalars = count * stride_elements;
     nk_size_t step = nk_size_round_up_to_multiple_(32, stride_elements);
+
     for (; idx_scalars + stride_elements + 31 <= total_scalars; idx_scalars += step) {
         __m256i data_u8x32 = _mm256_loadu_si256((__m256i const *)(data + idx_scalars));
         data_u8x32 = _mm256_and_si256(data_u8x32, stride_mask_u8x32);
@@ -628,6 +628,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_alder_(             //
     nk_i32_t sumsq = nk_reduce_add_i32x8_haswell_(sumsq_i32x8);
     nk_e2m3_t const *ptr = data + idx_scalars;
     nk_size_t remaining = count - idx_scalars / stride_elements;
+
     for (nk_size_t i = 0; i < remaining; ++i, ptr += stride_elements) {
         nk_f32_t val;
         nk_e2m3_to_f32_serial_(ptr, &val);
@@ -639,7 +640,6 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_alder_(             //
     *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_alder(         //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum, nk_f32_t *sumsq, nk_stream_t stream) {

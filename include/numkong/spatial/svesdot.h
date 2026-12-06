@@ -106,10 +106,10 @@ NUMKONG_API nk_status_t nk_angular_i8_svesdot(nk_i8_t const *a, nk_i8_t const *b
     nk_i32_t ab = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), ab_i32x);
     nk_i32_t a2 = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), a2_i32x);
     nk_i32_t b2 = (nk_i32_t)nk_svaddv_s32_(svptrue_b32(), b2_i32x);
+
     *result = nk_angular_normalize_f32_neon_((nk_f32_t)ab, (nk_f32_t)a2, (nk_f32_t)b2);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SPATIAL
 
 /** Sums the squared differences of @p n U8 pairs. */
 NUMKONG_INLINE void nk_squared_distance_u8_svesdot_(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result) {
@@ -123,10 +123,10 @@ NUMKONG_INLINE void nk_squared_distance_u8_svesdot_(nk_u8_t const *a, nk_u8_t co
         distance_sq_u32x = svdot_u32(distance_sq_u32x, diff_u8x, diff_u8x);
         i += svcntb();
     } while (i < n);
+
     *result = (nk_u32_t)nk_svaddv_u32_(svptrue_b32(), distance_sq_u32x);
 }
 
-#if NUMKONG_FAMILY_SPATIAL
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_svesdot(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;

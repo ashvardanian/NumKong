@@ -1809,12 +1809,12 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_v128relaxed(void const 
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Four @c f16 coordinates of an axis in f32 lanes. */
 NUMKONG_INLINE v128_t nk_rmsds_load_f16x4_v128relaxed_(nk_f16_t const *axis) {
     nk_b64_vec_t bits_vec;
     nk_load_b64_serial_(axis, &bits_vec);
+
     return nk_f16x4_to_f32x4_v128relaxed_(bits_vec).v128;
 }
 
@@ -1824,6 +1824,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_v128relaxed_(void const *packed) {
     nk_size_t axis_stride;
     nk_f16_t const *axes = nk_shapes_packed_axes_f16_serial_(packed, &axis_stride);
     v128_t norm_f32x4 = wasm_f32x4_splat(0);
+
     for (int axis = 0; axis != 3; ++axis)
         for (nk_size_t index = 0; index < count; index += 4) {
             v128_t const values_f32x4 = nk_rmsds_load_f16x4_v128relaxed_(axes + axis * axis_stride + index);
@@ -1975,7 +1976,6 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_v128relaxed_(void const *row_packed, v
            nk_sqrt_f64_v128relaxed_(nk_dot_stable_sum_f64x2_v128_(sum_f64x2, compensation_f64x2) / (nk_f64_t)count);
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_v128relaxed(void const *const *a_packed, nk_size_t rows,
                                                         void const *const *b_packed, nk_size_t columns,
                                                         nk_size_t row_points, nk_size_t column_points,
@@ -2087,6 +2087,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_v128relaxe
                                                                                   nk_workspace_t *workspace,
                                                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+
     nk_unused_(stream);
     workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
@@ -2125,7 +2126,6 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_v128relaxed(n
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Loads the first @p count of 4 values through a zeroed copy, so the tail stays in lanes. */
 NUMKONG_INLINE v128_t nk_warpingprocrustes_load_f32x4_v128relaxed_(nk_f32_t const *source, nk_size_t count) {
@@ -2152,6 +2152,7 @@ NUMKONG_INLINE void nk_warpingprocrustes_store_f32x4_v128relaxed_(nk_f32_t *targ
 NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_v128relaxed_(nk_warpingprocrustes_row_f32_t const *row) {
     v128_t const x_f32x4 = wasm_f32x4_splat(row->x), y_f32x4 = wasm_f32x4_splat(row->y),
                  z_f32x4 = wasm_f32x4_splat(row->z);
+
     for (nk_size_t column = 0; column < row->columns; column += 4) {
         nk_size_t const count = row->columns - column < 4 ? row->columns - column : 4;
         v128_t const diagonal_f32x4 = nk_warpingprocrustes_load_f32x4_v128relaxed_(row->previous + column, count),
@@ -2206,7 +2207,6 @@ NUMKONG_INLINE void nk_warpingprocrustes_search_f32_v128relaxed_(nk_warpingprocr
     }
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_v128relaxed(void const *const *a_packed, nk_size_t rows,
                                                                     void const *const *b_packed, nk_size_t columns,
                                                                     nk_size_t row_points, nk_size_t column_points,

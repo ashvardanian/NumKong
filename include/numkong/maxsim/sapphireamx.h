@@ -283,6 +283,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
                                       vector_count * original_stride);
     header->screen_weights_offset = (nk_u32_t)(header->norms_offset + vector_count * sizeof(nk_f64_t));
     header->capability = nk_cap_sapphireamx_k;
+
     for (nk_size_t reserved_index = 0; reserved_index < 4; reserved_index++) header->reserved[reserved_index] = 0;
 
     // Pointers to data regions (A-side is guaranteed 64B-aligned)
@@ -314,7 +315,6 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 /** The i8 dots of one query tile against @p group_tiles document tiles, 4 at a time or 1, into
  *  @p group_dots with a row stride of a whole group, so each query's dots land contiguous. */
@@ -583,11 +583,11 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_packed_f16_sapphireamx_(                      
     return total_angular_distance;
 }
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     if (((nk_maxsim_sapphireamx_i8_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
         ((nk_maxsim_sapphireamx_i8_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)

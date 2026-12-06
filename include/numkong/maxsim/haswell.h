@@ -606,9 +606,9 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_haswell( //
         nk_maxsim_pack_vector_f16_haswell_((nk_f16_t const *)((char const *)vectors + vector_index * stride), depth,
                                            79.0f, (nk_f16_t *)(originals + vector_index * original_stride),
                                            quantized_i8 + vector_index * depth_i8_padded, metadata + vector_index);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their BF16 originals and raises @p best_cosine to the best of them. */
@@ -626,11 +626,11 @@ NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_haswell_(nk_maxsim_packed_r
     }
 }
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_haswell( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_haswell_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_haswell_k))
@@ -679,9 +679,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_haswell( //
         nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
     *result = total_angular_distance;
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their F32 originals and raises @p best_cosine to the best of them. */
@@ -699,11 +699,11 @@ NUMKONG_INLINE void nk_maxsim_refine_candidates_f32_haswell_(nk_maxsim_packed_re
     }
 }
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_f32_haswell( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_haswell_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_haswell_k))
@@ -753,9 +753,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_haswell( //
                                                  &total_compensation);
     }
     *result = (total_angular_distance + total_compensation);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 /** Refines the screened @p candidates of one query, numbered from @p document_start , against
  *  their F16 originals and raises @p best_cosine to the best of them. */
@@ -773,11 +773,11 @@ NUMKONG_INLINE void nk_maxsim_refine_candidates_f16_haswell_(nk_maxsim_packed_re
     }
 }
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_f16_haswell( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_haswell_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_haswell_k))

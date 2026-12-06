@@ -197,9 +197,9 @@ NUMKONG_API nk_status_t nk_each_sum_f16_v128relaxed(nk_f16_t const *a, nk_f16_t 
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_each_add_f16_v128relaxed_(a, b, n, result);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 /** Maps @p n F16 values of @p a to @p alpha_val × a + @p beta_val in F32, rounded back to F16. */
 NUMKONG_INLINE void nk_each_affine_f16_v128relaxed_(nk_f16_t const *a, nk_size_t n, nk_f32_t alpha_val,
@@ -207,6 +207,7 @@ NUMKONG_INLINE void nk_each_affine_f16_v128relaxed_(nk_f16_t const *a, nk_size_t
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b64_vec_t a_f16_vec;
         nk_load_b64_serial_(a + i, &a_f16_vec);
@@ -224,7 +225,6 @@ NUMKONG_INLINE void nk_each_affine_f16_v128relaxed_(nk_f16_t const *a, nk_size_t
     }
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_scale_f16_v128relaxed(nk_f16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                       nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
@@ -284,6 +284,7 @@ NUMKONG_API nk_status_t nk_each_fma_f16_v128relaxed(         //
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b64_vec_t a_f16_vec, b_f16_vec, c_f16_vec;
         nk_load_b64_serial_(a + i, &a_f16_vec);
@@ -309,7 +310,6 @@ NUMKONG_API nk_status_t nk_each_fma_f16_v128relaxed(         //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 #pragma endregion F16 Floats
 #pragma region BF16 Floats
@@ -320,6 +320,7 @@ NUMKONG_INLINE void nk_each_affine_bf16_v128relaxed_(nk_bf16_t const *a, nk_size
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b64_vec_t a_bf16_vec;
         nk_load_b64_serial_(a + i, &a_bf16_vec);
@@ -337,7 +338,6 @@ NUMKONG_INLINE void nk_each_affine_bf16_v128relaxed_(nk_bf16_t const *a, nk_size
     }
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_scale_bf16_v128relaxed(nk_bf16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                        nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
@@ -397,6 +397,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_v128relaxed(           //
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b64_vec_t a_bf16_vec, b_bf16_vec, c_bf16_vec;
         nk_load_b64_serial_(a + i, &a_bf16_vec);
@@ -422,7 +423,6 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_v128relaxed(           //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 #pragma endregion BF16 Floats
 #pragma region I8 Integers
@@ -433,6 +433,7 @@ NUMKONG_INLINE void nk_each_affine_i8_v128relaxed_(nk_i8_t const *a, nk_size_t n
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b32_vec_t raw;
         nk_load_b32_serial_(a + i, &raw);
@@ -448,7 +449,6 @@ NUMKONG_INLINE void nk_each_affine_i8_v128relaxed_(nk_i8_t const *a, nk_size_t n
     }
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_scale_i8_v128relaxed(nk_i8_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                      nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
@@ -505,6 +505,7 @@ NUMKONG_API nk_status_t nk_each_fma_i8_v128relaxed(       //
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b32_vec_t a_raw, b_raw, c_raw;
         nk_load_b32_serial_(a + i, &a_raw);
@@ -526,7 +527,6 @@ NUMKONG_API nk_status_t nk_each_fma_i8_v128relaxed(       //
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 #pragma endregion I8 Integers
 #pragma region U8 Integers
@@ -537,6 +537,7 @@ NUMKONG_INLINE void nk_each_affine_u8_v128relaxed_(nk_u8_t const *a, nk_size_t n
     v128_t alpha_f32x4 = wasm_f32x4_splat(alpha_val);
     v128_t beta_f32x4 = wasm_f32x4_splat(beta_val);
     nk_size_t i = 0;
+
     for (; i + 4 <= n; i += 4) {
         nk_b32_vec_t raw;
         nk_load_b32_serial_(a + i, &raw);
@@ -552,7 +553,6 @@ NUMKONG_INLINE void nk_each_affine_u8_v128relaxed_(nk_u8_t const *a, nk_size_t n
     }
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_scale_u8_v128relaxed(nk_u8_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                      nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;

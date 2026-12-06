@@ -3281,11 +3281,11 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_skylake(nk_e4m3_t const *x, nk_f32_
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 /** Sums the squares of @p count F32 values in F32 FMA lanes. */
 NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_skylake_(nk_f32_t const *data, nk_size_t count) {
     __m512 sum_f32x16 = _mm512_setzero_ps();
+
     for (nk_size_t i = 0; i < count; i += 16) {
         __mmask16 const mask_m16 = (__mmask16)_bzhi_u32(0xFFFFu, (unsigned)(count - i < 16 ? count - i : 16));
         __m512 const data_f32x16 = _mm512_maskz_loadu_ps(mask_m16, data + i);
@@ -3297,6 +3297,7 @@ NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_skylake_(nk_f32_t const *data, nk_size
 /** Sums the squares of @p count F64 values in F64 FMA lanes. */
 NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_skylake_(nk_f64_t const *data, nk_size_t count) {
     __m512d sum_f64x8 = _mm512_setzero_pd();
+
     for (nk_size_t i = 0; i < count; i += 8) {
         __mmask8 const mask_m8 = (__mmask8)_bzhi_u32(0xFFu, (unsigned)(count - i < 8 ? count - i : 8));
         __m512d const data_f64x8 = _mm512_maskz_loadu_pd(mask_m8, data + i);
@@ -3305,7 +3306,6 @@ NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_skylake_(nk_f64_t const *data, nk_size
     return nk_reduce_add_f64x8_skylake_(sum_f64x8);
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_rmscast_bf16_skylake(nk_f32_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
                                                      nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,

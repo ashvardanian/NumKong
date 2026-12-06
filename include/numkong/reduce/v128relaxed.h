@@ -150,7 +150,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_v128relaxed(   //
     nk_reduce_moments_recursive_f16_v128relaxed_(data, count, stride, sum, sumsq);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_f32_v128relaxed_( //
     nk_f32_t const *data, nk_size_t count,                        //
@@ -160,6 +159,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f32_v128relaxed_( //
     v128_t min_iter_u32x4 = wasm_i32x4_splat(0), max_iter_u32x4 = wasm_i32x4_splat(0);
     v128_t iter_u32x4 = wasm_i32x4_splat(0), one_u32x4 = wasm_i32x4_splat(1);
     nk_size_t index = 0;
+
     for (; index + 4 <= count; index += 4) {
         v128_t data_f32x4 = wasm_v128_load(data + index);
         v128_t less_b32x4 = wasm_f32x4_lt(data_f32x4, min_f32x4);
@@ -177,6 +177,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f32_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u32x4;
     nk_f32_t min_value = min_values_vec.f32s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u32s[0] * 4;
+
     for (int i = 1; i < 4; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u32s[i] * 4 + (nk_size_t)i;
         if (min_values_vec.f32s[i] < min_value || (min_values_vec.f32s[i] == min_value && abs_index < min_index))
@@ -203,7 +204,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f32_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_f32_v128relaxed_( //
     nk_f32_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_f32_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -253,7 +253,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f32_v128relaxed(    //
                                                 max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_f64_v128relaxed_( //
     nk_f64_t const *data, nk_size_t count,                        //
@@ -263,6 +262,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f64_v128relaxed_( //
     v128_t min_iter_u64x2 = wasm_i64x2_splat(0), max_iter_u64x2 = wasm_i64x2_splat(0);
     v128_t iter_u64x2 = wasm_i64x2_splat(0), one_u64x2 = wasm_i64x2_splat(1);
     nk_size_t index = 0;
+
     for (; index + 2 <= count; index += 2) {
         v128_t data_f64x2 = wasm_v128_load(data + index);
         v128_t less_b64x2 = wasm_f64x2_lt(data_f64x2, min_f64x2);
@@ -288,6 +288,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f64_v128relaxed_( //
     if (max_values_vec.f64s[1] > max_value ||
         (max_values_vec.f64s[1] == max_value && (nk_size_t)max_iters_vec.u64s[1] * 2 + 1 < max_index))
         max_value = max_values_vec.f64s[1], max_index = (nk_size_t)max_iters_vec.u64s[1] * 2 + 1;
+
     for (; index < count; ++index) {
         nk_f64_t value = data[index];
         if (value < min_value) min_value = value, min_index = index;
@@ -302,7 +303,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f64_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_minmax_f64_v128relaxed(    //
     nk_f64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
@@ -325,7 +325,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f64_v128relaxed(    //
                                              max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_bf16_v128relaxed_( //
     nk_bf16_t const *data, nk_size_t count,                        //
@@ -339,6 +338,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_bf16_v128relaxed_( //
     v128_t min_iter_u16x8 = wasm_i16x8_splat(0), max_iter_u16x8 = wasm_i16x8_splat(0);
     v128_t iter_u16x8 = wasm_i16x8_splat(0), one_u16x8 = wasm_i16x8_splat(1);
     nk_size_t index = 0;
+
     for (; index + 8 <= count; index += 8) {
         v128_t raw_u16x8 = wasm_v128_load(data + index);
         // Convert to comparable i16: sign = srai(raw, 15), flip = srli(sign, 1), cmp = raw ^ flip
@@ -365,6 +365,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_bf16_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u16x8;
     nk_i16_t min_comparable = min_cmp_vec.i16s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u16s[0] * 8;
+
     for (int i = 1; i < 8; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u16s[i] * 8 + (nk_size_t)i;
         if (min_cmp_vec.i16s[i] < min_comparable || (min_cmp_vec.i16s[i] == min_comparable && abs_index < min_index))
@@ -399,7 +400,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_bf16_v128relaxed_( //
     *(nk_u16_t *)max_value_ptr = max_raw, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_bf16_v128relaxed_( //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_bf16_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -453,7 +453,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_v128relaxed(    //
                                                  max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_f16_v128relaxed_( //
     nk_f16_t const *data, nk_size_t count,                        //
@@ -467,6 +466,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f16_v128relaxed_( //
     v128_t min_iter_u16x8 = wasm_i16x8_splat(0), max_iter_u16x8 = wasm_i16x8_splat(0);
     v128_t iter_u16x8 = wasm_i16x8_splat(0), one_u16x8 = wasm_i16x8_splat(1);
     nk_size_t index = 0;
+
     for (; index + 8 <= count; index += 8) {
         v128_t raw_u16x8 = wasm_v128_load(data + index);
         // Convert to comparable i16: sign = srai(raw, 15), flip = srli(sign, 1), cmp = raw ^ flip
@@ -493,6 +493,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f16_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u16x8;
     nk_i16_t min_comparable = min_cmp_vec.i16s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u16s[0] * 8;
+
     for (int i = 1; i < 8; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u16s[i] * 8 + (nk_size_t)i;
         if (min_cmp_vec.i16s[i] < min_comparable || (min_cmp_vec.i16s[i] == min_comparable && abs_index < min_index))
@@ -527,7 +528,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_f16_v128relaxed_( //
     *(nk_u16_t *)max_value_ptr = max_raw, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_f16_v128relaxed_( //
     nk_f16_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_f16_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -579,9 +579,9 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f16_v128relaxed(    //
     nk_assert_(stream == NUMKONG_NULL);
     nk_reduce_minmax_recursive_f16_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_i64_v128relaxed_( //
     nk_i64_t const *data, nk_size_t count,                         //
@@ -592,6 +592,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i64_v128relaxed_( //
     v128_t sumsq_overflow_u64x2 = wasm_i64x2_splat(0);
     v128_t sign_bit_i64x2 = wasm_i64x2_splat((nk_i64_t)0x8000000000000000LL);
     nk_size_t index = 0;
+
     for (; index + 2 <= count; index += 2) {
         v128_t data_i64x2 = wasm_v128_load(data + index);
         v128_t sq_u64x2 = nk_i64_smul_sq_epi64_v128relaxed_(data_i64x2);
@@ -634,7 +635,6 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_i64_v128relaxed_( //
     *sumsq_ptr = sumsq;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_i64_v128relaxed(   //
     nk_i64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum, nk_u64_t *sumsq, nk_stream_t stream) {
@@ -648,7 +648,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_i64_v128relaxed(   //
     else nk_reduce_moments_strided_i64_serial_(data, count, stride, sum, sumsq);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_moments_contiguous_u64_v128relaxed_( //
     nk_u64_t const *data, nk_size_t count,                         //
@@ -656,6 +655,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u64_v128relaxed_( //
     v128_t sum_u64x2 = wasm_i64x2_splat(0);
     v128_t sumsq_u64x2 = wasm_i64x2_splat(0);
     nk_size_t index = 0;
+
     for (; index + 2 <= count; index += 2) {
         v128_t data_u64x2 = wasm_v128_load(data + index);
         sum_u64x2 = nk_u64_sadd_epi64_v128_(sum_u64x2, data_u64x2);
@@ -664,6 +664,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u64_v128relaxed_( //
     }
     nk_u64_t sum = nk_reduce_sadd_u64x2_v128_(sum_u64x2);
     nk_u64_t sumsq = nk_reduce_sadd_u64x2_v128_(sumsq_u64x2);
+
     for (; index < count; ++index) {
         nk_u64_t value = data[index];
         sum = nk_saturating_add_u64_serial_(sum, value);
@@ -673,7 +674,6 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_u64_v128relaxed_( //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_moments_u64_v128relaxed(   //
     nk_u64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum, nk_u64_t *sumsq, nk_stream_t stream) {
@@ -687,7 +687,6 @@ NUMKONG_API nk_status_t nk_reduce_moments_u64_v128relaxed(   //
     else nk_reduce_moments_strided_u64_serial_(data, count, stride, sum, sumsq);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_i8_v128relaxed_( //
     nk_i8_t const *data, nk_size_t count,                        //
@@ -697,6 +696,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i8_v128relaxed_( //
     v128_t min_iter_u8x16 = wasm_i8x16_splat(0), max_iter_u8x16 = wasm_i8x16_splat(0);
     v128_t iter_u8x16 = wasm_i8x16_splat(0), one_u8x16 = wasm_i8x16_splat(1);
     nk_size_t index = 0;
+
     for (; index + 16 <= count; index += 16) {
         v128_t data_i8x16 = wasm_v128_load(data + index);
         v128_t less_b8x16 = wasm_i8x16_lt(data_i8x16, min_i8x16);
@@ -714,6 +714,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i8_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u8x16;
     nk_i8_t min_value = min_values_vec.i8s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u8s[0] * 16;
+
     for (int i = 1; i < 16; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u8s[i] * 16 + (nk_size_t)i;
         if (min_values_vec.i8s[i] < min_value || (min_values_vec.i8s[i] == min_value && abs_index < min_index))
@@ -735,7 +736,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i8_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_i8_v128relaxed_( //
     nk_i8_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_i8_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -779,7 +779,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i8_v128relaxed(    //
                                                max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_u8_v128relaxed_( //
     nk_u8_t const *data, nk_size_t count,                        //
@@ -789,6 +788,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u8_v128relaxed_( //
     v128_t min_iter_u8x16 = wasm_i8x16_splat(0), max_iter_u8x16 = wasm_i8x16_splat(0);
     v128_t iter_u8x16 = wasm_i8x16_splat(0), one_u8x16 = wasm_i8x16_splat(1);
     nk_size_t index = 0;
+
     for (; index + 16 <= count; index += 16) {
         v128_t data_u8x16 = wasm_v128_load(data + index);
         v128_t less_b8x16 = wasm_u8x16_lt(data_u8x16, min_u8x16);
@@ -806,6 +806,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u8_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u8x16;
     nk_u8_t min_value = min_values_vec.u8s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u8s[0] * 16;
+
     for (int i = 1; i < 16; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u8s[i] * 16 + (nk_size_t)i;
         if (min_values_vec.u8s[i] < min_value || (min_values_vec.u8s[i] == min_value && abs_index < min_index))
@@ -827,7 +828,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u8_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_u8_v128relaxed_( //
     nk_u8_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_u8_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -871,7 +871,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u8_v128relaxed(    //
                                                max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_i16_v128relaxed_( //
     nk_i16_t const *data, nk_size_t count,                        //
@@ -881,6 +880,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i16_v128relaxed_( //
     v128_t min_iter_u16x8 = wasm_i16x8_splat(0), max_iter_u16x8 = wasm_i16x8_splat(0);
     v128_t iter_u16x8 = wasm_i16x8_splat(0), one_u16x8 = wasm_i16x8_splat(1);
     nk_size_t index = 0;
+
     for (; index + 8 <= count; index += 8) {
         v128_t data_i16x8 = wasm_v128_load(data + index);
         v128_t less_b16x8 = wasm_i16x8_lt(data_i16x8, min_i16x8);
@@ -898,6 +898,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i16_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u16x8;
     nk_i16_t min_value = min_values_vec.i16s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u16s[0] * 8;
+
     for (int i = 1; i < 8; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u16s[i] * 8 + (nk_size_t)i;
         if (min_values_vec.i16s[i] < min_value || (min_values_vec.i16s[i] == min_value && abs_index < min_index))
@@ -919,7 +920,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i16_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_i16_v128relaxed_( //
     nk_i16_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -963,7 +963,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i16_v128relaxed(    //
                                                 max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_u16_v128relaxed_( //
     nk_u16_t const *data, nk_size_t count,                        //
@@ -973,6 +972,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u16_v128relaxed_( //
     v128_t min_iter_u16x8 = wasm_i16x8_splat(0), max_iter_u16x8 = wasm_i16x8_splat(0);
     v128_t iter_u16x8 = wasm_i16x8_splat(0), one_u16x8 = wasm_i16x8_splat(1);
     nk_size_t index = 0;
+
     for (; index + 8 <= count; index += 8) {
         v128_t data_u16x8 = wasm_v128_load(data + index);
         v128_t less_b16x8 = wasm_u16x8_lt(data_u16x8, min_u16x8);
@@ -990,6 +990,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u16_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u16x8;
     nk_u16_t min_value = min_values_vec.u16s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u16s[0] * 8;
+
     for (int i = 1; i < 8; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u16s[i] * 8 + (nk_size_t)i;
         if (min_values_vec.u16s[i] < min_value || (min_values_vec.u16s[i] == min_value && abs_index < min_index))
@@ -1011,7 +1012,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u16_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_u16_v128relaxed_( //
     nk_u16_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_u16_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -1055,7 +1055,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u16_v128relaxed(    //
                                                 max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_i32_v128relaxed_( //
     nk_i32_t const *data, nk_size_t count,                        //
@@ -1065,6 +1064,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i32_v128relaxed_( //
     v128_t min_iter_u32x4 = wasm_i32x4_splat(0), max_iter_u32x4 = wasm_i32x4_splat(0);
     v128_t iter_u32x4 = wasm_i32x4_splat(0), one_u32x4 = wasm_i32x4_splat(1);
     nk_size_t index = 0;
+
     for (; index + 4 <= count; index += 4) {
         v128_t data_i32x4 = wasm_v128_load(data + index);
         v128_t less_b32x4 = wasm_i32x4_lt(data_i32x4, min_i32x4);
@@ -1082,6 +1082,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i32_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u32x4;
     nk_i32_t min_value = min_values_vec.i32s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u32s[0] * 4;
+
     for (int i = 1; i < 4; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u32s[i] * 4 + (nk_size_t)i;
         if (min_values_vec.i32s[i] < min_value || (min_values_vec.i32s[i] == min_value && abs_index < min_index))
@@ -1103,7 +1104,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i32_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_i32_v128relaxed_( //
     nk_i32_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_i32_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -1147,7 +1147,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i32_v128relaxed(    //
                                                 max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_u32_v128relaxed_( //
     nk_u32_t const *data, nk_size_t count,                        //
@@ -1158,6 +1157,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u32_v128relaxed_( //
     v128_t iter_u32x4 = wasm_i32x4_splat(0), one_u32x4 = wasm_i32x4_splat(1);
     v128_t sign_bit_i32x4 = wasm_i32x4_splat((nk_i32_t)0x80000000);
     nk_size_t index = 0;
+
     for (; index + 4 <= count; index += 4) {
         v128_t data_u32x4 = wasm_v128_load(data + index);
         v128_t data_biased_i32x4 = wasm_v128_xor(data_u32x4, sign_bit_i32x4);
@@ -1178,6 +1178,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u32_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u32x4;
     nk_u32_t min_value = min_values_vec.u32s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u32s[0] * 4;
+
     for (int i = 1; i < 4; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u32s[i] * 4 + (nk_size_t)i;
         if (min_values_vec.u32s[i] < min_value || (min_values_vec.u32s[i] == min_value && abs_index < min_index))
@@ -1199,7 +1200,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u32_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_u32_v128relaxed_( //
     nk_u32_t const *data, nk_size_t count, nk_size_t stride,        //
     nk_u32_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -1243,7 +1243,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u32_v128relaxed(    //
                                                 max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_i64_v128relaxed_( //
     nk_i64_t const *data, nk_size_t count,                        //
@@ -1253,6 +1252,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i64_v128relaxed_( //
     v128_t min_iter_u64x2 = wasm_i64x2_splat(0), max_iter_u64x2 = wasm_i64x2_splat(0);
     v128_t iter_u64x2 = wasm_i64x2_splat(0), one_u64x2 = wasm_i64x2_splat(1);
     nk_size_t index = 0;
+
     for (; index + 2 <= count; index += 2) {
         v128_t data_i64x2 = wasm_v128_load(data + index);
         v128_t less_b64x2 = wasm_i64x2_gt(min_i64x2, data_i64x2);
@@ -1278,6 +1278,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i64_v128relaxed_( //
     if (max_values_vec.i64s[1] > max_value ||
         (max_values_vec.i64s[1] == max_value && (nk_size_t)max_iters_vec.u64s[1] * 2 + 1 < max_index))
         max_value = max_values_vec.i64s[1], max_index = (nk_size_t)max_iters_vec.u64s[1] * 2 + 1;
+
     for (; index < count; ++index) {
         nk_i64_t value = data[index];
         if (value < min_value) min_value = value, min_index = index;
@@ -1287,7 +1288,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_i64_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_minmax_i64_v128relaxed(    //
     nk_i64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
@@ -1310,7 +1310,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i64_v128relaxed(    //
                                              max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_u64_v128relaxed_( //
     nk_u64_t const *data, nk_size_t count,                        //
@@ -1321,6 +1320,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u64_v128relaxed_( //
     v128_t iter_u64x2 = wasm_i64x2_splat(0), one_u64x2 = wasm_i64x2_splat(1);
     v128_t sign_bit_i64x2 = wasm_i64x2_splat((nk_i64_t)0x8000000000000000LL);
     nk_size_t index = 0;
+
     for (; index + 2 <= count; index += 2) {
         v128_t data_u64x2 = wasm_v128_load(data + index);
         v128_t data_biased_i64x2 = wasm_v128_xor(data_u64x2, sign_bit_i64x2);
@@ -1349,6 +1349,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u64_v128relaxed_( //
     if (max_values_vec.u64s[1] > max_value ||
         (max_values_vec.u64s[1] == max_value && (nk_size_t)max_iters_vec.u64s[1] * 2 + 1 < max_index))
         max_value = max_values_vec.u64s[1], max_index = (nk_size_t)max_iters_vec.u64s[1] * 2 + 1;
+
     for (; index < count; ++index) {
         nk_u64_t value = data[index];
         if (value < min_value) min_value = value, min_index = index;
@@ -1358,7 +1359,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_u64_v128relaxed_( //
     *max_value_ptr = max_value, *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_API nk_status_t nk_reduce_minmax_u64_v128relaxed(    //
     nk_u64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
@@ -1758,7 +1758,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e4m3_v128relaxed(        //
                                                  max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_v128relaxed_( //
     nk_e5m2_t const *data_ptr, nk_size_t count,                    //
@@ -1768,6 +1767,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_v128relaxed_( //
     v128_t min_iter_u8x16 = wasm_i8x16_splat(0), max_iter_u8x16 = wasm_i8x16_splat(0);
     v128_t iter_u8x16 = wasm_i8x16_splat(0), one_u8x16 = wasm_i8x16_splat(1);
     nk_size_t index = 0;
+
     for (; index + 16 <= count; index += 16) {
         v128_t raw_u8x16 = wasm_v128_load(data_ptr + index);
         v128_t comparable_u8x16 = nk_fp8x16_to_comparable_v128relaxed_(raw_u8x16);
@@ -1795,6 +1795,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u8x16;
     nk_u8_t min_comparable = min_values_vec.u8s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u8s[0] * 16;
+
     for (int i = 1; i < 16; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u8s[i] * 16 + (nk_size_t)i;
         if (min_values_vec.u8s[i] < min_comparable ||
@@ -1828,7 +1829,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e5m2_v128relaxed_( //
     *max_value_ptr = nk_comparable_to_fp8_v128_(max_comparable), *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_e5m2_v128relaxed_( //
     nk_e5m2_t const *data_ptr, nk_size_t count, nk_size_t stride,    //
     nk_e5m2_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -1879,7 +1879,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e5m2_v128relaxed(        //
                                                  max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_v128relaxed_( //
     nk_e2m3_t const *data_ptr, nk_size_t count,                    //
@@ -1889,6 +1888,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_v128relaxed_( //
     v128_t min_iter_u8x16 = wasm_i8x16_splat(0), max_iter_u8x16 = wasm_i8x16_splat(0);
     v128_t iter_u8x16 = wasm_i8x16_splat(0), one_u8x16 = wasm_i8x16_splat(1);
     nk_size_t index = 0;
+
     for (; index + 16 <= count; index += 16) {
         v128_t raw_u8x16 = wasm_v128_load(data_ptr + index);
         v128_t comparable_u8x16 = nk_fp6x16_to_comparable_v128relaxed_(raw_u8x16);
@@ -1907,6 +1907,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u8x16;
     nk_u8_t min_comparable = min_values_vec.u8s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u8s[0] * 16;
+
     for (int i = 1; i < 16; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u8s[i] * 16 + (nk_size_t)i;
         if (min_values_vec.u8s[i] < min_comparable ||
@@ -1933,7 +1934,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e2m3_v128relaxed_( //
     *max_value_ptr = nk_comparable_to_fp6_v128_(max_comparable), *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_e2m3_v128relaxed_( //
     nk_e2m3_t const *data_ptr, nk_size_t count, nk_size_t stride,    //
     nk_e2m3_t *min_value_ptr, nk_size_t *min_index_ptr,              //
@@ -1980,7 +1980,6 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_v128relaxed(        //
                                                  max_index_ptr);
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_REDUCE
 
 NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_v128relaxed_( //
     nk_e3m2_t const *data_ptr, nk_size_t count,                    //
@@ -1990,6 +1989,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_v128relaxed_( //
     v128_t min_iter_u8x16 = wasm_i8x16_splat(0), max_iter_u8x16 = wasm_i8x16_splat(0);
     v128_t iter_u8x16 = wasm_i8x16_splat(0), one_u8x16 = wasm_i8x16_splat(1);
     nk_size_t index = 0;
+
     for (; index + 16 <= count; index += 16) {
         v128_t raw_u8x16 = wasm_v128_load(data_ptr + index);
         v128_t comparable_u8x16 = nk_fp6x16_to_comparable_v128relaxed_(raw_u8x16);
@@ -2008,6 +2008,7 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_v128relaxed_( //
     max_iters_vec.v128 = max_iter_u8x16;
     nk_u8_t min_comparable = min_values_vec.u8s[0];
     nk_size_t min_index = (nk_size_t)min_iters_vec.u8s[0] * 16;
+
     for (int i = 1; i < 16; ++i) {
         nk_size_t abs_index = (nk_size_t)min_iters_vec.u8s[i] * 16 + (nk_size_t)i;
         if (min_values_vec.u8s[i] < min_comparable ||
@@ -2034,7 +2035,6 @@ NUMKONG_INLINE void nk_reduce_minmax_contiguous_e3m2_v128relaxed_( //
     *max_value_ptr = nk_comparable_to_fp6_v128_(max_comparable), *max_index_ptr = max_index;
 }
 
-#if NUMKONG_FAMILY_REDUCE
 NUMKONG_CONSTEXPR void nk_reduce_minmax_recursive_e3m2_v128relaxed_( //
     nk_e3m2_t const *data_ptr, nk_size_t count, nk_size_t stride,    //
     nk_e3m2_t *min_value_ptr, nk_size_t *min_index_ptr,              //

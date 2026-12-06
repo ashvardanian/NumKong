@@ -81,13 +81,14 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_genoa( //
         nk_maxsim_pack_vector_bf16_icelake_((nk_bf16_t const *)((char const *)vectors + vector_index * stride), depth,
                                             (nk_bf16_t *)(originals + vector_index * original_stride),
                                             quantized_i8 + vector_index * depth_i8_padded, 64, metadata + vector_index);
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_MAXSIM
 
 NUMKONG_INLINE nk_f32_t nk_maxsim_refine_bf16_genoa_(void const *query, void const *document, nk_size_t depth) {
     nk_f32_t dot;
     nk_dot_bf16_through_f32_genoa_((nk_bf16_t const *)query, (nk_bf16_t const *)document, depth, &dot);
+
     return dot;
 }
 
@@ -107,7 +108,6 @@ NUMKONG_INLINE void nk_maxsim_refine_candidates_bf16_genoa_(nk_maxsim_packed_reg
     }
 }
 
-#if NUMKONG_FAMILY_MAXSIM
 NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {

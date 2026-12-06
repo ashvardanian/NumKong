@@ -1916,7 +1916,6 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_rvv(void const *const *
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** Σ‖xᵢ′‖² of a pack of @c f16 points, a register group per step. */
 NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_rvv_(void const *packed) {
@@ -1925,6 +1924,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_norm_f16_rvv_(void const *packed) {
     nk_u16_t const *axes = (nk_u16_t const *)nk_shapes_packed_axes_f16_serial_(packed, &axis_stride);
     nk_size_t const max_vector_length = __riscv_vsetvlmax_e32m2();
     vfloat32m2_t norm_f32m2 = __riscv_vfmv_v_f_f32m2(0, max_vector_length);
+
     for (int axis = 0; axis != 3; ++axis)
         for (nk_size_t index = 0, vector_length; index < count; index += vector_length) {
             vector_length = __riscv_vsetvl_e16m1(count - index);
@@ -1956,6 +1956,7 @@ NUMKONG_INLINE nk_f32_t nk_rmsds_pair_f16_rvv_(void const *row_packed, void cons
     vfloat32m2_t xx_f32m2 = zero_f32m2, xy_f32m2 = zero_f32m2, xz_f32m2 = zero_f32m2;
     vfloat32m2_t yx_f32m2 = zero_f32m2, yy_f32m2 = zero_f32m2, yz_f32m2 = zero_f32m2;
     vfloat32m2_t zx_f32m2 = zero_f32m2, zy_f32m2 = zero_f32m2, zz_f32m2 = zero_f32m2;
+
     for (nk_size_t index = 0, vector_length; index < count; index += vector_length) {
         vector_length = __riscv_vsetvl_e16m1(count - index);
         vfloat32m2_t const a_x_f32m2 = nk_shapes_load_axis_f16_rvv_(a_x + index, vector_length);
@@ -2154,7 +2155,6 @@ NUMKONG_INLINE nk_f64_t nk_rmsds_pair_f64_rvv_(void const *row_packed, void cons
     return unit * nk_sqrt_f64_rvv_(nk_dot_stable_sum_f64m1_rvv_(sum_f64m1, compensation_f64m1) / (nk_f64_t)count);
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_rmsds_packed_f64_rvv(void const *const *a_packed, nk_size_t rows,
                                                 void const *const *b_packed, nk_size_t columns, nk_size_t row_points,
                                                 nk_size_t column_points, nk_f64_t *results, nk_size_t results_stride,
@@ -2262,9 +2262,11 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_workspace_f16_rvv(nk_siz
                                                                           nk_workspace_t *workspace,
                                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
+
     nk_unused_(stream);
     workspace->fastest_bytes = nk_wassersteinprocrustes_workspace_bytes_f16_serial_(row_points, column_points);
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
+
     return nk_success_k;
 }
 
@@ -2295,7 +2297,6 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_workspace_f32_rvv(nk_size_t
     workspace->smallest_bytes = workspace->fastest_bytes, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_SHAPES
 
 /** @copydoc nk_warpingprocrustes_stage_f32_serial_ */
 NUMKONG_INLINE void nk_warpingprocrustes_stage_f32_rvv_(nk_warpingprocrustes_row_f32_t const *row) {
@@ -2355,7 +2356,6 @@ NUMKONG_INLINE void nk_warpingprocrustes_search_f32_rvv_(nk_warpingprocrustes_vi
     }
 }
 
-#if NUMKONG_FAMILY_SHAPES
 NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_rvv(void const *const *a_packed, nk_size_t rows,
                                                             void const *const *b_packed, nk_size_t columns,
                                                             nk_size_t row_points, nk_size_t column_points,

@@ -4590,17 +4590,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_bf16_sme(nk_bf16_t const *vectors, nk_
     nk_dots_symmetric_bf16_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion F16 Floats
 
 #pragma region I8 Integers
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_i8_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/4, columns, depth);
     return nk_success_k;
 }
@@ -4666,17 +4666,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i8_sme(nk_i8_t const *vectors, nk_size
     nk_dots_symmetric_i8_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                         rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion I8 Integers
 
 #pragma region E4M3 Floats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b16_sme_(columns, depth);
     return nk_success_k;
 }
@@ -4742,17 +4742,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e4m3_sme(nk_e4m3_t const *vectors, nk_
     nk_dots_symmetric_e4m3_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion E4M3 Floats
 
 #pragma region E5M2 Floats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b16_sme_(columns, depth);
     return nk_success_k;
 }
@@ -4818,17 +4818,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_sme(nk_e5m2_t const *vectors, nk_
     nk_dots_symmetric_e5m2_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion E5M2 Floats
 
 #pragma region E2M3 Floats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/4, columns, depth);
     return nk_success_k;
 }
@@ -4894,17 +4894,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e2m3_sme(nk_e2m3_t const *vectors, nk_
     nk_dots_symmetric_e2m3_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion E2M3 Floats
 
 #pragma region E2M1 Floats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/4, columns, depth);
     return nk_success_k;
 }
@@ -4969,17 +4969,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e2m1_sme(nk_e2m1x2_t const *vectors, n
     nk_dots_symmetric_e2m1_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion E2M1 Floats
 
 #pragma region E3M2 Floats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b16_sme_(columns, depth);
     return nk_success_k;
 }
@@ -5045,17 +5045,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e3m2_sme(nk_e3m2_t const *vectors, nk_
     nk_dots_symmetric_e3m2_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                           rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion E3M2 Floats
 
 #pragma region U8 Integers
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_u8_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/4, columns, depth);
     return nk_success_k;
 }
@@ -5121,9 +5121,9 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_sme(nk_u8_t const *vectors, nk_size
     nk_dots_symmetric_u8_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                         rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion U8 Integers
 
@@ -5132,9 +5132,9 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_sme(nk_u8_t const *vectors, nk_size
 
 #pragma region U4 Integers
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_u4_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/8, columns, depth);
     return nk_success_k;
 }
@@ -5200,17 +5200,17 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u4_sme(nk_u4x2_t const *vectors, nk_si
     nk_dots_symmetric_u4_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                         rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion U4 Integers
 
 #pragma region I4 Integers
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_i4_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
+
     *bytes = nk_dots_pack_size_b8_sme_(/*dims_per_word=*/8, columns, depth);
     return nk_success_k;
 }
@@ -5276,18 +5276,18 @@ NUMKONG_API nk_status_t nk_dots_symmetric_i4_sme(nk_i4x2_t const *vectors, nk_si
     nk_dots_symmetric_i4_sme_streaming_(vectors, stride, vector_count, depth, result, result_stride, rows_begin,
                                         rows_end);
     nk_stop_sme_streaming_();
+
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_DOTS
 
 #pragma endregion I4 Integers
 
 #pragma region Block Scaled Formats
 
-#if NUMKONG_FAMILY_DOTS
 NUMKONG_API nk_status_t nk_dots_pack_size_nvfp4_sme(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     *bytes = nk_dots_scaled_layout_sme_(columns, depth, nk_cntw_sme_(), 16, 4).total;
+
     return nk_success_k;
 }
 NUMKONG_API nk_status_t nk_dots_packed_shape_nvfp4_sme(void const *b_packed, nk_size_t *columns, nk_size_t *depth,

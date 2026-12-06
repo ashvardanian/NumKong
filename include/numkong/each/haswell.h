@@ -3328,17 +3328,18 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_haswell(nk_e4m3_t const *x, nk_f32_
     }
     return nk_success_k;
 }
-#endif // NUMKONG_FAMILY_EACH
 
 /** Sums the squares of @p count F32 values in F32 FMA lanes. */
 NUMKONG_INLINE nk_f32_t nk_each_sumsq_f32_haswell_(nk_f32_t const *data, nk_size_t count) {
     __m256 sum_f32x8 = _mm256_setzero_ps();
     nk_size_t i = 0;
+
     for (; i + 8 <= count; i += 8) {
         __m256 const data_f32x8 = _mm256_loadu_ps(data + i);
         sum_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sum_f32x8);
     }
     nk_f32_t sum = nk_reduce_add_f32x8_haswell_(sum_f32x8);
+
     for (; i < count; ++i) sum += data[i] * data[i];
     return sum;
 }
@@ -3356,7 +3357,6 @@ NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_haswell_(nk_f64_t const *data, nk_size
     return sum;
 }
 
-#if NUMKONG_FAMILY_EACH
 NUMKONG_API nk_status_t nk_each_rmscast_bf16_haswell(nk_f32_t const *x, nk_f32_t const *gamma, nk_bf16_t *y,
                                                      nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
