@@ -57,7 +57,8 @@ NUMKONG_INLINE void nk_each_rmsnorm_gradients_moments_bf16_genoa_(nk_bf16_t cons
             if (gamma)
                 gained_low_f32x16 = _mm512_mul_ps(gained_low_f32x16, _mm512_loadu_ps(gamma + offset)),
                 gained_high_f32x16 = _mm512_mul_ps(gained_high_f32x16, _mm512_loadu_ps(gamma + offset + 16));
-            chunk_squares_f32x16 = _mm512_dpbf16_ps(chunk_squares_f32x16, (__m512bh)x_bf16x32, (__m512bh)x_bf16x32);
+            chunk_squares_f32x16 = _mm512_dpbf16_ps(chunk_squares_f32x16, nk_m512bh_from_m512i_(x_bf16x32),
+                                                    nk_m512bh_from_m512i_(x_bf16x32));
             chunk_products_f32x16[0] = _mm512_fmadd_ps(gained_low_f32x16,
                                                        nk_bf16x16_to_f32x16_skylake_(_mm512_castsi512_si256(x_bf16x32)),
                                                        chunk_products_f32x16[0]);

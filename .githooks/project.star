@@ -104,7 +104,7 @@ def _kernel_header(path, body):
     """An `example()` kernel header: `body` inside the guards its capability's shape opens, unless it opens its own."""
     capability = path.split("/")[-1].rsplit(".", 1)[0]
     families = {"haswell": "X8664", "skylake": "X8664", "diamondamx": "X8664", "neon": "ARM64", "sme": "ARM64", "smef64": "ARM64",
-                "sve2": "ARM64", "rvvhalf": "RISCV64"}
+                "sve2": "ARM64", "rvvhalf": "RISCV64", "loongsonasx": "LOONGARCH64"}
     guards = []
     if capability == "serial":
         guards = ["NUMKONG_TARGET_SERIAL"]
@@ -1208,7 +1208,7 @@ NUMKONG_INLINE void probe(nk_b512_vec_t a,
     __m512 sum_f32x16 = _mm512_add_ps(a.zmm_ps, b.zmm_ps), zero_f32x16 = _mm512_setzero_ps();
 }
 NUMKONG_INLINE void convert(__m512i input_i32x16, __m512 *low_f32x16, __m512 *high_f32x16) {
-    __m512 sum_f32x16 = (__m512)input_i32x16;
+    __m512 sum_f32x16 = _mm512_castsi512_ps(input_i32x16);
 }
 NUMKONG_INLINE void masked(__mmask16 columns_m16, __m256i *a_bf16x16,
                           __m256i *b_bf16x16) {}
@@ -1257,6 +1257,28 @@ PROSE_IN_SKYLAKE = r"""NUMKONG_INLINE void probe(void) {
 example(accepts = "predicated_loads_avoid_serial", path = "include/numkong/probe/skylake.h",
         head = _kernel_header("include/numkong/probe/skylake.h", PROSE_IN_SKYLAKE),
         text = _kernel_header("include/numkong/probe/skylake.h", PROSE_IN_SKYLAKE).replace("Kept as prose.", "nk_partial_load_b8x16_serial_(src, dst, n);"))
+
+check("vector_casts_use_portable_helpers", paths = KERNEL_HEADERS, exclude = ["include/numkong/*/loongsonasx.h"],
+      patterns = {"cast": r"\(__m(64|128|256|512)(i|d|h|bh)?\)\s*[A-Za-z_(]"},
+      message = "{path} casts an x86 vector in C style, which MSVC rejects;\n" +
+                "            convert with nk_m512bh_from_m512i_ and its siblings in types.h, or a _mm*_cast* intrinsic:")
+example(rejects = "vector_casts_use_portable_helpers", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""NUMKONG_INLINE __m512 probe(__m512 sum_f32x16, __m512i values_bf16x32) {
+    return _mm512_dpbf16_ps(sum_f32x16, (__m512bh)values_bf16x32, (__m512bh)values_bf16x32);
+}
+"""))
+example(rejects = "vector_casts_use_portable_helpers", path = "include/numkong/probe/diamondamx.h", text = _kernel_header("include/numkong/probe/diamondamx.h", r"""NUMKONG_INLINE void probe(nk_f32_t *row) {
+    _mm512_storeu_ps(row, (__m512)_tile_movrow(0, 0));
+}
+"""))
+example(accepts = "vector_casts_use_portable_helpers", path = "include/numkong/probe/skylake.h", text = _kernel_header("include/numkong/probe/skylake.h", r"""NUMKONG_INLINE __m512 probe(__m512 sum_f32x16, nk_bf16_t const *values) {
+    __m512i const values_bf16x32 = _mm512_loadu_si512((__m512i const *)values);
+    return _mm512_dpbf16_ps(sum_f32x16, nk_m512bh_from_m512i_(values_bf16x32), nk_m512bh_from_m512i_(values_bf16x32));
+}
+"""))
+example(accepts = "vector_casts_use_portable_helpers", path = "include/numkong/probe/loongsonasx.h", text = _kernel_header("include/numkong/probe/loongsonasx.h", r"""NUMKONG_INLINE __m256 probe(__m256 sum_f32x8) {
+    return (__m256)__lasx_xvpermi_q((__m256i)sum_f32x8, (__m256i)sum_f32x8, 0x11);
+}
+"""))
 
 check("sme_kernels_avoid_neon", paths = ["include/numkong/*/sme*.h"],
       patterns = {"neon": r"_neon_?\(|(^|[^A-Za-z0-9_])v[a-z0-9_]+_[suf](8|16|32|64)\(|(^|[^A-Za-z0-9_])(b?float|u?int|poly)(8|16|32|64)x[0-9]+(x[0-9]+)?_t|nk_b(64|128)_vec_t"},
