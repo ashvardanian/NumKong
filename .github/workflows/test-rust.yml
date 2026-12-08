@@ -12,8 +12,7 @@ jobs:
     name: Test Rust
     runs-on: ubuntu-26.04
     timeout-minutes: 40
-    env:
-      NUMKONG_LIBRARY_DIR: ${{ github.workspace }}/build_release_shared
+    container: ghcr.io/ashvardanian/fatwheels:sdk-rust@sha256:b0bb377ffe2c47734ea83ef39e732080c26396249ccafe398ec6908ecfd733b9
 
     steps:
       - name: Checkout Repository
@@ -25,15 +24,12 @@ jobs:
           lscpu
           free -h
 
-      - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
-
       - name: Build C Library
         run: |
           cmake --preset release_shared
           cmake --build --preset release_shared --target numkong_static
+          # Set only now, as CMake would read it too, looking for an installed core there.
+          echo "NUMKONG_LIBRARY_DIR=$GITHUB_WORKSPACE/build_release_shared" >> "$GITHUB_ENV"
 
       - name: Test Default Build
         run: cargo test
@@ -55,7 +51,7 @@ jobs:
     name: Build Rust for ${{ matrix.target }} with ${{ matrix.features }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:sdk-rust@sha256:b0bb377ffe2c47734ea83ef39e732080c26396249ccafe398ec6908ecfd733b9
     strategy:
       fail-fast: false
       matrix:
@@ -71,11 +67,6 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
-          targets: ${{ matrix.target }}
       - name: Build Library
         run: cargo build --target ${{ matrix.target }} ${{ matrix.features }}
 
@@ -83,14 +74,10 @@ jobs:
     name: Lint Rust
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:sdk-rust@sha256:b0bb377ffe2c47734ea83ef39e732080c26396249ccafe398ec6908ecfd733b9
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
-          components: clippy, rustfmt
       - name: Run Clippy with All CPU Features
         run: cargo clippy --features parallel -- -D warnings
       - name: Rustfmt Check
@@ -100,13 +87,10 @@ jobs:
     name: Build Rust via MSRV 1.100
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-rust@sha256:b0bb377ffe2c47734ea83ef39e732080c26396249ccafe398ec6908ecfd733b9
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install Rust 1.100
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
       - name: Build with Default Features
         run: cargo build
       - name: Build No-Alloc
@@ -127,26 +111,10 @@ jobs:
             features: +relaxed-simd
           - target: wasm32-wasip1-threads
             features: +relaxed-simd
-    env:
-      WASI_SDK_VERSION: "34"
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
-          targets: ${{ matrix.target }}
-      - name: Install WASI SDK
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 10
-          command: |
-            wget -q https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz
-            tar xzf wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz -C ~
-            mv ~/wasi-sdk-* ~/wasi-sdk
       - name: Build Library
         run: cargo build --target ${{ matrix.target }} --features std
         env:
@@ -157,7 +125,7 @@ jobs:
     name: Build Rust with CUDA
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
+    container: ghcr.io/ashvardanian/fatwheels:core-gpu@sha256:e2dba98e1e3c733aa05add16103ba9cc8ae97b63991d502bc4b87cff9232d693
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -172,7 +140,7 @@ jobs:
     name: Build Rust with ROCm
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
+    container: ghcr.io/ashvardanian/fatwheels:core-gpu@sha256:e2dba98e1e3c733aa05add16103ba9cc8ae97b63991d502bc4b87cff9232d693
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7

@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
 
-env:
-  EMSCRIPTEN_VERSION: 6.0.9
-
 jobs:
   hooks:
     name: Check Release Commit
@@ -21,25 +18,32 @@ jobs:
       - name: Check the Release Commit
         run: .github/scripts/check-release.sh "$GITHUB_REF_NAME"
 
+  build_core:
+    name: Build Portable Core
+    needs: hooks
+    uses: ./.github/workflows/build-core.yml
+
   build_native:
     name: Build Native Package for ${{ matrix.platform }}
-    needs: hooks
+    needs: build_core
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: linux-x64
+            machine: x86_64
             os: ubuntu-26.04
-            container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
-            cc: clang-23
-            cxx: clang++-23
+            container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
+            cc: x86_64-portable-linux-gnu-clang
+            cxx: x86_64-portable-linux-gnu-clang++
             script: prebuild
           - platform: linux-arm64
-            os: ubuntu-26.04
-            container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
-            cc: clang-23
-            cxx: clang++-23
-            script: prebuild-arm64
+            machine: aarch64
+            os: ubuntu-26.04-arm
+            container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
+            cc: aarch64-portable-linux-gnu-clang
+            cxx: aarch64-portable-linux-gnu-clang++
+            script: prebuild
           - platform: darwin-arm64
             os: macos-26
             cc: clang
@@ -101,12 +105,17 @@ jobs:
           timeout_minutes: 180
           command: npm install --ignore-scripts
 
-      # CMake reads the toolchain file from the environment, which picks the target's probes and ABI floor.
-      - name: Point CMake at the AArch64 Cross Toolchain
-        if: matrix.platform == 'linux-arm64'
-        run: |
-          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/cmake/toolchain-aarch64-llvm.cmake" >> "$GITHUB_ENV"
-          echo "LLVM_ROOT=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+      - name: Download Core
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v8
+        with:
+          name: core-linux-${{ matrix.machine }}
+          path: core
+
+      # CMake reads it from the environment, so the addon links the portable core instead of compiling one.
+      - name: Wrap the Core
+        if: runner.os == 'Linux'
+        run: echo "NUMKONG_LIBRARY_DIR=$GITHUB_WORKSPACE/core/lib" >> "$GITHUB_ENV"
 
       # Stages the addon into its `javascript/@numkong-<platform>` package.
       - name: Build Native Module
@@ -125,6 +134,7 @@ jobs:
     needs: hooks
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     strategy:
       fail-fast: false
       matrix:
@@ -140,19 +150,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install Emscripten
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 180
-          command: |
-            rm -rf ~/emsdk
-            git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
-            (cd ~/emsdk && ./emsdk install "$EMSCRIPTEN_VERSION" && ./emsdk activate "$EMSCRIPTEN_VERSION")
       - name: Build WASM
         run: |
-          source ~/emsdk/emsdk_env.sh
           cmake --preset ${{ matrix.width }}_emscripten -B build_wasm -D NUMKONG_MARCH=${{ matrix.simd }}
           cmake --build build_wasm
       - name: Upload WASM Module
@@ -239,7 +238,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     environment:
       name: npm
       url: https://www.npmjs.com/package/numkong

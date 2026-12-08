@@ -85,9 +85,7 @@
       "inherits": "base",
       "displayName": "Clang with warnings as errors, fastest compile cycle",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O0 -g0 -DNDEBUG",
-        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O0 -g0 -DNDEBUG",
+        "CMAKE_BUILD_TYPE": "Check",
         "NUMKONG_WERROR": "ON"
       }
     },
@@ -167,12 +165,14 @@
     {
       "name": "linux_riscv64",
       "inherits": "cross",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-gnu.cmake"
+      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-gnu.cmake",
+      "cacheVariables": { "RISCV_QEMU_CPU": "max,zicbom=false" }
     },
     {
       "name": "linux_riscv64_llvm",
       "inherits": "cross",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-llvm.cmake"
+      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-llvm.cmake",
+      "cacheVariables": { "RISCV_QEMU_CPU": "max,zicbom=false" }
     },
     {
       "name": "linux_x86_64_llvm",
@@ -189,33 +189,55 @@
     {
       "name": "android_arm64",
       "inherits": "base",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-android-arm64.cmake",
-      "cacheVariables": { "NUMKONG_BUILD_TEST": "OFF", "NUMKONG_BUILD_LIBRARIES": "ON" }
+      "toolchainFile": "$env{ANDROID_NDK_ROOT}/build/cmake/android.toolchain.cmake",
+      "cacheVariables": {
+        "ANDROID_ABI": "arm64-v8a",
+        "ANDROID_PLATFORM": "android-28",
+        "NUMKONG_BUILD_TEST": "OFF",
+        "NUMKONG_BUILD_LIBRARIES": "ON"
+      }
     },
     {
       "name": "android_armv7",
       "inherits": "base",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-android-armv7.cmake",
-      "cacheVariables": { "NUMKONG_BUILD_TEST": "OFF", "NUMKONG_BUILD_LIBRARIES": "ON" }
+      "toolchainFile": "$env{ANDROID_NDK_ROOT}/build/cmake/android.toolchain.cmake",
+      "cacheVariables": {
+        "ANDROID_ABI": "armeabi-v7a",
+        "ANDROID_PLATFORM": "android-28",
+        "NUMKONG_BUILD_TEST": "OFF",
+        "NUMKONG_BUILD_LIBRARIES": "ON"
+      }
     },
     {
       "name": "wasm32_emscripten",
       "inherits": "base",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-emscripten.cmake",
-      "cacheVariables": { "NUMKONG_BUILD_TEST": "OFF", "NUMKONG_BUILD_LIBRARIES": "ON" }
+      "cacheVariables": {
+        "NUMKONG_MARCH": "v128",
+        "NUMKONG_BUILD_TEST": "OFF",
+        "NUMKONG_BUILD_LIBRARIES": "ON"
+      }
     },
     {
       "name": "wasm64_emscripten",
       "inherits": "base",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm64-emscripten.cmake",
-      "cacheVariables": { "NUMKONG_BUILD_TEST": "OFF", "NUMKONG_BUILD_LIBRARIES": "ON" }
+      "cacheVariables": {
+        "NUMKONG_MARCH": "v128relaxed",
+        "NUMKONG_BUILD_TEST": "OFF",
+        "NUMKONG_BUILD_LIBRARIES": "ON"
+      }
     },
-    { "name": "wasm32_wasi", "inherits": "base", "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi.cmake" },
+    {
+      "name": "wasm32_wasi",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi.cmake",
+      "cacheVariables": { "NUMKONG_MARCH": "v128" }
+    },
     {
       "name": "wasm32_wasi_threads",
       "inherits": "base",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi-threads.cmake",
-      "environment": { "CXXFLAGS": "$penv{CXXFLAGS} -fno-exceptions" },
       "cacheVariables": { "NUMKONG_MARCH": "v128relaxed" }
     },
     {

@@ -6,20 +6,12 @@ on:
 permissions:
   contents: read
 
-env:
-  EMSCRIPTEN_VERSION: 6.0.9
-  WASI_SDK_VERSION: "34"
-  WASMER_VERSION: v7.5.0
-  WASMTIME_VERSION: v50.0.1
-  # wasi-threads runs on Wasmtime 46 and older, so the threaded rows take the 36 LTS line.
-  WASMTIME_THREADS_VERSION: v36.0.23
-
 jobs:
   test_nodejs:
     name: Test Node.js
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     env:
       CC: clang-23
       CXX: clang++-23
@@ -52,6 +44,7 @@ jobs:
     name: Test on WebAssembly ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 70
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     strategy:
       fail-fast: false
       matrix:
@@ -121,55 +114,15 @@ jobs:
           lscpu
           free -h
 
-      - name: Install Emscripten
-        if: matrix.sdk == 'emscripten'
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 180
-          command: |
-            rm -rf ~/emsdk
-            git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
-            (cd ~/emsdk && ./emsdk install "$EMSCRIPTEN_VERSION" && ./emsdk activate "$EMSCRIPTEN_VERSION")
-
-      - name: Install WASI-SDK
-        if: matrix.sdk == 'wasi'
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 180
-          command: |
-            wget -q https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${{ env.WASI_SDK_VERSION }}/wasi-sdk-${{ env.WASI_SDK_VERSION }}.0-x86_64-linux.tar.gz
-            tar xzf wasi-sdk-${{ env.WASI_SDK_VERSION }}.0-x86_64-linux.tar.gz -C ~
-            mv ~/wasi-sdk-* ~/wasi-sdk
-
       - name: Set Up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
 
-      # CTest runs the WASI tests through the Wasmtime the toolchain finds at configure time.
-      - name: Install Wasmtime
-        if: matrix.runtime == 'standalone' || matrix.runtime == 'standalone-threads'
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 10
-          command: |
-            curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version "${{ matrix.runtime == 'standalone-threads' && env.WASMTIME_THREADS_VERSION || env.WASMTIME_VERSION }}"
-            "$HOME/.wasmtime/bin/wasmtime" --version
-            if [ "${{ matrix.runtime }}" = standalone-threads ]; then
-              ln -sf wasmtime "$HOME/.wasmtime/bin/wasmtime-threads"
-            fi
-
       # `test/wasm.mjs` and the browser pages load the modules from each preset's build directory by name.
       - name: Build Emscripten Module
         if: matrix.sdk == 'emscripten'
         run: |
-          source ~/emsdk/emsdk_env.sh
           cmake --preset ${{ matrix.preset }} -D NUMKONG_MARCH=${{ matrix.simd }}
           cmake --build --preset ${{ matrix.preset }}
 
@@ -206,23 +159,10 @@ jobs:
         if: matrix.runtime == 'standalone' || matrix.runtime == 'standalone-threads'
         run: ctest --preset ${{ matrix.preset }}
 
-      # Install the latest released Wasmer (which now ships relaxed-SIMD). Building
-      # `--git main` broke: upstream's main pulls a private SSH submodule
-      # (git@github.com:wasmerio/quickjs.git) that fails to authenticate in CI.
-      - name: Install Wasmer
-        if: matrix.runtime == 'standalone' || matrix.runtime == 'standalone-threads'
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 15
-          timeout_minutes: 10
-          command: curl https://get.wasmer.io -sSfL | sh -s "$WASMER_VERSION"
-
       # The strict module runs without the relaxed switch, which is the point of shipping it.
       - name: Test on Wasmer
         if: matrix.runtime == 'standalone' || matrix.runtime == 'standalone-threads'
         run: |
-          export PATH="$HOME/.wasmer/bin:$PATH"
           wasmer run --enable-simd ${{ matrix.simd == 'v128relaxed' && '--enable-relaxed-simd' || '' }} \
             ${{ matrix.runtime == 'standalone-threads' && '--enable-threads' || '' }} \
             --forward-host-env ./build_${{ matrix.preset }}/numkong_cpu_test.wasm
@@ -288,7 +228,7 @@ jobs:
     name: Test Deno
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     env:
       CC: clang-23
       CXX: clang++-23
@@ -330,7 +270,7 @@ jobs:
     name: Test Bun
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     env:
       CC: clang-23
       CXX: clang++-23

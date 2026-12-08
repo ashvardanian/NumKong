@@ -304,7 +304,7 @@ NUMKONG_INLINE void nk_vincenty_f64_rvv_kernel_(                                
 #if NUMKONG_TARGET_RVV
 #if NUMKONG_FAMILY_GEOSPATIAL
 
-#pragma region 3D Squares
+#pragma region Squares in Three Dimensions
 
 NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_rvv(nk_i32_t const *a, nk_size_t rows, nk_i32_t const *b,
                                                   nk_size_t columns, nk_u64_t *results, nk_size_t results_stride,
@@ -361,7 +361,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_rvv(nk_f64_t const *a, nk_size_t r
     return nk_success_k;
 }
 
-#pragma endregion 3D Squares
+#pragma endregion Squares in Three Dimensions
 
 #pragma region Haversine Distance
 

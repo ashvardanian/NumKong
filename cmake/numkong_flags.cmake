@@ -19,6 +19,11 @@ elseif (NOT NUMKONG_BUILD_SANITIZERS STREQUAL "off")
     )
 endif ()
 
+# The WASI SDK's default C++ runtime lacks exceptions, so every C++ unit, fetched ones too, compiles without them.
+if (CMAKE_SYSTEM_NAME STREQUAL "WASI")
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>")
+endif ()
+
 # Warnings apply to NumKong's own targets only, so fetched dependencies build with their own flags. Not for CUDA:
 # nvcc hands the host compiler line markers that `-pedantic` flags on every line.
 add_library(numkong_warnings INTERFACE)
@@ -53,4 +58,20 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|AppleClang|IntelLLVM)$")
     add_compile_options(-ferror-limit=1 -Wno-tautological-constant-compare)
 elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     add_compile_options(-fmax-errors=1 -Wno-tautological-constant-compare -Wno-psabi)
+endif ()
+
+# Release builds name no build paths, in fetched dependencies too, and NVCC hands the map to its host compiler.
+set(numkong_path_map_ "$<IF:$<CXX_COMPILER_ID:MSVC>,/pathmap:,-ffile-prefix-map=>${PROJECT_SOURCE_DIR}=.")
+add_compile_options(
+    "$<$<CONFIG:Release,MinSizeRel>:$<$<COMPILE_LANGUAGE:C,CXX>:${numkong_path_map_}>>"
+    "$<$<CONFIG:Release,MinSizeRel>:$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${numkong_path_map_}>>"
+)
+
+# The build type of the `check` preset, which fetched dependencies take too.
+set(CMAKE_C_FLAGS_CHECK "-O0 -g0 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_CHECK "-O0 -g0 -DNDEBUG")
+if (MSVC AND CMAKE_BUILD_TYPE STREQUAL "Check")
+    message(FATAL_ERROR "MSVC rejects the Clang levels of the Check build type; name Debug, Release, RelWithDebInfo "
+                        "or MinSizeRel"
+    )
 endif ()

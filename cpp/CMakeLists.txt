@@ -2,7 +2,6 @@
 # consumer linking `numkong::cpp` gets the static library and dispatches on its compiled kernels. Installed into
 # `include/numkong/` beside the C headers and the containers.
 add_library(numkong_cpp INTERFACE)
-add_library(numkong::cpp ALIAS numkong_cpp)
 set_target_properties(numkong_cpp PROPERTIES EXPORT_NAME cpp)
 target_sources(numkong_cpp INTERFACE "$<BUILD_INTERFACE:${numkong_cpp_sources_}>")
 target_include_directories(

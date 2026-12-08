@@ -17,55 +17,19 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  build_wheels_linux_x86:
-    name: Build Python Wheels for Linux x86 cp${{ matrix.python-version }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-      - name: Set Up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Install cibuildwheel
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 180
-          command: python -m pip install 'cibuildwheel==4.3.5'
-      - name: Build Wheels
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 2
-          retry_wait_seconds: 30
-          timeout_minutes: 180
-          command: cibuildwheel --output-dir wheelhouse
-        env:
-          CIBW_BUILD: cp${{ matrix.python-version }}-*
-          CIBW_PLATFORM: linux
-          CIBW_ARCHS: x86_64
-          NUMKONG_SCALE: 0.1
-      - name: Upload Wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: cibw-wheels-linux-x86_64-cp${{ matrix.python-version }}
-          path: wheelhouse/*.whl
-          overwrite: true
+  build_core:
+    name: Build Portable Core
+    uses: ./.github/workflows/build-core.yml
 
-  build_wheels_linux_arm:
-    name: Build Python Wheels for Linux ARM cp${{ matrix.python-version }}
-    runs-on: ubuntu-26.04-arm
+  build_wheels_linux:
+    name: Build Python Wheels for Linux ${{ matrix.machine }}
+    needs: build_core
+    runs-on: ${{ matrix.machine == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
+        machine: [x86_64, aarch64]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -73,29 +37,40 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install cibuildwheel
+      - name: Install cibuildwheel and abi3audit
         uses: nick-fields/retry@v4
         with:
           max_attempts: 3
           retry_wait_seconds: 10
           timeout_minutes: 180
-          command: python -m pip install 'cibuildwheel==4.3.5'
-      - name: Build Wheels
-        uses: nick-fields/retry@v4
+          command: python -m pip install 'cibuildwheel==4.3.5' abi3audit
+      - name: Download Core
+        uses: actions/download-artifact@v8
         with:
-          max_attempts: 2
-          retry_wait_seconds: 30
-          timeout_minutes: 180
-          command: cibuildwheel --output-dir wheelhouse
+          name: core-linux-${{ matrix.machine }}
+          path: core
+      - name: Build manylinux Wheels over the Core
+        run: cibuildwheel --output-dir wheelhouse
         env:
-          CIBW_BUILD: cp${{ matrix.python-version }}-*
+          CIBW_BUILD: ${{ inputs.smoke && 'cp312-manylinux_*' || 'cp312-manylinux_* cp314t-manylinux_* cp315t-manylinux_*' }}
           CIBW_PLATFORM: linux
-          CIBW_ARCHS: aarch64
+          CIBW_ARCHS: ${{ matrix.machine }}
+          NUMKONG_LIBRARY_DIR: /project/core/lib
           NUMKONG_SCALE: 0.1
+      - name: Build musllinux Wheels
+        if: ${{ !inputs.smoke }}
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_BUILD: cp312-musllinux_* cp314t-musllinux_* cp315t-musllinux_*
+          CIBW_PLATFORM: linux
+          CIBW_ARCHS: ${{ matrix.machine }}
+          NUMKONG_SCALE: 0.1
+      - name: Audit the Stable ABI
+        run: abi3audit --strict --report wheelhouse/*abi3*.whl
       - name: Upload Wheels
         uses: actions/upload-artifact@v7
         with:
-          name: cibw-wheels-linux-aarch64-cp${{ matrix.python-version }}
+          name: cibw-wheels-linux-${{ matrix.machine }}
           path: wheelhouse/*.whl
           overwrite: true
 
@@ -106,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
+        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "314t", "315t"]') }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -149,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
+        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "314t", "315t"]') }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -192,7 +167,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
+        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "314t", "315t"]') }}
         architecture: [AMD64, ARM64]
     steps:
       - name: Checkout Repository
@@ -238,17 +213,16 @@ jobs:
           overwrite: true
 
   build_wheels_other:
-    name: Build Python Wheels for Linux ${{ matrix.architecture }} cp${{ matrix.python-version }}
+    name: Build Python Wheels for Linux ${{ matrix.machine }} under QEMU
     if: ${{ !inputs.smoke }}
+    needs: build_core
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 160
     strategy:
-      # One emulated arch failing must not cancel its siblings — we want per-arch truth,
-      # not a single red leg hiding the status of the other seventeen.
+      # One emulated arch failing must not cancel its siblings - we want per-arch truth.
       fail-fast: false
       matrix:
-        python-version: ["312", "313", "314", "314t", "315", "315t"]
-        architecture: [ppc64le, s390x, i686]
+        machine: [ppc64le, s390x, riscv64, i686]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -258,30 +232,42 @@ jobs:
           python-version: "3.13"
       - name: Set Up QEMU
         uses: docker/setup-qemu-action@v4
-      - name: Install cibuildwheel
+      - name: Install cibuildwheel and abi3audit
         uses: nick-fields/retry@v4
         with:
           max_attempts: 3
           retry_wait_seconds: 10
           timeout_minutes: 180
-          command: python -m pip install 'cibuildwheel==4.3.5'
-      - name: Build Wheels
-        uses: nick-fields/retry@v4
+          command: python -m pip install 'cibuildwheel==4.3.5' abi3audit
+      - name: Download Core
+        if: matrix.machine != 'i686'
+        uses: actions/download-artifact@v8
         with:
-          max_attempts: 2
-          retry_wait_seconds: 30
-          timeout_minutes: 180
-          command: cibuildwheel --output-dir wheelhouse
+          name: core-linux-${{ matrix.machine }}
+          path: core
+      - name: Build manylinux Wheels
+        run: cibuildwheel --output-dir wheelhouse
         env:
-          CIBW_BUILD: cp${{ matrix.python-version }}-*
+          CIBW_BUILD: cp312-manylinux_* cp314t-manylinux_* cp315t-manylinux_*
           CIBW_PLATFORM: linux
-          CIBW_ARCHS: ${{ matrix.architecture }}
+          CIBW_ARCHS: ${{ matrix.machine }}
+          NUMKONG_LIBRARY_DIR: ${{ matrix.machine != 'i686' && '/project/core/lib' || '' }}
           NUMKONG_IN_QEMU: 1
           NUMKONG_SCALE: 0.1
+      - name: Build musllinux Wheels
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_BUILD: cp312-musllinux_* cp314t-musllinux_* cp315t-musllinux_*
+          CIBW_PLATFORM: linux
+          CIBW_ARCHS: ${{ matrix.machine }}
+          NUMKONG_IN_QEMU: 1
+          NUMKONG_SCALE: 0.1
+      - name: Audit the Stable ABI
+        run: abi3audit --strict --report wheelhouse/*abi3*.whl
       - name: Upload Wheels
         uses: actions/upload-artifact@v7
         with:
-          name: cibw-wheels-linux-${{ matrix.architecture }}-cp${{ matrix.python-version }}
+          name: cibw-wheels-linux-${{ matrix.machine }}
           path: wheelhouse/*.whl
           overwrite: true
 
@@ -323,51 +309,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cibw-wheels-pyodide-cp${{ matrix.python-version }}
-          path: wheelhouse/*.whl
-          overwrite: true
-
-  build_wheels_linux_riscv:
-    name: Build Python Wheels for Linux RISC-V cp${{ matrix.python-version }}
-    if: ${{ !inputs.smoke }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 160
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["312", "313", "314", "314t", "315", "315t"]
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-      - name: Set Up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - name: Set Up QEMU
-        uses: docker/setup-qemu-action@v4
-      - name: Install cibuildwheel
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 3
-          retry_wait_seconds: 10
-          timeout_minutes: 180
-          command: python -m pip install 'cibuildwheel==4.3.5'
-      - name: Build Wheels
-        uses: nick-fields/retry@v4
-        with:
-          max_attempts: 2
-          retry_wait_seconds: 30
-          timeout_minutes: 180
-          command: cibuildwheel --output-dir wheelhouse
-        env:
-          CIBW_BUILD: cp${{ matrix.python-version }}-*
-          CIBW_PLATFORM: linux
-          CIBW_ARCHS: riscv64
-          NUMKONG_IN_QEMU: 1
-          NUMKONG_SCALE: 0.1
-      - name: Upload Wheels
-        uses: actions/upload-artifact@v7
-        with:
-          name: cibw-wheels-linux-riscv64-cp${{ matrix.python-version }}
           path: wheelhouse/*.whl
           overwrite: true
 

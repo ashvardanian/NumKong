@@ -1,52 +1,26 @@
-# WASM64/Emscripten Memory64 toolchain for NumKong: 64-bit addressing, the only way one module passes 4 GB.
-# Usage: cmake --preset wasm64_emscripten, which builds into `build_wasm64_emscripten`
+# WebAssembly 64-bit under Emscripten, with threads over one shared memory, run under Node.
 #
-# Every engine with Memory64 also has Relaxed SIMD, so the capability defaults to `v128relaxed`; `-DNUMKONG_MARCH=v128`
-# narrows it. This is the extended module, so it also takes `-pthread`, as `wasm32_emscripten` is the minimal one. The
-# module is named after the capability, so both can be built into one directory, one reconfigure apart.
-
-# Verify the Emscripten SDK.
+# ~~~
+#   source /path/to/emsdk/emsdk_env.sh
+#   cmake --preset wasm64_emscripten
+#   cmake --build --preset wasm64_emscripten
+# ~~~
+#
+# Shared memory and 64-bit addressing are whole-module choices, so one file fixes both: threads run as Web Workers, and
+# the memory passes 4 GB. A page loads it only when cross-origin isolated. This file includes Emscripten's own toolchain
+# file from `EMSDK`, so plain `cmake` configures it. `emcmake` recognises a toolchain file only as the single argument
+# `-DCMAKE_TOOLCHAIN_FILE=…`; given a preset or a `-D` with a space, it appends its own file, which then wins.
 if (NOT DEFINED ENV{EMSDK})
-    message(
-        FATAL_ERROR
-            "EMSDK environment variable not set.\n"
-            "Install Emscripten: https://emscripten.org/docs/getting_started/downloads.html\n"
-            "Then run: source $EMSDK/emsdk_env.sh"
-    )
+    message(FATAL_ERROR "Set EMSDK to an Emscripten SDK installation")
 endif ()
-
-# `CMakeLists.txt` turns the capability into `-msimd128` and `-mrelaxed-simd` for every unit.
-set(NUMKONG_MARCH "v128relaxed" CACHE STRING "WebAssembly SIMD capability of this module: serial, v128 or v128relaxed")
-
-# Emscripten's own toolchain file reads the width off these flags as it loads, so they precede the include.
-set(CMAKE_C_FLAGS "--target=wasm64 -pthread" CACHE STRING "Flags used by the C compiler during all build types.")
-set(CMAKE_CXX_FLAGS "--target=wasm64 -pthread" CACHE STRING "Flags used by the CXX compiler during all build types.")
 set(EMSCRIPTEN_SYSTEM_PROCESSOR wasm64)
+# Emscripten's file reads the address width off CMAKE_C_FLAGS at each load, before CMake would seed it from `_INIT`.
+set(CMAKE_C_FLAGS "$ENV{CFLAGS} -pthread --target=wasm64" CACHE STRING
+                                                                "Flags used by the C compiler during all build types."
+)
+# Emscripten's own file also names the runner: `node` from the `PATH`.
 include("$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
-
-# Optimization.
-set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG -flto")
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -flto")
-set(CMAKE_C_FLAGS_DEBUG "-O0 -g -sASSERTIONS=2")
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g -sASSERTIONS=2")
-
-# Linker flags for Node.js and browser execution (larger memory limits for 64-bit).
+set(CMAKE_CXX_FLAGS_INIT "-pthread --target=wasm64")
 set(CMAKE_EXE_LINKER_FLAGS_INIT
-    "--target=wasm64 \
-     -pthread \
-     -sALLOW_MEMORY_GROWTH=1 \
-     -sIMPORTED_MEMORY=1 \
-     -sINITIAL_MEMORY=256MB \
-     -sMAXIMUM_MEMORY=16GB \
-     -sSTACK_SIZE=5MB \
-     -sEXPORTED_FUNCTIONS=['_main'] \
-     -sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']"
+    "-pthread --target=wasm64 -sPROXY_TO_PTHREAD -sALLOW_MEMORY_GROWTH -sEXIT_RUNTIME=1 -sNODE_HOST_ENV"
 )
-
-# Report the Emscripten version.
-execute_process(
-    COMMAND ${CMAKE_C_COMPILER} --version OUTPUT_VARIABLE EMCC_VERSION_OUTPUT OUTPUT_STRIP_TRAILING_WHITESPACE
-)
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" EMCC_VERSION "${EMCC_VERSION_OUTPUT}")
-message(STATUS "NumKong WASM64: Emscripten ${EMCC_VERSION}")
-message(STATUS "NumKong WASM64: SIMD capability ${NUMKONG_MARCH}, Memory64 enabled")

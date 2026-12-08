@@ -1,5 +1,8 @@
 # Install rules, the CMake package files, and the Swift artifact.
 
+# The rules naming no component form `sdk`, the install tree a release's Build Core job hands every binding.
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME sdk)
+
 # Without `NUMKONG_BUILD_LIBRARIES`, the install carries the header targets alone.
 if (NUMKONG_INSTALL AND NUMKONG_BUILD_LIBRARIES)
     install(

@@ -59,6 +59,7 @@ build_release/numkong_bench
 ```
 
 `debug`, `check`, `cuda`, `rocm`, `metal`, the `linux_<arch>` cross builds under QEMU, Android and WASM follow the same three commands.
+The cross-compiling presets build through `cmake/toolchain-<target>.cmake`, each opening with the commands that install or locate its compiler, SDK and runner.
 Machine-specific settings, like a compiler path, belong in an untracked `CMakeUserPresets.json`.
 
 | CMake Flag                    | Default             | Description                                                                   |
@@ -205,9 +206,8 @@ Targets with a `qemu-*` emulator additionally require `qemu-user`.
 | RISC-V 64 GCC           | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
 | ppc64le Linux           | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |
 | LoongArch 64            | `loongarch64-gnu`     | `qemu-loongarch64 -cpu la464` | `gcc-loongarch64-linux-gnu`                  |
-| Android ARM64           | `android-arm64`       | …                             | `ANDROID_NDK_ROOT`                           |
-| Android ARMv7           | `android-armv7`       | …                             | `ANDROID_NDK_ROOT`                           |
-| x86_64 on Apple Silicon | `x86_64-llvm`         | `arch -x86_64`                | Homebrew LLVM                                |
+| Android ARM64           | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
+| Android ARMv7           | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
 | WASM32 Emscripten       | `wasm32-emscripten`   | Node.js                       | Emscripten 3.1.27+, `v128` by default        |
 | WASM64 Emscripten       | `wasm64-emscripten`   | Node.js 24+                   | Emscripten 3.1.35+, `v128relaxed` by default |
 | WASI                    | `wasm32-wasi`         | Wasmtime / Wasmer             | WASI SDK 24+, `v128` by default              |
@@ -263,7 +263,8 @@ __Android ARM64__
 Android has no emulator in the table, so the tests run on a device:
 
 ```sh
-cmake -B build_android -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-android-arm64.cmake -DNUMKONG_BUILD_TEST=1
+cmake -B build_android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DNUMKONG_BUILD_TEST=1
 cmake --build build_android --parallel
 adb push build_android/numkong_cpu_test /data/local/tmp/
 adb shell /data/local/tmp/numkong_cpu_test
@@ -309,13 +310,6 @@ __iOS Simulator via Xcode__
 
 ```sh
 xcodebuild test -scheme NumKong -destination 'platform=iOS Simulator,name=iPhone 16'
-```
-
-__x86_64 from Apple Silicon__
-
-```sh
-cmake -B build_x86 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-x86_64-llvm.cmake
-cmake --build build_x86 --parallel
 ```
 
 ### macOS
@@ -674,6 +668,9 @@ npm test                # Run tests
 npm run bench           # Run benchmarks
 ```
 
+`npm run prebuild` builds the addon through `cmake-js` and stages it under `prebuilds/`.
+On Linux the addon links OpenMP, so staging copies the runtime beside it and `patchelf` points its run path at `$ORIGIN`, as no base system carries one.
+
 ## Swift
 
 SwiftPM links the static library CMake builds: an XCFramework on Apple platforms and an [SE-0482](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0482-swiftpm-static-library-binary-target-non-apple-platforms.md) artifact bundle elsewhere.
@@ -770,6 +767,11 @@ Publishing starts every `release-<binding>.yml` at once, and each runs `check-re
 
 CI rows run inside the FatWheels images, pinned by digest, which carry every toolchain: see FatWheels' Scope for the vocabulary.
 A row chooses its compiler once, through the image default or `CC` and `CXX`, and never installs a compiler, edits `PATH` or `LD_LIBRARY_PATH` for one, or repeats it as `-D CMAKE_*_COMPILER`.
+CMake stops below GCC 15, Clang 22 or Visual Studio 2026, so no build file names a compiler version.
+A toolchain file states one target for any project: target facts, inputs through standard names such as `CC`, `CXX`, `CMAKE_SYSROOT` and one SDK root variable, limits and a runner.
+Presets set this project's options and cache knobs, never raw compiler or linker flags, and `cmake/numkong_flags.cmake` turns those options into target flags.
+It also defines the `Check` build type that the `check` preset names, and keeps build paths out of every Release build.
+The hooks refuse a compiler version in a build file, raw flags in a preset, and a toolchain file that lacks its usage block or names a `NUMKONG_` option.
 This project's own dependencies, such as the bindings' packages, install in its CI or vendor in its build, never in an image.
 
 ## Adding a New Kernel Family

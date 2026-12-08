@@ -1,83 +1,45 @@
-# RISC-V 64 Linux, cross-compiled with GCC 16 or newer, and run under QEMU.
+# RISC-V 64 Linux with glibc, compiled by GCC, run under QEMU.
 #
 # ~~~
-#   sudo apt install g++-16-riscv64-linux-gnu qemu-user
-#   cmake -B build_riscv64_gnu -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-riscv64-gnu.cmake
-#   cmake --build build_riscv64_gnu
+#   sudo apt install g++-riscv64-linux-gnu qemu-user
+#   cmake --preset linux_riscv64
+#   cmake --build --preset linux_riscv64
+#   ctest --preset linux_riscv64
 # ~~~
 #
-# Inputs, also read from the environment so try-compiles and `check_ipo_supported()` see them:
-#   -D RISCV_TOOLCHAIN_PATH=/opt/riscv a self-contained toolchain with its own rootfs
-#   -D RISCV_TRIPLE=riscv64-linux-gnu  the compiler prefix and multiarch directory
-#   -D RISCV_COMPILER_SUFFIX=-16       for versioned compilers like `<triple>-gcc-16`
-#   -D RISCV_SYSROOT=...               that rootfs, by default `<toolchain>/sysroot`
-#   -D RISCV_QEMU_LD_PREFIX=...        guest libraries, `/usr/<triple>` or the sysroot
-#   -D RISCV_QEMU_CPU=max              the emulated CPU
-#   -D RISCV_MABI=lp64d                the ABI, the one flag nothing else sets
+# Inputs:
+#   -D CMAKE_SYSROOT=...  a target root in place of the Debian layout under `/usr/<triple>`
+#   QEMU_LD_PREFIX=...    the guest libraries, from the environment, by default that root
+#   -D RISCV_QEMU_CPU=... the emulated CPU
 #
-# GCC 16 is the floor: it is the first to implement `#pragma GCC target("arch=+v")` for RISC-V, so
-# pass `-D RISCV_COMPILER_SUFFIX=-16` where only versioned compilers exist. QEMU emulates `max` by
-# default, which runs every kit; `-D RISCV_QEMU_CPU=rv64` runs the RV64GC floor.
+# QEMU emulates an RVA23 core with Zacas and 256-bit vectors by default, while the preset emulates `max` without Zicbom,
+# which runs every kit; `-D RISCV_QEMU_CPU=rv64` runs the RV64GC floor.
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR riscv64)
-
-set(cross_inputs_ RISCV_TOOLCHAIN_PATH RISCV_TRIPLE RISCV_COMPILER_SUFFIX RISCV_SYSROOT RISCV_QEMU_LD_PREFIX
-                  RISCV_QEMU_CPU RISCV_MABI
-)
-foreach (input_ IN LISTS cross_inputs_)
-    if (NOT DEFINED ${input_} AND NOT "$ENV{${input_}}" STREQUAL "")
-        set(${input_} "$ENV{${input_}}")
-    endif ()
-endforeach ()
-if (NOT DEFINED RISCV_TRIPLE)
-    set(RISCV_TRIPLE riscv64-linux-gnu)
+# Debian and Fedora name a cross GCC `<triple>-gcc`, Ubuntu only `<triple>-gcc-<major>`, whose newest sorts last.
+file(GLOB cross_gcc_ "/usr/bin/riscv64-linux-gnu-gcc-[1-9][0-9]")
+file(GLOB cross_gxx_ "/usr/bin/riscv64-linux-gnu-g++-[1-9][0-9]")
+if (cross_gcc_ AND cross_gxx_)
+    list(GET cross_gcc_ -1 newest_gcc_)
+    list(GET cross_gxx_ -1 newest_gxx_)
 endif ()
-if (NOT DEFINED RISCV_SYSROOT AND DEFINED RISCV_TOOLCHAIN_PATH)
-    set(RISCV_SYSROOT "${RISCV_TOOLCHAIN_PATH}/sysroot")
-endif ()
-if (NOT DEFINED RISCV_QEMU_LD_PREFIX AND DEFINED ENV{QEMU_LD_PREFIX})
-    set(RISCV_QEMU_LD_PREFIX "$ENV{QEMU_LD_PREFIX}")
-elseif (NOT DEFINED RISCV_QEMU_LD_PREFIX AND DEFINED RISCV_SYSROOT)
-    set(RISCV_QEMU_LD_PREFIX "${RISCV_SYSROOT}")
-elseif (NOT DEFINED RISCV_QEMU_LD_PREFIX)
-    set(RISCV_QEMU_LD_PREFIX "/usr/${RISCV_TRIPLE}")
-endif ()
-if (NOT DEFINED RISCV_QEMU_CPU)
-    set(RISCV_QEMU_CPU max)
-endif ()
-if (NOT DEFINED RISCV_MABI)
-    set(RISCV_MABI lp64d)
-endif ()
-set(ENV{RISCV_TOOLCHAIN_PATH} "${RISCV_TOOLCHAIN_PATH}")
-set(ENV{RISCV_TRIPLE} "${RISCV_TRIPLE}")
-set(ENV{RISCV_COMPILER_SUFFIX} "${RISCV_COMPILER_SUFFIX}")
-set(ENV{RISCV_SYSROOT} "${RISCV_SYSROOT}")
-set(ENV{RISCV_QEMU_LD_PREFIX} "${RISCV_QEMU_LD_PREFIX}")
-set(ENV{RISCV_QEMU_CPU} "${RISCV_QEMU_CPU}")
-set(ENV{RISCV_MABI} "${RISCV_MABI}")
-set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ${cross_inputs_})
-set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-
-if (DEFINED RISCV_TOOLCHAIN_PATH)
-    set(cross_prefix_ "${RISCV_TOOLCHAIN_PATH}/bin/${RISCV_TRIPLE}-")
-else ()
-    set(cross_prefix_ "${RISCV_TRIPLE}-")
-endif ()
-set(CMAKE_C_COMPILER "${cross_prefix_}gcc${RISCV_COMPILER_SUFFIX}")
-set(CMAKE_CXX_COMPILER "${cross_prefix_}g++${RISCV_COMPILER_SUFFIX}")
-set(CMAKE_C_FLAGS_INIT "-mabi=${RISCV_MABI}")
-set(CMAKE_CXX_FLAGS_INIT "-mabi=${RISCV_MABI}")
-if (DEFINED RISCV_SYSROOT)
-    set(CMAKE_SYSROOT "${RISCV_SYSROOT}")
-    set(CMAKE_FIND_ROOT_PATH "${RISCV_SYSROOT}")
-endif ()
-
-find_program(cross_qemu_ qemu-riscv64)
-if (cross_qemu_)
-    set(CMAKE_CROSSCOMPILING_EMULATOR "${cross_qemu_};-L;${RISCV_QEMU_LD_PREFIX};-cpu;${RISCV_QEMU_CPU}")
-endif ()
-
+find_program(CMAKE_C_COMPILER NAMES riscv64-linux-gnu-gcc ${newest_gcc_} REQUIRED)
+find_program(CMAKE_CXX_COMPILER NAMES riscv64-linux-gnu-g++ ${newest_gxx_} REQUIRED)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# QEMU's loader prefix follows CMAKE_SYSROOT, but not the host's `/` that holds no target loader, else Debian's layout.
+if (DEFINED ENV{QEMU_LD_PREFIX})
+    set(cross_loader_ "$ENV{QEMU_LD_PREFIX}")
+elseif (CMAKE_SYSROOT AND NOT CMAKE_SYSROOT STREQUAL "/")
+    set(cross_loader_ "${CMAKE_SYSROOT}")
+else ()
+    set(cross_loader_ "/usr/riscv64-linux-gnu")
+endif ()
+# QEMU's user mode reports Zicbom yet traps `cbo.clean`, so the default core leaves it out.
+set(RISCV_QEMU_CPU "rva23s64,zacas=true,vlen=256,zicbom=false" CACHE STRING "The CPU `qemu-riscv64` emulates")
+find_program(cross_runner_ qemu-riscv64)
+if (cross_runner_)
+    set(CMAKE_CROSSCOMPILING_EMULATOR "${cross_runner_};-L;${cross_loader_};-cpu;${RISCV_QEMU_CPU}")
+endif ()

@@ -63,8 +63,8 @@
 #
 # To cross-compile for Android ARM64 (requires ANDROID_NDK_ROOT):
 #
-#     cmake -B build_android -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-android-arm64.cmake \
-#           -D NUMKONG_BUILD_LIBRARIES=ON
+#     cmake -B build_android -D CMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake \
+#           -D ANDROID_ABI=arm64-v8a -D ANDROID_PLATFORM=android-28 -D NUMKONG_BUILD_LIBRARIES=ON
 #
 # To build with Intel ICX (Intel oneAPI DPC++/C++ Compiler):
 #
@@ -115,6 +115,19 @@ project(
         "Portable mixed-precision math, linear-algebra, & retrieval library with 4000+ kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, covering numeric types from 4-bit integers & floats to 128-bit complex numbers"
     HOMEPAGE_URL "https://github.com/ashvardanian/NumKong"
 )
+
+# The floors are the newest GCC and Clang an Ubuntu LTS packages; the Android NDK pins a Clang of its own.
+foreach (language_ C CXX)
+    set(compiler_ "${CMAKE_${language_}_COMPILER_ID}")
+    set(version_ "${CMAKE_${language_}_COMPILER_VERSION}")
+    if (compiler_ STREQUAL "GNU" AND version_ VERSION_LESS 15)
+        message(FATAL_ERROR "${language_} needs GCC 15 or newer, not ${version_}")
+    elseif (compiler_ STREQUAL "Clang" AND NOT ANDROID AND version_ VERSION_LESS 22)
+        message(FATAL_ERROR "${language_} needs Clang 22 or newer, not ${version_}")
+    elseif (compiler_ STREQUAL "MSVC" AND MSVC_VERSION VERSION_LESS 1950)
+        message(FATAL_ERROR "${language_} needs Visual Studio 2026 or newer, not MSVC ${version_}")
+    endif ()
+endforeach ()
 
 # Standards are floors each target declares through `target_compile_features`, so a parent project's units and the
 # fetched dependencies build at the standard they pick for themselves.
@@ -227,7 +240,6 @@ file(GLOB numkong_types_sources_ include/numkong/*.hpp)
 file(GLOB numkong_cpp_sources_ cpp/numkong/*.hpp)
 
 add_library(numkong_abi INTERFACE)
-add_library(numkong::abi ALIAS numkong_abi)
 set_target_properties(numkong_abi PROPERTIES EXPORT_NAME abi)
 # MSVC reads BOM-less UTF-8 in the system code page, so consumers of these Unicode-commented headers need `/utf-8`.
 target_compile_options(
@@ -250,7 +262,6 @@ endif ()
 # The roots are listed here, not only inherited from `numkong::abi`, as
 # `$<TARGET_PROPERTY:numkong::types,INTERFACE_INCLUDE_DIRECTORIES>` does not follow links.
 add_library(numkong_types INTERFACE)
-add_library(numkong::types ALIAS numkong_types)
 set_target_properties(numkong_types PROPERTIES EXPORT_NAME types)
 target_sources(numkong_types INTERFACE "$<BUILD_INTERFACE:${numkong_types_sources_}>")
 target_include_directories(
@@ -266,7 +277,6 @@ target_compile_features(numkong_types INTERFACE cxx_std_23)
 # listed here, not only inherited, as `$<TARGET_PROPERTY:numkong::header,INTERFACE_INCLUDE_DIRECTORIES>` does not follow
 # links.
 add_library(numkong_header INTERFACE)
-add_library(numkong::header ALIAS numkong_header)
 set_target_properties(numkong_header PROPERTIES EXPORT_NAME header)
 target_sources(numkong_header INTERFACE "$<BUILD_INTERFACE:${numkong_kernel_sources_}>")
 target_include_directories(
@@ -680,7 +690,6 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 
     # Consumers that `add_subdirectory(numkong)` link a library, not the `.js` executable.
     add_library(numkong_static STATIC ${numkong_library_exclusion_} ${numkong_library_sources_})
-    add_library(numkong::static ALIAS numkong_static)
     set_target_properties(numkong_static PROPERTIES EXPORT_NAME static)
 
     # One module carries one SIMD capability, the toolchain's NUMKONG_MARCH, so its name says which.
@@ -710,11 +719,17 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         "SHELL:-sSTANDALONE_WASM=0" # Keep JS wrapper (required for browser)
         "SHELL:-sINITIAL_MEMORY=16MB" # Initial heap size
         "SHELL:-sSTACK_SIZE=5MB" # Stack size for recursion
+        "SHELL:-sIMPORTED_MEMORY=1" # The host hands in the memory
+        $<$<CONFIG:Debug>:-sASSERTIONS=2> # Runtime checks in debug builds
+        $<$<CONFIG:Release>:-flto> # Optimize across units at link time
     )
+    target_compile_options(numkong_shared PRIVATE $<$<CONFIG:Release>:-flto>)
 
-    # Memory64 link option for wasm64 builds
+    # Memory64 link option for wasm64 builds, which also lifts the memory ceiling from 2 GB to 16 GB
     if (numkong_wasm64_)
-        target_link_options(numkong_shared PRIVATE "SHELL:--target=wasm64")
+        target_link_options(numkong_shared PRIVATE "SHELL:--target=wasm64" "SHELL:-sMAXIMUM_MEMORY=16GB")
+    else ()
+        target_link_options(numkong_shared PRIVATE "SHELL:-sMAXIMUM_MEMORY=2GB")
     endif ()
 
     # Under Emscripten numkong_shared is an executable (.js/.wasm), not a shared
@@ -724,14 +739,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     set_target_properties(numkong_shared PROPERTIES ENABLE_EXPORTS ON)
 else ()
     add_library(numkong_static STATIC ${numkong_library_exclusion_} ${numkong_library_sources_})
-    add_library(numkong::static ALIAS numkong_static)
     # Position-independent, as the bindings link it into shared objects and position-independent executables.
     set_target_properties(numkong_static PROPERTIES EXPORT_NAME static POSITION_INDEPENDENT_CODE ON)
     if (CMAKE_SYSTEM_NAME STREQUAL "WASI")
         set(numkong_libraries_ numkong_static)
     else ()
         add_library(numkong_shared SHARED ${numkong_library_exclusion_} ${numkong_library_sources_})
-        add_library(numkong::shared ALIAS numkong_shared)
         # Windows exports every symbol, as `NUMKONG_API` spells no `__declspec` for the DLL.
         set_target_properties(numkong_shared PROPERTIES EXPORT_NAME shared WINDOWS_EXPORT_ALL_SYMBOLS ON)
         set(numkong_libraries_ numkong_static numkong_shared)
@@ -794,6 +807,24 @@ endforeach ()
 
 add_subdirectory(cpp)
 
+# The export set's names, which an installed core defines instead of this tree, so the bindings wrap it unchanged.
+# Seeded from the environment at the first configure, as `build.rs` reads it, so `cmake-js` and wheels honour it.
+set(NUMKONG_LIBRARY_DIR "$ENV{NUMKONG_LIBRARY_DIR}"
+    CACHE PATH "The lib/ of an installed portable core, which bindings wrap instead of a build"
+)
+if (NUMKONG_LIBRARY_DIR)
+    find_package(numkong CONFIG REQUIRED PATHS "${NUMKONG_LIBRARY_DIR}/cmake/numkong" NO_DEFAULT_PATH)
+else ()
+    add_library(numkong::abi ALIAS numkong_abi)
+    add_library(numkong::types ALIAS numkong_types)
+    add_library(numkong::header ALIAS numkong_header)
+    add_library(numkong::static ALIAS numkong_static)
+    add_library(numkong::cpp ALIAS numkong_cpp)
+    if (TARGET numkong_shared AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+        add_library(numkong::shared ALIAS numkong_shared)
+    endif ()
+endif ()
+
 # The `numkong._numkong` extension, which scikit-build-core builds and packages from `pyproject.toml`.
 if (NUMKONG_BUILD_PYTHON)
     # scikit-build-core names the stable-ABI component for GIL interpreters and leaves it empty for free-threaded ones.
@@ -813,7 +844,7 @@ if (NUMKONG_BUILD_PYTHON)
     target_compile_features(numkong_python PRIVATE c_std_11)
     target_include_directories(numkong_python PRIVATE python src)
     target_link_libraries(
-        numkong_python PRIVATE numkong_static numkong_warnings $<$<PLATFORM_ID:Linux,FreeBSD>:m> Threads::Threads
+        numkong_python PRIVATE numkong::static numkong_warnings $<$<PLATFORM_ID:Linux,FreeBSD>:m> Threads::Threads
                                $<$<AND:$<BOOL:${OpenMP_C_FOUND}>,$<PLATFORM_ID:Linux,FreeBSD>>:OpenMP::OpenMP_C>
     )
     # The module's one export is its init function; the static library's kernels stay inside it.
@@ -841,7 +872,7 @@ if (NUMKONG_BUILD_NODE)
     target_compile_definitions(numkong_node PRIVATE NAPI_VERSION=8)
     target_compile_options(numkong_node PRIVATE $<$<C_COMPILER_ID:MSVC>:/Zc:preprocessor>)
     target_link_libraries(
-        numkong_node PRIVATE numkong_static numkong_warnings ${CMAKE_JS_LIB} Threads::Threads
+        numkong_node PRIVATE numkong::static numkong_warnings ${CMAKE_JS_LIB} Threads::Threads
                              $<$<AND:$<BOOL:${OpenMP_C_FOUND}>,$<PLATFORM_ID:Linux,FreeBSD>>:OpenMP::OpenMP_C>
     )
 endif ()
