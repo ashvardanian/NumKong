@@ -10,6 +10,7 @@
  *  - <tt>nk::tensor_view<T, max_rank></tt>: Non-owning, const
  *  - <tt>nk::tensor_span<T, max_rank></tt>: Non-owning, mutable
  *  - <tt>nk::matrix<T, A></tt>, @c nk::matrix_view<T>, @c nk::matrix_span<T>: rank-2 aliases
+ *  - @c nk::scaled_matrix_view<F>: Non-owning, const, block-scaled rows as kernels take them
  *
  *  Tensor-level free functions:
  *  - Non-allocating scalar results: <tt>sum(view)</tt>, <tt>min(view)</tt>, <tt>max(view)</tt>, etc.
@@ -2347,6 +2348,63 @@ struct scaled_tensor {
 
     /** Iterate leading-axis rows as immutable views. */
     constexpr typename view_type::rows_views_t rows_views() const noexcept { return view().rows_views(); }
+};
+
+/**
+ *  @brief Non-owning, immutable block-scaled matrix as kernels take it: the @c cref_t of its first
+ *      row, rows of codes @c row_stride_bytes apart, and rows of scales that stride divided by
+ *      @c block_bytes apart, so a dense layout's scales follow its codes.
+ *  @tparam block_scaled_type_ Block-scaled format tag of @c types.hpp, like @c nvfp4_t.
+ */
+template <typename block_scaled_type_>
+struct scaled_matrix_view {
+    using format_type = block_scaled_type_;
+    using cref_type = typename block_scaled_type_::cref_t;
+    using size_type = std::size_t;
+
+    static constexpr size_type block_size = block_scaled_type_::elements();
+    static constexpr size_type block_bytes = nk_block_scaled_format_of_dtype(block_scaled_type_::dtype()).block_bytes;
+    static_assert(sizeof(typename block_scaled_type_::element_t) == 1 &&
+                      sizeof(typename block_scaled_type_::scale_t) == 1,
+                  "codes and scales are addressed in bytes");
+
+  private:
+    cref_type first_ {};
+    size_type rows_ = 0;
+    size_type columns_ = 0;
+    size_type row_stride_bytes_ = 0;
+
+  public:
+    constexpr scaled_matrix_view() noexcept = default;
+    constexpr scaled_matrix_view(cref_type first, size_type rows, size_type columns,
+                                 size_type row_stride_bytes) noexcept
+        : first_(first), rows_(rows), columns_(columns), row_stride_bytes_(row_stride_bytes) {}
+
+    /** The first row, as a kernel's operand pointer reads it. */
+    constexpr cref_type const &cref() const noexcept { return first_; }
+
+    /** Number of rows. */
+    constexpr size_type rows() const noexcept { return rows_; }
+
+    /** Logical elements per row, a multiple of @c block_size. */
+    constexpr size_type columns() const noexcept { return columns_; }
+
+    /** Bytes of codes from one row to the next. */
+    constexpr size_type row_stride_bytes() const noexcept { return row_stride_bytes_; }
+
+    /** Bytes of scales from one row to the next. */
+    constexpr size_type scale_stride_bytes() const noexcept { return row_stride_bytes_ / block_bytes; }
+
+    /** True if empty. */
+    constexpr bool empty() const noexcept { return rows_ == 0 || columns_ == 0; }
+
+    /** Row @p i, sharing the tensor scale. */
+    constexpr cref_type row(size_type i) const noexcept {
+        cref_type result = first_;
+        result.elements += i * row_stride_bytes_;
+        result.scales += i * scale_stride_bytes();
+        return result;
+    }
 };
 
 #pragma endregion Scaled Tensor

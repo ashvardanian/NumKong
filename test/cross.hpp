@@ -88,6 +88,24 @@ kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_kernel_type_> scra
     return scratch.kernel;
 }
 
+/** Packs @p b, multiplies @p a by it into @p c, its rows @p c_pitch bytes apart, and waits for
+ *  both; false when the backend failed, which @p stats records. */
+template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
+          typename dots_kernel_type_, typename output_vector_type_>
+bool multiply_packed(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
+                     pack_kernel_type_ pack_fn, dots_kernel_type_ dots_fn,
+                     nk::scaled_matrix_view<scalar_type_> const &a, nk::scaled_matrix_view<scalar_type_> const &b,
+                     output_vector_type_ &c, std::size_t c_pitch) {
+    // A padded output pitch need not be a multiple of the result, so outputs may arrive as bytes
+    auto *const output = reinterpret_cast<typename scalar_type_::dot_result_t::raw_t *>(c.raw_values_data());
+    auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, b.rows(), b.columns()));
+    backend.call(pack_fn, &b.cref(), b.rows(), b.columns(), b.row_stride_bytes(), packed.raw_values_data(), 0,
+                 b.rows());
+    backend.call(kernel_of(dots_fn), &a.cref(), packed.raw_values_data(), output, a.rows(), b.rows(), a.columns(),
+                 a.row_stride_bytes(), c_pitch, nullptr, 0);
+    return stats.expect_status(backend.synchronize());
+}
+
 /** The workspace @p kernel reports for @p arguments on the stream of @p backend, all zero for a
  *  kernel without a query, like a BLAS adapter, which takes no scratch. */
 template <typename backend_type_, typename kernel_type_, typename... arguments_types_>
@@ -1436,44 +1454,112 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             expect_padding_untouched(stats, c, rows, row_bytes, c_pitch);
         }
     }
-    if constexpr (scalar_type_::dtype() == nk_nvfp4_k) {
-        auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
-        auto tensor = make_vector<f32_t>(backend, 1);
-        tensor[0] = f32_t(std::numeric_limits<float>::infinity());
-        nk_nvfp4_cref_t const operand {codes.raw_values_data(), nullptr, tensor.raw_values_data()};
-        // An odd output pitch on the host, so the padding check has bytes to watch
+    if constexpr (format.tensor_scale_dtype == nk_f32_k) {
+        // An empty dot under an infinite tensor scale is 0 × ∞, a NaN no sum of products expresses,
+        // the reference's included, so the rule stands in for it; an odd output pitch on the host
+        // gives the padding check bytes to watch
+        using scale_t = typename scalar_type_::scale_t;
         constexpr std::size_t rows = 33, columns = 65, row_bytes = columns * sizeof(result_t);
         constexpr std::size_t pitch = row_bytes + (host ? 1 : 0);
-        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, 0));
+        auto codes = make_vector<scalar_t>(backend, nk::dimensions_per_value<scalar_t>());
+        auto scales = make_vector<scale_t>(backend, 1);
+        auto tensor = make_vector<f32_t>(backend, 1);
+        tensor[0] = f32_t(std::numeric_limits<float>::infinity());
+        typename scalar_type_::cref_t const first {codes.raw_values_data(), scales.raw_values_data(),
+                                                   tensor.raw_values_data()};
+        nk::scaled_matrix_view<scalar_type_> const a {first, rows, 0, 0}, b {first, columns, 0, 0};
         backend_vector<std::byte, backend_type_> result = make_vector<std::byte>(backend, rows * pitch);
         fill_padding_canary(result, rows, row_bytes, pitch);
-        backend.call(pack_fn, &operand, columns, 0, 0, packed.raw_values_data(), 0, columns);
-        backend.call(kernel_of(dots_fn), &operand, packed.raw_values_data(),
-                     reinterpret_cast<typename result_t::raw_t *>(result.raw_values_data()), rows, columns, 0, 0, pitch,
-                     nullptr, 0);
-        if (!stats.expect_status(backend.synchronize())) return stats;
+        if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, pitch)) return stats;
         for (std::size_t row = 0; row < rows; ++row)
             for (std::size_t column = 0; column < columns; ++column) {
                 result_t value;
                 std::memcpy(&value, result.raw_values_data() + row * pitch + column * sizeof(value), sizeof(value));
-                stats.expect_true(std::isnan(to_double(value)), "empty NVFP4 dot loses infinite tensor scale");
+                stats.expect_true(std::isnan(to_double(value)), "an empty dot loses an infinite tensor scale");
             }
         expect_padding_untouched(stats, result, rows, row_bytes, pitch);
     }
-    if constexpr (scalar_type_::dtype() == nk_mxfp4_k) {
-        auto codes = make_vector<scalar_t>(backend, format.block_size);
-        std::memset(codes.raw_values_data(), 0x11, codes.size_bytes());
-        auto scales = make_vector<ue8m0_t>(backend, 2);
-        reinterpret_cast<nk_u8_t *>(scales.raw_values_data())[1] = 253;
-        nk_mxfp4_cref_t const a {codes.raw_values_data(), scales.raw_values_data()};
-        nk_mxfp4_cref_t const b {codes.raw_values_data(), scales.raw_values_data() + 1};
-        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, 1, format.block_size));
+    if constexpr (format.block_size != 0) {
+        // Block j of every A row holds j + 1 sixes at even depths against B's threes there and
+        // sixes at odd depths. One block of one A row or B column at a time is four times
+        // larger, which the codec encodes as the same codes under four times the scale, so the
+        // dots pin the scale order, the rows and columns each scale reaches, and that even and
+        // odd depths pair alike
+        using scale_t = typename scalar_type_::scale_t;
+        constexpr std::size_t rows = 16, columns = 8, blocks = 8, block_size = scalar_type_::elements();
+        constexpr std::size_t depth = blocks * block_size;
+        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+        auto codes = make_vector<scalar_t>(backend, (rows + columns) * depth);
+        auto scales = make_vector<scale_t>(backend, (rows + columns) * blocks);
+        typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
+        nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
+                                                             rows + columns,
+                                                             depth,
+                                                             row_bytes};
+        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), rows, depth, row_bytes},
+            b {operands.row(rows), columns, depth, row_bytes};
+        auto result = make_vector<result_t>(backend, rows * columns);
+        nk::matrix<nk_f32_t> values;
+        nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, rows + columns, depth);
+        // The tracked reference is no NumKong dtype, so it lives where the sweep below keeps it
+        std::vector<reference_t> expected(rows * columns);
+        for (std::size_t sentinel = 0; sentinel < (rows + columns) * blocks; ++sentinel) {
+            std::size_t const owner = sentinel / blocks, sentinel_block = sentinel % blocks;
+            for (std::size_t row = 0; row < rows + columns; ++row)
+                for (std::size_t index = 0; index < depth; ++index) {
+                    std::size_t const block = index / block_size, offset = index % block_size;
+                    float const value = row >= rows ? (offset % 2 ? 6.0f : 3.0f)
+                                                    : (offset % 2 == 0 && offset / 2 <= block ? 6.0f : 0.0f);
+                    values_view.operator[](row, index) = row == owner && block == sentinel_block ? 4 * value : value;
+                }
+            stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
+                                             enabled_capabilities(), nullptr));
+            typename scalar_type_::cref_t const sentinel_row = operands.row(owner);
+            stats.expect_true(to_double(scale_t::from_raw(sentinel_row.scales[sentinel_block])) ==
+                                  4 * to_double(scale_t::from_raw(sentinel_row.scales[(sentinel_block + 1) % blocks])),
+                              "the codec scales a sentinel block by other than four times its neighbor");
+            if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result,
+                                 columns * sizeof(result_t)))
+                return stats;
+            dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), rows, columns, depth,
+                                                      row_bytes, row_bytes, columns * sizeof(reference_t));
+            for (std::size_t row = 0; row < rows; ++row)
+                for (std::size_t column = 0; column < columns; ++column)
+                    stats.expect_true(
+                        to_double(result[row * columns + column]) == to_double(expected[row * columns + column]),
+                        "a sentinel block scale reaches another block, row or column");
+        }
+    }
+    if constexpr (format.block_size != 0) {
+        // A zero block scale zeroes its block, though UE8M0 spells it as the exponent code 0,
+        // against B's block under a scale of 256, so a zero decoded as 2⁻¹²⁷ leaves a nonzero dot
+        using scale_t = typename scalar_type_::scale_t;
+        constexpr std::size_t block_size = scalar_type_::elements();
+        std::size_t const row_bytes = block_size / dimensions_per_value * sizeof(scalar_t);
+        auto codes = make_vector<scalar_t>(backend, 2 * block_size);
+        auto scales = make_vector<scale_t>(backend, 2);
+        typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
+        nk::matrix<nk_f32_t> values;
+        nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, block_size);
+        for (std::size_t index = 0; index < block_size; ++index)
+            values_view.operator[](0, index) = 6.0f, values_view.operator[](1, index) = 6.0f * 256;
+        stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
+                                         enabled_capabilities(), nullptr));
+        scales[0] = scale_t::zero();
+        nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
+                                                             2,
+                                                             block_size,
+                                                             row_bytes};
+        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), 1, block_size, row_bytes},
+            b {operands.row(1), 1, block_size, row_bytes};
         auto result = make_vector<result_t>(backend, 1);
-        backend.call(pack_fn, &b, 1, format.block_size, format.block_bytes, packed.raw_values_data(), 0, 1);
-        backend.call(kernel_of(dots_fn), &a, packed.raw_values_data(), result.raw_values_data(), 1, 1,
-                     format.block_size, format.block_bytes, sizeof(result_t), nullptr, 0);
-        if (!stats.expect_status(backend.synchronize())) return stats;
-        stats.expect_true(static_cast<float>(result[0]) == 0, "MXFP4 zero scale decodes as a nonzero exponent");
+        if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, sizeof(result_t)))
+            return stats;
+        std::vector<reference_t> expected(1);
+        dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), 1, 1, block_size, row_bytes,
+                                                  row_bytes, sizeof(reference_t));
+        stats.expect_true(to_double(result[0]) == to_double(expected[0]),
+                          "a zero block scale decodes as a nonzero one");
     }
     if constexpr (format.block_size != 0) {
         using scale_t = typename nk::type_for<format.scale_dtype>::type;

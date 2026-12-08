@@ -1416,6 +1416,19 @@ void run_cross_cuda_cases() {
                     nk_dots_symmetric_e2m1_blackwellrtx);
     run_kernel_case("nk_dots_symmetric_e2m1_blackwellrtx", test_dots_symmetric<e2m1x2_t, cuda_backend_t>, blackwellrtx,
                     with_workspace(nk_dots_symmetric_e2m1_blackwellrtx, nk_dots_symmetric_workspace_e2m1_blackwellrtx));
+    run_kernel_case("nk_dots_packed_nvfp4_blackwellrtx", test_dots_packed<nvfp4_t, cuda_backend_t>, blackwellrtx,
+                    nk_dots_pack_size_nvfp4_blackwellrtx, nk_dots_pack_nvfp4_blackwellrtx,
+                    with_workspace(nk_dots_packed_nvfp4_blackwellrtx, nk_dots_packed_workspace_nvfp4_blackwellrtx));
+    run_kernel_case("nk_dots_pack_nvfp4_blackwellrtx", test_dots_pack_layout<nvfp4_t, cuda_backend_t>, blackwellrtx,
+                    nk_dots_pack_size_nvfp4_blackwellrtx, nk_dots_packed_shape_nvfp4_blackwellrtx,
+                    nk_dots_pack_nvfp4_blackwellrtx);
+    run_kernel_case("test_dots_launch_contract<nvfp4_t, cuda_backend_t>(nk_dots_packed_nvfp4_blackwellrtx)",
+                    test_dots_launch_contract<nvfp4_t, cuda_backend_t>, blackwellrtx,
+                    nk_dots_pack_size_nvfp4_blackwellrtx, nk_dots_packed_nvfp4_blackwellrtx,
+                    nk_dots_symmetric_nvfp4_blackwellrtx);
+    run_kernel_case(
+        "nk_dots_symmetric_nvfp4_blackwellrtx", test_dots_symmetric<nvfp4_t, cuda_backend_t>, blackwellrtx,
+        with_workspace(nk_dots_symmetric_nvfp4_blackwellrtx, nk_dots_symmetric_workspace_nvfp4_blackwellrtx));
     run_kernel_case(
         "nk_angulars_packed_e5m2_blackwellrtx", test_angulars_packed<e5m2_t, cuda_backend_t>, blackwellrtx,
         nk_dots_pack_size_e5m2_blackwellrtx, nk_dots_pack_e5m2_blackwellrtx,
