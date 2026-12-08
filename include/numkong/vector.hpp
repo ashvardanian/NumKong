@@ -504,7 +504,7 @@ struct vector_span {
      */
     status_t fill_zeros() noexcept {
         static_assert(is_memset_zero_safe_v<value_type>,
-                      "fill_zeros requires a dtype whose binary-zero is the value-zero");
+                      "fill_zeros clears bytes with memset, so all-zero bytes must read back as the value zero");
         if (data_ == nullptr || dimensions_ == 0) return status_t::success_k;
         if constexpr (dimensions_per_value<value_type>() > 1) {
             if (!is_contiguous()) return status_t::misaligned_k;

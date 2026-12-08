@@ -209,7 +209,8 @@ error_stats_t test_tensor_iteration() {
     for (auto it = half.begin(); it != half.end(); ++it) {
         auto const [position, value] = *it;
         auto const looked_up = half[position[0], position[1], position[2]];
-        static_assert(std::is_same_v<decltype(value), decltype(looked_up)>, "iteration yields the lookup's type");
+        static_assert(std::is_same_v<decltype(value), decltype(looked_up)>,
+                      "the memcmp below compares both byte for byte, so iteration must yield the lookup's type");
         matched += std::memcmp(&value, &looked_up, sizeof(value)) == 0;
     }
     stats.expect_true(matched == half.numel(), "tensor iteration differs from its lookup");
@@ -514,9 +515,10 @@ error_stats_t test_scaled_tensor() {
     stats.expect_true(iterated_rows == rows, "rows_views() did not visit every row");
 
     // The per-tensor scale exists for NVFP4 and is compile-time absent for the MX family.
-    static_assert(a_tensor_with_scale_<nk::scaled_tensor<nk::nvfp4_t>>, "NVFP4 must expose tensor_scale()");
+    static_assert(a_tensor_with_scale_<nk::scaled_tensor<nk::nvfp4_t>>,
+                  "NVFP4 scales a whole tensor on top of its blocks, so its tensors carry that scale");
     static_assert(!a_tensor_with_scale_<nk::scaled_tensor<nk::mxfp8e4m3_t>>,
-                  "MX formats must not expose tensor_scale()");
+                  "MX formats scale by block alone, so their tensors carry no per-tensor scale");
 
     // Block-aligned column tile at a non-zero start exercises the element and scale byte offsets.
     {
@@ -746,7 +748,8 @@ void test_sub_byte_tensor_axis_reduction_case(error_stats_t &stats,
     using sum_t = typename value_type_::reduce_moments_sum_t;
     using sumsq_t = typename value_type_::reduce_moments_sumsq_t;
     using minmax_t = typename value_type_::reduce_minmax_value_t;
-    static_assert(rows_ == (std::size_t(1) << (rank_ - 1)), "every leading extent is 2");
+    static_assert(rows_ == (std::size_t(1) << (rank_ - 1)),
+                  "the extents below are all 2, so the leading axes hold 2^(rank - 1) rows");
 
     std::array<std::size_t, rank_> extents;
     extents.fill(2);
@@ -1366,10 +1369,14 @@ error_stats_t test_raw_values_data() {
     nk::tensor_view<nk::bf16_t> const view = owner.view();
     nk::tensor_span<nk::bf16_t> const span = owner.span();
     nk::vector_view<nk::bf16_t> const row = view.row(1).as_vector();
-    static_assert(std::is_same_v<decltype(view.raw_values_data()), raw_t const *>);
-    static_assert(std::is_same_v<decltype(span.raw_values_data()), raw_t *>);
-    static_assert(std::is_same_v<decltype(span.row(1).as_vector().raw_values_data()), raw_t *>);
-    static_assert(std::is_same_v<decltype(nk::vector_view<float> {}.raw_values_data()), float const *>);
+    static_assert(std::is_same_v<decltype(view.raw_values_data()), raw_t const *>,
+                  "a view hands kernels a read-only raw pointer, so it binds only to their inputs");
+    static_assert(std::is_same_v<decltype(span.raw_values_data()), raw_t *>,
+                  "a span hands kernels a writable raw pointer, so it binds to their outputs");
+    static_assert(std::is_same_v<decltype(span.row(1).as_vector().raw_values_data()), raw_t *>,
+                  "a row of a span stays writable, so row-wise kernels can write into it");
+    static_assert(std::is_same_v<decltype(nk::vector_view<float> {}.raw_values_data()), float const *>,
+                  "a native type is its own raw type, so its views pass straight to kernels");
     stats.expect_true(static_cast<void const *>(owner.raw_values_data()) == owner.data() &&
                           static_cast<void const *>(view.raw_values_data()) == view.byte_data() &&
                           static_cast<void const *>(span.raw_values_data()) == span.byte_data() &&

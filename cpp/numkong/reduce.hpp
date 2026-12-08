@@ -126,7 +126,8 @@ status_t reduce_minmax(in_type_ const *data, std::size_t count, std::size_t stri
                        typename in_type_::reduce_minmax_value_t *min_value, std::size_t *min_index,
                        typename in_type_::reduce_minmax_value_t *max_value, std::size_t *max_index,
                        nk_capability_t capabilities = default_capabilities(), nk_stream_t stream = nullptr) noexcept {
-    static_assert(sizeof(std::size_t) == sizeof(nk_size_t), "std::size_t and nk_size_t must have the same width");
+    static_assert(sizeof(std::size_t) == sizeof(nk_size_t),
+                  "kernels report offsets as nk_size_t, which the cast into std::size_t must carry without truncation");
     nk_size_t min_offset = NUMKONG_SIZE_MAX, max_offset = NUMKONG_SIZE_MAX;
     nk_status_t status;
     if constexpr (std::is_same_v<in_type_, f64_t>)

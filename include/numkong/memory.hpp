@@ -38,7 +38,8 @@ struct aligned_allocator {
         using other = aligned_allocator<other_type_, alignment_>;
     };
 
-    static_assert(alignment_ && !(alignment_ & (alignment_ - 1)) && alignment_ >= alignof(value_type));
+    static_assert(alignment_ && !(alignment_ & (alignment_ - 1)) && alignment_ >= alignof(value_type),
+                  "the heap policy aligns only to powers of two, and every element it holds needs its own alignment");
     static constexpr std::size_t alignment = alignment_;
 
     constexpr aligned_allocator() noexcept = default;

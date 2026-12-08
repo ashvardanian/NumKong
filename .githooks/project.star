@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "8f4765957af047a6b7987c958eff67ad3dcfa66a11bbe24cf9a2ad84073027c5",
+    shared_sha256 = "ffb989aa6f512a828fae90806e0c7990cfeb3e1eaa05097c273f59420cf9bdbe",
     project_name = "NumKong",
     project_namespace = "ashvardanian::numkong",
     project_include_prefix = "numkong",
@@ -396,7 +396,7 @@ check("call_value_unwrap", paths = CPP_SOURCES, patterns = {"unwrap": r"\)\.valu
                 "            and check the status:")
 example(rejects = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { return parse(text).value; }
 """))
-example(accepts = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { auto [value, status] = parse(text); static_assert(std::is_same_v<int, int> && std::is_integral<int>::value); return value; }
+example(accepts = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { auto [value, status] = parse(text); static_assert(std::is_same_v<int, int> && std::is_integral<int>::value, "The parsed value stays an int, so callers read it as one"); return value; }
 """))
 
 check("expected_local_binding", paths = CPP_SOURCES, unless = ["statement"],

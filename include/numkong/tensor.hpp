@@ -2780,7 +2780,7 @@ status_t span_for_each_contiguous_run_(tensor_span<value_type_, max_rank_> outpu
 template <typename value_type_, std::size_t max_rank_>
 status_t fill_zeros(tensor_span<value_type_, max_rank_> output) noexcept {
     static_assert(is_memset_zero_safe_v<value_type_>,
-                  "fill_zeros requires a dtype whose binary-zero is the value-zero");
+                  "fill_zeros clears bytes with memset, so all-zero bytes must read back as the value zero");
     return span_for_each_contiguous_run_<value_type_, max_rank_>(
         output, [](char *byte_data, std::size_t byte_count) noexcept {
             std::memset(static_cast<void *>(byte_data), 0, byte_count);
