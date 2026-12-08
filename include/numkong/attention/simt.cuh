@@ -38,6 +38,7 @@ enum {
     nk_attention_panel_k = 64,
     nk_attention_step_bytes_k = 32,
     nk_attention_pack_threads_k = 256,
+    nk_attention_pack_halvings_k = 8,
 };
 
 /** Which keys a kernel lets each query row see: its whole segment, or the launch's diagonal band
@@ -326,29 +327,6 @@ NUMKONG_DEVICE int nk_attention_schedule_init_simt_(nk_attention_arguments_t con
     return 1;
 }
 
-/** The device twin of @c nk_attention_packed_payload_offsets_serial_. */
-NUMKONG_DEVICE nk_u64_t const *nk_attention_packed_payload_offsets_simt_(unsigned char const *packed) {
-    return (nk_u64_t const *)(packed + sizeof(nk_attention_packed_header_t));
-}
-
-/** The device twin of @c nk_attention_packed_key_offsets_serial_. */
-NUMKONG_DEVICE nk_u32_t const *nk_attention_packed_key_offsets_simt_(unsigned char const *packed,
-                                                                     nk_size_t segment_count) {
-    return (nk_u32_t const *)(nk_attention_packed_payload_offsets_simt_(packed) + segment_count);
-}
-
-/** The device twin of @c nk_attention_packed_key_lengths_serial_. */
-NUMKONG_DEVICE nk_u32_t const *nk_attention_packed_key_lengths_simt_(unsigned char const *packed,
-                                                                     nk_size_t segment_count) {
-    return nk_attention_packed_key_offsets_simt_(packed, segment_count) + segment_count + 1;
-}
-
-/** The device twin of @c nk_attention_pack_key_count_serial_. */
-NUMKONG_DEVICE nk_size_t nk_attention_pack_key_count_simt_(nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                                           nk_size_t segment) {
-    return key_lengths ? key_lengths[segment] : key_offsets[segment + 1] - key_offsets[segment];
-}
-
 /** Bytes from the start of a pack of @p segment_count segments to its payload: the header and
  *  directory, rounded up to whole @p row_bytes rows, so one tensor map at the start reaches every
  *  row of every plane. */
@@ -358,14 +336,19 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_payload_offset_simt_(nk_size_t segment_
     return nk_size_round_up_to_multiple_(sizeof(nk_attention_packed_header_t) + directory_bytes, row_bytes);
 }
 
-/** K plane of the work item's head; its V plane follows @c key_value_head_count planes later. */
+/** K plane of the work item's head, sized by its slot; its V plane follows @c key_value_head_count
+ *  planes later. */
 NUMKONG_DEVICE unsigned char const *nk_attention_keys_plane_simt_(nk_attention_arguments_t const *arguments,
                                                                   nk_attention_work_t const *work, nk_size_t row_bytes,
                                                                   nk_size_t *length, nk_size_t *plane_bytes) {
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_simt_(arguments->packed);
-    *length = nk_attention_packed_key_lengths_simt_(arguments->packed, segments)[work->segment];
-    *plane_bytes = nk_size_round_up_to_multiple_(*length, nk_attention_panel_k) * row_bytes;
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(arguments->packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(arguments->packed, segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
+    *length = key_lengths[work->segment];
+    *plane_bytes = nk_size_round_up_to_multiple_(nk_attention_pack_slot_serial_(key_offsets, work->segment),
+                                                 nk_attention_panel_k) *
+                   row_bytes;
     return arguments->packed + nk_attention_payload_offset_simt_(segments, row_bytes) + payload_offsets[work->segment] +
            work->key_value_head * *plane_bytes;
 }
@@ -490,22 +473,36 @@ NUMKONG_DEVICE nk_f32_t nk_attention_decode_i8_simt_(unsigned char const *bytes,
 
 #pragma region Pack
 
+/** Bounds the device pack of @p token_count keys in @p segment_count segments however they split:
+ *  header and directory up to the payload, then both planes of every segment and head, each
+ *  padded to a whole panel. */
+NUMKONG_INLINE nk_size_t nk_attention_pack_size_simt_(nk_size_t key_value_head_count, nk_size_t depth,
+                                                      nk_size_t token_count, nk_size_t segment_count,
+                                                      nk_size_t element_bytes) {
+    nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
+    nk_size_t const positions = token_count + segment_count * (nk_attention_panel_k - 1);
+    return nk_attention_payload_offset_simt_(segment_count, row_bytes) +
+           2 * key_value_head_count * positions * row_bytes;
+}
+
 /** Moves a block's cursor from segment @p segment, whose payload starts @p offset bytes in, to
- *  segment @p target, adding the payload bytes of the segments it passes as a block-wide sum, which
+ *  segment @p target, adding the payload bytes of the slots it passes as a block-wide sum, which
  *  every thread of a block of @c nk_attention_pack_threads_k threads calls in step. */
-NUMKONG_DEVICE void nk_attention_pack_advance_simt_(nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                                    nk_size_t key_value_head_count, nk_size_t row_bytes,
-                                                    nk_size_t target, nk_size_t *segment, nk_u64_t *offset) {
+NUMKONG_DEVICE void nk_attention_pack_advance_simt_(nk_u32_t const *key_offsets, nk_size_t key_value_head_count,
+                                                    nk_size_t row_bytes, nk_size_t target, nk_size_t *segment,
+                                                    nk_u64_t *offset) {
     __shared__ nk_u64_t partials[nk_attention_pack_threads_k];
     if (*segment == target) return;
     nk_u64_t sum = 0;
+#pragma unroll 1 // Strides the block over the segments it passes, as many as the caller asks.
     for (nk_size_t passed = *segment + threadIdx.x; passed < target; passed += blockDim.x)
-        sum += nk_attention_pack_segment_bytes_serial_(
-            nk_attention_pack_key_count_simt_(key_offsets, key_lengths, passed), key_value_head_count,
-            nk_attention_panel_k, row_bytes);
+        sum += nk_attention_pack_segment_bytes_serial_(nk_attention_pack_slot_serial_(key_offsets, passed),
+                                                       key_value_head_count, nk_attention_panel_k, row_bytes);
     partials[threadIdx.x] = sum;
     __syncthreads();
-    for (unsigned half = blockDim.x / 2; half != 0; half >>= 1) {
+#pragma unroll nk_attention_pack_halvings_k
+    for (unsigned step = 0; step != nk_attention_pack_halvings_k; ++step) {
+        unsigned const half = nk_attention_pack_threads_k >> (step + 1);
         if (threadIdx.x < half) partials[threadIdx.x] += partials[threadIdx.x + half];
         __syncthreads();
     }
@@ -514,9 +511,8 @@ NUMKONG_DEVICE void nk_attention_pack_advance_simt_(nk_u32_t const *key_offsets,
     __syncthreads();
 }
 
-/** Copies the K and V planes of each @b (segment,kv_head) task of 2-byte elements, one
- *  block per task, at offsets the key counts alone give, zeroing every padded element; V
- *  keeps position rows. */
+/** Copies the K and V planes of each @b (segment,kv_head) task of 2-byte elements, one block per
+ *  task, at offsets the slots alone give, zeroing every padded element; V keeps position rows. */
 NUMKONG_DEVICE void nk_attention_pack_payload_b16_simt_(unsigned char const *keys, unsigned char const *values,
                                                         nk_size_t key_value_head_count, nk_size_t depth,
                                                         nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
@@ -534,11 +530,11 @@ NUMKONG_DEVICE void nk_attention_pack_payload_b16_simt_(unsigned char const *key
     nk_u64_t payload_offset = 0;
     for (nk_size_t task = tasks_begin + blockIdx.x; task < tasks_end; task += gridDim.x) {
         nk_size_t const segment = task / key_value_head_count, head = task % key_value_head_count;
-        nk_attention_pack_advance_simt_(key_offsets, key_lengths, key_value_head_count, row_bytes, segment,
-                                        &cursor_segment, &payload_offset);
-        nk_size_t const length = nk_attention_pack_key_count_simt_(key_offsets, key_lengths, segment);
-        if (length == 0) continue;
-        nk_size_t const positions_padded = nk_size_round_up_to_multiple_(length, nk_attention_panel_k);
+        nk_attention_pack_advance_simt_(key_offsets, key_value_head_count, row_bytes, segment, &cursor_segment,
+                                        &payload_offset);
+        nk_size_t const length = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment);
+        nk_size_t const positions_padded = nk_size_round_up_to_multiple_(
+            nk_attention_pack_slot_serial_(key_offsets, segment), nk_attention_panel_k);
         nk_size_t const plane_bytes = positions_padded * row_bytes;
         unsigned char *keys_plane = payload + payload_offset + head * plane_bytes;
         unsigned char *values_plane = keys_plane + key_value_head_count * plane_bytes;
@@ -587,11 +583,11 @@ NUMKONG_DEVICE void nk_attention_pack_payload_b8_simt_(unsigned char const *keys
     nk_u64_t payload_offset = 0;
     for (nk_size_t task = tasks_begin + blockIdx.x; task < tasks_end; task += gridDim.x) {
         nk_size_t const segment = task / key_value_head_count, head = task % key_value_head_count;
-        nk_attention_pack_advance_simt_(key_offsets, key_lengths, key_value_head_count, row_bytes, segment,
-                                        &cursor_segment, &payload_offset);
-        nk_size_t const length = nk_attention_pack_key_count_simt_(key_offsets, key_lengths, segment);
-        if (length == 0) continue;
-        nk_size_t const positions_padded = nk_size_round_up_to_multiple_(length, nk_attention_panel_k);
+        nk_attention_pack_advance_simt_(key_offsets, key_value_head_count, row_bytes, segment, &cursor_segment,
+                                        &payload_offset);
+        nk_size_t const length = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment);
+        nk_size_t const positions_padded = nk_size_round_up_to_multiple_(
+            nk_attention_pack_slot_serial_(key_offsets, segment), nk_attention_panel_k);
         nk_size_t const plane_bytes = positions_padded * row_bytes;
         unsigned char *keys_plane = payload + payload_offset + head * plane_bytes;
         unsigned char *values_plane = keys_plane + key_value_head_count * plane_bytes;
@@ -620,6 +616,101 @@ NUMKONG_DEVICE void nk_attention_pack_payload_b8_simt_(unsigned char const *keys
     }
 }
 
+/** Rows an append of @p count rows writes into a slot of @p slot rows already holding @p length:
+ *  all of them, or as many as still fit. */
+NUMKONG_DEVICE nk_size_t nk_attention_append_rows_simt_(nk_size_t count, nk_size_t length, nk_size_t slot) {
+    return count < slot - length ? count : slot - length;
+}
+
+/** Moves a block's cursor from segment @p segment, whose new rows start at source row @p row, to
+ *  segment @p target, adding the @p append_counts it passes as a block-wide sum, which every thread
+ *  of a block of @c nk_attention_pack_threads_k threads calls in step. */
+NUMKONG_DEVICE void nk_attention_append_advance_simt_(nk_u32_t const *append_counts, nk_size_t target,
+                                                      nk_size_t *segment, nk_size_t *row) {
+    __shared__ nk_size_t partials[nk_attention_pack_threads_k];
+    if (*segment == target) return;
+    nk_size_t sum = 0;
+#pragma unroll 1 // Strides the block over the segments it passes, as many as the caller asks.
+    for (nk_size_t passed = *segment + threadIdx.x; passed < target; passed += blockDim.x) sum += append_counts[passed];
+    partials[threadIdx.x] = sum;
+    __syncthreads();
+#pragma unroll nk_attention_pack_halvings_k
+    for (unsigned step = 0; step != nk_attention_pack_halvings_k; ++step) {
+        unsigned const half = nk_attention_pack_threads_k >> (step + 1);
+        if (threadIdx.x < half) partials[threadIdx.x] += partials[threadIdx.x + half];
+        __syncthreads();
+    }
+    *row += partials[0], *segment = target;
+    // Every thread reads the sum before a later advance rewrites it.
+    __syncthreads();
+}
+
+/** Writes the rows @p append_counts adds to each @b (segment,kv_head) task of a pack of
+ *  @p row_bytes rows, one block per task, past the segment's stored length and within its slot:
+ *  K rows position-major, and V rows too or, with @p values_transposed, a depth row of slots per
+ *  1-byte element in @c nk_attention_slot_simt_ order. The new rows sit segment after segment in
+ *  @p keys and @p values, and @c nk_attention_append_finish_simt_ advances the stored lengths. */
+NUMKONG_DEVICE void nk_attention_append_planes_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                     nk_size_t key_value_head_count, nk_size_t depth_bytes,
+                                                     nk_size_t row_bytes, int values_transposed,
+                                                     nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                     nk_size_t key_stride, nk_size_t value_stride, nk_byte_t *packed,
+                                                     nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(packed, segment_count);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(packed, segment_count);
+    nk_byte_t *payload = packed + nk_attention_payload_offset_simt_(segment_count, row_bytes);
+    nk_size_t cursor_segment = 0, cursor_row = 0;
+#pragma unroll 1 // Grid-stride over the window's tasks, as many as the caller asks.
+    for (nk_size_t task = tasks_begin + blockIdx.x; task < tasks_end; task += gridDim.x) {
+        nk_size_t const segment = task / key_value_head_count, head = task % key_value_head_count;
+        nk_attention_append_advance_simt_(append_counts, segment, &cursor_segment, &cursor_row);
+        nk_size_t const length = key_lengths[segment], slot = nk_attention_pack_slot_serial_(key_offsets, segment);
+        nk_size_t const rows = nk_attention_append_rows_simt_(append_counts[segment], length, slot);
+        nk_size_t const positions_padded = nk_size_round_up_to_multiple_(slot, nk_attention_panel_k);
+        nk_size_t const plane_bytes = positions_padded * row_bytes;
+        nk_byte_t *keys_plane = payload + payload_offsets[segment] + head * plane_bytes;
+        nk_byte_t *values_plane = keys_plane + key_value_head_count * plane_bytes;
+        nk_byte_t const *keys_first = keys + cursor_row * key_stride + head * depth_bytes;
+        nk_byte_t const *values_first = values + cursor_row * value_stride + head * depth_bytes;
+#pragma unroll 1 // Bytes of the rows this task appends, as many as the caller asks.
+        for (nk_size_t index = threadIdx.x; index < rows * depth_bytes; index += blockDim.x) {
+            nk_size_t const row = index / depth_bytes, byte = index % depth_bytes, position = length + row;
+            nk_size_t const value_index = values_transposed
+                                              ? byte * positions_padded + nk_attention_slot_simt_(position)
+                                              : position * row_bytes + byte;
+            keys_plane[position * row_bytes + byte] = keys_first[row * key_stride + byte];
+            values_plane[value_index] = values_first[row * value_stride + byte];
+        }
+    }
+}
+
+/** Appends 2-byte rows as @c nk_attention_pack_payload_b16_simt_ packs them, V position-major. */
+NUMKONG_DEVICE void nk_attention_append_payload_b16_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                          nk_size_t key_value_head_count, nk_size_t depth,
+                                                          nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                          nk_size_t key_stride, nk_size_t value_stride,
+                                                          nk_byte_t *packed, nk_size_t tasks_begin,
+                                                          nk_size_t tasks_end) {
+    nk_size_t const depth_bytes = depth * 2;
+    nk_attention_append_planes_simt_(keys, values, key_value_head_count, depth_bytes,
+                                     nk_size_round_up_to_multiple_(depth_bytes, nk_attention_step_bytes_k), 0,
+                                     append_counts, segment_count, key_stride, value_stride, packed, tasks_begin,
+                                     tasks_end);
+}
+
+/** Appends 1-byte rows as @c nk_attention_pack_payload_b8_simt_ packs them, V transposed. */
+NUMKONG_DEVICE void nk_attention_append_payload_b8_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                         nk_size_t key_value_head_count, nk_size_t depth,
+                                                         nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                         nk_size_t key_stride, nk_size_t value_stride,
+                                                         nk_byte_t *packed, nk_size_t tasks_begin,
+                                                         nk_size_t tasks_end) {
+    nk_attention_append_planes_simt_(keys, values, key_value_head_count, depth,
+                                     nk_size_round_up_to_multiple_(depth, nk_attention_step_bytes_k), 1, append_counts,
+                                     segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
+}
+
 /** Copies the planes of BF16 keys and values with the b16 payload. */
 NUMKONG_DEVICE void nk_attention_pack_payload_bf16_simt_(unsigned char const *keys, unsigned char const *values,
                                                          nk_size_t key_value_head_count, nk_size_t depth,
@@ -629,6 +720,17 @@ NUMKONG_DEVICE void nk_attention_pack_payload_bf16_simt_(unsigned char const *ke
                                                          nk_size_t tasks_begin, nk_size_t tasks_end) {
     nk_attention_pack_payload_b16_simt_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
                                         segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
+}
+
+/** Appends BF16 rows with the b16 payload. */
+NUMKONG_DEVICE void nk_attention_append_payload_bf16_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                           nk_size_t key_value_head_count, nk_size_t depth,
+                                                           nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                           nk_size_t key_stride, nk_size_t value_stride,
+                                                           nk_byte_t *packed, nk_size_t tasks_begin,
+                                                           nk_size_t tasks_end) {
+    nk_attention_append_payload_b16_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
+                                          key_stride, value_stride, packed, tasks_begin, tasks_end);
 }
 
 /** Copies the planes of F16 keys and values with the b16 payload. */
@@ -642,6 +744,17 @@ NUMKONG_DEVICE void nk_attention_pack_payload_f16_simt_(unsigned char const *key
                                         segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
 }
 
+/** Appends F16 rows with the b16 payload. */
+NUMKONG_DEVICE void nk_attention_append_payload_f16_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                          nk_size_t key_value_head_count, nk_size_t depth,
+                                                          nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                          nk_size_t key_stride, nk_size_t value_stride,
+                                                          nk_byte_t *packed, nk_size_t tasks_begin,
+                                                          nk_size_t tasks_end) {
+    nk_attention_append_payload_b16_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
+                                          key_stride, value_stride, packed, tasks_begin, tasks_end);
+}
+
 /** Copies the planes of E4M3 keys and values with the b8 payload. */
 NUMKONG_DEVICE void nk_attention_pack_payload_e4m3_simt_(unsigned char const *keys, unsigned char const *values,
                                                          nk_size_t key_value_head_count, nk_size_t depth,
@@ -651,6 +764,17 @@ NUMKONG_DEVICE void nk_attention_pack_payload_e4m3_simt_(unsigned char const *ke
                                                          nk_size_t tasks_begin, nk_size_t tasks_end) {
     nk_attention_pack_payload_b8_simt_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
                                        segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
+}
+
+/** Appends E4M3 rows with the b8 payload. */
+NUMKONG_DEVICE void nk_attention_append_payload_e4m3_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                           nk_size_t key_value_head_count, nk_size_t depth,
+                                                           nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                           nk_size_t key_stride, nk_size_t value_stride,
+                                                           nk_byte_t *packed, nk_size_t tasks_begin,
+                                                           nk_size_t tasks_end) {
+    nk_attention_append_payload_b8_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
+                                         key_stride, value_stride, packed, tasks_begin, tasks_end);
 }
 
 /** Copies the planes of I8 keys and values with the b8 payload. */
@@ -664,16 +788,48 @@ NUMKONG_DEVICE void nk_attention_pack_payload_i8_simt_(unsigned char const *keys
                                        segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
 }
 
-/** Bounds the device pack of @p token_count keys in @p segment_count segments however they split:
- *  header and directory up to the payload, then both planes of every segment and head, each
- *  padded to a whole panel. */
-NUMKONG_INLINE nk_size_t nk_attention_pack_size_simt_(nk_size_t key_value_head_count, nk_size_t depth,
-                                                      nk_size_t token_count, nk_size_t segment_count,
-                                                      nk_size_t element_bytes) {
-    nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
-    nk_size_t const positions = token_count + segment_count * (nk_attention_panel_k - 1);
-    return nk_attention_payload_offset_simt_(segment_count, row_bytes) +
-           2 * key_value_head_count * positions * row_bytes;
+/** Appends I8 rows with the b8 payload. */
+NUMKONG_DEVICE void nk_attention_append_payload_i8_simt_(nk_byte_t const *keys, nk_byte_t const *values,
+                                                         nk_size_t key_value_head_count, nk_size_t depth,
+                                                         nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                         nk_size_t key_stride, nk_size_t value_stride,
+                                                         nk_byte_t *packed, nk_size_t tasks_begin,
+                                                         nk_size_t tasks_end) {
+    nk_attention_append_payload_b8_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
+                                         key_stride, value_stride, packed, tasks_begin, tasks_end);
+}
+
+/** Ends each block of an append's one kernel, which takes a ticket from the header once its threads
+ *  read the lengths. The block drawing the last ticket advances the stored length of every segment
+ *  in the window by the rows its append wrote, flags the header when a full slot clipped them, and
+ *  returns the ticket to zero for the next append. */
+NUMKONG_DEVICE void nk_attention_append_finish_simt_(nk_u32_t const *append_counts, nk_size_t key_value_head_count,
+                                                     nk_size_t segment_count, nk_byte_t *packed, nk_size_t tasks_begin,
+                                                     nk_size_t tasks_end) {
+    __shared__ nk_u32_t ticket;
+    nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)packed;
+    __threadfence();
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        ticket = atomicAdd(&header->append_ticket, 1u);
+        // Orders the last block's length writes after every ticket it counted.
+        __threadfence();
+    }
+    __syncthreads();
+    if (ticket != gridDim.x - 1) return;
+    nk_u64_t *payload_offsets = (nk_u64_t *)(packed + sizeof(nk_attention_packed_header_t));
+    nk_u32_t *key_offsets = (nk_u32_t *)(payload_offsets + segment_count);
+    nk_u32_t *key_lengths = key_offsets + segment_count + 1;
+#pragma unroll 1 // Segments of the window, as many as the caller asks.
+    for (nk_size_t segment = tasks_begin / key_value_head_count + threadIdx.x;
+         segment < tasks_end / key_value_head_count; segment += blockDim.x) {
+        nk_size_t const length = key_lengths[segment];
+        nk_size_t const rows = nk_attention_append_rows_simt_(append_counts[segment], length,
+                                                              nk_attention_pack_slot_serial_(key_offsets, segment));
+        key_lengths[segment] = (nk_u32_t)(length + rows);
+        if (rows != append_counts[segment]) header->overflowed = 1;
+    }
+    if (threadIdx.x == 0) header->append_ticket = 0;
 }
 
 #pragma endregion Pack
@@ -734,13 +890,14 @@ typedef struct {
     int prepared;
 } nk_attention_backward_arguments_t;
 
-/** One backward task's segment: its keys and values planes, first key token, key count and query
- *  rows, and the band row of its first query, which aligns its queries to the end of its keys. */
+/** One backward task's segment: its keys and values planes, first key token, key count, plane rows
+ *  and query rows, and the band row of its first query, aligning its queries to its keys' end. */
 typedef struct {
     unsigned char const *keys_plane;
     unsigned char const *values_plane;
     nk_size_t key_first;
     nk_size_t length;
+    nk_size_t positions_padded;
     nk_size_t rows;
     nk_size_t segment;
     nk_size_t key_value_head;
@@ -751,15 +908,19 @@ typedef struct {
 NUMKONG_DEVICE nk_attention_backward_task_t nk_attention_backward_task_simt_(
     nk_attention_backward_arguments_t const *arguments, nk_size_t task, nk_size_t row_bytes) {
     nk_size_t const segments = ((nk_attention_packed_header_t const *)arguments->packed)->segments;
-    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_simt_(arguments->packed);
+    nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(arguments->packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(arguments->packed, segments);
+    nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(arguments->packed, segments);
     nk_attention_backward_task_t result;
     result.segment = task / arguments->key_value_head_count;
     result.key_value_head = task % arguments->key_value_head_count;
-    result.key_first = nk_attention_packed_key_offsets_simt_(arguments->packed, segments)[result.segment];
-    result.length = nk_attention_packed_key_lengths_simt_(arguments->packed, segments)[result.segment];
+    result.key_first = key_offsets[result.segment];
+    result.length = key_lengths[result.segment];
+    result.positions_padded = nk_size_round_up_to_multiple_(nk_attention_pack_slot_serial_(key_offsets, result.segment),
+                                                            nk_attention_panel_k);
     result.rows = arguments->query_offsets[result.segment + 1] - arguments->query_offsets[result.segment];
     result.first_band_row = (nk_i64_t)result.length - (nk_i64_t)result.rows;
-    nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(result.length, nk_attention_panel_k) * row_bytes;
+    nk_size_t const plane_bytes = result.positions_padded * row_bytes;
     result.keys_plane = arguments->packed + nk_attention_payload_offset_simt_(segments, row_bytes) +
                         payload_offsets[result.segment] + result.key_value_head * plane_bytes;
     result.values_plane = result.keys_plane + arguments->key_value_head_count * plane_bytes;

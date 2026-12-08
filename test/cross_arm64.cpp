@@ -214,33 +214,57 @@ void run_cross_arm64_cases() {
     run_kernel_case("nk_attention_packed_bf16_neon", test_attention_packed<bf16_t>, neon,
                     nk_attention_pack_size_bf16_neon, nk_attention_pack_bf16_neon,
                     with_workspace(nk_attention_packed_bf16_neon, nk_attention_packed_workspace_bf16_neon));
+    run_kernel_case("nk_attention_append_bf16_neon", test_attention_append<bf16_t>, neon,
+                    nk_attention_pack_size_bf16_neon, nk_attention_pack_bf16_neon, nk_attention_append_bf16_neon);
     run_kernel_case("nk_attention_packed_f16_neon", test_attention_packed<f16_t>, neon, nk_attention_pack_size_f16_neon,
                     nk_attention_pack_f16_neon,
                     with_workspace(nk_attention_packed_f16_neon, nk_attention_packed_workspace_f16_neon));
+    run_kernel_case("nk_attention_append_f16_neon", test_attention_append<f16_t>, neon, nk_attention_pack_size_f16_neon,
+                    nk_attention_pack_f16_neon, nk_attention_append_f16_neon);
     run_kernel_case("nk_attention_packed_e4m3_neon", test_attention_packed<e4m3_t>, neon,
                     nk_attention_pack_size_e4m3_neon, nk_attention_pack_e4m3_neon,
                     with_workspace(nk_attention_packed_e4m3_neon, nk_attention_packed_workspace_e4m3_neon));
+    run_kernel_case("nk_attention_append_e4m3_neon", test_attention_append<e4m3_t>, neon,
+                    nk_attention_pack_size_e4m3_neon, nk_attention_pack_e4m3_neon, nk_attention_append_e4m3_neon);
     run_kernel_case("nk_attention_packed_i8_neon", test_attention_packed<i8_t>, neon, nk_attention_pack_size_i8_neon,
                     nk_attention_pack_i8_neon,
                     with_workspace(nk_attention_packed_i8_neon, nk_attention_packed_workspace_i8_neon));
+    run_kernel_case("nk_attention_append_i8_neon", test_attention_append<i8_t>, neon, nk_attention_pack_size_i8_neon,
+                    nk_attention_pack_i8_neon, nk_attention_append_i8_neon);
     run_kernel_case("nk_attention_packed_nvfp4_neon", test_attention_packed<nvfp4_t>, neon,
                     nk_attention_pack_size_nvfp4_neon, nk_attention_pack_nvfp4_neon,
                     with_workspace(nk_attention_packed_nvfp4_neon, nk_attention_packed_workspace_nvfp4_neon));
+    run_kernel_case("nk_attention_append_nvfp4_neon", test_attention_append<nvfp4_t>, neon,
+                    nk_attention_pack_size_nvfp4_neon, nk_attention_pack_nvfp4_neon, nk_attention_append_nvfp4_neon);
     run_kernel_case("nk_attention_packed_mxfp4_neon", test_attention_packed<mxfp4_t>, neon,
                     nk_attention_pack_size_mxfp4_neon, nk_attention_pack_mxfp4_neon,
                     with_workspace(nk_attention_packed_mxfp4_neon, nk_attention_packed_workspace_mxfp4_neon));
+    run_kernel_case("nk_attention_append_mxfp4_neon", test_attention_append<mxfp4_t>, neon,
+                    nk_attention_pack_size_mxfp4_neon, nk_attention_pack_mxfp4_neon, nk_attention_append_mxfp4_neon);
     run_kernel_case("nk_attention_packed_mxfp6e2m3_neon", test_attention_packed<mxfp6e2m3_t>, neon,
                     nk_attention_pack_size_mxfp6e2m3_neon, nk_attention_pack_mxfp6e2m3_neon,
                     with_workspace(nk_attention_packed_mxfp6e2m3_neon, nk_attention_packed_workspace_mxfp6e2m3_neon));
+    run_kernel_case("nk_attention_append_mxfp6e2m3_neon", test_attention_append<mxfp6e2m3_t>, neon,
+                    nk_attention_pack_size_mxfp6e2m3_neon, nk_attention_pack_mxfp6e2m3_neon,
+                    nk_attention_append_mxfp6e2m3_neon);
     run_kernel_case("nk_attention_packed_mxfp6e3m2_neon", test_attention_packed<mxfp6e3m2_t>, neon,
                     nk_attention_pack_size_mxfp6e3m2_neon, nk_attention_pack_mxfp6e3m2_neon,
                     with_workspace(nk_attention_packed_mxfp6e3m2_neon, nk_attention_packed_workspace_mxfp6e3m2_neon));
+    run_kernel_case("nk_attention_append_mxfp6e3m2_neon", test_attention_append<mxfp6e3m2_t>, neon,
+                    nk_attention_pack_size_mxfp6e3m2_neon, nk_attention_pack_mxfp6e3m2_neon,
+                    nk_attention_append_mxfp6e3m2_neon);
     run_kernel_case("nk_attention_packed_mxfp8e4m3_neon", test_attention_packed<mxfp8e4m3_t>, neon,
                     nk_attention_pack_size_mxfp8e4m3_neon, nk_attention_pack_mxfp8e4m3_neon,
                     with_workspace(nk_attention_packed_mxfp8e4m3_neon, nk_attention_packed_workspace_mxfp8e4m3_neon));
+    run_kernel_case("nk_attention_append_mxfp8e4m3_neon", test_attention_append<mxfp8e4m3_t>, neon,
+                    nk_attention_pack_size_mxfp8e4m3_neon, nk_attention_pack_mxfp8e4m3_neon,
+                    nk_attention_append_mxfp8e4m3_neon);
     run_kernel_case("nk_attention_packed_mxfp8e5m2_neon", test_attention_packed<mxfp8e5m2_t>, neon,
                     nk_attention_pack_size_mxfp8e5m2_neon, nk_attention_pack_mxfp8e5m2_neon,
                     with_workspace(nk_attention_packed_mxfp8e5m2_neon, nk_attention_packed_workspace_mxfp8e5m2_neon));
+    run_kernel_case("nk_attention_append_mxfp8e5m2_neon", test_attention_append<mxfp8e5m2_t>, neon,
+                    nk_attention_pack_size_mxfp8e5m2_neon, nk_attention_pack_mxfp8e5m2_neon,
+                    nk_attention_append_mxfp8e5m2_neon);
     run_kernel_case("nk_attention_rope_f32_neon", test_attention_rope<f32_t>, neon, nk_attention_rope_f32_neon);
     run_kernel_case("nk_attention_rope_bf16_neon", test_attention_rope<bf16_t>, neon, nk_attention_rope_bf16_neon);
     run_kernel_case("nk_attention_rope_e4m3_neon", test_attention_rope<e4m3_t>, neon, nk_attention_rope_e4m3_neon);
@@ -276,25 +300,43 @@ void run_cross_arm64_cases() {
     run_kernel_case("nk_attention_packed_bf16_neonbfdot", test_attention_packed<bf16_t>, neonbfdot,
                     nk_attention_pack_size_bf16_neonbfdot, nk_attention_pack_bf16_neonbfdot,
                     with_workspace(nk_attention_packed_bf16_neonbfdot, nk_attention_packed_workspace_bf16_neonbfdot));
+    run_kernel_case("nk_attention_append_bf16_neonbfdot", test_attention_append<bf16_t>, neonbfdot,
+                    nk_attention_pack_size_bf16_neonbfdot, nk_attention_pack_bf16_neonbfdot,
+                    nk_attention_append_bf16_neonbfdot);
     run_kernel_case("nk_attention_packed_mxfp4_neonbfdot", test_attention_packed<mxfp4_t>, neonbfdot,
                     nk_attention_pack_size_mxfp4_neonbfdot, nk_attention_pack_mxfp4_neonbfdot,
                     with_workspace(nk_attention_packed_mxfp4_neonbfdot, nk_attention_packed_workspace_mxfp4_neonbfdot));
+    run_kernel_case("nk_attention_append_mxfp4_neonbfdot", test_attention_append<mxfp4_t>, neonbfdot,
+                    nk_attention_pack_size_mxfp4_neonbfdot, nk_attention_pack_mxfp4_neonbfdot,
+                    nk_attention_append_mxfp4_neonbfdot);
     run_kernel_case(
         "nk_attention_packed_mxfp6e2m3_neonbfdot", test_attention_packed<mxfp6e2m3_t>, neonbfdot,
         nk_attention_pack_size_mxfp6e2m3_neonbfdot, nk_attention_pack_mxfp6e2m3_neonbfdot,
         with_workspace(nk_attention_packed_mxfp6e2m3_neonbfdot, nk_attention_packed_workspace_mxfp6e2m3_neonbfdot));
+    run_kernel_case("nk_attention_append_mxfp6e2m3_neonbfdot", test_attention_append<mxfp6e2m3_t>, neonbfdot,
+                    nk_attention_pack_size_mxfp6e2m3_neonbfdot, nk_attention_pack_mxfp6e2m3_neonbfdot,
+                    nk_attention_append_mxfp6e2m3_neonbfdot);
     run_kernel_case(
         "nk_attention_packed_mxfp6e3m2_neonbfdot", test_attention_packed<mxfp6e3m2_t>, neonbfdot,
         nk_attention_pack_size_mxfp6e3m2_neonbfdot, nk_attention_pack_mxfp6e3m2_neonbfdot,
         with_workspace(nk_attention_packed_mxfp6e3m2_neonbfdot, nk_attention_packed_workspace_mxfp6e3m2_neonbfdot));
+    run_kernel_case("nk_attention_append_mxfp6e3m2_neonbfdot", test_attention_append<mxfp6e3m2_t>, neonbfdot,
+                    nk_attention_pack_size_mxfp6e3m2_neonbfdot, nk_attention_pack_mxfp6e3m2_neonbfdot,
+                    nk_attention_append_mxfp6e3m2_neonbfdot);
     run_kernel_case(
         "nk_attention_packed_mxfp8e4m3_neonbfdot", test_attention_packed<mxfp8e4m3_t>, neonbfdot,
         nk_attention_pack_size_mxfp8e4m3_neonbfdot, nk_attention_pack_mxfp8e4m3_neonbfdot,
         with_workspace(nk_attention_packed_mxfp8e4m3_neonbfdot, nk_attention_packed_workspace_mxfp8e4m3_neonbfdot));
+    run_kernel_case("nk_attention_append_mxfp8e4m3_neonbfdot", test_attention_append<mxfp8e4m3_t>, neonbfdot,
+                    nk_attention_pack_size_mxfp8e4m3_neonbfdot, nk_attention_pack_mxfp8e4m3_neonbfdot,
+                    nk_attention_append_mxfp8e4m3_neonbfdot);
     run_kernel_case(
         "nk_attention_packed_mxfp8e5m2_neonbfdot", test_attention_packed<mxfp8e5m2_t>, neonbfdot,
         nk_attention_pack_size_mxfp8e5m2_neonbfdot, nk_attention_pack_mxfp8e5m2_neonbfdot,
         with_workspace(nk_attention_packed_mxfp8e5m2_neonbfdot, nk_attention_packed_workspace_mxfp8e5m2_neonbfdot));
+    run_kernel_case("nk_attention_append_mxfp8e5m2_neonbfdot", test_attention_append<mxfp8e5m2_t>, neonbfdot,
+                    nk_attention_pack_size_mxfp8e5m2_neonbfdot, nk_attention_pack_mxfp8e5m2_neonbfdot,
+                    nk_attention_append_mxfp8e5m2_neonbfdot);
 #endif // NUMKONG_TARGET_NEONBFDOT
 
 #if NUMKONG_TARGET_NEONFHM
@@ -385,12 +427,20 @@ void run_cross_arm64_cases() {
     run_kernel_case("nk_attention_packed_f16_neonfhm", test_attention_packed<f16_t>, neonfhm,
                     nk_attention_pack_size_f16_neonfhm, nk_attention_pack_f16_neonfhm,
                     with_workspace(nk_attention_packed_f16_neonfhm, nk_attention_packed_workspace_f16_neonfhm));
+    run_kernel_case("nk_attention_append_f16_neonfhm", test_attention_append<f16_t>, neonfhm,
+                    nk_attention_pack_size_f16_neonfhm, nk_attention_pack_f16_neonfhm, nk_attention_append_f16_neonfhm);
     run_kernel_case("nk_attention_packed_e4m3_neonfhm", test_attention_packed<e4m3_t>, neonfhm,
                     nk_attention_pack_size_e4m3_neonfhm, nk_attention_pack_e4m3_neonfhm,
                     with_workspace(nk_attention_packed_e4m3_neonfhm, nk_attention_packed_workspace_e4m3_neonfhm));
+    run_kernel_case("nk_attention_append_e4m3_neonfhm", test_attention_append<e4m3_t>, neonfhm,
+                    nk_attention_pack_size_e4m3_neonfhm, nk_attention_pack_e4m3_neonfhm,
+                    nk_attention_append_e4m3_neonfhm);
     run_kernel_case("nk_attention_packed_nvfp4_neonfhm", test_attention_packed<nvfp4_t>, neonfhm,
                     nk_attention_pack_size_nvfp4_neonfhm, nk_attention_pack_nvfp4_neonfhm,
                     with_workspace(nk_attention_packed_nvfp4_neonfhm, nk_attention_packed_workspace_nvfp4_neonfhm));
+    run_kernel_case("nk_attention_append_nvfp4_neonfhm", test_attention_append<nvfp4_t>, neonfhm,
+                    nk_attention_pack_size_nvfp4_neonfhm, nk_attention_pack_nvfp4_neonfhm,
+                    nk_attention_append_nvfp4_neonfhm);
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if NUMKONG_TARGET_NEONSDOT
@@ -583,6 +633,8 @@ void run_cross_arm64_cases() {
     run_kernel_case("nk_attention_packed_i8_neonsdot", test_attention_packed<i8_t>, neonsdot,
                     nk_attention_pack_size_i8_neonsdot, nk_attention_pack_i8_neonsdot,
                     with_workspace(nk_attention_packed_i8_neonsdot, nk_attention_packed_workspace_i8_neonsdot));
+    run_kernel_case("nk_attention_append_i8_neonsdot", test_attention_append<i8_t>, neonsdot,
+                    nk_attention_pack_size_i8_neonsdot, nk_attention_pack_i8_neonsdot, nk_attention_append_i8_neonsdot);
 #endif // NUMKONG_TARGET_NEONSDOT
 
 #if NUMKONG_TARGET_NEONFP8
@@ -968,33 +1020,57 @@ void run_cross_arm64_cases() {
     run_kernel_case("nk_attention_packed_bf16_sme", test_attention_packed<bf16_t>, sme, nk_attention_pack_size_bf16_sme,
                     nk_attention_pack_bf16_sme,
                     with_workspace(nk_attention_packed_bf16_sme, nk_attention_packed_workspace_bf16_sme));
+    run_kernel_case("nk_attention_append_bf16_sme", test_attention_append<bf16_t>, sme, nk_attention_pack_size_bf16_sme,
+                    nk_attention_pack_bf16_sme, nk_attention_append_bf16_sme);
     run_kernel_case("nk_attention_packed_f16_sme", test_attention_packed<f16_t>, sme, nk_attention_pack_size_f16_sme,
                     nk_attention_pack_f16_sme,
                     with_workspace(nk_attention_packed_f16_sme, nk_attention_packed_workspace_f16_sme));
+    run_kernel_case("nk_attention_append_f16_sme", test_attention_append<f16_t>, sme, nk_attention_pack_size_f16_sme,
+                    nk_attention_pack_f16_sme, nk_attention_append_f16_sme);
     run_kernel_case("nk_attention_packed_e4m3_sme", test_attention_packed<e4m3_t>, sme, nk_attention_pack_size_e4m3_sme,
                     nk_attention_pack_e4m3_sme,
                     with_workspace(nk_attention_packed_e4m3_sme, nk_attention_packed_workspace_e4m3_sme));
+    run_kernel_case("nk_attention_append_e4m3_sme", test_attention_append<e4m3_t>, sme, nk_attention_pack_size_e4m3_sme,
+                    nk_attention_pack_e4m3_sme, nk_attention_append_e4m3_sme);
     run_kernel_case("nk_attention_packed_i8_sme", test_attention_packed<i8_t>, sme, nk_attention_pack_size_i8_sme,
                     nk_attention_pack_i8_sme,
                     with_workspace(nk_attention_packed_i8_sme, nk_attention_packed_workspace_i8_sme));
+    run_kernel_case("nk_attention_append_i8_sme", test_attention_append<i8_t>, sme, nk_attention_pack_size_i8_sme,
+                    nk_attention_pack_i8_sme, nk_attention_append_i8_sme);
     run_kernel_case("nk_attention_packed_nvfp4_sme", test_attention_packed<nvfp4_t>, sme,
                     nk_attention_pack_size_nvfp4_sme, nk_attention_pack_nvfp4_sme,
                     with_workspace(nk_attention_packed_nvfp4_sme, nk_attention_packed_workspace_nvfp4_sme));
+    run_kernel_case("nk_attention_append_nvfp4_sme", test_attention_append<nvfp4_t>, sme,
+                    nk_attention_pack_size_nvfp4_sme, nk_attention_pack_nvfp4_sme, nk_attention_append_nvfp4_sme);
     run_kernel_case("nk_attention_packed_mxfp4_sme", test_attention_packed<mxfp4_t>, sme,
                     nk_attention_pack_size_mxfp4_sme, nk_attention_pack_mxfp4_sme,
                     with_workspace(nk_attention_packed_mxfp4_sme, nk_attention_packed_workspace_mxfp4_sme));
+    run_kernel_case("nk_attention_append_mxfp4_sme", test_attention_append<mxfp4_t>, sme,
+                    nk_attention_pack_size_mxfp4_sme, nk_attention_pack_mxfp4_sme, nk_attention_append_mxfp4_sme);
     run_kernel_case("nk_attention_packed_mxfp6e2m3_sme", test_attention_packed<mxfp6e2m3_t>, sme,
                     nk_attention_pack_size_mxfp6e2m3_sme, nk_attention_pack_mxfp6e2m3_sme,
                     with_workspace(nk_attention_packed_mxfp6e2m3_sme, nk_attention_packed_workspace_mxfp6e2m3_sme));
+    run_kernel_case("nk_attention_append_mxfp6e2m3_sme", test_attention_append<mxfp6e2m3_t>, sme,
+                    nk_attention_pack_size_mxfp6e2m3_sme, nk_attention_pack_mxfp6e2m3_sme,
+                    nk_attention_append_mxfp6e2m3_sme);
     run_kernel_case("nk_attention_packed_mxfp6e3m2_sme", test_attention_packed<mxfp6e3m2_t>, sme,
                     nk_attention_pack_size_mxfp6e3m2_sme, nk_attention_pack_mxfp6e3m2_sme,
                     with_workspace(nk_attention_packed_mxfp6e3m2_sme, nk_attention_packed_workspace_mxfp6e3m2_sme));
+    run_kernel_case("nk_attention_append_mxfp6e3m2_sme", test_attention_append<mxfp6e3m2_t>, sme,
+                    nk_attention_pack_size_mxfp6e3m2_sme, nk_attention_pack_mxfp6e3m2_sme,
+                    nk_attention_append_mxfp6e3m2_sme);
     run_kernel_case("nk_attention_packed_mxfp8e4m3_sme", test_attention_packed<mxfp8e4m3_t>, sme,
                     nk_attention_pack_size_mxfp8e4m3_sme, nk_attention_pack_mxfp8e4m3_sme,
                     with_workspace(nk_attention_packed_mxfp8e4m3_sme, nk_attention_packed_workspace_mxfp8e4m3_sme));
+    run_kernel_case("nk_attention_append_mxfp8e4m3_sme", test_attention_append<mxfp8e4m3_t>, sme,
+                    nk_attention_pack_size_mxfp8e4m3_sme, nk_attention_pack_mxfp8e4m3_sme,
+                    nk_attention_append_mxfp8e4m3_sme);
     run_kernel_case("nk_attention_packed_mxfp8e5m2_sme", test_attention_packed<mxfp8e5m2_t>, sme,
                     nk_attention_pack_size_mxfp8e5m2_sme, nk_attention_pack_mxfp8e5m2_sme,
                     with_workspace(nk_attention_packed_mxfp8e5m2_sme, nk_attention_packed_workspace_mxfp8e5m2_sme));
+    run_kernel_case("nk_attention_append_mxfp8e5m2_sme", test_attention_append<mxfp8e5m2_t>, sme,
+                    nk_attention_pack_size_mxfp8e5m2_sme, nk_attention_pack_mxfp8e5m2_sme,
+                    nk_attention_append_mxfp8e5m2_sme);
 #endif // NUMKONG_TARGET_SME
 
 #if NUMKONG_TARGET_SMEBI32

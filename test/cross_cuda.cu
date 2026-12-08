@@ -358,6 +358,14 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_euclideans_packed_u4_cuda, nk_euclideans_packed_workspace_u4_cuda));
     run_kernel_case("nk_euclideans_symmetric_u4_cuda", test_euclideans_symmetric<u4x2_t, cuda_backend_t>, cuda,
                     with_workspace(nk_euclideans_symmetric_u4_cuda, nk_euclideans_symmetric_workspace_u4_cuda));
+    run_kernel_case("nk_attention_append_bf16_cuda", test_attention_append<bf16_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_bf16_cuda, nk_attention_pack_bf16_cuda, nk_attention_append_bf16_cuda);
+    run_kernel_case("nk_attention_append_e4m3_cuda", test_attention_append<e4m3_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_e4m3_cuda, nk_attention_pack_e4m3_cuda, nk_attention_append_e4m3_cuda);
+    run_kernel_case("nk_attention_append_f16_cuda", test_attention_append<f16_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_f16_cuda, nk_attention_pack_f16_cuda, nk_attention_append_f16_cuda);
+    run_kernel_case("nk_attention_append_i8_cuda", test_attention_append<i8_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_i8_cuda, nk_attention_pack_i8_cuda, nk_attention_append_i8_cuda);
     run_kernel_case("nk_attention_packed_bf16_cuda",
                     test_attention_packed<bf16_t, cuda_backend_t, attention_weights_t::bits_8_k>, cuda,
                     nk_attention_pack_size_bf16_cuda, nk_attention_pack_bf16_cuda,
@@ -736,6 +744,14 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_euclideans_packed_u4_ampere, nk_euclideans_packed_workspace_u4_ampere));
     run_kernel_case("nk_euclideans_symmetric_u4_ampere", test_euclideans_symmetric<u4x2_t, cuda_backend_t>, ampere,
                     with_workspace(nk_euclideans_symmetric_u4_ampere, nk_euclideans_symmetric_workspace_u4_ampere));
+    run_kernel_case("nk_attention_append_bf16_ampere", test_attention_append<bf16_t, cuda_backend_t>, ampere,
+                    nk_attention_pack_size_bf16_ampere, nk_attention_pack_bf16_ampere, nk_attention_append_bf16_ampere);
+    run_kernel_case("nk_attention_append_f16_ampere", test_attention_append<f16_t, cuda_backend_t>, ampere,
+                    nk_attention_pack_size_f16_ampere, nk_attention_pack_f16_ampere, nk_attention_append_f16_ampere);
+    run_kernel_case("nk_attention_append_e4m3_ampere", test_attention_append<e4m3_t, cuda_backend_t>, ampere,
+                    nk_attention_pack_size_e4m3_ampere, nk_attention_pack_e4m3_ampere, nk_attention_append_e4m3_ampere);
+    run_kernel_case("nk_attention_append_i8_ampere", test_attention_append<i8_t, cuda_backend_t>, ampere,
+                    nk_attention_pack_size_i8_ampere, nk_attention_pack_i8_ampere, nk_attention_append_i8_ampere);
     run_kernel_case("nk_attention_packed_bf16_ampere",
                     test_attention_packed<bf16_t, cuda_backend_t, attention_weights_t::bits_8_k>, ampere,
                     nk_attention_pack_size_bf16_ampere, nk_attention_pack_bf16_ampere,

@@ -925,6 +925,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 nk_define_attention_pack_size_simt_(bf16, hopper, 2)
 nk_define_attention_packed_shape_cuda_(bf16, hopper)
 nk_define_attention_pack_cuda_(bf16, hopper, bf16)
+nk_define_attention_append_cuda_(bf16, hopper, bf16)
 nk_define_attention_packed_simt_(bf16, hopper, cuda)
 
 /** Both BF16 backward kernels, on the Ampere tensor-core loops when the launch gives them shared
@@ -947,6 +948,7 @@ nk_define_attention_backward_cuda_(bf16, hopper, bf16, nk_attention_backward_lau
 nk_define_attention_pack_size_simt_(e4m3, hopper, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, hopper)
 nk_define_attention_pack_cuda_(e4m3, hopper, e4m3)
+nk_define_attention_append_cuda_(e4m3, hopper, e4m3)
 nk_define_attention_packed_simt_(e4m3, hopper, cuda)
 #endif
 
@@ -954,6 +956,7 @@ nk_define_attention_packed_simt_(e4m3, hopper, cuda)
 nk_define_attention_pack_size_simt_(i8, hopper, 1)
 nk_define_attention_packed_shape_cuda_(i8, hopper)
 nk_define_attention_pack_cuda_(i8, hopper, i8)
+nk_define_attention_append_cuda_(i8, hopper, i8)
 nk_define_attention_packed_simt_(i8, hopper, cuda)
 #endif
 

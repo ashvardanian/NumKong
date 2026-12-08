@@ -7,7 +7,9 @@
  *  Three layers, like the dots and maxsim bindings: raw-pointer wrappers that keep the task windows
  *  for sharded launches, the owning @c packed_attention from <tt>matrix.hpp</tt> with @c attention_pack,
  *  and view overloads that derive heads, depth and strides from @b [tokens,heads,depth] views.
- *
+ *  Segment @c s holds <tt>lengths[s]</tt> keys at the start of its key rows, <tt>offsets[s]</tt> up to
+ *  <tt>offsets[s + 1]</tt>; the pack reserves every slot's rows and keeps those past the keys zero, which
+ *  the C appends fill as decoding grows each segment.
  *  @code{.cpp}
  *  auto [packed, packed_status] = nk::attention_pack<nk::bf16_t>(keys, values, offsets, lengths);
  *  if (nk::failed(packed_status)) return packed_status;
@@ -37,7 +39,7 @@ namespace ashvardanian::numkong {
  *  @brief Bounds the packed KV-cache of a ragged batch of segments, however its tokens split.
  *  @param[in] key_value_head_count Number of K/V heads, a nonzero divisor of the query head count.
  *  @param[in] depth Head dimension; any value ≥ 1.
- *  @param[in] token_count Live tokens across all segments.
+ *  @param[in] token_count Key rows across all segments' slots, which every pack reserves.
  *  @param[in] segment_count Number of segments packed together.
  *  @param[in] capabilities Capabilities to pick from.
  *  @return The size in bytes.

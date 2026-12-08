@@ -54,6 +54,19 @@ NUMKONG_INLINE nk_size_t nk_attention_pack_size_v128_(nk_size_t key_value_head_c
                                            nk_size_round_up_to_multiple_(depth, 8) * element_bytes);
 }
 
+/** Copies @p row_bytes of @p source into @p destination in 16-byte chunks, zeroing it up to
+ *  @p padded_row_bytes. */
+NUMKONG_INLINE void nk_attention_copy_row_v128_(void const *source, void *destination, nk_size_t row_bytes,
+                                                nk_size_t padded_row_bytes) {
+    nk_byte_t const *source_bytes = (nk_byte_t const *)source;
+    nk_byte_t *destination_bytes = (nk_byte_t *)destination;
+    nk_size_t byte_idx = 0;
+    for (; byte_idx + 16 <= row_bytes; byte_idx += 16)
+        wasm_v128_store(destination_bytes + byte_idx, wasm_v128_load(source_bytes + byte_idx));
+    for (; byte_idx < row_bytes; byte_idx++) destination_bytes[byte_idx] = source_bytes[byte_idx];
+    for (; byte_idx < padded_row_bytes; byte_idx++) destination_bytes[byte_idx] = 0;
+}
+
 /** Raw strided-row repack, recording the packing @p capability: source encoding is preserved,
  *  tails zero-padded, 16-byte chunks. */
 NUMKONG_INLINE void nk_attention_pack_v128_(                               //
@@ -81,31 +94,53 @@ NUMKONG_INLINE void nk_attention_pack_v128_(                               //
         nk_size_t const key_value_head_idx = task_idx % key_value_head_count;
         for (; payload_segment < segment_idx; payload_segment++)
             payload_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, payload_segment), key_value_head_count, 1,
+                nk_attention_pack_slot_serial_(key_offsets, payload_segment), key_value_head_count, 1,
                 padded_row_bytes);
         nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
-        if (position_count == 0) continue;
+        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_idx);
         nk_size_t const position_first = key_offsets[segment_idx];
-        nk_size_t const plane_bytes = position_count * padded_row_bytes;
+        nk_size_t const plane_bytes = slot_positions * padded_row_bytes;
         char *keys_plane = payload_base + payload_offset + key_value_head_idx * plane_bytes;
         char *values_plane = keys_plane + key_value_head_count * plane_bytes;
+        nk_attention_pack_zero_rows_serial_(keys_plane, position_count, slot_positions, padded_row_bytes);
+        nk_attention_pack_zero_rows_serial_(values_plane, position_count, slot_positions, padded_row_bytes);
         for (nk_size_t position_idx = 0; position_idx < position_count; position_idx++) {
             char const *keys_row = (char const *)keys + (position_first + position_idx) * key_stride +
                                    key_value_head_idx * row_bytes;
             char const *values_row = (char const *)values + (position_first + position_idx) * value_stride +
                                      key_value_head_idx * row_bytes;
-            char *keys_destination = keys_plane + position_idx * padded_row_bytes;
-            char *values_destination = values_plane + position_idx * padded_row_bytes;
-            nk_size_t byte_idx = 0;
-            for (; byte_idx + 16 <= row_bytes; byte_idx += 16)
-                wasm_v128_store(keys_destination + byte_idx, wasm_v128_load(keys_row + byte_idx));
-            for (; byte_idx < row_bytes; byte_idx++) keys_destination[byte_idx] = keys_row[byte_idx];
-            for (; byte_idx < padded_row_bytes; byte_idx++) keys_destination[byte_idx] = 0;
-            for (byte_idx = 0; byte_idx + 16 <= row_bytes; byte_idx += 16)
-                wasm_v128_store(values_destination + byte_idx, wasm_v128_load(values_row + byte_idx));
-            for (; byte_idx < row_bytes; byte_idx++) values_destination[byte_idx] = values_row[byte_idx];
-            for (; byte_idx < padded_row_bytes; byte_idx++) values_destination[byte_idx] = 0;
+            nk_attention_copy_row_v128_(keys_row, keys_plane + position_idx * padded_row_bytes, row_bytes,
+                                        padded_row_bytes);
+            nk_attention_copy_row_v128_(values_row, values_plane + position_idx * padded_row_bytes, row_bytes,
+                                        padded_row_bytes);
         }
+    }
+}
+
+/** Appends raw rows of @p element_bytes scalars to a pack of @c nk_attention_pack_v128_, after each
+ *  segment's keys. */
+NUMKONG_INLINE void nk_attention_append_v128_(void const *keys, void const *values, nk_size_t element_bytes,
+                                              nk_u32_t const *append_counts, nk_size_t key_stride,
+                                              nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,
+                                              nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    nk_size_t const row_bytes = depth * element_bytes,
+                    padded_row_bytes = nk_size_round_up_to_multiple_(depth, 8) * element_bytes;
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_idx, 1, padded_row_bytes, &row_segment, &first_row);
+        for (nk_size_t row_index = 0; row_index < task.rows; row_index++) {
+            nk_size_t const source = task.first_row + row_index, position = task.length + row_index;
+            nk_attention_copy_row_v128_((nk_byte_t const *)keys + source * key_stride + task.key_value_head * row_bytes,
+                                        task.keys_plane + position * padded_row_bytes, row_bytes, padded_row_bytes);
+            nk_attention_copy_row_v128_(
+                (nk_byte_t const *)values + source * value_stride + task.key_value_head * row_bytes,
+                task.values_plane + position * padded_row_bytes, row_bytes, padded_row_bytes);
+        }
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
 }
 

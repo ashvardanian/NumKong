@@ -6,6 +6,7 @@
 </picture>
 
 Portable mixed-precision math, linear-algebra, & retrieval library with 4'000+ kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, leveraging rare algebraic transforms with both 1D & 2D registers like AMX & SME, covering numeric types from 4-bit integers & floats to 128-bit complex numbers, validated against 118-bit extended-precision baselines with saturation, casting, & rounding edge-case coverage, in a 5-100x smaller binary than other BLAS-like alternatives, co-designed with Tensor abstractions in C++, Python, Rust, JavaScript, GoLang, & Swift.
+Its documentation lives at [www.unum.cloud/docs/numkong](https://www.unum.cloud/docs/numkong).
 
 ## Performance
 

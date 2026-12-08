@@ -2880,6 +2880,126 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
     return stats;
 }
 
+/** Refuses an append window that splits a segment's K/V heads. Then appends rows to a pack whose
+ *  slots keep spare rows, in two windows of whole segments, and expects every byte of a fresh pack
+ *  of the grown segments. Then appends five rows where four fit and expects the full slot's lengths
+ *  and rows with only the header and directory apart: the overflow flag, which rewriting them from
+ *  the full slot clears. MX rows appended to the first segment leave its planes' exponent window
+ *  and those of the third raise their base, so both re-encode. */
+template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename append_kernel_type_>
+error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                                    append_kernel_type_ append_fn) {
+    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
+    using scalar_t = typename nk::type_for<format.element_dtype>::type;
+    backend_type_ backend = make_backend<backend_type_>();
+    error_stats_t stats(comparison_family_t::bounded_k);
+    split_mix_generator_t generator(case_stream_key());
+    attention_layout_t const layout {attention_key_value_heads_k, attention_key_value_heads_k, 128, 0.05f};
+    std::size_t const width = layout.key_value_width(), stride = attention_row_bytes<scalar_t>(width);
+    std::vector<nk_u32_t> const before {5, 0, 63, 7}, appended {3, 2, 1, 0}, after {8, 2, 64, 7}, full {12, 2, 64, 7},
+        slots {12, 2, 66, 9};
+    auto const spare = [&](std::vector<nk_u32_t> const &lengths) {
+        std::vector<nk_u32_t> rows(lengths.size());
+        for (std::size_t segment = 0; segment != lengths.size(); ++segment)
+            rows[segment] = slots[segment] - lengths[segment];
+        return rows;
+    };
+    std::vector<nk_u32_t> const queries(slots.size(), 1);
+    auto const segments = make_attention_segments(backend, before, queries, spare(before));
+    std::size_t const key_tokens = segments.key_tokens();
+    auto keys = make_vector<scalar_t>(backend, key_tokens * width),
+         values = make_vector<scalar_t>(backend, key_tokens * width);
+    fill_random(generator, keys), fill_random(generator, values);
+    float const key_tensor_scale = 0x1.8p-9f, value_tensor_scale = 1.25f;
+    auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, key_tensor_scale),
+         value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, value_tensor_scale);
+    if constexpr (format.scale_dtype == nk_ue8m0_k)
+        for (auto *scales : {&key_scales, &value_scales}) {
+            scales->blocks.operator[](segments.key_offsets[0] + before[0], 0) = ue8m0_t::from_raw(127 + 90);
+            scales->blocks.operator[](segments.key_offsets[2] + before[2], 0) = ue8m0_t::from_raw(127 + 20);
+        }
+    std::size_t const bytes = pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth,
+                                              key_tokens, segments.count());
+    auto packed = make_vector<std::byte>(backend, bytes), expected = make_vector<std::byte>(backend, bytes);
+    stats.expect_status(backend.zero(packed.raw_values_data(), bytes));
+    stats.expect_status(backend.zero(expected.raw_values_data(), bytes));
+    auto const pack = [&](std::vector<nk_u32_t> const &lengths, backend_vector<std::byte, backend_type_> &into,
+                          std::size_t tasks_end) {
+        auto const grown = make_attention_segments(backend, lengths, queries, spare(lengths));
+        backend.call(pack_fn, layout.key_value_head_count, layout.depth, grown.key_offsets.values_data(),
+                     grown.lengths.values_data(), grown.count(), key_scales.operand(keys.raw_values_data()), stride,
+                     value_scales.operand(values.raw_values_data()), stride, into.raw_values_data(), std::size_t(0),
+                     tasks_end);
+        return stats.expect_status(backend.synchronize());
+    };
+    // Each segment's new rows, copied from the pack's sources, the first `extra` past the slot
+    auto const append = [&](std::vector<nk_u32_t> const &from, std::vector<nk_u32_t> const &counts, std::size_t extra,
+                            std::vector<std::size_t> const &windows) {
+        std::size_t rows = extra;
+        for (nk_u32_t count : counts) rows += count;
+        auto new_keys = make_vector<scalar_t>(backend, rows * width),
+             new_values = make_vector<scalar_t>(backend, rows * width);
+        auto new_key_scales = random_scales<scalar_type_>(backend, generator, rows, width, stride, key_tensor_scale),
+             new_value_scales = random_scales<scalar_type_>(backend, generator, rows, width, stride,
+                                                            value_tensor_scale);
+        auto append_counts = make_vector<nk_u32_t>(backend, counts.size());
+        fill_random(generator, new_keys), fill_random(generator, new_values);
+        auto const copy_row = [&](auto const &source, auto &target, std::size_t source_row, std::size_t target_row) {
+            std::memcpy(reinterpret_cast<char *>(target.raw_values_data()) + target_row * stride,
+                        reinterpret_cast<char const *>(source.raw_values_data()) + source_row * stride, stride);
+        };
+        for (std::size_t segment = 0, row = 0; segment != counts.size(); ++segment) {
+            append_counts[segment] = counts[segment] + (segment == 0 ? extra : 0);
+            for (std::size_t added = 0; added != counts[segment]; ++added, ++row) {
+                std::size_t const source = segments.key_offsets[segment] + from[segment] + added;
+                copy_row(keys, new_keys, source, row), copy_row(values, new_values, source, row);
+                if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0) {
+                    std::size_t const scale_bytes = key_scales.scale_stride;
+                    std::memcpy(reinterpret_cast<char *>(new_key_scales.blocks.data()) + row * scale_bytes,
+                                reinterpret_cast<char const *>(key_scales.blocks.data()) + source * scale_bytes,
+                                scale_bytes);
+                    std::memcpy(reinterpret_cast<char *>(new_value_scales.blocks.data()) + row * scale_bytes,
+                                reinterpret_cast<char const *>(value_scales.blocks.data()) + source * scale_bytes,
+                                scale_bytes);
+                }
+            }
+            row += segment == 0 ? extra : 0;
+        }
+        for (std::size_t window = 0; window + 1 != windows.size(); ++window)
+            backend.call(append_fn, layout.key_value_head_count, layout.depth, append_counts.values_data(),
+                         counts.size(), new_key_scales.operand(new_keys.raw_values_data()), stride,
+                         new_value_scales.operand(new_values.raw_values_data()), stride, packed.raw_values_data(),
+                         windows[window], windows[window + 1]);
+        return backend.synchronize();
+    };
+    auto const same_bytes = [&] {
+        return std::memcmp(packed.raw_values_data(), expected.raw_values_data(), bytes) == 0;
+    };
+
+    std::size_t const heads = layout.key_value_head_count;
+    if (!pack(before, packed, NUMKONG_SIZE_MAX)) return stats;
+    stats.expect_true(append(before, appended, 0, {1, heads + 1}) == nk_unexpected_dimensions_k,
+                      "windows splitting a segment's heads refused");
+    if (!stats.expect_status(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX})) ||
+        !pack(after, expected, NUMKONG_SIZE_MAX))
+        return stats;
+    stats.expect_true(same_bytes(), "appended pack equals a fresh pack");
+
+    std::vector<nk_u32_t> const overflowing {4, 0, 0, 0};
+    if (!stats.expect_status(append(after, overflowing, 1, {0, NUMKONG_SIZE_MAX})) ||
+        !pack(full, expected, NUMKONG_SIZE_MAX))
+        return stats;
+    nk_u32_t const *key_offsets = nullptr, *key_lengths = nullptr;
+    stats.expect_status(
+        nk_attention_packed_segments(packed.raw_values_data(), full.size(), &key_offsets, &key_lengths));
+    stats.expect_true(std::equal(full.begin(), full.end(), key_lengths), "overflow clamps at the slot");
+    stats.expect_true(!same_bytes(), "overflow flagged");
+    if (!pack(full, packed, 0)) return stats;
+    stats.expect_true(same_bytes(), "clamped pack equals a fresh pack of the full slot");
+    return stats;
+}
+
 /** Attention gradients against @c reference_attention_gradients, fed that reference's own output
  *  and log-sum-exp, over ragged segments that offset their queries differently, one without keys.
  *  Unmasked cases cross panel-edge depths and GQA groups; masked ones cross causal, sliding-window,

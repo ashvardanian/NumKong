@@ -1187,6 +1187,12 @@ typedef nk_status_t (*nk_attention_pack_punned_t)(nk_size_t key_value_head_count
                                                   void const *values, nk_size_t value_stride, void *key_value_packed,
                                                   nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream);
 
+typedef nk_status_t (*nk_attention_append_punned_t)(nk_size_t key_value_head_count, nk_size_t depth,
+                                                    nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                    void const *keys, nk_size_t key_stride, void const *values,
+                                                    nk_size_t value_stride, void *key_value_packed,
+                                                    nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream);
+
 typedef nk_status_t (*nk_attention_packed_punned_t)(nk_size_t head_count, nk_size_t key_value_head_count,
                                                     nk_size_t depth, nk_u32_t const *query_offsets,
                                                     nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before,

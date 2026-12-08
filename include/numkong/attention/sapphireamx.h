@@ -41,7 +41,7 @@
  *  attention one over the flat @b [token,head] grid of query rows, so a parallel caller splits
  *  either grid across threads, one per physical core, without any second entry point. Tasks touch
  *  disjoint outputs: packing windows write disjoint tile blocks at offsets they derive from the
- *  segment lengths, and only the window starting at task 0 writes the header and directory, so
+ *  segment slots, and only the window starting at task 0 writes the header and directory, so
  *  windows run in any order.
  *
  *  @section attention_sapphireamx_design Design
@@ -89,7 +89,7 @@
  *  <tt>[64 B header][directory][segment 0 tiles][segment 1 tiles]…</tt>, where the packed directory is
  *  <tt>nk_u64_t tile_offsets[segment_count]</tt>, bytes relative to the first tile block, followed by
  *  <tt>nk_u32_t key_offsets[segment_count + 1]</tt> and <tt>nk_u32_t key_lengths[segment_count]</tt>, padded to
- *  64 bytes. Every segment's sequence is zero-padded to a multiple of 32 and its channels to a
+ *  64 bytes. Every segment's slot is zero-padded to a multiple of 32 and its channels to a
  *  multiple of 32; each block holds K tiles for all KV heads, then V tiles, always as BF16
  *  regardless of the input dtype. K is packed transposed for Q × Kᵀ as pair-interleaved B-tiles
  *  <tt>[kv_tile][depth_tile]</tt> — @c kv_tile is 16 positions, @c depth_tile is 32 channels. V is packed
@@ -198,157 +198,141 @@ NUMKONG_INLINE nk_size_t nk_attention_pack_size_sapphireamx_(nk_size_t key_value
                                            nk_size_round_up_to_multiple_(depth, 32) * sizeof(nk_bf16_t));
 }
 
-/** Transposes a gathered 16×32 BF16 K tile into its pair-interleaved B-tile and stores it. */
-NUMKONG_INLINE void nk_attention_store_key_tile_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t const *source_tile,
-                                                             nk_bf16_t *tile_output) {
-    nk_size_t const tile_elements = 512;
-    nk_dots_bf16_b32x16_sapphireamx_t transposed_tile;
-    nk_dots_pack_bf16_transposed_sapphireamx_(source_tile, &transposed_tile);
-    for (nk_size_t i = 0; i < tile_elements * sizeof(nk_bf16_t); i += 64)
-        _mm512_storeu_si512((char *)tile_output + i, _mm512_load_si512((char const *)&transposed_tile + i));
+/** Stores a transposed 1 KB K B-tile, whose 64-byte rows hold one 32-bit lane per position, with
+ *  its positions moved up by @p first_position, keeping the output tile's positions below that. */
+NUMKONG_INLINE void nk_attention_store_key_tile_sapphireamx_(void const *transposed_tile, void *tile_output,
+                                                             nk_size_t first_position) {
+    __mmask16 const new_m16 = (__mmask16)(0xFFFFu << first_position);
+    __m512i const source_lanes_i32x16 = _mm512_sub_epi32(
+        _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+        _mm512_set1_epi32((int)first_position));
+    for (nk_size_t i = 0; i < 1024; i += 64)
+        // Masked stores never load the destination, so packing a fresh buffer reads no garbage.
+        _mm512_mask_storeu_epi32(
+            (nk_byte_t *)tile_output + i, new_m16,
+            _mm512_permutexvar_epi32(source_lanes_i32x16, _mm512_load_si512((nk_byte_t const *)transposed_tile + i)));
 }
 
-/** Interleaves two BF16 V rows of 16 channels into one 32-element pair of a V tile. */
+/** Interleaves two BF16 V rows of 16 channels into one 32-element pair of a V tile, keeping the
+ *  stored first row when @p first_position, the pair's rows already stored, is one. */
 NUMKONG_INLINE void nk_attention_store_value_pair_sapphireamx_(__m256i a_bf16x16, __m256i b_bf16x16,
                                                                __m256i interleave_index_u16x16,
                                                                __m256i interleave_index_high_u16x16,
-                                                               nk_bf16_t *pair_output) {
-    __m256i low_bf16x16 = _mm256_permutex2var_epi16(a_bf16x16, interleave_index_u16x16, b_bf16x16);
-    __m256i high_bf16x16 = _mm256_permutex2var_epi16(a_bf16x16, interleave_index_high_u16x16, b_bf16x16);
-    // The packed buffer need not be aligned to 64 bytes.
-    _mm256_storeu_si256((__m256i *)pair_output, low_bf16x16);
-    _mm256_storeu_si256((__m256i *)(pair_output + 16), high_bf16x16);
+                                                               nk_size_t first_position, nk_bf16_t *pair_output) {
+    __mmask16 const new_m16 = (__mmask16) ~(0x5555u * first_position);
+    _mm256_mask_storeu_epi16(pair_output, new_m16,
+                             _mm256_permutex2var_epi16(a_bf16x16, interleave_index_u16x16, b_bf16x16));
+    _mm256_mask_storeu_epi16(pair_output + 16, new_m16,
+                             _mm256_permutex2var_epi16(a_bf16x16, interleave_index_high_u16x16, b_bf16x16));
 }
 
-/** BF16 packing core: K/V become BF16 AMX tiles. Each window derives its tile offsets from
- *  @p key_lengths, so windows run in any order. */
-NUMKONG_INLINE void nk_attention_pack_bf16_sapphireamx_(                  //
-    nk_bf16_t const *keys, nk_bf16_t const *values,                       //
-    nk_size_t key_value_head_count, nk_size_t depth,                      //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,             //
-    nk_size_t segment_count,                                              //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, //
-    nk_size_t tasks_begin, nk_size_t tasks_end) {
+/** Writes the positions from @p begin to @p end that fall in the 32-position V tile starting at
+ *  position @p tile_first, reading rows @p element_bytes wide from @p channels_first, which holds
+ *  the row of position @p begin. */
+NUMKONG_INLINE void nk_attention_pack_value_tile_sapphireamx_(nk_byte_t const *channels_first, nk_size_t value_stride,
+                                                              nk_size_t element_bytes, __mmask16 columns_m16,
+                                                              nk_size_t tile_first, nk_size_t begin, nk_size_t end,
+                                                              nk_bf16_t *tile_output) {
+    __m256i const interleave_index_u16x16 = _mm256_setr_epi16( //
+        0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+    __m256i const interleave_index_high_u16x16 = _mm256_setr_epi16( //
+        8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
+    for (nk_size_t pair = 0; pair < 16; pair++) {
+        nk_size_t const row_a = tile_first + pair * 2, row_b = row_a + 1;
+        if (row_b < begin) continue;
+        int const a_live = row_a >= begin && row_a < end, b_live = row_b < end;
+        nk_byte_t const *row_a_ptr = a_live ? channels_first + (row_a - begin) * value_stride : channels_first;
+        nk_byte_t const *row_b_ptr = b_live ? channels_first + (row_b - begin) * value_stride : channels_first;
+        __m256i a_bf16x16, b_bf16x16;
+        if (element_bytes == sizeof(nk_bf16_t))
+            nk_attention_v_rows_bf16_sapphireamx_(row_a_ptr, row_b_ptr, a_live, b_live, columns_m16, &a_bf16x16,
+                                                  &b_bf16x16);
+        else
+            nk_attention_v_rows_e4m3_sapphireamx_(row_a_ptr, row_b_ptr, a_live, b_live, columns_m16, &a_bf16x16,
+                                                  &b_bf16x16);
+        nk_attention_store_value_pair_sapphireamx_(a_bf16x16, b_bf16x16, interleave_index_u16x16,
+                                                   interleave_index_high_u16x16, begin > row_a,
+                                                   tile_output + pair * 32);
+    }
+}
+
+/** Writes positions @p begin to @p end of one K/V head as BF16 tiles, from rows of BF16 or E4M3
+ *  elements @p element_bytes wide, @p keys and @p values pointing at position @p begin's channels.
+ *  Touched tiles hold zero past @p end and keep their positions before @p begin. */
+NUMKONG_INLINE void nk_attention_pack_rows_sapphireamx_(                                //
+    void const *keys, nk_size_t key_stride, void const *values, nk_size_t value_stride, //
+    nk_size_t element_bytes, nk_size_t depth, nk_size_t begin, nk_size_t end,           //
+    nk_size_t position_blocks, nk_bf16_t *keys_head_tiles, nk_bf16_t *values_head_tiles) {
 
     nk_size_t const tile_elements = 512;
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
     nk_size_t const depth_tiles = depth_padded / 32;
     nk_size_t const dim_tiles = depth_padded / 16;
 
-    nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
-                                        segment_count, tasks_begin, 32, depth_padded * sizeof(nk_bf16_t),
-                                        nk_cap_sapphireamx_k);
-    char *tiles_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
-                       nk_attention_pack_directory_size_serial_(segment_count);
-
-    nk_size_t const total_tasks = segment_count * key_value_head_count;
-    if (tasks_begin >= total_tasks) return;
-    if (tasks_end > total_tasks) tasks_end = total_tasks;
-
-    __m256i const interleave_index_u16x16 = _mm256_setr_epi16( //
-        0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-    __m256i const interleave_index_high_u16x16 = _mm256_setr_epi16( //
-        8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
-
-    nk_size_t tile_segment = 0;
-    nk_u64_t tile_offset = 0;
-    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
-        nk_size_t const segment_idx = task_idx / key_value_head_count,
-                        key_value_head_idx = task_idx % key_value_head_count;
-        for (; tile_segment < segment_idx; tile_segment++)
-            tile_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, tile_segment), key_value_head_count, 32,
-                depth_padded * sizeof(nk_bf16_t));
-        nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
-        if (position_count == 0) continue;
-        nk_size_t const position_first = key_offsets[segment_idx];
-        nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 32);
-        nk_size_t const bytes_per_head = position_count_padded * depth_padded * sizeof(nk_bf16_t);
-
-        // K: gather 16 (strided) rows × 32 channels as BF16, transpose into the pair-interleaved
-        // B-tile the same way the `dots` packer does, tiles ordered [kv_tile][depth_tile].
-        nk_bf16_t *keys_head_tiles = (nk_bf16_t *)(tiles_base + tile_offset + key_value_head_idx * bytes_per_head);
-        for (nk_size_t position_tile_idx = 0; position_tile_idx < position_count_padded / 16; position_tile_idx++) {
-            nk_size_t const position_start = position_tile_idx * 16;
-            nk_size_t const valid_positions = (position_start + 16 <= position_count) ? 16
-                                              : (position_start < position_count)     ? position_count - position_start
-                                                                                      : 0;
-            for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
-                nk_size_t const channel_start = depth_tile * 32;
-                nk_size_t const valid_columns = (channel_start + 32 <= depth) ? 32
-                                                : (channel_start < depth)     ? depth - channel_start
-                                                                              : 0;
-                char const *source = (char const *)keys + (position_first + position_start) * key_stride +
-                                     (key_value_head_idx * depth + channel_start) * sizeof(nk_bf16_t);
-                nk_dots_bf16_a16x32_sapphireamx_t source_tile;
+    // K: gather 16 (strided) rows × 32 channels as BF16, transpose into the pair-interleaved
+    // B-tile the same way the `dots` packer does, tiles ordered [kv_tile][depth_tile].
+    for (nk_size_t position_tile_idx = begin / 16; position_tile_idx * 16 < end; position_tile_idx++) {
+        nk_size_t const position_start = position_tile_idx * 16;
+        nk_size_t const first_position = begin > position_start ? begin - position_start : 0;
+        nk_size_t const valid_positions = (end - position_start < 16 ? end - position_start : 16) - first_position;
+        nk_byte_t const *source_rows = (nk_byte_t const *)keys + (position_start + first_position - begin) * key_stride;
+        for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
+            nk_size_t const channel_start = depth_tile * 32;
+            nk_size_t const valid_columns = (channel_start + 32 <= depth) ? 32
+                                            : (channel_start < depth)     ? depth - channel_start
+                                                                          : 0;
+            nk_byte_t const *source = source_rows + channel_start * element_bytes;
+            nk_dots_bf16_a16x32_sapphireamx_t source_tile;
+            nk_dots_bf16_b32x16_sapphireamx_t transposed_tile;
+            if (element_bytes == sizeof(nk_bf16_t))
                 nk_attention_gather_bf16_sapphireamx_(&source_tile, source, key_stride, valid_positions, valid_columns);
-                nk_attention_store_key_tile_sapphireamx_(
-                    &source_tile, keys_head_tiles + (position_tile_idx * depth_tiles + depth_tile) * tile_elements);
-            }
+            else
+                nk_attention_gather_e4m3_sapphireamx_(&source_tile, source, key_stride, valid_positions, valid_columns);
+            nk_dots_pack_bf16_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            nk_attention_store_key_tile_sapphireamx_(
+                &transposed_tile, keys_head_tiles + (position_tile_idx * depth_tiles + depth_tile) * tile_elements,
+                first_position);
         }
+    }
 
-        // V: interleave consecutive position pairs per 16-channel column group with one VPERMT2W
-        // per pair, tiles ordered [depth_tile][position_block] (depth-major streaming for P × V).
-        nk_bf16_t *values_head_tiles = (nk_bf16_t *)(tiles_base + tile_offset +
-                                                     (key_value_head_count + key_value_head_idx) * bytes_per_head);
-        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++) {
-            nk_size_t const channel_start = depth_tile_idx * 16;
-            nk_size_t const valid_columns = (channel_start + 16 <= depth) ? 16
-                                            : (channel_start < depth)     ? depth - channel_start
-                                                                          : 0;
-            __mmask16 const columns_m16 = (__mmask16)((1u << valid_columns) - 1);
-            for (nk_size_t position_block_idx = 0; position_block_idx < position_count_padded / 32;
-                 position_block_idx++) {
-                nk_bf16_t *tile_output = values_head_tiles +
-                                         (depth_tile_idx * (position_count_padded / 32) + position_block_idx) *
-                                             tile_elements;
-                for (nk_size_t pair = 0; pair < 16; pair++) {
-                    nk_size_t const row_a = position_block_idx * 32 + pair * 2, row_b = row_a + 1;
-                    char const *head_first = (char const *)values +
-                                             (key_value_head_idx * depth + channel_start) * sizeof(nk_bf16_t);
-                    char const *row_a_ptr = head_first + (position_first + row_a) * value_stride;
-                    char const *row_b_ptr = head_first + (position_first + row_b) * value_stride;
-                    __m256i a_bf16x16, b_bf16x16;
-                    nk_attention_v_rows_bf16_sapphireamx_(row_a_ptr, row_b_ptr, row_a < position_count,
-                                                          row_b < position_count, columns_m16, &a_bf16x16, &b_bf16x16);
-                    nk_attention_store_value_pair_sapphireamx_(a_bf16x16, b_bf16x16, interleave_index_u16x16,
-                                                               interleave_index_high_u16x16, tile_output + pair * 32);
-                }
-            }
-        }
+    // V: interleave consecutive position pairs per 16-channel column group with one VPERMT2W
+    // per pair, tiles ordered [depth_tile][position_block] (depth-major streaming for P × V).
+    for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++) {
+        nk_size_t const channel_start = depth_tile_idx * 16;
+        nk_size_t const valid_columns = (channel_start + 16 <= depth) ? 16
+                                        : (channel_start < depth)     ? depth - channel_start
+                                                                      : 0;
+        __mmask16 const columns_m16 = (__mmask16)((1u << valid_columns) - 1);
+        nk_byte_t const *channels_first = (nk_byte_t const *)values + channel_start * element_bytes;
+        for (nk_size_t position_block_idx = begin / 32; position_block_idx * 32 < end; position_block_idx++)
+            nk_attention_pack_value_tile_sapphireamx_(
+                channels_first, value_stride, element_bytes, columns_m16, position_block_idx * 32, begin, end,
+                values_head_tiles + (depth_tile_idx * position_blocks + position_block_idx) * tile_elements);
     }
     nk_compiler_barrier_sapphireamx_();
 }
 
-/** E4M3 packing core: K/V become BF16 AMX tiles. Each window derives its tile offsets from
- *  @p key_lengths, so windows run in any order. */
-NUMKONG_INLINE void nk_attention_pack_e4m3_sapphireamx_(                  //
-    nk_e4m3_t const *keys, nk_e4m3_t const *values,                       //
+/** BF16 and E4M3 packing core, rows @p element_bytes wide: K/V become BF16 AMX tiles sized by each
+ *  segment's slot and zero past its keys. Each window derives its tile offsets from @p key_offsets,
+ *  so windows run in any order. */
+NUMKONG_INLINE void nk_attention_pack_sapphireamx_(                       //
+    void const *keys, void const *values, nk_size_t element_bytes,        //
     nk_size_t key_value_head_count, nk_size_t depth,                      //
     nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,             //
     nk_size_t segment_count,                                              //
     nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, //
     nk_size_t tasks_begin, nk_size_t tasks_end) {
 
-    nk_size_t const tile_elements = 512;
-    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
-    nk_size_t const depth_tiles = depth_padded / 32;
-    nk_size_t const dim_tiles = depth_padded / 16;
-
+    nk_size_t const dim_tiles = nk_size_round_up_to_multiple_(depth, 32) / 16;
+    nk_size_t const unit_bytes = dim_tiles * 16 * sizeof(nk_bf16_t);
     nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
-                                        segment_count, tasks_begin, 32, depth_padded * sizeof(nk_bf16_t),
-                                        nk_cap_sapphireamx_k);
+                                        segment_count, tasks_begin, 32, unit_bytes, nk_cap_sapphireamx_k);
     char *tiles_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
                        nk_attention_pack_directory_size_serial_(segment_count);
 
     nk_size_t const total_tasks = segment_count * key_value_head_count;
     if (tasks_begin >= total_tasks) return;
     if (tasks_end > total_tasks) tasks_end = total_tasks;
-
-    __m256i const interleave_index_u16x16 = _mm256_setr_epi16( //
-        0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-    __m256i const interleave_index_high_u16x16 = _mm256_setr_epi16( //
-        8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
 
     nk_size_t tile_segment = 0;
     nk_u64_t tile_offset = 0;
@@ -357,67 +341,157 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_sapphireamx_(                  //
                         key_value_head_idx = task_idx % key_value_head_count;
         for (; tile_segment < segment_idx; tile_segment++)
             tile_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, tile_segment), key_value_head_count, 32,
-                depth_padded * sizeof(nk_bf16_t));
+                nk_attention_pack_slot_serial_(key_offsets, tile_segment), key_value_head_count, 32, unit_bytes);
         nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
-        if (position_count == 0) continue;
-        nk_size_t const position_first = key_offsets[segment_idx];
-        nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 32);
-        nk_size_t const bytes_per_head = position_count_padded * depth_padded * sizeof(nk_bf16_t);
-
-        // K: gather 16 (strided) rows × 32 channels as BF16, transpose into the pair-interleaved
-        // B-tile the same way the `dots` packer does, tiles ordered [kv_tile][depth_tile].
+        nk_size_t const position_blocks = nk_size_divide_round_up_(
+            nk_attention_pack_slot_serial_(key_offsets, segment_idx), 32);
+        nk_size_t const bytes_per_head = position_blocks * 32 * unit_bytes;
+        nk_size_t const head_bytes = key_value_head_idx * depth * element_bytes;
         nk_bf16_t *keys_head_tiles = (nk_bf16_t *)(tiles_base + tile_offset + key_value_head_idx * bytes_per_head);
-        for (nk_size_t position_tile_idx = 0; position_tile_idx < position_count_padded / 16; position_tile_idx++) {
-            nk_size_t const position_start = position_tile_idx * 16;
-            nk_size_t const valid_positions = (position_start + 16 <= position_count) ? 16
-                                              : (position_start < position_count)     ? position_count - position_start
-                                                                                      : 0;
-            for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
-                nk_size_t const channel_start = depth_tile * 32;
-                nk_size_t const valid_columns = (channel_start + 32 <= depth) ? 32
-                                                : (channel_start < depth)     ? depth - channel_start
-                                                                              : 0;
-                char const *source = (char const *)keys + (position_first + position_start) * key_stride +
-                                     (key_value_head_idx * depth + channel_start) * sizeof(nk_e4m3_t);
-                nk_dots_bf16_a16x32_sapphireamx_t source_tile;
-                nk_attention_gather_e4m3_sapphireamx_(&source_tile, source, key_stride, valid_positions, valid_columns);
-                nk_attention_store_key_tile_sapphireamx_(
-                    &source_tile, keys_head_tiles + (position_tile_idx * depth_tiles + depth_tile) * tile_elements);
-            }
-        }
-
-        // V: interleave consecutive position pairs per 16-channel column group with one VPERMT2W
-        // per pair, tiles ordered [depth_tile][position_block] (depth-major streaming for P × V).
         nk_bf16_t *values_head_tiles = (nk_bf16_t *)(tiles_base + tile_offset +
                                                      (key_value_head_count + key_value_head_idx) * bytes_per_head);
-        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++) {
-            nk_size_t const channel_start = depth_tile_idx * 16;
-            nk_size_t const valid_columns = (channel_start + 16 <= depth) ? 16
+        nk_attention_pack_rows_sapphireamx_(
+            (nk_byte_t const *)keys + key_offsets[segment_idx] * key_stride + head_bytes, key_stride,
+            (nk_byte_t const *)values + key_offsets[segment_idx] * value_stride + head_bytes, value_stride,
+            element_bytes, depth, 0, position_count, position_blocks, keys_head_tiles, values_head_tiles);
+        nk_attention_pack_zero_rows_serial_(keys_head_tiles, nk_size_divide_round_up_(position_count, 16),
+                                            position_blocks * 2, 16 * unit_bytes);
+        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++)
+            nk_attention_pack_zero_rows_serial_(values_head_tiles + depth_tile_idx * position_blocks * 512,
+                                                nk_size_divide_round_up_(position_count, 32), position_blocks, 1024);
+    }
+}
+
+/** BF16 and E4M3 append core: rows of each task's K/V head after its segment's keys, through the
+ *  pack's own tile writer, and the segment's length advanced with its last head. */
+NUMKONG_INLINE void nk_attention_append_sapphireamx_(void const *keys, void const *values, nk_size_t element_bytes,
+                                                     nk_u32_t const *append_counts, nk_size_t key_stride,
+                                                     nk_size_t value_stride, void *key_value_packed,
+                                                     nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    nk_size_t const unit_bytes = nk_size_round_up_to_multiple_(depth, 32) * sizeof(nk_bf16_t);
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_idx, 32, unit_bytes, &row_segment, &first_row);
+        nk_size_t const head_bytes = task.key_value_head * depth * element_bytes;
+        nk_attention_pack_rows_sapphireamx_(
+            (nk_byte_t const *)keys + task.first_row * key_stride + head_bytes, key_stride,
+            (nk_byte_t const *)values + task.first_row * value_stride + head_bytes, value_stride, element_bytes, depth,
+            task.length, task.length + task.rows, nk_size_divide_round_up_(task.slot_positions, 32),
+            (nk_bf16_t *)task.keys_plane, (nk_bf16_t *)task.values_plane);
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
+    }
+}
+
+/** Writes the positions from @p begin to @p end that fall in the 64-position I8 V tile starting at
+ *  position @p tile_first, one 64-byte quad of positions per 16 channels, from rows whose position
+ *  @p begin starts at @p channels_first. */
+NUMKONG_INLINE void nk_attention_pack_value_tile_i8_sapphireamx_(nk_byte_t const *channels_first,
+                                                                 nk_size_t value_stride, nk_size_t valid_columns,
+                                                                 nk_size_t tile_first, nk_size_t begin, nk_size_t end,
+                                                                 nk_i8_t *tile_output) {
+    // VPERMB interleaves four V rows for the TDPBUSD right operand.
+    __m512i const quad_interleave_index_u8x64 = _mm512_setr_epi32( //
+        0x30201000, 0x31211101, 0x32221202, 0x33231303,            //
+        0x34241404, 0x35251505, 0x36261606, 0x37271707,            //
+        0x38281808, 0x39291909, 0x3A2A1A0A, 0x3B2B1B0B,            //
+        0x3C2C1C0C, 0x3D2D1D0D, 0x3E2E1E0E, 0x3F2F1F0F);
+    for (nk_size_t quad = 0; quad < 16; quad++) {
+        nk_size_t const row_first = tile_first + quad * 4;
+        if (row_first + 4 <= begin) continue;
+        __m512i quad_i8x64 = _mm512_setzero_si512();
+        for (nk_size_t row = 0; row < 4; row++) {
+            if (row_first + row < begin || row_first + row >= end) continue;
+            nk_b128_vec_t row_vec;
+            nk_partial_load_b8x16_skylake_(channels_first + (row_first + row - begin) * value_stride, &row_vec,
+                                           valid_columns);
+            quad_i8x64 = _mm512_mask_broadcast_i32x4(quad_i8x64, (__mmask16)(0xFu << (row * 4)), row_vec.xmm);
+        }
+        // Each byte holds row `byte % 4` of the quad; rows stored before `begin` keep their bytes.
+        nk_size_t const first_position = begin > row_first ? begin - row_first : 0;
+        __mmask64 const new_m64 = ~(__mmask64)(((1ull << first_position) - 1) * 0x1111111111111111ull);
+        _mm512_mask_storeu_epi8(tile_output + quad * 64, new_m64,
+                                _mm512_permutexvar_epi8(quad_interleave_index_u8x64, quad_i8x64));
+    }
+}
+
+/** Stores the positions @p begin to @p end of one I8 K/V head as raw 64-deep tiles, @p keys and
+ *  @p values pointing at position @p begin's channels: K as quad-interleaved B-tiles, V as tiles of
+ *  position quads. Touched tiles hold zero past @p end and keep their positions before @p begin. */
+NUMKONG_INLINE void nk_attention_pack_rows_i8_sapphireamx_(                                   //
+    nk_i8_t const *keys, nk_size_t key_stride, nk_i8_t const *values, nk_size_t value_stride, //
+    nk_size_t depth, nk_size_t begin, nk_size_t end, nk_size_t position_blocks,               //
+    nk_i8_t *keys_head_tiles, nk_i8_t *values_head_tiles) {
+
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 64);
+    nk_size_t const depth_tiles = depth_padded / 64; // I8 tiles are 64 channels deep, not 32
+    nk_size_t const dim_tiles = depth_padded / 16;
+    nk_size_t const tile_bytes = 1024;
+
+    // K: gather 16 (strided) rows × 64 channels, transpose into the quad-interleaved
+    // B-tile the same way the `dots` I8 packer does, tiles ordered [kv_tile][depth_tile].
+    for (nk_size_t position_tile_idx = begin / 16; position_tile_idx * 16 < end; position_tile_idx++) {
+        nk_size_t const position_start = position_tile_idx * 16;
+        nk_size_t const first_position = begin > position_start ? begin - position_start : 0;
+        nk_size_t const valid_positions = (end - position_start < 16 ? end - position_start : 16) - first_position;
+        nk_i8_t const *source_rows = (nk_i8_t const *)((nk_byte_t const *)keys +
+                                                       (position_start + first_position - begin) * key_stride);
+        for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
+            nk_size_t const channel_start = depth_tile * 64;
+            nk_size_t const valid_columns = (channel_start + 64 <= depth) ? 64
                                             : (channel_start < depth)     ? depth - channel_start
                                                                           : 0;
-            __mmask16 const columns_m16 = (__mmask16)((1u << valid_columns) - 1);
-            for (nk_size_t position_block_idx = 0; position_block_idx < position_count_padded / 32;
-                 position_block_idx++) {
-                nk_bf16_t *tile_output = values_head_tiles +
-                                         (depth_tile_idx * (position_count_padded / 32) + position_block_idx) *
-                                             tile_elements;
-                for (nk_size_t pair = 0; pair < 16; pair++) {
-                    nk_size_t const row_a = position_block_idx * 32 + pair * 2, row_b = row_a + 1;
-                    char const *head_first = (char const *)values +
-                                             (key_value_head_idx * depth + channel_start) * sizeof(nk_e4m3_t);
-                    char const *row_a_ptr = head_first + (position_first + row_a) * value_stride;
-                    char const *row_b_ptr = head_first + (position_first + row_b) * value_stride;
-                    __m256i a_bf16x16, b_bf16x16;
-                    nk_attention_v_rows_e4m3_sapphireamx_(row_a_ptr, row_b_ptr, row_a < position_count,
-                                                          row_b < position_count, columns_m16, &a_bf16x16, &b_bf16x16);
-                    nk_attention_store_value_pair_sapphireamx_(a_bf16x16, b_bf16x16, interleave_index_u16x16,
-                                                               interleave_index_high_u16x16, tile_output + pair * 32);
-                }
-            }
+            nk_dots_i8_a16x64_sapphireamx_t source_tile;
+            nk_dots_i8_b64x16_sapphireamx_t transposed_tile;
+            nk_dots_i8_load_a_sapphireamx_(&source_tile, source_rows + channel_start, key_stride, valid_positions,
+                                           valid_columns);
+            nk_dots_pack_i8_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            nk_attention_store_key_tile_sapphireamx_(
+                &transposed_tile, keys_head_tiles + (position_tile_idx * depth_tiles + depth_tile) * tile_bytes,
+                first_position);
         }
     }
+
+    // Depth-major V tiles stream consecutive position quads into the matrix product.
+    for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++) {
+        nk_size_t const channel_start = depth_tile_idx * 16;
+        nk_size_t const valid_columns = (channel_start + 16 <= depth) ? 16
+                                        : (channel_start < depth)     ? depth - channel_start
+                                                                      : 0;
+        for (nk_size_t position_block_idx = begin / 64; position_block_idx * 64 < end; position_block_idx++)
+            nk_attention_pack_value_tile_i8_sapphireamx_(
+                (nk_byte_t const *)values + channel_start, value_stride, valid_columns, position_block_idx * 64, begin,
+                end, values_head_tiles + (depth_tile_idx * position_blocks + position_block_idx) * tile_bytes);
+    }
     nk_compiler_barrier_sapphireamx_();
+}
+
+/** I8 append core: rows of each task's K/V head after its segment's keys, through the pack's own
+ *  tile writer, and the segment's length advanced with its last head. */
+NUMKONG_INLINE void nk_attention_append_i8_sapphireamx_(nk_i8_t const *keys, nk_i8_t const *values,
+                                                        nk_u32_t const *append_counts, nk_size_t key_stride,
+                                                        nk_size_t value_stride, void *key_value_packed,
+                                                        nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_idx, 64, nk_size_round_up_to_multiple_(depth, 64), &row_segment,
+            &first_row);
+        nk_attention_pack_rows_i8_sapphireamx_(
+            (nk_i8_t const *)((nk_byte_t const *)keys + task.first_row * key_stride) + task.key_value_head * depth,
+            key_stride,
+            (nk_i8_t const *)((nk_byte_t const *)values + task.first_row * value_stride) + task.key_value_head * depth,
+            value_stride, depth, task.length, task.length + task.rows,
+            nk_size_divide_round_up_(task.slot_positions, 64), (nk_i8_t *)task.keys_plane,
+            (nk_i8_t *)task.values_plane);
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
+    }
 }
 
 /** Per-call scratch: score/weight panels, output accumulators, packed Q tiles of 64 KB. */
@@ -844,6 +918,7 @@ NUMKONG_INLINE void nk_attention_packed_bf16_sapphireamx_(                      
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *tile_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *tiles_base = (char const *)key_value_packed + sizeof(*header) +
                              nk_attention_pack_directory_size_serial_(segment_count);
@@ -872,7 +947,8 @@ NUMKONG_INLINE void nk_attention_packed_bf16_sapphireamx_(                      
             nk_size_t const position_count = key_lengths[segment];
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 32);
+            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(
+                nk_attention_pack_slot_serial_(key_offsets, segment), 32);
             nk_size_t const bytes_per_head = position_count_padded * depth_padded * sizeof(nk_bf16_t);
             nk_size_t const key_value_head_idx = head / head_group_size;
             nk_bf16_t const *keys_head_tiles = (nk_bf16_t const *)(tiles_base + tile_offsets[segment] +
@@ -947,6 +1023,7 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_sapphireamx_(                      
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *tile_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *tiles_base = (char const *)key_value_packed + sizeof(*header) +
                              nk_attention_pack_directory_size_serial_(segment_count);
@@ -975,7 +1052,8 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_sapphireamx_(                      
             nk_size_t const position_count = key_lengths[segment];
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 32);
+            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(
+                nk_attention_pack_slot_serial_(key_offsets, segment), 32);
             nk_size_t const bytes_per_head = position_count_padded * depth_padded * sizeof(nk_bf16_t);
             nk_size_t const key_value_head_idx = head / head_group_size;
             nk_bf16_t const *keys_head_tiles = (nk_bf16_t const *)(tiles_base + tile_offsets[segment] +
@@ -1339,6 +1417,7 @@ NUMKONG_INLINE void nk_attention_packed_i8_sapphireamx_(                        
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *tile_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *tiles_base = (char const *)key_value_packed + sizeof(*header) +
                              nk_attention_pack_directory_size_serial_(segment_count);
@@ -1374,7 +1453,8 @@ NUMKONG_INLINE void nk_attention_packed_i8_sapphireamx_(                        
             nk_size_t const position_count = key_lengths[segment];
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 64);
+            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(
+                nk_attention_pack_slot_serial_(key_offsets, segment), 64);
             nk_size_t const bytes_per_head = position_count_padded * depth_padded;
             nk_size_t const key_value_head_idx = head / head_group_size;
             nk_i8_t const *keys_head_tiles = (nk_i8_t const *)(tiles_base + tile_offsets[segment] +
@@ -1412,24 +1492,6 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_sapphireamx(void const *k
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_sapphireamx(nk_size_t key_value_head_count, nk_size_t depth,
-                                                                nk_size_t token_count, nk_size_t segment_count,
-                                                                nk_size_t *bytes) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    *bytes = nk_attention_pack_size_sapphireamx_(key_value_head_count, depth, token_count, segment_count);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_sapphireamx(void const *key_value_packed,
-                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                   nk_size_t *segments, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
-    if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sapphireamx_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
-}
-
 NUMKONG_API nk_status_t nk_attention_pack_bf16_sapphireamx(
     nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
     nk_size_t segment_count, nk_bf16_t const *keys, nk_size_t key_stride, nk_bf16_t const *values,
@@ -1444,29 +1506,41 @@ NUMKONG_API nk_status_t nk_attention_pack_bf16_sapphireamx(
                                        segment_count, key_stride, value_stride, key_value_packed, tasks_begin,
                                        tasks_end, nk_cap_sapphireamx_k);
     else
-        nk_attention_pack_bf16_sapphireamx_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
-                                            segment_count, key_stride, value_stride, key_value_packed, tasks_begin,
-                                            tasks_end);
+        nk_attention_pack_sapphireamx_(keys, values, sizeof(nk_bf16_t), key_value_head_count, depth, key_offsets,
+                                       key_lengths, segment_count, key_stride, value_stride, key_value_packed,
+                                       tasks_begin, tasks_end);
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_attention_pack_e4m3_sapphireamx(
-    nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-    nk_size_t segment_count, nk_e4m3_t const *keys, nk_size_t key_stride, nk_e4m3_t const *values,
-    nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+NUMKONG_API nk_status_t nk_attention_append_bf16_sapphireamx(nk_size_t key_value_head_count, nk_size_t depth,
+                                                             nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                             nk_bf16_t const *keys, nk_size_t key_stride,
+                                                             nk_bf16_t const *values, nk_size_t value_stride,
+                                                             void *key_value_packed, nk_size_t tasks_begin,
+                                                             nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
-                                                                      key_lengths, segment_count);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_sapphireamx_k);
     if (validation != nk_success_k) return validation;
     if (depth > nk_attention_max_depth_sapphireamx_k)
-        nk_attention_pack_e4m3_serial_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
-                                       segment_count, key_stride, value_stride, key_value_packed, tasks_begin,
-                                       tasks_end, nk_cap_sapphireamx_k);
+        nk_attention_append_bf16_serial_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                         tasks_begin, tasks_end);
     else
-        nk_attention_pack_e4m3_sapphireamx_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
-                                            segment_count, key_stride, value_stride, key_value_packed, tasks_begin,
-                                            tasks_end);
+        nk_attention_append_sapphireamx_(keys, values, sizeof(nk_bf16_t), append_counts, key_stride, value_stride,
+                                         key_value_packed, tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_sapphireamx(nk_size_t head_count,
+                                                                       nk_size_t key_value_head_count, nk_size_t depth,
+                                                                       nk_size_t query_token_count,
+                                                                       nk_size_t keys_before, nk_size_t keys_after,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -1490,6 +1564,76 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_sapphireamx(
         nk_attention_packed_bf16_sapphireamx_(queries, key_value_packed, output, log_sum_exp, head_count,
                                               key_value_head_count, depth, query_offsets, query_stride, output_stride,
                                               scale, band, tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_sapphireamx(nk_size_t key_value_head_count, nk_size_t depth,
+                                                                nk_size_t token_count, nk_size_t segment_count,
+                                                                nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    *bytes = nk_attention_pack_size_sapphireamx_(key_value_head_count, depth, token_count, segment_count);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_sapphireamx(void const *key_value_packed,
+                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
+                                                                   nk_size_t *segments, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sapphireamx_k)) return nk_pack_mismatch_k;
+    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_pack_e4m3_sapphireamx(
+    nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
+    nk_size_t segment_count, nk_e4m3_t const *keys, nk_size_t key_stride, nk_e4m3_t const *values,
+    nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
+                                                                      key_lengths, segment_count);
+    if (validation != nk_success_k) return validation;
+    if (depth > nk_attention_max_depth_sapphireamx_k)
+        nk_attention_pack_e4m3_serial_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
+                                       segment_count, key_stride, value_stride, key_value_packed, tasks_begin,
+                                       tasks_end, nk_cap_sapphireamx_k);
+    else
+        nk_attention_pack_sapphireamx_(keys, values, sizeof(nk_e4m3_t), key_value_head_count, depth, key_offsets,
+                                       key_lengths, segment_count, key_stride, value_stride, key_value_packed,
+                                       tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_append_e4m3_sapphireamx(nk_size_t key_value_head_count, nk_size_t depth,
+                                                             nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                             nk_e4m3_t const *keys, nk_size_t key_stride,
+                                                             nk_e4m3_t const *values, nk_size_t value_stride,
+                                                             void *key_value_packed, nk_size_t tasks_begin,
+                                                             nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_sapphireamx_k);
+    if (validation != nk_success_k) return validation;
+    if (depth > nk_attention_max_depth_sapphireamx_k)
+        nk_attention_append_e4m3_serial_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                         tasks_begin, tasks_end);
+    else
+        nk_attention_append_sapphireamx_(keys, values, sizeof(nk_e4m3_t), append_counts, key_stride, value_stride,
+                                         key_value_packed, tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_sapphireamx(nk_size_t head_count,
+                                                                       nk_size_t key_value_head_count, nk_size_t depth,
+                                                                       nk_size_t query_token_count,
+                                                                       nk_size_t keys_before, nk_size_t keys_after,
+                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -1550,111 +1694,78 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_sapphireamx(
         nk_attention_pack_i8_serial_(keys, values, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
                                      key_stride, value_stride, key_value_packed, tasks_begin, tasks_end,
                                      nk_cap_sapphireamx_k);
+        return nk_success_k;
     }
-    else {
-        nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 64);
-        nk_size_t const depth_tiles = depth_padded / 64; // I8 tiles are 64 channels deep, not 32
-        nk_size_t const dim_tiles = depth_padded / 16;
-        nk_size_t const tile_bytes = 1024;
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 64);
+    nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
+                                        segment_count, tasks_begin, 64, depth_padded, nk_cap_sapphireamx_k);
+    nk_byte_t *tiles_base = (nk_byte_t *)key_value_packed + sizeof(nk_attention_packed_header_t) +
+                            nk_attention_pack_directory_size_serial_(segment_count);
 
-        nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
-                                            segment_count, tasks_begin, 64, depth_padded, nk_cap_sapphireamx_k);
-        char *tiles_base = (char *)key_value_packed + sizeof(nk_attention_packed_header_t) +
-                           nk_attention_pack_directory_size_serial_(segment_count);
+    nk_size_t const total_tasks = segment_count * key_value_head_count;
+    if (tasks_begin >= total_tasks) return nk_success_k;
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
 
-        nk_size_t const total_tasks = segment_count * key_value_head_count;
-        if (tasks_begin >= total_tasks) return nk_success_k;
-        if (tasks_end > total_tasks) tasks_end = total_tasks;
-
-        // VPERMB interleaves four V rows for the TDPBUSD right operand.
-
-        __m512i const quad_interleave_index_u8x64 = _mm512_setr_epi32( //
-            0x30201000, 0x31211101, 0x32221202, 0x33231303,            //
-            0x34241404, 0x35251505, 0x36261606, 0x37271707,            //
-            0x38281808, 0x39291909, 0x3A2A1A0A, 0x3B2B1B0B,            //
-            0x3C2C1C0C, 0x3D2D1D0D, 0x3E2E1E0E, 0x3F2F1F0F);
-
-        nk_size_t tile_segment = 0;
-        nk_u64_t tile_offset = 0;
-        for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
-            nk_size_t const segment_idx = task_idx / key_value_head_count,
-                            key_value_head_idx = task_idx % key_value_head_count;
-            for (; tile_segment < segment_idx; tile_segment++)
-                tile_offset += nk_attention_pack_segment_bytes_serial_(
-                    nk_attention_pack_key_count_serial_(key_offsets, key_lengths, tile_segment), key_value_head_count,
-                    64, depth_padded);
-            nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
-            if (position_count == 0) continue;
-            nk_size_t const position_first = key_offsets[segment_idx];
-            nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 64);
-            nk_size_t const bytes_per_head = position_count_padded * depth_padded;
-
-            // K: gather 16 (strided) rows × 64 channels, transpose into the quad-interleaved
-            // B-tile the same way the `dots` I8 packer does, tiles ordered [kv_tile][depth_tile].
-            nk_i8_t *keys_head_tiles = (nk_i8_t *)(tiles_base + tile_offset + key_value_head_idx * bytes_per_head);
-            for (nk_size_t position_tile_idx = 0; position_tile_idx < position_count_padded / 16; position_tile_idx++) {
-                nk_size_t const position_start = position_tile_idx * 16;
-                nk_size_t const valid_positions = (position_start + 16 <= position_count) ? 16
-                                                  : (position_start < position_count) ? position_count - position_start
-                                                                                      : 0;
-                for (nk_size_t depth_tile = 0; depth_tile < depth_tiles; depth_tile++) {
-                    nk_size_t const channel_start = depth_tile * 64;
-                    nk_size_t const valid_columns = (channel_start + 64 <= depth) ? 64
-                                                    : (channel_start < depth)     ? depth - channel_start
-                                                                                  : 0;
-                    char const *source = (char const *)keys + (position_first + position_start) * key_stride +
-                                         key_value_head_idx * depth + channel_start;
-                    nk_dots_i8_a16x64_sapphireamx_t source_tile;
-                    nk_dots_i8_b64x16_sapphireamx_t transposed_tile;
-                    nk_dots_i8_load_a_sapphireamx_(&source_tile, (nk_i8_t const *)source, key_stride, valid_positions,
-                                                   valid_columns);
-                    nk_dots_pack_i8_transposed_sapphireamx_(&source_tile, &transposed_tile);
-                    nk_i8_t *tile_output = keys_head_tiles +
-                                           (position_tile_idx * depth_tiles + depth_tile) * tile_bytes;
-                    for (nk_size_t i = 0; i < tile_bytes; i += 64)
-                        _mm512_storeu_si512(tile_output + i, _mm512_load_si512((char const *)&transposed_tile + i));
-                }
-            }
-
-            // Depth-major V tiles stream consecutive position quads into the matrix product.
-            nk_i8_t *values_head_tiles = (nk_i8_t *)(tiles_base + tile_offset +
-                                                     (key_value_head_count + key_value_head_idx) * bytes_per_head);
-            for (nk_size_t depth_tile_idx = 0; depth_tile_idx < dim_tiles; depth_tile_idx++) {
-                nk_size_t const channel_start = depth_tile_idx * 16;
-                nk_size_t const valid_columns = (channel_start + 16 <= depth) ? 16
-                                                : (channel_start < depth)     ? depth - channel_start
-                                                                              : 0;
-                for (nk_size_t position_block_idx = 0; position_block_idx < position_count_padded / 64;
-                     position_block_idx++) {
-                    nk_i8_t *tile_output = values_head_tiles +
-                                           (depth_tile_idx * (position_count_padded / 64) + position_block_idx) *
-                                               tile_bytes;
-                    for (nk_size_t quad = 0; quad < 16; quad++) {
-                        nk_size_t const row_first = position_block_idx * 64 + quad * 4;
-                        __m512i quad_i8x64 = _mm512_setzero_si512();
-                        for (nk_size_t r = 0; r < 4; r++) {
-                            if (row_first + r >= position_count) continue;
-                            char const *row_ptr = (char const *)values +
-                                                  (position_first + row_first + r) * value_stride +
-                                                  key_value_head_idx * depth + channel_start;
-                            nk_b128_vec_t row_vec;
-                            nk_partial_load_b8x16_skylake_(row_ptr, &row_vec, valid_columns);
-                            switch (r) { // `_mm512_inserti32x4` requires an immediate lane index
-                            case 0: quad_i8x64 = _mm512_inserti32x4(quad_i8x64, row_vec.xmm, 0); break;
-                            case 1: quad_i8x64 = _mm512_inserti32x4(quad_i8x64, row_vec.xmm, 1); break;
-                            case 2: quad_i8x64 = _mm512_inserti32x4(quad_i8x64, row_vec.xmm, 2); break;
-                            case 3: quad_i8x64 = _mm512_inserti32x4(quad_i8x64, row_vec.xmm, 3); break;
-                            }
-                        }
-                        // The packed buffer need not be aligned to 64 bytes.
-                        _mm512_storeu_si512(tile_output + quad * 64,
-                                            _mm512_permutexvar_epi8(quad_interleave_index_u8x64, quad_i8x64));
-                    }
-                }
-            }
-        }
-        nk_compiler_barrier_sapphireamx_();
+    nk_size_t tile_segment = 0;
+    nk_u64_t tile_offset = 0;
+    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
+        nk_size_t const segment_idx = task_idx / key_value_head_count,
+                        key_value_head_idx = task_idx % key_value_head_count;
+        for (; tile_segment < segment_idx; tile_segment++)
+            tile_offset += nk_attention_pack_segment_bytes_serial_(
+                nk_attention_pack_slot_serial_(key_offsets, tile_segment), key_value_head_count, 64, depth_padded);
+        nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
+        nk_size_t const position_blocks = nk_size_divide_round_up_(
+            nk_attention_pack_slot_serial_(key_offsets, segment_idx), 64);
+        nk_size_t const bytes_per_head = position_blocks * 64 * depth_padded;
+        nk_i8_t *keys_head_tiles = (nk_i8_t *)(tiles_base + tile_offset + key_value_head_idx * bytes_per_head);
+        nk_i8_t *values_head_tiles = (nk_i8_t *)(tiles_base + tile_offset +
+                                                 (key_value_head_count + key_value_head_idx) * bytes_per_head);
+        nk_attention_pack_rows_i8_sapphireamx_(
+            (nk_i8_t const *)((nk_byte_t const *)keys + key_offsets[segment_idx] * key_stride) +
+                key_value_head_idx * depth,
+            key_stride,
+            (nk_i8_t const *)((nk_byte_t const *)values + key_offsets[segment_idx] * value_stride) +
+                key_value_head_idx * depth,
+            value_stride, depth, 0, position_count, position_blocks, keys_head_tiles, values_head_tiles);
+        nk_attention_pack_zero_rows_serial_(keys_head_tiles, nk_size_divide_round_up_(position_count, 16),
+                                            position_blocks * 4, 16 * depth_padded);
+        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < depth_padded / 16; depth_tile_idx++)
+            nk_attention_pack_zero_rows_serial_(values_head_tiles + depth_tile_idx * position_blocks * 1024,
+                                                nk_size_divide_round_up_(position_count, 64), position_blocks, 1024);
     }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_append_i8_sapphireamx(nk_size_t key_value_head_count, nk_size_t depth,
+                                                           nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                           nk_i8_t const *keys, nk_size_t key_stride,
+                                                           nk_i8_t const *values, nk_size_t value_stride,
+                                                           void *key_value_packed, nk_size_t tasks_begin,
+                                                           nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_sapphireamx_k);
+    if (validation != nk_success_k) return validation;
+    if (depth > nk_attention_max_depth_sapphireamx_k)
+        nk_attention_append_i8_serial_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                       tasks_begin, tasks_end);
+    else
+        nk_attention_append_i8_sapphireamx_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                            tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_sapphireamx(nk_size_t head_count,
+                                                                     nk_size_t key_value_head_count, nk_size_t depth,
+                                                                     nk_size_t query_token_count, nk_size_t keys_before,
+                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
+                                                                     nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -1678,42 +1789,6 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_sapphireamx(
         nk_attention_packed_i8_sapphireamx_(queries, key_value_packed, output, log_sum_exp, head_count,
                                             key_value_head_count, depth, query_offsets, query_stride, output_stride,
                                             scale, band, tasks_begin, tasks_end);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_sapphireamx(nk_size_t head_count,
-                                                                       nk_size_t key_value_head_count, nk_size_t depth,
-                                                                       nk_size_t query_token_count,
-                                                                       nk_size_t keys_before, nk_size_t keys_after,
-                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_sapphireamx(nk_size_t head_count,
-                                                                       nk_size_t key_value_head_count, nk_size_t depth,
-                                                                       nk_size_t query_token_count,
-                                                                       nk_size_t keys_before, nk_size_t keys_after,
-                                                                       nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_sapphireamx(nk_size_t head_count,
-                                                                     nk_size_t key_value_head_count, nk_size_t depth,
-                                                                     nk_size_t query_token_count, nk_size_t keys_before,
-                                                                     nk_size_t keys_after, nk_workspace_t *workspace,
-                                                                     nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_ATTENTION

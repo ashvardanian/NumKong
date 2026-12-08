@@ -52,6 +52,91 @@ enum {
 };
 
 #if NUMKONG_FAMILY_ATTENTION
+
+/** Writes the K and V rows of positions @p position_begin up to @p position_end, @p key_stride and
+ *  @p value_stride bytes apart from @p keys and @p values, then zeroes positions up to
+ *  @p position_padded_end, as the pack lays them. A V tile is @b [position_quad][channel][position]
+ *  with a +128 offset to U8 on the live channels, so one UDOT covers 4 positions by 4 channels;
+ *  each tile's select mask starts at @p position_begin, so a quad's earlier positions stay. */
+NUMKONG_INLINE void nk_attention_write_rows_i8_neonsdot_(nk_i8_t const *keys, nk_size_t key_stride,
+                                                         nk_i8_t const *values, nk_size_t value_stride, nk_size_t depth,
+                                                         nk_size_t position_begin, nk_size_t position_end,
+                                                         nk_size_t position_padded_end, nk_u8_t *keys_plane,
+                                                         nk_u8_t *values_plane) {
+    static nk_u8_t const lane_indices_u8x16[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    uint8x16_t const lanes_u8x16 = vld1q_u8(lane_indices_u8x16);
+    uint8x16_t const quarters_u8x16 = vandq_u8(lanes_u8x16, vdupq_n_u8(3));
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 16);
+    for (nk_size_t position_idx = position_begin; position_idx < position_padded_end; position_idx++) {
+        nk_byte_t const *keys_row = (nk_byte_t const *)keys + (position_idx - position_begin) * key_stride;
+        nk_u8_t *keys_destination = keys_plane + position_idx * depth_padded;
+        for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 16) {
+            nk_b128_vec_t keys_vec;
+            nk_partial_load_b8x16_neon_(keys_row + channel_idx, &keys_vec,
+                                        position_idx < position_end ? nk_min_of_two(16, depth - channel_idx) : 0);
+            vst1q_u8(keys_destination + channel_idx, keys_vec.u8x16);
+        }
+    }
+    for (nk_size_t position_base = position_begin - position_begin % 4; position_base < position_padded_end;
+         position_base += 4) {
+        nk_u8_t *tile = values_plane + position_base * depth_padded;
+        uint8x16_t const fresh_u8x16 = vcgeq_u8(
+            quarters_u8x16, vdupq_n_u8((nk_u8_t)(nk_max_of_two(position_base, position_begin) - position_base)));
+        for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 16) {
+            uint8x16_t const flips_u8x16 = vandq_u8(
+                vcltq_u8(lanes_u8x16, vdupq_n_u8((nk_u8_t)nk_min_of_two(16, depth - channel_idx))), vdupq_n_u8(0x80));
+            uint8x16_t rows_u8x16[4];
+            for (nk_size_t lane = 0; lane < 4; lane++) {
+                nk_size_t const position_idx = position_base + lane;
+                int const live = position_idx >= position_begin && position_idx < position_end;
+                nk_byte_t const *values_row = (nk_byte_t const *)values +
+                                              (position_idx - nk_min_of_two(position_idx, position_begin)) *
+                                                  value_stride +
+                                              channel_idx;
+                nk_b128_vec_t values_vec;
+                nk_partial_load_b8x16_neon_(values_row, &values_vec, live ? nk_min_of_two(16, depth - channel_idx) : 0);
+                rows_u8x16[lane] = live ? veorq_u8(values_vec.u8x16, flips_u8x16) : values_vec.u8x16;
+            }
+            uint16x8_t const low_pairs_u16x8 = vreinterpretq_u16_u8(vzip1q_u8(rows_u8x16[0], rows_u8x16[1]));
+            uint16x8_t const high_pairs_u16x8 = vreinterpretq_u16_u8(vzip2q_u8(rows_u8x16[0], rows_u8x16[1]));
+            uint16x8_t const low_partners_u16x8 = vreinterpretq_u16_u8(vzip1q_u8(rows_u8x16[2], rows_u8x16[3]));
+            uint16x8_t const high_partners_u16x8 = vreinterpretq_u16_u8(vzip2q_u8(rows_u8x16[2], rows_u8x16[3]));
+            uint8x16_t const quads_u8x16[4] = {vreinterpretq_u8_u16(vzip1q_u16(low_pairs_u16x8, low_partners_u16x8)),
+                                               vreinterpretq_u8_u16(vzip2q_u16(low_pairs_u16x8, low_partners_u16x8)),
+                                               vreinterpretq_u8_u16(vzip1q_u16(high_pairs_u16x8, high_partners_u16x8)),
+                                               vreinterpretq_u8_u16(vzip2q_u16(high_pairs_u16x8, high_partners_u16x8))};
+            for (nk_size_t part = 0; part < 4; part++) {
+                nk_u8_t *destination = tile + channel_idx * 4 + part * 16;
+                vst1q_u8(destination, vbslq_u8(fresh_u8x16, quads_u8x16[part], vld1q_u8(destination)));
+            }
+        }
+    }
+}
+
+/** Appends rows to a NEON SDOT I8 pack through its row writer, from each segment's length. */
+NUMKONG_INLINE void nk_attention_append_i8_neonsdot_(nk_i8_t const *keys, nk_i8_t const *values,
+                                                     nk_u32_t const *append_counts, nk_size_t key_stride,
+                                                     nk_size_t value_stride, void *key_value_packed,
+                                                     nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 16);
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_idx = tasks_begin; task_idx < tasks_end; task_idx++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_idx, 4, depth_padded, &row_segment, &first_row);
+        nk_size_t const end = task.length + task.rows;
+        nk_attention_write_rows_i8_neonsdot_(
+            (nk_i8_t const *)((nk_byte_t const *)keys + task.first_row * key_stride) + task.key_value_head * depth,
+            key_stride,
+            (nk_i8_t const *)((nk_byte_t const *)values + task.first_row * value_stride) + task.key_value_head * depth,
+            value_stride, depth, task.length, end, nk_size_round_up_to_multiple_(end, 4), task.keys_plane,
+            task.values_plane);
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
+    }
+}
+
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_neonsdot(nk_size_t key_value_head_count, nk_size_t depth,
                                                            nk_size_t token_count, nk_size_t segment_count,
                                                            nk_size_t *bytes) {
@@ -91,9 +176,6 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_neonsdot(nk_size_t key_value_head_c
                                      nk_cap_neonsdot_k);
         return nk_success_k;
     }
-    static nk_u8_t const lane_indices_u8x16[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-    uint8x16_t const lanes_u8x16 = vld1q_u8(lane_indices_u8x16);
-
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 16);
     nk_attention_pack_directory_serial_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths,
                                         segment_count, tasks_begin, 4, depth_padded, nk_cap_neonsdot_k);
@@ -111,62 +193,50 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_neonsdot(nk_size_t key_value_head_c
         nk_size_t const key_value_head_idx = task_idx % key_value_head_count;
         for (; payload_segment < segment_idx; payload_segment++)
             payload_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, payload_segment), key_value_head_count, 4,
-                depth_padded);
+                nk_attention_pack_slot_serial_(key_offsets, payload_segment), key_value_head_count, 4, depth_padded);
         nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_idx);
-        if (position_count == 0) continue;
         nk_size_t const position_first = key_offsets[segment_idx];
-        nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(position_count, 4);
+        nk_size_t const position_count_padded = nk_size_round_up_to_multiple_(
+            nk_attention_pack_slot_serial_(key_offsets, segment_idx), 4);
         nk_size_t const plane_bytes = position_count_padded * depth_padded;
         char *keys_plane = payload_base + payload_offset + key_value_head_idx * plane_bytes;
         char *values_plane = keys_plane + key_value_head_count * plane_bytes;
-        for (nk_size_t position_idx = 0; position_idx < position_count_padded; position_idx++) {
-            char const *keys_row = (char const *)keys + (position_first + position_idx) * key_stride +
-                                   key_value_head_idx * depth;
-            nk_u8_t *keys_destination = (nk_u8_t *)(keys_plane + position_idx * depth_padded);
-            for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 16) {
-                nk_b128_vec_t keys_vec;
-                if (position_idx < position_count && channel_idx + 16 <= depth)
-                    nk_load_b128_neon_(keys_row + channel_idx, &keys_vec);
-                else {
-                    keys_vec.u8x16 = vdupq_n_u8(0);
-                    if (position_idx < position_count)
-                        for (nk_size_t lane = 0; channel_idx + lane < depth; lane++)
-                            keys_vec.u8s[lane] = (nk_u8_t)keys_row[channel_idx + lane];
-                }
-                vst1q_u8(keys_destination + channel_idx, keys_vec.u8x16);
-            }
-        }
-        // V tiles as [position_quad][channel][4 positions] with a +128 offset to U8, one XOR of
-        // the sign bit on the live channels, so one UDOT covers 4 positions × 4 channels;
-        // `vst4q_u8` interleaves four source rows per 16 channels. Padded positions and channels
-        // carry zero weights and only need deterministic content, zeros here.
-        for (nk_size_t quad_idx = 0; quad_idx < position_count_padded / 4; quad_idx++) {
-            nk_u8_t *tile = (nk_u8_t *)(values_plane + quad_idx * depth_padded * 4);
-            for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 16) {
-                uint8x16_t const flips_u8x16 = vandq_u8(
-                    vcltq_u8(lanes_u8x16, vdupq_n_u8((nk_u8_t)nk_min_of_two(16, depth - channel_idx))),
-                    vdupq_n_u8(0x80));
-                uint8x16x4_t rows_u8x16x4;
-                for (nk_size_t lane = 0; lane < 4; lane++) {
-                    nk_size_t const position_idx = quad_idx * 4 + lane;
-                    char const *values_row = (char const *)values + (position_first + position_idx) * value_stride +
-                                             key_value_head_idx * depth + channel_idx;
-                    nk_b128_vec_t values_vec;
-                    int const live = position_idx < position_count;
-                    if (live && channel_idx + 16 <= depth) nk_load_b128_neon_(values_row, &values_vec);
-                    else {
-                        values_vec.u8x16 = vdupq_n_u8(0);
-                        if (live)
-                            for (nk_size_t lane = 0; channel_idx + lane < depth; lane++)
-                                values_vec.u8s[lane] = (nk_u8_t)values_row[lane];
-                    }
-                    rows_u8x16x4.val[lane] = live ? veorq_u8(values_vec.u8x16, flips_u8x16) : values_vec.u8x16;
-                }
-                vst4q_u8(tile + channel_idx * 4, rows_u8x16x4);
-            }
-        }
+        nk_attention_write_rows_i8_neonsdot_(
+            keys + position_first * key_stride + key_value_head_idx * depth, key_stride,
+            values + position_first * value_stride + key_value_head_idx * depth, value_stride, depth, 0, position_count,
+            position_count_padded, (nk_u8_t *)keys_plane, (nk_u8_t *)values_plane);
     }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_append_i8_neonsdot(nk_size_t key_value_head_count, nk_size_t depth,
+                                                        nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                        nk_i8_t const *keys, nk_size_t key_stride,
+                                                        nk_i8_t const *values, nk_size_t value_stride,
+                                                        void *key_value_packed, nk_size_t tasks_begin,
+                                                        nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_neonsdot_k);
+    if (validation != nk_success_k) return validation;
+    if (depth > nk_attention_max_depth_neonsdot_k)
+        nk_attention_append_i8_serial_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                       tasks_begin, tasks_end);
+    else
+        nk_attention_append_i8_neonsdot_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                         tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_neonsdot(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                                  nk_size_t depth, nk_size_t query_token_count,
+                                                                  nk_size_t keys_before, nk_size_t keys_after,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -193,6 +263,7 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
                                nk_attention_pack_directory_size_serial_(segment_count);
@@ -225,9 +296,10 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
             nk_size_t const row_end = (token_end < query_end ? token_end : query_end) - query_first;
             if (row_begin >= row_end) continue;
             nk_size_t const position_count = key_lengths[segment_idx];
+            nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_idx);
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(position_count, 4) * depth_padded;
+            nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(slot_positions, 4) * depth_padded;
             char const *keys_plane = payload_base + payload_offsets[segment_idx] +
                                      (head_idx / head_group_size) * plane_bytes;
             char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
@@ -385,17 +457,6 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_neonsdot(
             }
         }
     }
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_neonsdot(nk_size_t head_count, nk_size_t key_value_head_count,
-                                                                  nk_size_t depth, nk_size_t query_token_count,
-                                                                  nk_size_t keys_before, nk_size_t keys_after,
-                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_ATTENTION

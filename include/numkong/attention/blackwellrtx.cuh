@@ -323,6 +323,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 nk_define_attention_pack_size_simt_(e4m3, blackwellrtx, 1)
 nk_define_attention_packed_shape_cuda_(e4m3, blackwellrtx)
 nk_define_attention_pack_cuda_(e4m3, blackwellrtx, e4m3)
+nk_define_attention_append_cuda_(e4m3, blackwellrtx, e4m3)
 nk_define_attention_packed_simt_(e4m3, blackwellrtx, cuda)
 #endif
 

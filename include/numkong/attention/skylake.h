@@ -16,7 +16,8 @@
  *  exact online correction, a base-2 streaming softmax sharing the family's degree-7 polynomial,
  *  and a score core with four KV rows in flight on the dual FMA ports. Packed payload per segment:
  *  K planes then V planes, <tt>[key_value_head][position][channel]</tt> in 16-bit scalars with channels
- *  zero-padded to a multiple of 16. Heads deeper than 256 channels widen the query and accumulate
+ *  zero-padded to a multiple of 16, each plane spanning the segment's slot with zero rows past its
+ *  keys, which appends fill in place. Heads deeper than 256 channels widen the query and accumulate
  *  scores in 256-channel chunks; the output accumulates in place.
  */
 #ifndef NUMKONG_ATTENTION_SKYLAKE_H
@@ -198,14 +199,18 @@ NUMKONG_INLINE void nk_attention_pack_bf16_skylake_(                            
                         key_value_head_index = task_index % key_value_head_count;
         for (; payload_segment < segment_index; payload_segment++)
             payload_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, payload_segment), key_value_head_count, 1,
+                nk_attention_pack_slot_serial_(key_offsets, payload_segment), key_value_head_count, 1,
                 depth_padded * sizeof(nk_bf16_t));
         nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_index);
-        if (position_count == 0) continue;
+        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_index);
         nk_size_t const position_first = key_offsets[segment_index];
-        nk_size_t const plane_bytes = position_count * depth_padded * sizeof(nk_bf16_t);
+        nk_size_t const plane_bytes = slot_positions * depth_padded * sizeof(nk_bf16_t);
         char *keys_plane = payload_base + payload_offset + key_value_head_index * plane_bytes;
         char *values_plane = keys_plane + key_value_head_count * plane_bytes;
+        nk_attention_pack_zero_rows_serial_(keys_plane, position_count, slot_positions,
+                                            depth_padded * sizeof(nk_bf16_t));
+        nk_attention_pack_zero_rows_serial_(values_plane, position_count, slot_positions,
+                                            depth_padded * sizeof(nk_bf16_t));
         for (nk_size_t position_index = 0; position_index < position_count; position_index++) {
             nk_attention_narrow_bf16_skylake_((char const *)keys + (position_first + position_index) * key_stride +
                                                   key_value_head_index * depth * sizeof(nk_bf16_t),
@@ -243,14 +248,18 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_skylake_(                            
                         key_value_head_index = task_index % key_value_head_count;
         for (; payload_segment < segment_index; payload_segment++)
             payload_offset += nk_attention_pack_segment_bytes_serial_(
-                nk_attention_pack_key_count_serial_(key_offsets, key_lengths, payload_segment), key_value_head_count, 1,
+                nk_attention_pack_slot_serial_(key_offsets, payload_segment), key_value_head_count, 1,
                 depth_padded * sizeof(nk_bf16_t));
         nk_size_t const position_count = nk_attention_pack_key_count_serial_(key_offsets, key_lengths, segment_index);
-        if (position_count == 0) continue;
+        nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_index);
         nk_size_t const position_first = key_offsets[segment_index];
-        nk_size_t const plane_bytes = position_count * depth_padded * sizeof(nk_bf16_t);
+        nk_size_t const plane_bytes = slot_positions * depth_padded * sizeof(nk_bf16_t);
         char *keys_plane = payload_base + payload_offset + key_value_head_index * plane_bytes;
         char *values_plane = keys_plane + key_value_head_count * plane_bytes;
+        nk_attention_pack_zero_rows_serial_(keys_plane, position_count, slot_positions,
+                                            depth_padded * sizeof(nk_bf16_t));
+        nk_attention_pack_zero_rows_serial_(values_plane, position_count, slot_positions,
+                                            depth_padded * sizeof(nk_bf16_t));
         for (nk_size_t position_index = 0; position_index < position_count; position_index++) {
             nk_attention_narrow_e4m3_skylake_((char const *)keys + (position_first + position_index) * key_stride +
                                                   key_value_head_index * depth * sizeof(nk_e4m3_t),
@@ -261,6 +270,60 @@ NUMKONG_INLINE void nk_attention_pack_e4m3_skylake_(                            
                                               values_plane + position_index * depth_padded * sizeof(nk_bf16_t), depth,
                                               depth_padded);
         }
+    }
+}
+
+/** Appends rows after each segment's keys in a Skylake BF16 pack, using its own row writer. */
+NUMKONG_INLINE void nk_attention_append_bf16_skylake_(nk_bf16_t const *keys, nk_bf16_t const *values,
+                                                      nk_u32_t const *append_counts, nk_size_t key_stride,
+                                                      nk_size_t value_stride, void *key_value_packed,
+                                                      nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 16),
+                    row_bytes = depth_padded * sizeof(nk_bf16_t);
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_index, 1, row_bytes, &row_segment, &first_row);
+        for (nk_size_t row_index = 0; row_index < task.rows; row_index++) {
+            nk_size_t const source = task.first_row + row_index, position = task.length + row_index;
+            nk_attention_narrow_bf16_skylake_(
+                (nk_byte_t const *)keys + source * key_stride + task.key_value_head * depth * sizeof(nk_bf16_t),
+                (task.keys_plane + position * row_bytes), depth, depth_padded);
+            nk_attention_narrow_bf16_skylake_(
+                (nk_byte_t const *)values + source * value_stride + task.key_value_head * depth * sizeof(nk_bf16_t),
+                (task.values_plane + position * row_bytes), depth, depth_padded);
+        }
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
+    }
+}
+
+/** Appends rows after each segment's keys in a Skylake E4M3 pack, using its own row writer. */
+NUMKONG_INLINE void nk_attention_append_e4m3_skylake_(nk_e4m3_t const *keys, nk_e4m3_t const *values,
+                                                      nk_u32_t const *append_counts, nk_size_t key_stride,
+                                                      nk_size_t value_stride, void *key_value_packed,
+                                                      nk_size_t tasks_begin, nk_size_t tasks_end) {
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
+    nk_size_t const depth = header->depth, total_tasks = header->segments * header->key_value_head_count;
+    nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 16),
+                    row_bytes = depth_padded * sizeof(nk_bf16_t);
+    if (tasks_end > total_tasks) tasks_end = total_tasks;
+    nk_size_t row_segment = 0, first_row = 0;
+    for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
+        nk_attention_append_task_t const task = nk_attention_append_task_serial_(
+            key_value_packed, append_counts, task_index, 1, row_bytes, &row_segment, &first_row);
+        for (nk_size_t row_index = 0; row_index < task.rows; row_index++) {
+            nk_size_t const source = task.first_row + row_index, position = task.length + row_index;
+            nk_attention_narrow_e4m3_skylake_(
+                (nk_byte_t const *)keys + source * key_stride + task.key_value_head * depth * sizeof(nk_e4m3_t),
+                (task.keys_plane + position * row_bytes), depth, depth_padded);
+            nk_attention_narrow_e4m3_skylake_(
+                (nk_byte_t const *)values + source * value_stride + task.key_value_head * depth * sizeof(nk_e4m3_t),
+                (task.values_plane + position * row_bytes), depth, depth_padded);
+        }
+        nk_attention_append_advance_serial_(key_value_packed, append_counts, &task);
     }
 }
 
@@ -419,6 +482,7 @@ NUMKONG_INLINE void nk_attention_packed_bf16_skylake_(                          
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
                                nk_attention_pack_directory_size_serial_(segment_count);
@@ -446,9 +510,10 @@ NUMKONG_INLINE void nk_attention_packed_bf16_skylake_(                          
             nk_size_t const row_end = (token_end < query_end ? token_end : query_end) - query_first;
             if (row_begin >= row_end) continue;
             nk_size_t const position_count = key_lengths[segment_index];
+            nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_index);
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const plane_bytes = position_count * plane_row_bytes;
+            nk_size_t const plane_bytes = slot_positions * plane_row_bytes;
             char const *keys_plane = payload_base + payload_offsets[segment_index] +
                                      (head_index / head_group_size) * plane_bytes;
             char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
@@ -499,6 +564,7 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_skylake_(                          
                key_value_head_count != 0 && head_count % key_value_head_count == 0);
     nk_size_t const segment_count = header->segments;
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
+    nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
     char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
                                nk_attention_pack_directory_size_serial_(segment_count);
@@ -526,9 +592,10 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_skylake_(                          
             nk_size_t const row_end = (token_end < query_end ? token_end : query_end) - query_first;
             if (row_begin >= row_end) continue;
             nk_size_t const position_count = key_lengths[segment_index];
+            nk_size_t const slot_positions = nk_attention_pack_slot_serial_(key_offsets, segment_index);
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
-            nk_size_t const plane_bytes = position_count * plane_row_bytes;
+            nk_size_t const plane_bytes = slot_positions * plane_row_bytes;
             char const *keys_plane = payload_base + payload_offsets[segment_index] +
                                      (head_index / head_group_size) * plane_bytes;
             char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
@@ -588,6 +655,67 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_skylake(void const *key_v
     return nk_success_k;
 }
 
+NUMKONG_API nk_status_t nk_attention_pack_bf16_skylake(nk_size_t key_value_head_count, nk_size_t depth,
+                                                       nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
+                                                       nk_size_t segment_count, nk_bf16_t const *keys,
+                                                       nk_size_t key_stride, nk_bf16_t const *values,
+                                                       nk_size_t value_stride, void *key_value_packed,
+                                                       nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
+                                                                      key_lengths, segment_count);
+    if (validation != nk_success_k) return validation;
+    nk_attention_pack_bf16_skylake_(keys, values, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
+                                    key_stride, value_stride, key_value_packed, tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_append_bf16_skylake(nk_size_t key_value_head_count, nk_size_t depth,
+                                                         nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                         nk_bf16_t const *keys, nk_size_t key_stride,
+                                                         nk_bf16_t const *values, nk_size_t value_stride,
+                                                         void *key_value_packed, nk_size_t tasks_begin,
+                                                         nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_skylake_k);
+    if (validation != nk_success_k) return validation;
+    nk_attention_append_bf16_skylake_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                      tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_skylake(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                                   nk_size_t depth, nk_size_t query_token_count,
+                                                                   nk_size_t keys_before, nk_size_t keys_after,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_bf16_skylake(
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
+    nk_size_t query_stride, void const *key_value_packed, nk_f32_t *output, nk_size_t output_stride,
+    nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
+    nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_skylake_k)) return nk_pack_mismatch_k;
+    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
+    nk_diagonal_band_t const band = {keys_before, keys_after};
+    nk_attention_packed_bf16_skylake_(queries, key_value_packed, output, log_sum_exp, head_count, key_value_head_count,
+                                      depth, query_offsets, query_stride, output_stride, scale, band, tasks_begin,
+                                      tasks_end);
+    return nk_success_k;
+}
+
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_skylake(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
@@ -603,22 +731,6 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_skylake(void const *key_v
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_skylake_k)) return nk_pack_mismatch_k;
     nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_pack_bf16_skylake(nk_size_t key_value_head_count, nk_size_t depth,
-                                                       nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                                       nk_size_t segment_count, nk_bf16_t const *keys,
-                                                       nk_size_t key_stride, nk_bf16_t const *values,
-                                                       nk_size_t value_stride, void *key_value_packed,
-                                                       nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
-    nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
-                                                                      key_lengths, segment_count);
-    if (validation != nk_success_k) return validation;
-    nk_attention_pack_bf16_skylake_(keys, values, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                    key_stride, value_stride, key_value_packed, tasks_begin, tasks_end);
     return nk_success_k;
 }
 
@@ -638,21 +750,30 @@ NUMKONG_API nk_status_t nk_attention_pack_e4m3_skylake(nk_size_t key_value_head_
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_attention_packed_bf16_skylake(
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
-    nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_bf16_t const *queries,
-    nk_size_t query_stride, void const *key_value_packed, nk_f32_t *output, nk_size_t output_stride,
-    nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes,
-    nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
+NUMKONG_API nk_status_t nk_attention_append_e4m3_skylake(nk_size_t key_value_head_count, nk_size_t depth,
+                                                         nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                         nk_e4m3_t const *keys, nk_size_t key_stride,
+                                                         nk_e4m3_t const *values, nk_size_t value_stride,
+                                                         void *key_value_packed, nk_size_t tasks_begin,
+                                                         nk_size_t tasks_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
-    if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_skylake_k)) return nk_pack_mismatch_k;
-    nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
-    nk_diagonal_band_t const band = {keys_before, keys_after};
-    nk_attention_packed_bf16_skylake_(queries, key_value_packed, output, log_sum_exp, head_count, key_value_head_count,
-                                      depth, query_offsets, query_stride, output_stride, scale, band, tasks_begin,
-                                      tasks_end);
+    nk_status_t const validation = nk_attention_append_validate_serial_(
+        key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_skylake_k);
+    if (validation != nk_success_k) return validation;
+    nk_attention_append_e4m3_skylake_(keys, values, append_counts, key_stride, value_stride, key_value_packed,
+                                      tasks_begin, tasks_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_skylake(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                                   nk_size_t depth, nk_size_t query_token_count,
+                                                                   nk_size_t keys_before, nk_size_t keys_after,
+                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
+        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 
@@ -819,28 +940,6 @@ NUMKONG_API nk_status_t nk_attention_rope_e4m3_skylake(nk_e4m3_t const *x, nk_f3
             }
         }
     }
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_skylake(nk_size_t head_count, nk_size_t key_value_head_count,
-                                                                   nk_size_t depth, nk_size_t query_token_count,
-                                                                   nk_size_t keys_before, nk_size_t keys_after,
-                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return nk_success_k;
-}
-
-NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_skylake(nk_size_t head_count, nk_size_t key_value_head_count,
-                                                                   nk_size_t depth, nk_size_t query_token_count,
-                                                                   nk_size_t keys_before, nk_size_t keys_after,
-                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
-    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_ATTENTION

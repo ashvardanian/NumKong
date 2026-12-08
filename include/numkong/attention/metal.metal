@@ -82,7 +82,8 @@ nk_define_attention_rope_metal_(e4m3, metal, nk_e4m3_load_f32_metal_, nk::e4m3_t
 struct nk_attention_packed_header_metal_t {
     uint key_value_head_count, depth, segments;
     float key_tensor_scale, value_tensor_scale;
-    uint reserved[9];
+    uint overflowed, append_ticket;
+    uint reserved[7];
     ulong capability;
 };
 
@@ -151,7 +152,8 @@ inline uint nk_attention_key_count_metal_(device uint const *key_offsets, device
 }
 
 /** Writes the header, recording the packing capability, and the directory, one simdgroup walking
- *  the segments 32 at a time, and returns the keys of every segment. */
+ *  the segments 32 at a time, each segment's planes past the slots before it, and returns the slot
+ *  positions of every segment. */
 inline ulong nk_attention_directory_metal_(device uint const *key_offsets, device uint const *key_lengths,
                                            device uchar *packed, constant nk_attention_pack_arguments_metal_t &a,
                                            uint lane) {
@@ -168,20 +170,13 @@ inline ulong nk_attention_directory_metal_(device uint const *key_offsets, devic
     device uint *offsets_copy = (device uint *)(payload_offsets + a.segments);
     device uint *lengths_copy = offsets_copy + a.segments + 1;
     ulong const unit_bytes = 2 * a.key_value_head_count * a.head_bytes;
-    uint running = 0;
-    for (ulong chunk = 0; chunk < a.segments; chunk += 32) {
-        ulong const segment = chunk + lane;
-        uint const length = segment < a.segments ? nk_attention_key_count_metal_(key_offsets, key_lengths, a, segment)
-                                                 : 0;
-        uint const before = running + simd_prefix_exclusive_sum(length);
-        if (segment < a.segments) {
-            payload_offsets[segment] = ulong(before) * unit_bytes;
-            offsets_copy[segment] = key_offsets[segment], lengths_copy[segment] = length;
-        }
-        running += simd_sum(length);
+    for (ulong segment = lane; segment < a.segments; segment += 32) {
+        payload_offsets[segment] = ulong(key_offsets[segment] - key_offsets[0]) * unit_bytes;
+        offsets_copy[segment] = key_offsets[segment];
+        lengths_copy[segment] = nk_attention_key_count_metal_(key_offsets, key_lengths, a, segment);
     }
     if (!lane) offsets_copy[a.segments] = key_offsets[a.segments];
-    return running;
+    return key_offsets[a.segments] - key_offsets[0];
 }
 
 kernel void nk_attention_directory_metal_kernel_(constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],
@@ -192,14 +187,12 @@ kernel void nk_attention_directory_metal_kernel_(constant nk_attention_pack_argu
     nk_attention_directory_metal_(key_offsets, key_lengths, packed, arguments, lane);
 }
 
-/** Keys of the segments from @p first up to @p end at pack time, which the threadgroup's 256
+/** Rows an append takes for the segments from @p first up to @p end, which the threadgroup's 256
  *  threads sum together, each in @p partials once per simdgroup. */
-inline ulong nk_attention_keys_between_metal_(device uint const *key_offsets, device uint const *key_lengths,
-                                              constant nk_attention_pack_arguments_metal_t &a, ulong first, ulong end,
-                                              uint thread_index, uint simdgroup, threadgroup uint *partials) {
+inline ulong nk_attention_counts_between_metal_(device uint const *append_counts, ulong first, ulong end,
+                                                uint thread_index, uint simdgroup, threadgroup uint *partials) {
     uint passed = 0;
-    for (ulong other = first + thread_index; other < end; other += 256)
-        passed += nk_attention_key_count_metal_(key_offsets, key_lengths, a, other);
+    for (ulong other = first + thread_index; other < end; other += 256) passed += append_counts[other];
     passed = simd_sum(passed);
     if (simd_is_first()) partials[simdgroup] = passed;
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -209,48 +202,162 @@ inline ulong nk_attention_keys_between_metal_(device uint const *key_offsets, de
     return keys;
 }
 
+/** Zeroes bytes @p begin up to @p end of @p bytes, the threadgroup together. */
+inline void nk_attention_zero_bytes_metal_(device uchar *bytes, ulong begin, ulong end, uint thread_index) {
+    for (ulong byte = begin + thread_index; byte < end; byte += 256) bytes[byte] = 0;
+}
+
+/** The offset in the pack of the K plane of @p head of @p segment, whose planes span its slot of
+ *  @p slot positions past the slots before it, or 0 when its K and V planes run past the pack. */
+inline ulong nk_attention_keys_offset_metal_(device uint const *key_offsets,
+                                             constant nk_attention_pack_arguments_metal_t &a, ulong segment, ulong head,
+                                             ulong slot) {
+    ulong const keys_offset = nk_attention_payload_offset_metal_(a.segments) +
+                              2 * ulong(key_offsets[segment] - key_offsets[0]) * a.key_value_head_count * a.head_bytes +
+                              head * slot * a.head_bytes;
+    if (keys_offset > a.packed_bytes ||
+        (a.key_value_head_count + 1) * slot * a.head_bytes > a.packed_bytes - keys_offset)
+        return 0;
+    return keys_offset;
+}
+
+/** Copies @p rows rows of @p head_bytes from @p keys and @p values, @p key_stride and
+ *  @p value_stride bytes apart, into the K and V planes from position @p position_first, with all
+ *  of the threadgroup's threads. */
+inline void nk_attention_copy_rows_metal_(device uchar const *keys, ulong key_stride, device uchar const *values,
+                                          ulong value_stride, ulong rows, ulong head_bytes, ulong position_first,
+                                          device uchar *keys_plane, device uchar *values_plane, uint thread_index) {
+    for (ulong byte = thread_index; byte < rows * head_bytes; byte += 256) {
+        ulong const row = byte / head_bytes, element = byte - row * head_bytes;
+        keys_plane[position_first * head_bytes + byte] = keys[row * key_stride + element];
+        values_plane[position_first * head_bytes + byte] = values[row * value_stride + element];
+    }
+}
+
 /** Copies the K and V planes of every task of the window over segments × K and V heads, a
- *  threadgroup per task, at offsets the key counts before it give, so windows run in any order. */
+ *  threadgroup per task, each plane spanning its segment's slot with zero rows past its keys, at
+ *  offsets the slots before it give, so windows run in any order. */
 kernel void nk_attention_pack_metal_kernel_(constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],
                                             uint group [[threadgroup_position_in_grid]],
                                             uint groups [[threadgroups_per_grid]],
-                                            uint thread_index [[thread_index_in_threadgroup]],
-                                            uint simdgroup [[simdgroup_index_in_threadgroup]]) {
+                                            uint thread_index [[thread_index_in_threadgroup]]) {
     device uchar const *keys = (device uchar const *)arguments.keys;
     device uchar const *values = (device uchar const *)arguments.values;
     device uint const *key_offsets = (device uint const *)arguments.key_offsets;
     device uint const *key_lengths = (device uint const *)arguments.key_lengths;
     device uchar *packed = (device uchar *)arguments.packed;
-    threadgroup uint partials[8];
-    ulong const payload_offset = nk_attention_payload_offset_metal_(arguments.segments);
     ulong const row_bytes = arguments.key_value_head_count * arguments.head_bytes;
-    ulong segment_first = 0, positions_before = 0;
     for (ulong task = arguments.tasks_begin + group; task < arguments.tasks_end; task += groups) {
         ulong const segment = task / arguments.key_value_head_count, head = task % arguments.key_value_head_count;
-        positions_before += nk_attention_keys_between_metal_(key_offsets, key_lengths, arguments, segment_first,
-                                                             segment, thread_index, simdgroup, partials);
-        segment_first = segment;
-
         ulong const length = nk_attention_key_count_metal_(key_offsets, key_lengths, arguments, segment);
-        ulong const start = key_offsets[segment], plane_bytes = length * arguments.head_bytes;
-        ulong const keys_offset = payload_offset + 2 * positions_before * row_bytes + head * plane_bytes;
-        if (!length || keys_offset > arguments.packed_bytes ||
-            (arguments.key_value_head_count + 1) * plane_bytes > arguments.packed_bytes - keys_offset)
+        ulong const start = key_offsets[segment], slot = key_offsets[segment + 1] - start;
+        ulong const keys_offset = nk_attention_keys_offset_metal_(key_offsets, arguments, segment, head, slot);
+        if (!keys_offset || length > slot) continue;
+        if (length &&
+            (row_bytes > arguments.key_bytes || row_bytes > arguments.value_bytes ||
+             (arguments.key_stride && start + length - 1 > (arguments.key_bytes - row_bytes) / arguments.key_stride) ||
+             (arguments.value_stride &&
+              start + length - 1 > (arguments.value_bytes - row_bytes) / arguments.value_stride)))
             continue;
-        if (row_bytes > arguments.key_bytes || row_bytes > arguments.value_bytes ||
-            (arguments.key_stride && start + length - 1 > (arguments.key_bytes - row_bytes) / arguments.key_stride) ||
-            (arguments.value_stride &&
-             start + length - 1 > (arguments.value_bytes - row_bytes) / arguments.value_stride))
-            continue;
+        ulong const plane_bytes = slot * arguments.head_bytes;
         device uchar *keys_plane = packed + keys_offset;
         device uchar *values_plane = keys_plane + arguments.key_value_head_count * plane_bytes;
-        for (ulong byte = thread_index; byte < plane_bytes; byte += 256) {
-            ulong const position = byte / arguments.head_bytes, element = byte - position * arguments.head_bytes;
-            keys_plane[byte] = keys[(start + position) * arguments.key_stride + head * arguments.head_bytes + element];
-            values_plane[byte] =
-                values[(start + position) * arguments.value_stride + head * arguments.head_bytes + element];
-        }
+        nk_attention_copy_rows_metal_(
+            keys + start * arguments.key_stride + head * arguments.head_bytes, arguments.key_stride,
+            values + start * arguments.value_stride + head * arguments.head_bytes, arguments.value_stride, length,
+            arguments.head_bytes, 0, keys_plane, values_plane, thread_index);
+        nk_attention_zero_bytes_metal_(keys_plane, length * arguments.head_bytes, plane_bytes, thread_index);
+        nk_attention_zero_bytes_metal_(values_plane, length * arguments.head_bytes, plane_bytes, thread_index);
     }
+}
+
+/** Where task @p task of an append writes: its segment and K and V head, the rows the call holds
+ *  for it in @p first_row, which @p segment_first and @p rows_before carry from the window's
+ *  previous task, its stored keys in @p length and the rows it takes, up to its slot, in @p rows; 0
+ *  when its planes run past the pack, else the offset of its K plane. */
+inline ulong nk_attention_append_task_metal_(device uint const *append_counts, device uchar const *packed,
+                                             constant nk_attention_pack_arguments_metal_t &a, ulong task,
+                                             thread ulong &segment_first, thread ulong &rows_before,
+                                             thread ulong &length, thread ulong &rows, thread ulong &slot,
+                                             uint thread_index, uint simdgroup, threadgroup uint *partials) {
+    device uint const *key_offsets = (device uint const *)(packed + 64 + a.segments * 8);
+    device uint const *key_lengths = key_offsets + a.segments + 1;
+    ulong const segment = task / a.key_value_head_count, head = task % a.key_value_head_count;
+    rows_before += nk_attention_counts_between_metal_(append_counts, segment_first, segment, thread_index, simdgroup,
+                                                      partials);
+    segment_first = segment;
+    length = key_lengths[segment], slot = key_offsets[segment + 1] - key_offsets[segment];
+    if (length > slot) return 0;
+    rows = min(ulong(append_counts[segment]), slot - length);
+    return nk_attention_keys_offset_metal_(key_offsets, a, segment, head, slot);
+}
+
+/** Ends an append: the window's last threadgroup to take the header's ticket advances the stored
+ *  lengths of its whole segments by the rows written, sets the @c overflowed word when a slot
+ *  clipped @p append_counts, and resets the ticket for the next append into the pack. */
+inline void nk_attention_append_finish_metal_(device uint const *append_counts, device uchar *packed,
+                                              constant nk_attention_pack_arguments_metal_t &a, uint groups,
+                                              uint thread_index, threadgroup uint *ticket) {
+    device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
+    device atomic_uint *append_ticket = (device atomic_uint *)&header->append_ticket;
+    threadgroup_barrier(mem_flags::mem_device);
+    if (!thread_index) {
+        // Metal atomics are relaxed, so device fences order planes and lengths around the ticket
+        atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+        *ticket = atomic_fetch_add_explicit(append_ticket, 1u, memory_order_relaxed);
+        if (*ticket == groups - 1)
+            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (*ticket != groups - 1) return;
+    device uint const *key_offsets = (device uint const *)(packed + 64 + a.segments * 8);
+    device uint *key_lengths = (device uint *)(key_offsets + a.segments + 1);
+    for (ulong segment = a.tasks_begin / a.key_value_head_count + thread_index;
+         segment < a.tasks_end / a.key_value_head_count; segment += 256) {
+        ulong const length = key_lengths[segment], slot = key_offsets[segment + 1] - key_offsets[segment];
+        ulong const rows = min(ulong(append_counts[segment]), slot - min(length, slot));
+        key_lengths[segment] = uint(length + rows);
+        if (rows != append_counts[segment]) header->overflowed = 1;
+    }
+    if (!thread_index) atomic_store_explicit(append_ticket, 0u, memory_order_relaxed);
+}
+
+/** Appends to the planes @c nk_attention_pack_metal_kernel_ lays out, a threadgroup per task of the
+ *  window's whole segments: segment s takes the call's next @c append_counts[s] rows after its
+ *  keys, up to its slot, and the last threadgroup to finish advances the stored lengths. */
+kernel void nk_attention_append_metal_kernel_(constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],
+                                              uint group [[threadgroup_position_in_grid]],
+                                              uint groups [[threadgroups_per_grid]],
+                                              uint thread_index [[thread_index_in_threadgroup]],
+                                              uint simdgroup [[simdgroup_index_in_threadgroup]]) {
+    device uchar const *keys = (device uchar const *)arguments.keys;
+    device uchar const *values = (device uchar const *)arguments.values;
+    device uint const *append_counts = (device uint const *)arguments.key_lengths;
+    device uchar *packed = (device uchar *)arguments.packed;
+    threadgroup uint partials[8];
+    ulong segment_first = 0, rows_before = 0;
+    for (ulong task = arguments.tasks_begin + group; task < arguments.tasks_end; task += groups) {
+        ulong length, rows, slot;
+        ulong const keys_offset = nk_attention_append_task_metal_(append_counts, packed, arguments, task, segment_first,
+                                                                  rows_before, length, rows, slot, thread_index,
+                                                                  simdgroup, partials);
+        ulong const head = task % arguments.key_value_head_count,
+                    row_bytes = arguments.key_value_head_count * arguments.head_bytes;
+        if (!keys_offset ||
+            (rows && (row_bytes > arguments.key_bytes || row_bytes > arguments.value_bytes ||
+                      (arguments.key_stride &&
+                       rows_before + rows - 1 > (arguments.key_bytes - row_bytes) / arguments.key_stride) ||
+                      (arguments.value_stride &&
+                       rows_before + rows - 1 > (arguments.value_bytes - row_bytes) / arguments.value_stride))))
+            continue;
+        device uchar *keys_plane = packed + keys_offset;
+        nk_attention_copy_rows_metal_(
+            keys + rows_before * arguments.key_stride + head * arguments.head_bytes, arguments.key_stride,
+            values + rows_before * arguments.value_stride + head * arguments.head_bytes, arguments.value_stride, rows,
+            arguments.head_bytes, length, keys_plane,
+            keys_plane + arguments.key_value_head_count * slot * arguments.head_bytes, thread_index);
+    }
+    nk_attention_append_finish_metal_(append_counts, packed, arguments, groups, thread_index, partials);
 }
 
 /** The plane-exponent entry of UE8M0 codes whose finite ones span @p low to @p high: their largest
@@ -296,49 +403,27 @@ inline void nk_attention_raw_plane_metal_(device uchar const *codes, ulong codes
 inline void nk_attention_directory_ue8m0_metal_(device uint const *key_offsets, device uint const *key_lengths,
                                                 device uchar *packed, constant nk_attention_pack_arguments_metal_t &a,
                                                 uint lane) {
-    ulong const keys = nk_attention_directory_metal_(key_offsets, key_lengths, packed, a, lane);
+    ulong const slots = nk_attention_directory_metal_(key_offsets, key_lengths, packed, a, lane);
     ulong const payload_offset = nk_attention_payload_offset_metal_(a.segments);
     if (payload_offset > a.packed_bytes) return;
-    ulong const plane_exponents = payload_offset + 2 * keys * a.key_value_head_count * a.head_bytes;
+    ulong const plane_exponents = payload_offset + 2 * slots * a.key_value_head_count * a.head_bytes;
     ulong const entries = 2 * a.segments * a.key_value_head_count;
     for (ulong entry = entries + lane; entry < nk::round_up_to_multiple(entries, 64ul); entry += 32)
         if (plane_exponents + entry < a.packed_bytes) packed[plane_exponents + entry] = 0;
 }
 
-/** Advances @p positions_before past the segments from @p segment_first to the one of @p task, a
- *  segment × K and V heads + K and V head, the threadgroup together, and returns the offset in the
- *  pack of its K plane, where @c nk_attention_pack_metal_kernel_ places plain ones, with its first
- *  key in @p start and its keys in @p length: 0 when its planes run past the pack, or its rows of
- *  codes and of @p blocks scales past the operands. */
-inline ulong nk_attention_pack_scaled_task_metal_(device uint const *key_offsets, device uint const *key_lengths,
-                                                  constant nk_attention_pack_arguments_metal_t &a, ulong task,
-                                                  ulong blocks, thread ulong &segment_first,
-                                                  thread ulong &positions_before, thread ulong &start,
-                                                  thread ulong &length, uint thread_index, uint simdgroup,
-                                                  threadgroup uint *partials) {
-    ulong const payload_offset = nk_attention_payload_offset_metal_(a.segments);
-    ulong const row_bytes = a.key_value_head_count * a.head_bytes;
+/** Whether @p rows rows of codes and @p blocks scales from row @p first stay in the operands. */
+inline bool nk_attention_scaled_rows_fit_metal_(constant nk_attention_pack_arguments_metal_t &a, ulong first,
+                                                ulong rows, ulong blocks) {
     ulong const codes_row_bytes = a.key_value_head_count * a.code_bytes,
-                scales_row_bytes = a.key_value_head_count * blocks;
-    ulong const segment = task / a.key_value_head_count, head = task % a.key_value_head_count;
-    positions_before += nk_attention_keys_between_metal_(key_offsets, key_lengths, a, segment_first, segment,
-                                                         thread_index, simdgroup, partials);
-    segment_first = segment;
-
-    length = nk_attention_key_count_metal_(key_offsets, key_lengths, a, segment);
-    start = key_offsets[segment];
-    ulong const plane_bytes = length * a.head_bytes, last = start + length - 1;
-    ulong const keys_offset = payload_offset + 2 * positions_before * row_bytes + head * plane_bytes;
-    if (keys_offset > a.packed_bytes || (a.key_value_head_count + 1) * plane_bytes > a.packed_bytes - keys_offset)
-        return 0;
-    if (length && (codes_row_bytes > a.key_bytes || codes_row_bytes > a.value_bytes ||
-                   scales_row_bytes > a.key_scales_bytes || scales_row_bytes > a.value_scales_bytes ||
-                   (a.key_stride && last > (a.key_bytes - codes_row_bytes) / a.key_stride) ||
-                   (a.value_stride && last > (a.value_bytes - codes_row_bytes) / a.value_stride) ||
-                   (a.key_scales_stride && last > (a.key_scales_bytes - scales_row_bytes) / a.key_scales_stride) ||
-                   (a.value_scales_stride && last > (a.value_scales_bytes - scales_row_bytes) / a.value_scales_stride)))
-        return 0;
-    return keys_offset;
+                scales_row_bytes = a.key_value_head_count * blocks, last = first + rows - 1;
+    return !(rows &&
+             (codes_row_bytes > a.key_bytes || codes_row_bytes > a.value_bytes ||
+              scales_row_bytes > a.key_scales_bytes || scales_row_bytes > a.value_scales_bytes ||
+              (a.key_stride && last > (a.key_bytes - codes_row_bytes) / a.key_stride) ||
+              (a.value_stride && last > (a.value_bytes - codes_row_bytes) / a.value_stride) ||
+              (a.key_scales_stride && last > (a.key_scales_bytes - scales_row_bytes) / a.key_scales_stride) ||
+              (a.value_scales_stride && last > (a.value_scales_bytes - scales_row_bytes) / a.value_scales_stride)));
 }
 
 /** The codes of a block scale of one: 0x38 in UE4M3 and 127 in UE8M0. */
@@ -384,21 +469,94 @@ inline void nk_attention_directory_ue4m3_metal_(device uint const *key_offsets, 
 }
 
 /** Where the plane-exponent table of a pack lies: NVFP4 packs keep none, and MX ones keep it past
- *  every segment's planes, the threadgroup together. */
-inline ulong nk_attention_plane_exponents_offset_ue4m3_metal_(device uint const *, device uint const *,
-                                                              constant nk_attention_pack_arguments_metal_t &, uint,
-                                                              uint, threadgroup uint *) {
+ *  every segment's slot of planes. */
+inline ulong nk_attention_plane_exponents_offset_ue4m3_metal_(device uint const *,
+                                                              constant nk_attention_pack_arguments_metal_t &) {
     return 0;
 }
 inline ulong nk_attention_plane_exponents_offset_ue8m0_metal_(device uint const *key_offsets,
-                                                              device uint const *key_lengths,
-                                                              constant nk_attention_pack_arguments_metal_t &a,
-                                                              uint thread_index, uint simdgroup,
-                                                              threadgroup uint *partials) {
+                                                              constant nk_attention_pack_arguments_metal_t &a) {
     return nk_attention_payload_offset_metal_(a.segments) +
-           2 * a.key_value_head_count * a.head_bytes *
-               nk_attention_keys_between_metal_(key_offsets, key_lengths, a, 0, a.segments, thread_index, simdgroup,
-                                                partials);
+           2 * a.key_value_head_count * a.head_bytes * ulong(key_offsets[a.segments] - key_offsets[0]);
+}
+
+/** The rows a plane decodes from: codes and block scales, their strides, and the position the first
+ *  of them holds. */
+struct nk_attention_scaled_rows_metal_t {
+    device uchar const *codes, *scales;
+    ulong codes_stride, scales_stride, first;
+};
+
+/** The source rows of K or V plane @p plane_index of @p segment, past the plane-exponent table at
+ *  @p plane_exponents as @c nk_attention_plane_sources_serial_ lays them: each plane's slot of
+ *  codes rows, then its slot of scale rows. NVFP4 packs keep none. */
+inline device uchar *nk_attention_plane_sources_ue4m3_metal_(device uchar *packed, ulong, device uint const *,
+                                                             constant nk_attention_pack_arguments_metal_t &, ulong,
+                                                             ulong, ulong) {
+    return packed;
+}
+inline device uchar *nk_attention_plane_sources_ue8m0_metal_(device uchar *packed, ulong plane_exponents,
+                                                             device uint const *key_offsets,
+                                                             constant nk_attention_pack_arguments_metal_t &a,
+                                                             ulong segment, ulong plane_index, ulong blocks) {
+    ulong const rows_before = 2 * a.key_value_head_count * ulong(key_offsets[segment] - key_offsets[0]) +
+                              plane_index * ulong(key_offsets[segment + 1] - key_offsets[segment]);
+    return packed + plane_exponents + nk::round_up_to_multiple(2 * a.segments * a.key_value_head_count, 64ul) +
+           rows_before * (a.code_bytes + blocks);
+}
+
+/** Whether the source rows of every plane fit the pack: always for NVFP4 packs, which keep none. */
+inline bool nk_attention_plane_sources_fit_ue4m3_metal_(device uint const *,
+                                                        constant nk_attention_pack_arguments_metal_t &, ulong, ulong) {
+    return true;
+}
+inline bool nk_attention_plane_sources_fit_ue8m0_metal_(device uint const *key_offsets,
+                                                        constant nk_attention_pack_arguments_metal_t &a,
+                                                        ulong plane_exponents, ulong blocks) {
+    ulong const sources = plane_exponents + nk::round_up_to_multiple(2 * a.segments * a.key_value_head_count, 64ul);
+    ulong const bytes = 2 * a.key_value_head_count * ulong(key_offsets[a.segments] - key_offsets[0]) *
+                        (a.code_bytes + blocks);
+    return sources <= a.packed_bytes && bytes <= a.packed_bytes - sources;
+}
+
+/** The rows a plane decodes from after rows @p begin up to @p end of @p rows arrive, the
+ *  threadgroup together: MX planes copy them into their @p slot of source rows at @p sources and
+ *  decode every row from there, as their entry may move, while NVFP4 planes decode the new ones. */
+inline nk_attention_scaled_rows_metal_t nk_attention_plane_rows_ue4m3_metal_(
+    nk_attention_scaled_rows_metal_t rows, ulong, ulong, ulong, ulong, constant nk_attention_pack_arguments_metal_t &,
+    device uchar *, uint) {
+    return rows;
+}
+inline nk_attention_scaled_rows_metal_t nk_attention_plane_rows_ue8m0_metal_(
+    nk_attention_scaled_rows_metal_t rows, ulong begin, ulong end, ulong slot, ulong blocks,
+    constant nk_attention_pack_arguments_metal_t &a, device uchar *sources, uint thread_index) {
+    device uchar *source_scales = sources + slot * a.code_bytes;
+    for (ulong byte = thread_index; byte < (end - begin) * a.code_bytes; byte += 256) {
+        ulong const row = byte / a.code_bytes;
+        sources[begin * a.code_bytes + byte] = rows.codes[row * rows.codes_stride + byte - row * a.code_bytes];
+    }
+    for (ulong cell = thread_index; cell < (end - begin) * blocks; cell += 256) {
+        ulong const row = cell / blocks;
+        source_scales[begin * blocks + cell] = rows.scales[row * rows.scales_stride + cell - row * blocks];
+    }
+    threadgroup_barrier(mem_flags::mem_device);
+    nk_attention_scaled_rows_metal_t const kept = {sources, source_scales, a.code_bytes, blocks, 0};
+    return kept;
+}
+
+/** Zeroes the source rows of a plane past its @p length keys up to its @p slot, for MX packs. */
+inline void nk_attention_zero_sources_ue4m3_metal_(device uchar *, ulong, ulong, ulong,
+                                                   constant nk_attention_pack_arguments_metal_t &, uint) {}
+inline void nk_attention_zero_sources_ue8m0_metal_(device uchar *sources, ulong length, ulong slot, ulong blocks,
+                                                   constant nk_attention_pack_arguments_metal_t &a, uint thread_index) {
+    nk_attention_zero_bytes_metal_(sources, length * a.code_bytes, slot * a.code_bytes, thread_index);
+    nk_attention_zero_bytes_metal_(sources + slot * a.code_bytes, length * blocks, slot * blocks, thread_index);
+}
+
+/** The plane-exponent entry an append finds at @p entry: 0 for NVFP4 packs, which keep no table. */
+inline int nk_attention_stored_exponent_ue4m3_metal_(device uchar const *, ulong) { return 0; }
+inline int nk_attention_stored_exponent_ue8m0_metal_(device uchar const *packed, ulong entry) {
+    return int(as_type<char>(packed[entry]));
 }
 
 /** Records a task's K and V plane entries at @p entry of the plane-exponent table, for MX packs. */
@@ -472,18 +630,19 @@ inline ulong nk_attention_segments_metal_(device uchar const *packed, constant n
 }
 
 /** Fills the keys, first position and planes of @p work for @p key_value_head of @p segment,
- *  whose queries it already holds, @p row_bytes per K or V row, returning false when the planes
- *  run past the pack. */
+ *  whose queries it already holds, @p row_bytes per K or V row, its planes spanning its slot,
+ *  returning false when they run past the pack. */
 inline bool nk_attention_planes_metal_(device uchar const *packed, constant nk_attention_arguments_metal_t &a,
                                        ulong segments, ulong segment, ulong key_value_head, ulong row_bytes,
                                        thread nk_attention_work_metal_t &work) {
     ulong const payload_offset = nk_attention_payload_offset_metal_(segments);
     device ulong const *payload_offsets = (device ulong const *)(packed + 64);
-    device uint const *lengths = (device uint const *)(payload_offsets + segments) + segments + 1;
-    ulong const length = lengths[segment];
+    device uint const *offsets = (device uint const *)(payload_offsets + segments);
+    device uint const *lengths = offsets + segments + 1;
+    ulong const length = lengths[segment], slot = offsets[segment + 1] - offsets[segment];
     ulong const payload_bytes = a.packed_bytes - payload_offset;
-    if (length > payload_bytes / row_bytes / a.kv_heads / 2) return false;
-    ulong const plane_bytes = length * row_bytes;
+    if (length > slot || slot > payload_bytes / row_bytes / a.kv_heads / 2) return false;
+    ulong const plane_bytes = slot * row_bytes;
     if (payload_offsets[segment] > payload_bytes ||
         2 * a.kv_heads * plane_bytes > payload_bytes - payload_offsets[segment])
         return false;
@@ -739,11 +898,11 @@ inline nk_attention_scaled_query_metal_t nk_attention_queries_ue8m0_metal_(
     if (!segments) return queries;
     ulong const payload_offset = nk_attention_payload_offset_metal_(segments), row_bytes = a.depth * sizeof(bfloat);
     device ulong const *payload_offsets = (device ulong const *)(packed + 64);
-    device uint const *lengths = (device uint const *)(payload_offsets + segments) + segments + 1;
+    device uint const *offsets = (device uint const *)(payload_offsets + segments);
     ulong const payload_bytes = a.packed_bytes - payload_offset, last = payload_offsets[segments - 1];
-    if (last > payload_bytes || lengths[segments - 1] > (payload_bytes - last) / row_bytes / a.kv_heads / 2)
-        return queries;
-    ulong const offset = payload_offset + last + 2 * a.kv_heads * lengths[segments - 1] * row_bytes;
+    ulong const last_slot = offsets[segments] - offsets[segments - 1];
+    if (last > payload_bytes || last_slot > (payload_bytes - last) / row_bytes / a.kv_heads / 2) return queries;
+    ulong const offset = payload_offset + last + 2 * a.kv_heads * last_slot * row_bytes;
     if (2 * a.kv_heads * segments > a.packed_bytes - offset) return queries;
     queries.plane_exponents = packed + offset, queries.plane_exponents_count = 2 * a.kv_heads * segments;
     return queries;
@@ -946,142 +1105,213 @@ inline void nk_attention_tile_maximum_u8_metal_(threadgroup float *corrections, 
  *  @param[in] scale_type The block scales, @c ue4m3 or @c ue8m0, whose steps the pack pastes.
  *  @param[in] plane_type The planes' elements, @c f16 or @c bf16.
  */
-#define nk_define_attention_pack_metal_(input_type, isa, code_type, dimensions_per_value, block_dimensions,            \
-                                        scale_type, plane_type)                                                        \
-    inline float nk_attention_load_##input_type##_metal_(device uchar const *codes, device uchar const *scales,        \
-                                                         uint index, int base) {                                       \
-        return nk_attention_scaled_##scale_type##_metal_(nk_##code_type##_load_f32_metal_(codes, index),               \
-                                                         scales[index / block_dimensions], base);                      \
-    }                                                                                                                  \
-    inline float nk_attention_query_##input_type##_metal_(thread nk_attention_scaled_query_metal_t const &query,       \
-                                                          uint channel) {                                              \
-        return nk_attention_load_##input_type##_metal_(query.codes, query.scales, channel, query.base);                \
-    }                                                                                                                  \
-    inline int nk_attention_pack_plane_##input_type##_metal_(                                                          \
-        device uchar const *codes, ulong codes_stride, device uchar const *scales, ulong scales_stride,                \
-        ulong positions, constant nk_attention_pack_arguments_metal_t &a, device uchar *plane, uint thread_index,      \
-        uint simdgroup, threadgroup uint *partials) {                                                                  \
-        ulong const blocks = a.depth / block_dimensions;                                                               \
-        int const entry = nk_attention_plane_exponent_##scale_type##_metal_(scales, scales_stride, positions, blocks,  \
-                                                                            thread_index, simdgroup, partials);        \
-        if (entry == nk_attention_raw_plane_metal_k) {                                                                 \
-            nk_attention_raw_plane_metal_(codes, codes_stride, scales, scales_stride, positions, blocks, a, plane,     \
-                                          thread_index);                                                               \
-            return entry;                                                                                              \
-        }                                                                                                              \
-        int const base = nk_attention_plane_base_##scale_type##_metal_(entry);                                         \
-        for (ulong cell = thread_index; cell < positions * a.depth; cell += 256) {                                     \
-            ulong const position = cell / a.depth;                                                                     \
-            uint const channel = uint(cell - position * a.depth);                                                      \
-            nk::plane_type##_t::store(                                                                                 \
-                plane + position * a.head_bytes, channel,                                                              \
-                nk_attention_load_##input_type##_metal_(codes + position * codes_stride,                               \
-                                                        scales + position * scales_stride, channel, base));            \
-        }                                                                                                              \
-        return entry;                                                                                                  \
-    }                                                                                                                  \
-    inline float nk_attention_exact_score_##input_type##_metal_(                                                       \
-        thread nk_attention_scaled_query_metal_t const &query, device uchar const *key,                                \
-        constant nk_attention_arguments_metal_t &a, uint lane) {                                                       \
-        bool const raw = query.key_exponent == nk_attention_raw_plane_metal_k;                                         \
-        ulong const code_bytes = a.depth / dimensions_per_value;                                                       \
-        nk_cross_scaled_sum_metal_t state = {float2(0), 0};                                                            \
-        for (uint block = 0; block < a.depth / block_dimensions; ++block) {                                            \
-            uint const channel = block * block_dimensions + lane;                                                      \
-            float product = 0;                                                                                         \
-            if (lane < block_dimensions)                                                                               \
-                product = nk_##code_type##_load_f32_metal_(query.codes, channel) *                                     \
-                          (raw ? nk_##code_type##_load_f32_metal_(key, channel)                                        \
-                               : nk_##plane_type##_load_f32_metal_(key, channel));                                     \
-            nk_cross_scaled_block_add_##scale_type##_metal_(                                                           \
-                state, simd_sum(product), query.scales[block],                                                         \
-                raw ? key[code_bytes + block] : nk_attention_unit_##scale_type##_metal_k);                             \
-        }                                                                                                              \
-        if (!raw) state.exponent += query.key_exponent - nk_attention_headroom_metal_k;                                \
-        return nk_cross_scaled_dot_metal_(state, as_type<uint>(a.scale2));                                             \
-    }                                                                                                                  \
-    inline void nk_attention_exact_row_##input_type##_metal_(                                                          \
-        thread nk_attention_scaled_query_metal_t const &query, thread nk_attention_work_metal_t const &work,           \
-        constant nk_attention_arguments_metal_t &a, ulong local, ulong head, device uchar *output,                     \
-        device float *log_sum_exp, uint lane) {                                                                        \
-        _Pragma("clang fp contract(off) reassociate(off)") bool const raw = query.value_exponent ==                    \
-                                                                            nk_attention_raw_plane_metal_k;            \
-        uint const depth = uint(a.depth);                                                                              \
-        ulong const row = work.query_first + local, row_bytes = a.depth * sizeof(nk::plane_type##_t::raw_t);           \
-        ulong const code_bytes = a.depth / dimensions_per_value;                                                       \
-        device float *result = (device float *)(output + row * a.output_stride) + head * a.depth;                      \
-        ulong begin, end;                                                                                              \
-        nk_attention_row_range_metal_(a, work.first_position + long(local), work.length, begin, end);                  \
-        float maximum = -INFINITY;                                                                                     \
-        for (ulong position = begin; position < end; ++position)                                                       \
-            maximum = max(maximum, nk_attention_exact_score_##input_type##_metal_(                                     \
-                                       query, work.keys + position * row_bytes, a, lane));                             \
-        for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)             \
-            result[channel] = 0;                                                                                       \
-        float weights_sum = 0;                                                                                         \
-        for (ulong position = begin; position < end; ++position) {                                                     \
-            float const weight = nk_exp2_metal_(                                                                       \
-                nk_attention_exact_score_##input_type##_metal_(query, work.keys + position * row_bytes, a, lane) -     \
-                maximum);                                                                                              \
-            weights_sum += weight;                                                                                     \
-            device uchar const *value_row = work.values + position * row_bytes;                                        \
-            for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32) {       \
-                float const value = raw ? nk_attention_load_##input_type##_metal_(value_row, value_row + code_bytes,   \
-                                                                                  channel, 0)                          \
-                                        : nk_##plane_type##_load_f32_metal_(value_row, channel);                       \
-                result[channel] = fma(weight, value, result[channel]);                                                 \
-            }                                                                                                          \
-        }                                                                                                              \
-        float const normalization = nk_attention_scaled_normalization_metal_(query, weights_sum);                      \
-        for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)             \
-            result[channel] = ldexp(result[channel] * normalization, raw ? 0 : query.exponent);                        \
-        if (!lane)                                                                                                     \
-            nk_attention_store_log_sum_exp_metal_(log_sum_exp, a, row, head,                                           \
-                                                  nk_attention_log_sum_exp_metal_(maximum, weights_sum, 1));           \
-    }                                                                                                                  \
-    kernel void nk_attention_directory_##input_type##_##isa##_kernel_(                                                 \
-        constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],                                         \
-        uint lane [[thread_index_in_simdgroup]]) {                                                                     \
-        nk_attention_directory_##scale_type##_metal_((device uint const *)arguments.key_offsets,                       \
-                                                     (device uint const *)arguments.key_lengths,                       \
-                                                     (device uchar *)arguments.packed, arguments, lane);               \
-    }                                                                                                                  \
-    kernel void nk_attention_pack_##input_type##_##isa##_kernel_(                                                      \
-        constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],                                         \
-        uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],                            \
-        uint thread_index [[thread_index_in_threadgroup]], uint simdgroup [[simdgroup_index_in_threadgroup]]) {        \
-        device uchar const *keys = (device uchar const *)arguments.keys;                                               \
-        device uchar const *values = (device uchar const *)arguments.values;                                           \
-        device uint const *key_offsets = (device uint const *)arguments.key_offsets;                                   \
-        device uint const *key_lengths = (device uint const *)arguments.key_lengths;                                   \
-        device uchar *packed = (device uchar *)arguments.packed;                                                       \
-        device uchar const *key_scales = (device uchar const *)arguments.key_scales;                                   \
-        device uchar const *value_scales = (device uchar const *)arguments.value_scales;                               \
-        threadgroup uint partials[16];                                                                                 \
-        ulong const heads = arguments.key_value_head_count, blocks = arguments.depth / block_dimensions;               \
-        ulong const plane_exponents = nk_attention_plane_exponents_offset_##scale_type##_metal_(                       \
-            key_offsets, key_lengths, arguments, thread_index, simdgroup, partials);                                   \
-        ulong segment_first = 0, positions_before = 0;                                                                 \
-        for (ulong task = arguments.tasks_begin + group; task < arguments.tasks_end; task += groups) {                 \
-            ulong start, length;                                                                                       \
-            ulong const keys_offset = nk_attention_pack_scaled_task_metal_(                                            \
-                key_offsets, key_lengths, arguments, task, blocks, segment_first, positions_before, start, length,     \
-                thread_index, simdgroup, partials);                                                                    \
-            if (!keys_offset) continue;                                                                                \
-            ulong const segment = task / heads, head = task % heads, plane_bytes = length * arguments.head_bytes;      \
-            device uchar *keys_plane = packed + keys_offset;                                                           \
-            int const key_exponent = nk_attention_pack_plane_##input_type##_metal_(                                    \
-                keys + start * arguments.key_stride + head * arguments.code_bytes, arguments.key_stride,               \
-                key_scales + start * arguments.key_scales_stride + head * blocks, arguments.key_scales_stride, length, \
-                arguments, keys_plane, thread_index, simdgroup, partials);                                             \
-            int const value_exponent = nk_attention_pack_plane_##input_type##_metal_(                                  \
-                values + start * arguments.value_stride + head * arguments.code_bytes, arguments.value_stride,         \
-                value_scales + start * arguments.value_scales_stride + head * blocks, arguments.value_scales_stride,   \
-                length, arguments, keys_plane + heads * plane_bytes, thread_index, simdgroup, partials);               \
-            nk_attention_store_plane_exponents_##scale_type##_metal_(packed, arguments,                                \
-                                                                     plane_exponents + 2 * segment * heads + head,     \
-                                                                     key_exponent, value_exponent, thread_index);      \
-        }                                                                                                              \
+#define nk_define_attention_pack_metal_(input_type, isa, code_type, dimensions_per_value, block_dimensions,           \
+                                        scale_type, plane_type)                                                       \
+    inline float nk_attention_load_##input_type##_metal_(device uchar const *codes, device uchar const *scales,       \
+                                                         uint index, int base) {                                      \
+        return nk_attention_scaled_##scale_type##_metal_(nk_##code_type##_load_f32_metal_(codes, index),              \
+                                                         scales[index / block_dimensions], base);                     \
+    }                                                                                                                 \
+    inline float nk_attention_query_##input_type##_metal_(thread nk_attention_scaled_query_metal_t const &query,      \
+                                                          uint channel) {                                             \
+        return nk_attention_load_##input_type##_metal_(query.codes, query.scales, channel, query.base);               \
+    }                                                                                                                 \
+    inline int nk_attention_pack_plane_##input_type##_metal_(                                                         \
+        nk_attention_scaled_rows_metal_t rows, ulong begin, ulong end, int stored,                                    \
+        constant nk_attention_pack_arguments_metal_t &a, device uchar *plane, uint thread_index, uint simdgroup,      \
+        threadgroup uint *partials) {                                                                                 \
+        ulong const blocks = a.depth / block_dimensions;                                                              \
+        int const entry = nk_attention_plane_exponent_##scale_type##_metal_(                                          \
+            rows.scales, rows.scales_stride, end - rows.first, blocks, thread_index, simdgroup, partials);            \
+        ulong const first = entry == stored ? begin : rows.first;                                                     \
+        device uchar const *codes = rows.codes + (first - rows.first) * rows.codes_stride;                            \
+        device uchar const *scales = rows.scales + (first - rows.first) * rows.scales_stride;                         \
+        if (entry == nk_attention_raw_plane_metal_k) {                                                                \
+            nk_attention_raw_plane_metal_(codes, rows.codes_stride, scales, rows.scales_stride, end - first, blocks,  \
+                                          a, plane + first * a.head_bytes, thread_index);                             \
+            return entry;                                                                                             \
+        }                                                                                                             \
+        int const base = nk_attention_plane_base_##scale_type##_metal_(entry);                                        \
+        for (ulong cell = thread_index; cell < (end - first) * a.depth; cell += 256) {                                \
+            ulong const position = cell / a.depth;                                                                    \
+            uint const channel = uint(cell - position * a.depth);                                                     \
+            nk::plane_type##_t::store(                                                                                \
+                plane + (first + position) * a.head_bytes, channel,                                                   \
+                nk_attention_load_##input_type##_metal_(codes + position * rows.codes_stride,                         \
+                                                        scales + position * rows.scales_stride, channel, base));      \
+        }                                                                                                             \
+        return entry;                                                                                                 \
+    }                                                                                                                 \
+    inline float nk_attention_exact_score_##input_type##_metal_(                                                      \
+        thread nk_attention_scaled_query_metal_t const &query, device uchar const *key,                               \
+        constant nk_attention_arguments_metal_t &a, uint lane) {                                                      \
+        bool const raw = query.key_exponent == nk_attention_raw_plane_metal_k;                                        \
+        ulong const code_bytes = a.depth / dimensions_per_value;                                                      \
+        nk_cross_scaled_sum_metal_t state = {float2(0), 0};                                                           \
+        for (uint block = 0; block < a.depth / block_dimensions; ++block) {                                           \
+            uint const channel = block * block_dimensions + lane;                                                     \
+            float product = 0;                                                                                        \
+            if (lane < block_dimensions)                                                                              \
+                product = nk_##code_type##_load_f32_metal_(query.codes, channel) *                                    \
+                          (raw ? nk_##code_type##_load_f32_metal_(key, channel)                                       \
+                               : nk_##plane_type##_load_f32_metal_(key, channel));                                    \
+            nk_cross_scaled_block_add_##scale_type##_metal_(                                                          \
+                state, simd_sum(product), query.scales[block],                                                        \
+                raw ? key[code_bytes + block] : nk_attention_unit_##scale_type##_metal_k);                            \
+        }                                                                                                             \
+        if (!raw) state.exponent += query.key_exponent - nk_attention_headroom_metal_k;                               \
+        return nk_cross_scaled_dot_metal_(state, as_type<uint>(a.scale2));                                            \
+    }                                                                                                                 \
+    inline void nk_attention_exact_row_##input_type##_metal_(                                                         \
+        thread nk_attention_scaled_query_metal_t const &query, thread nk_attention_work_metal_t const &work,          \
+        constant nk_attention_arguments_metal_t &a, ulong local, ulong head, device uchar *output,                    \
+        device float *log_sum_exp, uint lane) {                                                                       \
+        _Pragma("clang fp contract(off) reassociate(off)") bool const raw = query.value_exponent ==                   \
+                                                                            nk_attention_raw_plane_metal_k;           \
+        uint const depth = uint(a.depth);                                                                             \
+        ulong const row = work.query_first + local, row_bytes = a.depth * sizeof(nk::plane_type##_t::raw_t);          \
+        ulong const code_bytes = a.depth / dimensions_per_value;                                                      \
+        device float *result = (device float *)(output + row * a.output_stride) + head * a.depth;                     \
+        ulong begin, end;                                                                                             \
+        nk_attention_row_range_metal_(a, work.first_position + long(local), work.length, begin, end);                 \
+        float maximum = -INFINITY;                                                                                    \
+        for (ulong position = begin; position < end; ++position)                                                      \
+            maximum = max(maximum, nk_attention_exact_score_##input_type##_metal_(                                    \
+                                       query, work.keys + position * row_bytes, a, lane));                            \
+        for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)            \
+            result[channel] = 0;                                                                                      \
+        float weights_sum = 0;                                                                                        \
+        for (ulong position = begin; position < end; ++position) {                                                    \
+            float const weight = nk_exp2_metal_(                                                                      \
+                nk_attention_exact_score_##input_type##_metal_(query, work.keys + position * row_bytes, a, lane) -    \
+                maximum);                                                                                             \
+            weights_sum += weight;                                                                                    \
+            device uchar const *value_row = work.values + position * row_bytes;                                       \
+            for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32) {      \
+                float const value = raw ? nk_attention_load_##input_type##_metal_(value_row, value_row + code_bytes,  \
+                                                                                  channel, 0)                         \
+                                        : nk_##plane_type##_load_f32_metal_(value_row, channel);                      \
+                result[channel] = fma(weight, value, result[channel]);                                                \
+            }                                                                                                         \
+        }                                                                                                             \
+        float const normalization = nk_attention_scaled_normalization_metal_(query, weights_sum);                     \
+        for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)            \
+            result[channel] = ldexp(result[channel] * normalization, raw ? 0 : query.exponent);                       \
+        if (!lane)                                                                                                    \
+            nk_attention_store_log_sum_exp_metal_(log_sum_exp, a, row, head,                                          \
+                                                  nk_attention_log_sum_exp_metal_(maximum, weights_sum, 1));          \
+    }                                                                                                                 \
+    kernel void nk_attention_directory_##input_type##_##isa##_kernel_(                                                \
+        constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],                                        \
+        uint lane [[thread_index_in_simdgroup]]) {                                                                    \
+        nk_attention_directory_##scale_type##_metal_((device uint const *)arguments.key_offsets,                      \
+                                                     (device uint const *)arguments.key_lengths,                      \
+                                                     (device uchar *)arguments.packed, arguments, lane);              \
+    }                                                                                                                 \
+    kernel void nk_attention_pack_##input_type##_##isa##_kernel_(                                                     \
+        constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],                                        \
+        uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],                           \
+        uint thread_index [[thread_index_in_threadgroup]], uint simdgroup [[simdgroup_index_in_threadgroup]]) {       \
+        device uchar const *keys = (device uchar const *)arguments.keys;                                              \
+        device uchar const *values = (device uchar const *)arguments.values;                                          \
+        device uint const *key_offsets = (device uint const *)arguments.key_offsets;                                  \
+        device uint const *key_lengths = (device uint const *)arguments.key_lengths;                                  \
+        device uchar *packed = (device uchar *)arguments.packed;                                                      \
+        device uchar const *key_scales = (device uchar const *)arguments.key_scales;                                  \
+        device uchar const *value_scales = (device uchar const *)arguments.value_scales;                              \
+        threadgroup uint partials[16];                                                                                \
+        ulong const heads = arguments.key_value_head_count, blocks = arguments.depth / block_dimensions;              \
+        ulong const plane_exponents = nk_attention_plane_exponents_offset_##scale_type##_metal_(key_offsets,          \
+                                                                                                arguments);           \
+        if (!nk_attention_plane_sources_fit_##scale_type##_metal_(key_offsets, arguments, plane_exponents, blocks))   \
+            return;                                                                                                   \
+        for (ulong task = arguments.tasks_begin + group; task < arguments.tasks_end; task += groups) {                \
+            ulong const segment = task / heads, head = task % heads;                                                  \
+            ulong const length = nk_attention_key_count_metal_(key_offsets, key_lengths, arguments, segment);         \
+            ulong const start = key_offsets[segment], slot = key_offsets[segment + 1] - start;                        \
+            ulong const keys_offset = nk_attention_keys_offset_metal_(key_offsets, arguments, segment, head, slot);   \
+            if (!keys_offset || length > slot ||                                                                      \
+                !nk_attention_scaled_rows_fit_metal_(arguments, start, length, blocks))                               \
+                continue;                                                                                             \
+            ulong const plane_bytes = slot * arguments.head_bytes;                                                    \
+            nk_attention_scaled_rows_metal_t const key_rows = {                                                       \
+                keys + start * arguments.key_stride + head * arguments.code_bytes,                                    \
+                key_scales + start * arguments.key_scales_stride + head * blocks, arguments.key_stride,               \
+                arguments.key_scales_stride, 0};                                                                      \
+            nk_attention_scaled_rows_metal_t const value_rows = {                                                     \
+                values + start * arguments.value_stride + head * arguments.code_bytes,                                \
+                value_scales + start * arguments.value_scales_stride + head * blocks, arguments.value_stride,         \
+                arguments.value_scales_stride, 0};                                                                    \
+            int exponents[2];                                                                                         \
+            for (ulong side = 0; side != 2; ++side) {                                                                 \
+                device uchar *plane = packed + keys_offset + side * heads * plane_bytes;                              \
+                device uchar *sources = nk_attention_plane_sources_##scale_type##_metal_(                             \
+                    packed, plane_exponents, key_offsets, arguments, segment, side * heads + head, blocks);           \
+                nk_attention_scaled_rows_metal_t const rows = nk_attention_plane_rows_##scale_type##_metal_(          \
+                    side ? value_rows : key_rows, 0, length, slot, blocks, arguments, sources, thread_index);         \
+                exponents[side] = nk_attention_pack_plane_##input_type##_metal_(rows, 0, length, 0, arguments, plane, \
+                                                                                thread_index, simdgroup, partials);   \
+                nk_attention_zero_bytes_metal_(plane, length * arguments.head_bytes, plane_bytes, thread_index);      \
+                nk_attention_zero_sources_##scale_type##_metal_(sources, length, slot, blocks, arguments,             \
+                                                                thread_index);                                        \
+            }                                                                                                         \
+            nk_attention_store_plane_exponents_##scale_type##_metal_(packed, arguments,                               \
+                                                                     plane_exponents + 2 * segment * heads + head,    \
+                                                                     exponents[0], exponents[1], thread_index);       \
+        }                                                                                                             \
+    }                                                                                                                 \
+    kernel void nk_attention_append_##input_type##_##isa##_kernel_(                                                   \
+        constant nk_attention_pack_arguments_metal_t &arguments [[buffer(0)]],                                        \
+        uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],                           \
+        uint thread_index [[thread_index_in_threadgroup]], uint simdgroup [[simdgroup_index_in_threadgroup]]) {       \
+        device uchar const *keys = (device uchar const *)arguments.keys;                                              \
+        device uchar const *values = (device uchar const *)arguments.values;                                          \
+        device uint const *append_counts = (device uint const *)arguments.key_lengths;                                \
+        device uchar *packed = (device uchar *)arguments.packed;                                                      \
+        device uchar const *key_scales = (device uchar const *)arguments.key_scales;                                  \
+        device uchar const *value_scales = (device uchar const *)arguments.value_scales;                              \
+        device uint const *key_offsets = (device uint const *)(packed + 64 + arguments.segments * 8);                 \
+        threadgroup uint partials[16];                                                                                \
+        ulong const heads = arguments.key_value_head_count, blocks = arguments.depth / block_dimensions;              \
+        ulong const plane_exponents = nk_attention_plane_exponents_offset_##scale_type##_metal_(key_offsets,          \
+                                                                                                arguments);           \
+        if (!nk_attention_plane_sources_fit_##scale_type##_metal_(key_offsets, arguments, plane_exponents, blocks))   \
+            return;                                                                                                   \
+        ulong segment_first = 0, rows_before = 0;                                                                     \
+        for (ulong task = arguments.tasks_begin + group; task < arguments.tasks_end; task += groups) {                \
+            ulong length, rows, slot;                                                                                 \
+            ulong const keys_offset = nk_attention_append_task_metal_(append_counts, packed, arguments, task,         \
+                                                                      segment_first, rows_before, length, rows, slot, \
+                                                                      thread_index, simdgroup, partials);             \
+            if (!keys_offset || !nk_attention_scaled_rows_fit_metal_(arguments, rows_before, rows, blocks)) continue; \
+            ulong const segment = task / heads, head = task % heads, plane_bytes = slot * arguments.head_bytes;       \
+            nk_attention_scaled_rows_metal_t const key_rows = {                                                       \
+                keys + rows_before * arguments.key_stride + head * arguments.code_bytes,                              \
+                key_scales + rows_before * arguments.key_scales_stride + head * blocks, arguments.key_stride,         \
+                arguments.key_scales_stride, length};                                                                 \
+            nk_attention_scaled_rows_metal_t const value_rows = {                                                     \
+                values + rows_before * arguments.value_stride + head * arguments.code_bytes,                          \
+                value_scales + rows_before * arguments.value_scales_stride + head * blocks, arguments.value_stride,   \
+                arguments.value_scales_stride, length};                                                               \
+            int exponents[2];                                                                                         \
+            for (ulong side = 0; side != 2; ++side) {                                                                 \
+                ulong const entry = plane_exponents + 2 * segment * heads + side * heads + head;                      \
+                int const stored = nk_attention_stored_exponent_##scale_type##_metal_(packed, entry);                 \
+                nk_attention_scaled_rows_metal_t const plane_rows = nk_attention_plane_rows_##scale_type##_metal_(    \
+                    side ? value_rows : key_rows, length, length + rows, slot, blocks, arguments,                     \
+                    nk_attention_plane_sources_##scale_type##_metal_(packed, plane_exponents, key_offsets, arguments, \
+                                                                     segment, side * heads + head, blocks),           \
+                    thread_index);                                                                                    \
+                exponents[side] = nk_attention_pack_plane_##input_type##_metal_(                                      \
+                    plane_rows, length, length + rows, stored, arguments,                                             \
+                    packed + keys_offset + side * heads * plane_bytes, thread_index, simdgroup, partials);            \
+            }                                                                                                         \
+            threadgroup_barrier(mem_flags::mem_device);                                                               \
+            nk_attention_store_plane_exponents_##scale_type##_metal_(packed, arguments,                               \
+                                                                     plane_exponents + 2 * segment * heads + head,    \
+                                                                     exponents[0], exponents[1], thread_index);       \
+        }                                                                                                             \
+        nk_attention_append_finish_metal_(append_counts, packed, arguments, groups, thread_index, partials);          \
     }
 
 nk_define_attention_pack_metal_(nvfp4, metal, e2m1, 2, 16, ue4m3, f16)

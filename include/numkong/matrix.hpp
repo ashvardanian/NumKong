@@ -316,7 +316,7 @@ class packed_attention {
             shaped = first <= slot_end;
             std::size_t const count = shaped ? (has_lengths ? key_lengths[segment] : slot_end - first) : 0;
             shaped = shaped && count <= slot_end - first && first + count <= keys.extent(0);
-            token_count += count;
+            token_count += shaped ? slot_end - first : 0;
         }
         if (!shaped) return {packed_attention(alloc), status_t::unexpected_dimensions_k};
 

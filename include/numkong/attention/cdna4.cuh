@@ -591,6 +591,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 nk_define_attention_pack_size_simt_(bf16, cdna4, 2)
 nk_define_attention_packed_shape_rocm_(bf16, cdna4)
 nk_define_attention_pack_rocm_(bf16, cdna4, bf16)
+nk_define_attention_append_rocm_(bf16, cdna4, bf16)
 nk_define_attention_packed_simt_(bf16, cdna4, rocm)
 nk_define_attention_backward_rocm_(bf16, cdna4, bf16)
 #endif
@@ -599,6 +600,7 @@ nk_define_attention_backward_rocm_(bf16, cdna4, bf16)
 nk_define_attention_pack_size_simt_(e4m3, cdna4, 1)
 nk_define_attention_packed_shape_rocm_(e4m3, cdna4)
 nk_define_attention_pack_rocm_(e4m3, cdna4, e4m3)
+nk_define_attention_append_rocm_(e4m3, cdna4, e4m3)
 nk_define_attention_packed_simt_(e4m3, cdna4, rocm)
 #endif
 
@@ -606,6 +608,7 @@ nk_define_attention_packed_simt_(e4m3, cdna4, rocm)
 nk_define_attention_pack_size_simt_(i8, cdna4, 1)
 nk_define_attention_packed_shape_rocm_(i8, cdna4)
 nk_define_attention_pack_rocm_(i8, cdna4, i8)
+nk_define_attention_append_rocm_(i8, cdna4, i8)
 nk_define_attention_packed_simt_(i8, cdna4, rocm)
 #endif
 

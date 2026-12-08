@@ -44,6 +44,7 @@ requires-python = ">=3.12"
 
 [project.urls]
 Homepage = "https://github.com/ashvardanian/NumKong"
+Documentation = "https://www.unum.cloud/docs/numkong"
 
 [tool.cibuildwheel]
 # One stable-ABI wheel serves every GIL interpreter; free-threaded ones keep their own.
