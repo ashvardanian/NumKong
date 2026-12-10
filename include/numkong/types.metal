@@ -154,6 +154,18 @@ inline uint nk_e2m1_nibble_to_f32_metal_(uint nibble) {
 /** Widens one UE8M0 scale to F32 bits: 0x00 to zero and 0xFF to a NaN. */
 inline uint nk_ue8m0_to_f32_metal_(uint code) { return (code << 23) | (uint(code == 0xFF) << 22); }
 
+/** Widens one UE4M3 scale to a @c half of value × 2⁻⁸, exactly, subnormals included.
+ *  Its seven value bits shift under the sign, and 0x7F, marked all-ones first, stays a NaN. */
+inline half nk_ue4m3_to_f16_shifted_metal_(uint code) {
+    uint const magnitude = code & 0x7Fu;
+    return as_type<half>(ushort((magnitude | (magnitude == 0x7Fu ? 0xFFu : 0u)) << 7));
+}
+
+/** Widens one UE4M3 scale to F32 bits, exactly, through @c nk_ue4m3_to_f16_shifted_metal_. */
+inline uint nk_ue4m3_to_f32_metal_(uint code) {
+    return as_type<uint>(float(nk_ue4m3_to_f16_shifted_metal_(code)) * 256.0f);
+}
+
 /*  Four codes widened to @c half for the matrix units, each exactly, through the integer decoders:
  *  every E4M3, E3M2, E2M3 and E2M1 value is a normal @c half, and E5M2 is the top byte of one. */
 
@@ -526,7 +538,7 @@ float nk_cross_scaled_dot_metal_(nk_cross_scaled_sum_metal_t state, uint tensor_
  *  multiply. UE4M3 is unsigned, so the top bit is ignored as the serial decoders do. */
 float nk_cross_block_scale_ue4m3_metal_(uchar a, uchar b) {
 #pragma clang fp contract(off) reassociate(off)
-    return as_type<float>(nk_e4m3_to_f32_metal_(a & 0x7F)) * as_type<float>(nk_e4m3_to_f32_metal_(b & 0x7F));
+    return as_type<float>(nk_ue4m3_to_f32_metal_(a)) * as_type<float>(nk_ue4m3_to_f32_metal_(b));
 }
 
 /** The product of the UE8M0 block scale codes @p a and @p b, the MX block scales, as a mantissa

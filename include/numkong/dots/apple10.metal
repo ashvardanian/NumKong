@@ -34,8 +34,6 @@ static_assert(nk_cross_tile_apple10_k == nk_cross_tile_metal_k, "unscaled kernel
 /** Simdgroups of one threadgroup, which every tile's @c matmul2d spans. */
 constant uint nk_cross_simdgroups_apple10_k = 4;
 
-constant uint nk_cross_scaled_tile_apple10_k = 32;
-
 #if __HAVE_INT4B_FORMAT_TYPE__
 using nk_i4_operand_apple10_t = int4b_format;
 using nk_u4_operand_apple10_t = uint4b_format;
@@ -57,10 +55,13 @@ struct nk_cross_shared_apple10_t {
     uint norms[2][nk_cross_tile_apple10_k];
 };
 
+/** Depth of one widened step: 32 keeps a tile's staging at 8 KB, so more tiles stay resident. */
+constant uint nk_cross_widened_step_apple10_k = 32;
+
 /** Threadgroup memory of a widened tile: one step of A and of B as @c half, and the norms. */
 struct nk_cross_widened_shared_apple10_t {
-    alignas(16) half a_stage[nk_cross_tile_apple10_k][nk_cross_tile_apple10_k];
-    alignas(16) half b_stage[nk_cross_tile_apple10_k][nk_cross_tile_apple10_k];
+    alignas(16) half a_stage[nk_cross_tile_apple10_k][nk_cross_widened_step_apple10_k];
+    alignas(16) half b_stage[nk_cross_tile_apple10_k][nk_cross_widened_step_apple10_k];
     uint norms[2][nk_cross_tile_apple10_k];
 };
 
@@ -79,12 +80,13 @@ struct nk_cross_small_int4_shared_apple10_t {
     uint norms[2][32];
 };
 
-/** Threadgroup memory of a block-scaled tile: a block of up to 32 values, the MX block size, of A
- *  and of B as @c half, and the norms. */
-struct nk_cross_scaled_shared_apple10_t {
-    half a_stage[nk_cross_scaled_tile_apple10_k][32];
-    half b_stage[nk_cross_scaled_tile_apple10_k][32];
-    float norms[2][nk_cross_scaled_tile_apple10_k];
+/** Threadgroup memory of an MX tile: one step of A and of B as @c bfloat, the norms, and the
+ *  tile's rebasing. */
+struct nk_cross_rebased_shared_apple10_t {
+    alignas(16) bfloat a_stage[nk_cross_tile_apple10_k][nk_cross_widened_step_apple10_k];
+    alignas(16) bfloat b_stage[nk_cross_tile_apple10_k][nk_cross_widened_step_apple10_k];
+    uint norms[2][nk_cross_tile_apple10_k];
+    nk_cross_rebase_metal_t rebase;
 };
 
 /** The GPU address of norm line @p line of an in-band tile @p side on a side, its rows of A and
@@ -317,6 +319,29 @@ inline uint4 nk_cross_widened_word_apple10_(device uchar const *line, uint first
                                             : nk_tail_load_metal_(bytes, left * 16 / chunk_values);
 }
 
+/** The 16-byte chunk of a widened @p line from @p first_dimension, with @p chunk_values values a
+ *  chunk: whole inside the depth from an aligned address, and a byte at a time across its end or
+ *  from a block-scaled row of unaligned stride, so no load passes a row's bytes; zero past the
+ *  depth or for a null line, which every format widens to +0. */
+inline uint4 nk_cross_widened_chunk_apple10_(device uchar const *line, uint first_dimension, uint depth,
+                                             uint chunk_values) {
+    if (!line || first_dimension >= depth) return uint4(0);
+    device uchar const *bytes = line + first_dimension * 16 / chunk_values;
+    uint const dimensions = min(depth - first_dimension, chunk_values);
+    return dimensions == chunk_values && ((ulong)bytes & 15) == 0
+               ? *(device uint4 const *)bytes
+               : nk_tail_load_metal_(bytes, dimensions * 16 / chunk_values);
+}
+
+/** Line @p line of a tile, A's row for @p operand 0 and B's column otherwise, or null past it. */
+inline device uchar const *nk_cross_widened_line_apple10_(constant nk_cross_arguments_metal_t &arguments,
+                                                          uint first_row, uint first_column, uint operand, uint line) {
+    uint const vector = (operand ? first_column : first_row) + line;
+    if (vector >= (operand ? arguments.column_count : arguments.rows_end)) return nullptr;
+    return operand ? (device uchar const *)arguments.b + vector * arguments.b_stride
+                   : (device uchar const *)arguments.a + vector * arguments.a_stride;
+}
+
 /*  Each dtype's Neural Accelerator tile, beside the threadgroup memory its entries declare.
  *
  *  I8, U8, F16 and BF16 tiles are @b [64,64] tiles of C = A × Bᵀ, with B given row-major as
@@ -466,58 +491,71 @@ void nk_cross_tile_bf16_apple10_(nk_cross_metric_metal_t metric, constant nk_cro
                                           thread_index, lane, nk_cross_simdgroups_apple10_k * 32);
 }
 
+/** Multiplies a tile of sums of shifted halves back by 2 to the power of @p exponent, exactly, as
+ *  every nonzero sum is a normal F32 at least the format's smallest product, then by the F32 of
+ *  bits @p tensor_product through the rounding-once epilogue, subnormal results included. A
+ *  template only over the cooperative tensor type @c matmul2d returns. */
+template <typename tile_type_>
+void nk_cross_unshift_tile_apple10_(thread tile_type_ &tile, int exponent, uint tensor_product) {
+    float const power = as_type<float>(uint(127 + exponent) << 23);
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
+        if (!tile.is_valid_element(index)) continue;
+        float const dot = tile[index] * power;
+        tile[index] = tensor_product == 0x3F800000 ? dot
+                                                   : nk_cross_scaled_dot_metal_({float2(dot, 0), 0}, tensor_product);
+    }
+}
+
 /*  The 8-, 6- and 4-bit float tiles are @b [64,64] tiles over formats @c matmul2d cannot read,
- *  widened to @c half 64 dimensions at a time through staged threadgroup tiles, accumulated in
- *  @c float. Staging zero-pads past the last row, column and dimension, so every step multiplies
- *  full static tiles and @c matmul2d checks no bounds. Each thread widens aligned 4-byte words, and
- *  consecutive threads read consecutive words of one row. */
+ *  widened to @c half 32 dimensions at a time through staged threadgroup tiles, accumulated in
+ *  @c float. Each thread owns one 16-byte chunk of a line for the whole depth and loads the next
+ *  step's chunk while @c matmul2d multiplies the current one. Staging zero-pads past the last row,
+ *  column and dimension, so every step multiplies full static tiles, unchecked by @c matmul2d. */
 
 using nk_cross_shared_e4m3_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_e4m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_e4m3_apple10_t &shared, uint2 group, uint thread_index,
                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint per_value = nk::e4m3_t::dimensions_per_value, chunk_values = nk::e4m3_t::chunk_values;
-    constexpr uint words_per_line = side / 4 / per_value;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
     if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
     if (metric != nk_cross_dot_metal_k)
         nk_cross_row_norms_e4m3_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup,
                                          lane);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_offset];
+    threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_offset];
 
-    constexpr auto descriptor = matmul2d_descriptor(side, side, side, /*transpose_left=*/false,
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, side, side>, tensor_inline>;
-    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
-        b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
-    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += side) {
-        for (uint word = thread_index; word < side * words_per_line; word += threads) {
-            uint const line = word / words_per_line,
-                       first_dimension = depth_start + word % words_per_line * 4 * per_value;
-            uint const row = first_row + line, column = first_column + line;
-            uint4 const a_words = nk_cross_widened_word_apple10_(
-                row < arguments.rows_end ? a + row * arguments.a_stride : nullptr, first_dimension, arguments.depth,
-                per_value, chunk_values);
-            uint4 const b_words = nk_cross_widened_word_apple10_(
-                column < arguments.column_count ? b + column * arguments.b_stride : nullptr, first_dimension,
-                arguments.depth, per_value, chunk_values);
-            threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_dimension - depth_start];
-            threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_dimension - depth_start];
-            for (uint part = 0; part != per_value; ++part)
-                a_quads[part] = nk::e4m3_t::quad(a_words, part), b_quads[part] = nk::e4m3_t::quad(b_words, part);
-        }
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = nk_e4m3x4_to_f16x4_shifted_metal_(a_chunk[quad]),
+            b_quads[quad] = nk_e4m3x4_to_f16x4_shifted_metal_(b_chunk[quad]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks load while `matmul2d` multiplies this one
+        uint const next_offset = depth_start + step + first_offset;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_offset, arguments.depth, chunk_values);
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    nk_cross_unshift_tile_apple10_(tile, 16, 0x3F800000);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -527,45 +565,41 @@ using nk_cross_shared_e5m2_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_e5m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_e5m2_apple10_t &shared, uint2 group, uint thread_index,
                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint per_value = nk::e5m2_t::dimensions_per_value, chunk_values = nk::e5m2_t::chunk_values;
-    constexpr uint words_per_line = side / 4 / per_value;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
     if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
     if (metric != nk_cross_dot_metal_k)
         nk_cross_row_norms_e5m2_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup,
                                          lane);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_offset];
+    threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_offset];
 
-    constexpr auto descriptor = matmul2d_descriptor(side, side, side, /*transpose_left=*/false,
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, side, side>, tensor_inline>;
-    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
-        b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
-    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += side) {
-        for (uint word = thread_index; word < side * words_per_line; word += threads) {
-            uint const line = word / words_per_line,
-                       first_dimension = depth_start + word % words_per_line * 4 * per_value;
-            uint const row = first_row + line, column = first_column + line;
-            uint4 const a_words = nk_cross_widened_word_apple10_(
-                row < arguments.rows_end ? a + row * arguments.a_stride : nullptr, first_dimension, arguments.depth,
-                per_value, chunk_values);
-            uint4 const b_words = nk_cross_widened_word_apple10_(
-                column < arguments.column_count ? b + column * arguments.b_stride : nullptr, first_dimension,
-                arguments.depth, per_value, chunk_values);
-            threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_dimension - depth_start];
-            threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_dimension - depth_start];
-            for (uint part = 0; part != per_value; ++part)
-                a_quads[part] = nk::e5m2_t::quad(a_words, part), b_quads[part] = nk::e5m2_t::quad(b_words, part);
-        }
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = nk::e5m2_t::quad(a_chunk, quad), b_quads[quad] = nk::e5m2_t::quad(b_chunk, quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks load while `matmul2d` multiplies this one
+        uint const next_offset = depth_start + step + first_offset;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_offset, arguments.depth, chunk_values);
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
@@ -578,48 +612,46 @@ using nk_cross_shared_e3m2_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_e3m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_e3m2_apple10_t &shared, uint2 group, uint thread_index,
                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint per_value = nk::e3m2_t::dimensions_per_value, chunk_values = nk::e3m2_t::chunk_values;
-    constexpr uint words_per_line = side / 4 / per_value;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
     if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
     if (metric != nk_cross_dot_metal_k)
         nk_cross_row_norms_e3m2_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup,
                                          lane);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_offset];
+    threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_offset];
 
-    constexpr auto descriptor = matmul2d_descriptor(side, side, side, /*transpose_left=*/false,
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, side, side>, tensor_inline>;
-    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
-        b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
-    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += side) {
-        for (uint word = thread_index; word < side * words_per_line; word += threads) {
-            uint const line = word / words_per_line,
-                       first_dimension = depth_start + word % words_per_line * 4 * per_value;
-            uint const row = first_row + line, column = first_column + line;
-            uint4 const a_words = nk_cross_widened_word_apple10_(
-                row < arguments.rows_end ? a + row * arguments.a_stride : nullptr, first_dimension, arguments.depth,
-                per_value, chunk_values);
-            uint4 const b_words = nk_cross_widened_word_apple10_(
-                column < arguments.column_count ? b + column * arguments.b_stride : nullptr, first_dimension,
-                arguments.depth, per_value, chunk_values);
-            threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_dimension - depth_start];
-            threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_dimension - depth_start];
-            for (uint part = 0; part != per_value; ++part)
-                a_quads[part] = nk::e3m2_t::quad(a_words, part), b_quads[part] = nk::e3m2_t::quad(b_words, part);
-        }
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = nk_e3m2x4_to_f16x4_shifted_metal_(a_chunk[quad]),
+            b_quads[quad] = nk_e3m2x4_to_f16x4_shifted_metal_(b_chunk[quad]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks load while `matmul2d` multiplies this one
+        uint const next_offset = depth_start + step + first_offset;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_offset, arguments.depth, chunk_values);
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    nk_cross_unshift_tile_apple10_(tile, 24, 0x3F800000);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -629,48 +661,46 @@ using nk_cross_shared_e2m3_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_e2m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_e2m3_apple10_t &shared, uint2 group, uint thread_index,
                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint per_value = nk::e2m3_t::dimensions_per_value, chunk_values = nk::e2m3_t::chunk_values;
-    constexpr uint words_per_line = side / 4 / per_value;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
     if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
     if (metric != nk_cross_dot_metal_k)
         nk_cross_row_norms_e2m3_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup,
                                          lane);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_offset];
+    threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_offset];
 
-    constexpr auto descriptor = matmul2d_descriptor(side, side, side, /*transpose_left=*/false,
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, side, side>, tensor_inline>;
-    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
-        b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
-    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += side) {
-        for (uint word = thread_index; word < side * words_per_line; word += threads) {
-            uint const line = word / words_per_line,
-                       first_dimension = depth_start + word % words_per_line * 4 * per_value;
-            uint const row = first_row + line, column = first_column + line;
-            uint4 const a_words = nk_cross_widened_word_apple10_(
-                row < arguments.rows_end ? a + row * arguments.a_stride : nullptr, first_dimension, arguments.depth,
-                per_value, chunk_values);
-            uint4 const b_words = nk_cross_widened_word_apple10_(
-                column < arguments.column_count ? b + column * arguments.b_stride : nullptr, first_dimension,
-                arguments.depth, per_value, chunk_values);
-            threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_dimension - depth_start];
-            threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_dimension - depth_start];
-            for (uint part = 0; part != per_value; ++part)
-                a_quads[part] = nk::e2m3_t::quad(a_words, part), b_quads[part] = nk::e2m3_t::quad(b_words, part);
-        }
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = nk_e2m3x4_to_f16x4_shifted_metal_(a_chunk[quad]),
+            b_quads[quad] = nk_e2m3x4_to_f16x4_shifted_metal_(b_chunk[quad]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks load while `matmul2d` multiplies this one
+        uint const next_offset = depth_start + step + first_offset;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_offset, arguments.depth, chunk_values);
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    nk_cross_unshift_tile_apple10_(tile, 28, 0x3F800000);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
                                 (threadgroup float const *)&shared.norms[0][0]);
@@ -680,51 +710,43 @@ using nk_cross_shared_e2m1_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_e2m1_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_e2m1_apple10_t &shared, uint2 group, uint thread_index,
                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint per_value = nk::e2m1x2_t::dimensions_per_value, chunk_values = nk::e2m1x2_t::chunk_values;
-    constexpr uint words_per_line = side / 4 / per_value;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
+    static_assert(chunk_values == step && 2 * side == nk_cross_simdgroups_apple10_k * 32, "a line per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
     if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
         nk_cross_row_norms_e2m1_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup,
                                          lane);
+    uint const operand = thread_index / side, line = thread_index % side;
+    device uchar const *codes = nk_cross_widened_line_apple10_(arguments, first_row, first_column, operand, line);
+    threadgroup half4 *stage_quads = (threadgroup half4 *)(operand ? shared.b_stage[line] : shared.a_stage[line]);
 
-    constexpr auto descriptor = matmul2d_descriptor(side, side, side, /*transpose_left=*/false,
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, side, side>, tensor_inline>;
-    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, side, side>()),
-        b_tile(&shared.b_stage[0][0], extents<int32_t, side, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
     for (uint16_t index = 0; index < tile.get_capacity(); ++index)
         if (tile.is_valid_element(index)) tile[index] = 0;
 
-    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += side) {
-        for (uint word = thread_index; word < side * words_per_line; word += threads) {
-            uint const line = word / words_per_line,
-                       first_dimension = depth_start + word % words_per_line * 4 * per_value;
-            uint const row = first_row + line, column = first_column + line;
-            uint4 const a_words = nk_cross_widened_word_apple10_(
-                row < arguments.rows_end ? a + row * arguments.a_stride : nullptr, first_dimension, arguments.depth,
-                per_value, chunk_values);
-            uint4 const b_words = nk_cross_widened_word_apple10_(
-                column < arguments.column_count ? b + column * arguments.b_stride : nullptr, first_dimension,
-                arguments.depth, per_value, chunk_values);
-            threadgroup half4 *a_quads = (threadgroup half4 *)&shared.a_stage[line][first_dimension - depth_start];
-            threadgroup half4 *b_quads = (threadgroup half4 *)&shared.b_stage[line][first_dimension - depth_start];
-            for (uint part = 0; part != per_value; ++part)
-                a_quads[part] = nk::e2m1x2_t::quad(a_words, part), b_quads[part] = nk::e2m1x2_t::quad(b_words, part);
-        }
+    uint4 chunk = nk_cross_widened_chunk_apple10_(codes, 0, arguments.depth, chunk_values);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            stage_quads[quad] = nk_e2m1x4_to_f16x4_shifted_metal_(chunk[quad / 2] >> (quad % 2 * 16));
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunk loads while `matmul2d` multiplies this one
+        chunk = nk_cross_widened_chunk_apple10_(codes, depth_start + step, arguments.depth, chunk_values);
         multiply.run(a_tile, b_tile, tile);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    nk_cross_unshift_tile_apple10_(tile, 28, 0x3F800000);
     if (metric != nk_cross_dot_metal_k) threadgroup_barrier(mem_flags::mem_threadgroup);
-    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side,
-                                (threadgroup float const *)&shared.norms[0][0]);
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
 /*  The 4-bit integer tiles, @p side_ on a side, their only template parameter, as @c matmul2d
@@ -879,370 +901,398 @@ void nk_cross_tile_small_u4_apple10_(nk_cross_metric_metal_t metric, constant nk
                                   thread_index, simdgroup, lane);
 }
 
-/** Adds one block's tile of dots into a thread's @p sums, times their UE8M0 block scales. A
- *  template only over the cooperative tensor type @c matmul2d returns. */
-template <typename tile_type_>
-void nk_cross_accumulate_scaled_ue8m0_apple10_(thread tile_type_ &tile, constant nk_cross_arguments_metal_t &arguments,
-                                               uint first_row, uint first_column, uint block,
-                                               thread nk_cross_scaled_sum_metal_t *sums) {
-    device uchar const *a_scales = (device uchar const *)arguments.a_scales;
-    device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
-        if (!tile.is_valid_element(index)) continue;
-        auto const cell = tile.get_multidimensional_index(index);
-        uint const column = first_column + uint(cell[0]), row = first_row + uint(cell[1]);
-        if (row < arguments.rows_end && column < arguments.column_count)
-            nk_cross_scaled_block_add_ue8m0_metal_(sums[index], tile[index],
-                                                   a_scales[row * arguments.a_scales_stride + block],
-                                                   b_scales[column * arguments.b_scales_stride + block]);
-    }
-}
-
-/** Adds one block's tile of dots into a thread's @p sums, their UE4M3 block scales applied as they
- *  staged. A template only over the cooperative tensor type @c matmul2d returns. */
-template <typename tile_type_>
-void nk_cross_accumulate_scaled_ue4m3_apple10_(thread tile_type_ &tile, constant nk_cross_arguments_metal_t &arguments,
-                                               uint first_row, uint first_column,
-                                               thread nk_cross_scaled_sum_metal_t *sums) {
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
-        if (!tile.is_valid_element(index)) continue;
-        auto const cell = tile.get_multidimensional_index(index);
-        uint const column = first_column + uint(cell[0]), row = first_row + uint(cell[1]);
-        if (row < arguments.rows_end && column < arguments.column_count)
-            nk_cross_scaled_block_add_ue4m3_metal_(sums[index], tile[index], 0x38, 0x38);
-    }
-}
-
-/** Stores a thread's scaled @p sums times the tensor scales' @p tensor_product, or their
- *  distances from the tile's flat @p norms, as a template only over the cooperative tensor type
- *  that @c matmul2d returns. */
-template <typename tile_type_>
-void nk_cross_scaled_store_apple10_(nk_cross_metric_metal_t metric, thread tile_type_ &tile,
-                                    constant nk_cross_arguments_metal_t &arguments, uint first_row, uint first_column,
-                                    thread nk_cross_scaled_sum_metal_t const *sums, uint tensor_product,
-                                    threadgroup float const *norms) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k;
-    device uint *c = (device uint *)arguments.c;
+/** Turns a tile's rebased sums into dots in place, as @c nk_cross_rebased_dot_ue8m0_metal_ finds
+ *  each, past the matrix and below a Gram matrix's diagonal left as they are. A template over the
+ *  element type and the cooperative tensor type @c matmul2d returns. */
+template <typename element_type_, typename tile_type_>
+void nk_cross_rebased_dots_apple10_(thread tile_type_ &tile, constant nk_cross_arguments_metal_t &arguments,
+                                    threadgroup nk_cross_rebase_metal_t const &rebase, uint first_row,
+                                    uint first_column, uint tensor_product) {
     for (uint16_t index = 0; index < tile.get_capacity(); ++index) {
         if (!tile.is_valid_element(index)) continue;
         auto const cell = tile.get_multidimensional_index(index);
         uint const column = first_column + uint(cell[0]), row = first_row + uint(cell[1]);
         if (row >= arguments.rows_end || column >= arguments.column_count || (arguments.upper_triangle && column < row))
             continue;
-        c[row * arguments.c_stride + column] = nk_cross_output_f32_metal_(
-            metric, nk_cross_cell_metal_(arguments, row, column),
-            nk_cross_scaled_dot_metal_(sums[index], tensor_product), norms[row - first_row],
-            norms[side + column - first_column]);
+        tile[index] = nk_cross_rebased_dot_ue8m0_metal_<element_type_>(arguments, rebase, first_row, first_column, row,
+                                                                       column, tile[index], tensor_product);
     }
 }
 
-/*  Each block-scaled dtype's @b [32,32] tile, a block at a time; a distance tile's norms run
- *  sequentially per row, after the diagonal exit. */
+/*  Each MX tile is its element format's tile with every code times its UE8M0 scale relative to its
+ *  line's base as it stages, as @c bfloat: those values and their products are exact while a row
+ *  and a column spread at most 141 binades together, so @c matmul2d sums the whole depth into one
+ *  tile, zeroed once and drained once. Codes widen through the shifted @c half decoders, whose
+ *  power of two folds into the scale, and each 32-deep step is one block, so a line reads one scale
+ *  per step. The next step's codes and scales load while @c matmul2d multiplies the current one.
+ *  The epilogue applies both bases, and cells past the window take exact block sums. */
 
-using nk_cross_shared_mxfp8e4m3_apple10_t = nk_cross_scaled_shared_apple10_t;
+using nk_cross_shared_mxfp8e4m3_apple10_t = nk_cross_rebased_shared_apple10_t;
 void nk_cross_tile_mxfp8e4m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                       threadgroup nk_cross_shared_mxfp8e4m3_apple10_t &shared, uint2 group,
                                       uint thread_index, uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 32;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint chunk_values = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
+    static_assert(step == block_dimensions, "a line reads one block scale per step");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_mxfp8e4m3_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                               &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_mxfp8e4m3_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, thread_index, shared.rebase);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    device uchar const *a_scales =
+        a_line ? (device uchar const *)arguments.a_scales + (first_row + line) * arguments.a_scales_stride : nullptr;
+    device uchar const *b_scales =
+        b_line ? (device uchar const *)arguments.b_scales + (first_column + line) * arguments.b_scales_stride : nullptr;
+    // The decoders' powers of two fold into the relative scales
+    int const a_base = shared.rebase.bases[0][line] - 8, b_base = shared.rebase.bases[1][line] - 8;
+    threadgroup bfloat4 *a_quads = (threadgroup bfloat4 *)&shared.a_stage[line][first_offset];
+    threadgroup bfloat4 *b_quads = (threadgroup bfloat4 *)&shared.b_stage[line][first_offset];
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] = row < arguments.rows_end
-                                        ? half(nk_e4m3_load_f32_metal_(a + row * arguments.a_stride, dimension))
-                                        : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e4m3_load_f32_metal_(b + column * arguments.b_stride, dimension))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    uchar a_code = a_scales ? a_scales[0] : 0, b_code = b_scales ? b_scales[0] : 0;
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        float const a_scale = nk_relative_ue8m0_to_f32_metal_(a_code, a_base);
+        float const b_scale = nk_relative_ue8m0_to_f32_metal_(b_code, b_base);
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = bfloat4(float4(nk_e4m3x4_to_f16x4_shifted_metal_(a_chunk[quad])) * a_scale),
+            b_quads[quad] = bfloat4(float4(nk_e4m3x4_to_f16x4_shifted_metal_(b_chunk[quad])) * b_scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks and scales load while `matmul2d` multiplies this one
+        uint const next_start = depth_start + step;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_start + first_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_start + first_offset, arguments.depth, chunk_values);
+        a_code = a_scales && next_start < arguments.depth ? a_scales[next_start / block_dimensions] : 0;
+        b_code = b_scales && next_start < arguments.depth ? b_scales[next_start / block_dimensions] : 0;
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue8m0_apple10_(tile, arguments, first_row, first_column, block, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_rebased_dots_apple10_<nk::e4m3_t>(tile, arguments, shared.rebase, first_row, first_column,
+                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_mxfp8e5m2_apple10_t = nk_cross_scaled_shared_apple10_t;
+using nk_cross_shared_mxfp8e5m2_apple10_t = nk_cross_rebased_shared_apple10_t;
 void nk_cross_tile_mxfp8e5m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                       threadgroup nk_cross_shared_mxfp8e5m2_apple10_t &shared, uint2 group,
                                       uint thread_index, uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 32;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint chunk_values = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
+    static_assert(step == block_dimensions, "a line reads one block scale per step");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_mxfp8e5m2_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                               &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_mxfp8e5m2_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, thread_index, shared.rebase);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    device uchar const *a_scales =
+        a_line ? (device uchar const *)arguments.a_scales + (first_row + line) * arguments.a_scales_stride : nullptr;
+    device uchar const *b_scales =
+        b_line ? (device uchar const *)arguments.b_scales + (first_column + line) * arguments.b_scales_stride : nullptr;
+    // The decoders' powers of two fold into the relative scales
+    int const a_base = shared.rebase.bases[0][line] - 0, b_base = shared.rebase.bases[1][line] - 0;
+    threadgroup bfloat4 *a_quads = (threadgroup bfloat4 *)&shared.a_stage[line][first_offset];
+    threadgroup bfloat4 *b_quads = (threadgroup bfloat4 *)&shared.b_stage[line][first_offset];
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] = row < arguments.rows_end
-                                        ? half(nk_e5m2_load_f32_metal_(a + row * arguments.a_stride, dimension))
-                                        : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e5m2_load_f32_metal_(b + column * arguments.b_stride, dimension))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    uchar a_code = a_scales ? a_scales[0] : 0, b_code = b_scales ? b_scales[0] : 0;
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        float const a_scale = nk_relative_ue8m0_to_f32_metal_(a_code, a_base);
+        float const b_scale = nk_relative_ue8m0_to_f32_metal_(b_code, b_base);
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = bfloat4(float4(nk::e5m2_t::quad(a_chunk, quad)) * a_scale),
+            b_quads[quad] = bfloat4(float4(nk::e5m2_t::quad(b_chunk, quad)) * b_scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks and scales load while `matmul2d` multiplies this one
+        uint const next_start = depth_start + step;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_start + first_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_start + first_offset, arguments.depth, chunk_values);
+        a_code = a_scales && next_start < arguments.depth ? a_scales[next_start / block_dimensions] : 0;
+        b_code = b_scales && next_start < arguments.depth ? b_scales[next_start / block_dimensions] : 0;
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue8m0_apple10_(tile, arguments, first_row, first_column, block, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_rebased_dots_apple10_<nk::e5m2_t>(tile, arguments, shared.rebase, first_row, first_column,
+                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_mxfp6e2m3_apple10_t = nk_cross_scaled_shared_apple10_t;
+using nk_cross_shared_mxfp6e2m3_apple10_t = nk_cross_rebased_shared_apple10_t;
 void nk_cross_tile_mxfp6e2m3_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                       threadgroup nk_cross_shared_mxfp6e2m3_apple10_t &shared, uint2 group,
                                       uint thread_index, uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 32;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint chunk_values = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
+    static_assert(step == block_dimensions, "a line reads one block scale per step");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_mxfp6e2m3_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                               &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_mxfp6e2m3_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, thread_index, shared.rebase);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    device uchar const *a_scales =
+        a_line ? (device uchar const *)arguments.a_scales + (first_row + line) * arguments.a_scales_stride : nullptr;
+    device uchar const *b_scales =
+        b_line ? (device uchar const *)arguments.b_scales + (first_column + line) * arguments.b_scales_stride : nullptr;
+    // The decoders' powers of two fold into the relative scales
+    int const a_base = shared.rebase.bases[0][line] - 14, b_base = shared.rebase.bases[1][line] - 14;
+    threadgroup bfloat4 *a_quads = (threadgroup bfloat4 *)&shared.a_stage[line][first_offset];
+    threadgroup bfloat4 *b_quads = (threadgroup bfloat4 *)&shared.b_stage[line][first_offset];
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] = row < arguments.rows_end
-                                        ? half(nk_e2m3_load_f32_metal_(a + row * arguments.a_stride, dimension))
-                                        : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e2m3_load_f32_metal_(b + column * arguments.b_stride, dimension))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    uchar a_code = a_scales ? a_scales[0] : 0, b_code = b_scales ? b_scales[0] : 0;
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        float const a_scale = nk_relative_ue8m0_to_f32_metal_(a_code, a_base);
+        float const b_scale = nk_relative_ue8m0_to_f32_metal_(b_code, b_base);
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = bfloat4(float4(nk_e2m3x4_to_f16x4_shifted_metal_(a_chunk[quad])) * a_scale),
+            b_quads[quad] = bfloat4(float4(nk_e2m3x4_to_f16x4_shifted_metal_(b_chunk[quad])) * b_scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks and scales load while `matmul2d` multiplies this one
+        uint const next_start = depth_start + step;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_start + first_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_start + first_offset, arguments.depth, chunk_values);
+        a_code = a_scales && next_start < arguments.depth ? a_scales[next_start / block_dimensions] : 0;
+        b_code = b_scales && next_start < arguments.depth ? b_scales[next_start / block_dimensions] : 0;
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue8m0_apple10_(tile, arguments, first_row, first_column, block, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_rebased_dots_apple10_<nk::e2m3_t>(tile, arguments, shared.rebase, first_row, first_column,
+                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_mxfp6e3m2_apple10_t = nk_cross_scaled_shared_apple10_t;
+using nk_cross_shared_mxfp6e3m2_apple10_t = nk_cross_rebased_shared_apple10_t;
 void nk_cross_tile_mxfp6e3m2_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                       threadgroup nk_cross_shared_mxfp6e3m2_apple10_t &shared, uint2 group,
                                       uint thread_index, uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 32;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint chunk_values = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_values;
+    static_assert(side * chunks_per_line == nk_cross_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
+    static_assert(step == block_dimensions, "a line reads one block scale per step");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_mxfp6e3m2_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                               &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_mxfp6e3m2_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, thread_index, shared.rebase);
+    uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
+    device uchar const *a_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 0, line);
+    device uchar const *b_line = nk_cross_widened_line_apple10_(arguments, first_row, first_column, 1, line);
+    device uchar const *a_scales =
+        a_line ? (device uchar const *)arguments.a_scales + (first_row + line) * arguments.a_scales_stride : nullptr;
+    device uchar const *b_scales =
+        b_line ? (device uchar const *)arguments.b_scales + (first_column + line) * arguments.b_scales_stride : nullptr;
+    // The decoders' powers of two fold into the relative scales
+    int const a_base = shared.rebase.bases[0][line] - 12, b_base = shared.rebase.bases[1][line] - 12;
+    threadgroup bfloat4 *a_quads = (threadgroup bfloat4 *)&shared.a_stage[line][first_offset];
+    threadgroup bfloat4 *b_quads = (threadgroup bfloat4 *)&shared.b_stage[line][first_offset];
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] = row < arguments.rows_end
-                                        ? half(nk_e3m2_load_f32_metal_(a + row * arguments.a_stride, dimension))
-                                        : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e3m2_load_f32_metal_(b + column * arguments.b_stride, dimension))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 a_chunk = nk_cross_widened_chunk_apple10_(a_line, first_offset, arguments.depth, chunk_values);
+    uint4 b_chunk = nk_cross_widened_chunk_apple10_(b_line, first_offset, arguments.depth, chunk_values);
+    uchar a_code = a_scales ? a_scales[0] : 0, b_code = b_scales ? b_scales[0] : 0;
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        float const a_scale = nk_relative_ue8m0_to_f32_metal_(a_code, a_base);
+        float const b_scale = nk_relative_ue8m0_to_f32_metal_(b_code, b_base);
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            a_quads[quad] = bfloat4(float4(nk_e3m2x4_to_f16x4_shifted_metal_(a_chunk[quad])) * a_scale),
+            b_quads[quad] = bfloat4(float4(nk_e3m2x4_to_f16x4_shifted_metal_(b_chunk[quad])) * b_scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunks and scales load while `matmul2d` multiplies this one
+        uint const next_start = depth_start + step;
+        a_chunk = nk_cross_widened_chunk_apple10_(a_line, next_start + first_offset, arguments.depth, chunk_values);
+        b_chunk = nk_cross_widened_chunk_apple10_(b_line, next_start + first_offset, arguments.depth, chunk_values);
+        a_code = a_scales && next_start < arguments.depth ? a_scales[next_start / block_dimensions] : 0;
+        b_code = b_scales && next_start < arguments.depth ? b_scales[next_start / block_dimensions] : 0;
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue8m0_apple10_(tile, arguments, first_row, first_column, block, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_rebased_dots_apple10_<nk::e3m2_t>(tile, arguments, shared.rebase, first_row, first_column,
+                                               nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_mxfp4_apple10_t = nk_cross_scaled_shared_apple10_t;
+using nk_cross_shared_mxfp4_apple10_t = nk_cross_rebased_shared_apple10_t;
 void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                   threadgroup nk_cross_shared_mxfp4_apple10_t &shared, uint2 group, uint thread_index,
                                   uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 32;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
+    static_assert(chunk_values == step && 2 * side == nk_cross_simdgroups_apple10_k * 32, "a line per thread");
+    static_assert(step == block_dimensions, "a line reads one block scale per step");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_mxfp4_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                           &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_mxfp4_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, thread_index, shared.rebase);
+    uint const operand = thread_index / side, line = thread_index % side;
+    device uchar const *codes = nk_cross_widened_line_apple10_(arguments, first_row, first_column, operand, line);
+    uint const vector = (operand ? first_column : first_row) + line;
+    device uchar const *scales = !codes ? nullptr
+                                 : operand
+                                     ? (device uchar const *)arguments.b_scales + vector * arguments.b_scales_stride
+                                     : (device uchar const *)arguments.a_scales + vector * arguments.a_scales_stride;
+    // The decoder's 2⁻¹⁴ folds into the relative scales
+    int const base = shared.rebase.bases[operand][line] - 14;
+    threadgroup bfloat4 *stage_quads = (threadgroup bfloat4 *)(operand ? shared.b_stage[line] : shared.a_stage[line]);
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] = row < arguments.rows_end
-                                        ? half(nk_e2m1_load_f32_metal_(a + row * arguments.a_stride, dimension))
-                                        : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e2m1_load_f32_metal_(b + column * arguments.b_stride, dimension))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 chunk = nk_cross_widened_chunk_apple10_(codes, 0, arguments.depth, chunk_values);
+    uchar code = scales ? scales[0] : 0;
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        float const scale = nk_relative_ue8m0_to_f32_metal_(code, base);
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            stage_quads[quad] = bfloat4(float4(nk_e2m1x4_to_f16x4_shifted_metal_(chunk[quad / 2] >> (quad % 2 * 16))) *
+                                        scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunk and scale load while `matmul2d` multiplies this one
+        uint const next_start = depth_start + step;
+        chunk = nk_cross_widened_chunk_apple10_(codes, next_start, arguments.depth, chunk_values);
+        code = scales && next_start < arguments.depth ? scales[next_start / block_dimensions] : 0;
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue8m0_apple10_(tile, arguments, first_row, first_column, block, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_rebased_dots_apple10_<nk::e2m1x2_t>(tile, arguments, shared.rebase, first_row, first_column,
+                                                 nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_nvfp4_apple10_t = nk_cross_scaled_shared_apple10_t;
+/*  The NVFP4 tile is the E2M1 one with each shifted code times its UE4M3 block scale as it stages:
+ *  those halves are the exact products times 2⁻¹⁴, multiples of 2⁻²⁴, and their products exact in
+ *  @c float, so @c matmul2d sums the whole depth into one tile, zeroed once and drained once, and
+ *  only the sums round. Each block's scale decodes once per step. */
+
+using nk_cross_shared_nvfp4_apple10_t = nk_cross_widened_shared_apple10_t;
 void nk_cross_tile_nvfp4_apple10_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                   threadgroup nk_cross_shared_nvfp4_apple10_t &shared, uint2 group, uint thread_index,
                                   uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_scaled_tile_apple10_k, threads = nk_cross_simdgroups_apple10_k * 32;
-    constexpr uint block_dimensions = 16;
+    constexpr uint side = nk_cross_tile_apple10_k, step = nk_cross_widened_step_apple10_k;
+    constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
+    static_assert(chunk_values == step && 2 * side == nk_cross_simdgroups_apple10_k * 32, "a line per thread");
     uint const first_row = arguments.rows_begin + group.y * side, first_column = group.x * side;
-    if (arguments.upper_triangle && first_column + side <= first_row) return;
-    device uchar const *a = (device uchar const *)arguments.a;
-    device uchar const *b = (device uchar const *)arguments.b;
-    device uchar const *a_scales = (device uchar const *)arguments.a_scales;
-    device uchar const *b_scales = (device uchar const *)arguments.b_scales;
+    if (arguments.upper_triangle && first_column + side <= first_row) return; // below the diagonal, group-uniform
     float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
-    threadgroup half(*a_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.a_stage;
-    threadgroup half(*b_stage)[block_dimensions] = (threadgroup half(*)[block_dimensions])shared.b_stage;
+    threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     if (metric != nk_cross_dot_metal_k)
-        nk_cross_scaled_norms_nvfp4_metal_(arguments, group, thread_index, a_tensor, b_tensor, side,
-                                           &shared.norms[0][0]);
-    constexpr auto descriptor = matmul2d_descriptor(side, side, block_dimensions, /*transpose_left=*/false,
+        nk_cross_scaled_norms_nvfp4_metal_(arguments, group, thread_index, a_tensor, b_tensor, side, norms);
+    uint const operand = thread_index / side, line = thread_index % side;
+    device uchar const *codes = nk_cross_widened_line_apple10_(arguments, first_row, first_column, operand, line);
+    uint const vector = (operand ? first_column : first_row) + line;
+    device uchar const *scales = !codes ? nullptr
+                                 : operand
+                                     ? (device uchar const *)arguments.b_scales + vector * arguments.b_scales_stride
+                                     : (device uchar const *)arguments.a_scales + vector * arguments.a_scales_stride;
+    threadgroup half4 *stage_quads = (threadgroup half4 *)(operand ? shared.b_stage[line] : shared.a_stage[line]);
+
+    constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_cross_simdgroups_apple10_k>> multiply;
-    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, block_dimensions, side>, tensor_inline>;
-    stage_tensor_t a_tile(&a_stage[0][0], extents<int32_t, block_dimensions, side>()),
-        b_tile(&b_stage[0][0], extents<int32_t, block_dimensions, side>());
+    using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
+    stage_tensor_t a_tile(&shared.a_stage[0][0], extents<int32_t, step, side>()),
+        b_tile(&shared.b_stage[0][0], extents<int32_t, step, side>());
     auto tile = multiply.template get_destination_cooperative_tensor<decltype(a_tile), decltype(b_tile), float>();
-    nk_cross_scaled_sum_metal_t sums[side * side / threads];
-    for (uint16_t index = 0; index < tile.get_capacity(); ++index) sums[index] = {float2(0), 0};
-    for (uint block = 0; block != arguments.depth / block_dimensions; ++block) {
-        for (uint cell = thread_index; cell < side * block_dimensions; cell += threads) {
-            uint const line = cell / block_dimensions, offset = cell % block_dimensions;
-            uint const row = first_row + line, column = first_column + line;
-            uint const dimension = block * block_dimensions + offset;
-            a_stage[line][offset] =
-                row < arguments.rows_end
-                    ? half(nk_e2m1_load_f32_metal_(a + row * arguments.a_stride, dimension)) *
-                          half(as_type<float>(nk_e4m3_to_f32_metal_(a_scales[row * arguments.a_scales_stride + block])))
-                    : half(0);
-            b_stage[line][offset] = column < arguments.column_count
-                                        ? half(nk_e2m1_load_f32_metal_(b + column * arguments.b_stride, dimension)) *
-                                              half(as_type<float>(nk_e4m3_to_f32_metal_(
-                                                  b_scales[column * arguments.b_scales_stride + block])))
-                                        : half(0);
-        }
-        for (uint16_t index = 0; index < tile.get_capacity(); ++index)
-            if (tile.is_valid_element(index)) tile[index] = 0;
+    for (uint16_t index = 0; index < tile.get_capacity(); ++index)
+        if (tile.is_valid_element(index)) tile[index] = 0;
+
+    uint4 chunk = nk_cross_widened_chunk_apple10_(codes, 0, arguments.depth, chunk_values);
+    uint scale_pair = nk_cross_scale_pair_ue4m3_metal_(scales, 0, arguments.depth);
+    for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
+        half const first_scale = half(as_type<float>(nk_ue4m3_to_f32_metal_(scale_pair & 0xFFu)));
+        half const second_scale = half(as_type<float>(nk_ue4m3_to_f32_metal_(scale_pair >> 8)));
+        for (uint quad = 0; quad != chunk_values / 4; ++quad)
+            stage_quads[quad] = nk_e2m1x4_to_f16x4_shifted_metal_(chunk[quad / 2] >> (quad % 2 * 16)) *
+                                (quad < 4 ? first_scale : second_scale);
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // The next step's chunk loads while `matmul2d` multiplies this one
+        chunk = nk_cross_widened_chunk_apple10_(codes, depth_start + step, arguments.depth, chunk_values);
+        scale_pair = nk_cross_scale_pair_ue4m3_metal_(scales, depth_start + step, arguments.depth);
         multiply.run(a_tile, b_tile, tile);
-        nk_cross_accumulate_scaled_ue4m3_apple10_(tile, arguments, first_row, first_column, sums);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    nk_cross_scaled_store_apple10_(metric, tile, arguments, first_row, first_column, sums,
-                                   nk_cross_tensor_product_metal_(a_tensor, b_tensor), &shared.norms[0][0]);
+    nk_cross_unshift_tile_apple10_(tile, 28, nk_cross_tensor_product_metal_(a_tensor, b_tensor));
+    nk_cross_store_f32_apple10_(metric, tile, arguments, first_row, first_column, side, norms);
 }
 
 #pragma region Kernels

@@ -155,24 +155,36 @@ nk_define_cross_tma_blackwell_(euclidean, u4, blackwell, u4x2, u4x2, f32, /*dept
 nk_define_cross_tma_blackwell_(angular, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_MXFP4
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_tma_blackwell_(angular, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_MXFP8E4M3
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_tma_blackwell_(angular, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-#if NUMKONG_DTYPE_MXFP8E5M2
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_tma_blackwell_(angular, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_tma_blackwell_(angular, mxfp6e2m3, blackwell, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_cross_tma_blackwell_(euclidean, mxfp6e2m3, blackwell, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_tma_blackwell_(angular, mxfp6e3m2, blackwell, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_cross_tma_blackwell_(euclidean, mxfp6e3m2, blackwell, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
 

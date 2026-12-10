@@ -32,7 +32,7 @@
 
 #include <cuda.h> // `CUtensorMap`, `cuTensorMapEncodeTiled`
 
-#include "numkong/dots/ada.cuh" // `nk_f6x4_to_f8x4_ada_`
+#include "numkong/dots/ada.cuh" // `nk_e2m3x4_to_e4m3x4_ada_`, `nk_e3m2x4_to_e5m2x4_ada_`
 #include "numkong/dots/ampere.cuh"
 
 #if defined(__cplusplus)
@@ -604,6 +604,19 @@ NUMKONG_DEVICE nk_f32_t nk_dot_f16x2_blackwell_(nk_u32_t a, nk_u32_t b, nk_f32_t
     return sum;
 }
 
+/** The two E2M1 codes of the low byte of @p codes as an F16 pair, the low nibble in the low half,
+ *  through @c cvt.rn.f16x2.e2m1x2 of the 10.x and 12.x families; @c cvt.u8.u32 truncates, so the
+ *  caller passes a shifted word unmasked. */
+NUMKONG_DEVICE nk_u32_t nk_e2m1x2_to_f16x2_blackwell_(nk_u32_t codes) {
+    nk_u32_t halves;
+    asm("{\n.reg .b8 pair;\n"    //
+        "cvt.u8.u32 pair, %1;\n" //
+        "cvt.rn.f16x2.e2m1x2 %0, pair;\n}\n"
+        : "=r"(halves)
+        : "r"(codes));
+    return halves;
+}
+
 #pragma endregion Instructions
 
 #pragma region Descriptors
@@ -938,8 +951,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, u
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e3m2_blackwell_(words, integer_sum, &slab_sum);
-        bytes.x = nk_f6x4_to_f8x4_ada_(words[0]), bytes.y = nk_f6x4_to_f8x4_ada_(words[1]),
-        bytes.z = nk_f6x4_to_f8x4_ada_(words[2]), bytes.w = nk_f6x4_to_f8x4_ada_(words[3]);
+        bytes.x = nk_e3m2x4_to_e5m2x4_ada_(words[0]), bytes.y = nk_e3m2x4_to_e5m2x4_ada_(words[1]),
+        bytes.z = nk_e3m2x4_to_e5m2x4_ada_(words[2]), bytes.w = nk_e3m2x4_to_e5m2x4_ada_(words[3]);
         *address = bytes;
     }
     if (slab_sum != 0) *real_sum += slab_sum;
@@ -954,8 +967,8 @@ NUMKONG_DEVICE void nk_cross_stage_row_e2m3_blackwell_(unsigned char *operand, u
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e2m3_blackwell_(words, integer_sum, &slab_sum);
-        bytes.x = nk_f6x4_to_f8x4_ada_(words[0]), bytes.y = nk_f6x4_to_f8x4_ada_(words[1]),
-        bytes.z = nk_f6x4_to_f8x4_ada_(words[2]), bytes.w = nk_f6x4_to_f8x4_ada_(words[3]);
+        bytes.x = nk_e2m3x4_to_e4m3x4_ada_(words[0]), bytes.y = nk_e2m3x4_to_e4m3x4_ada_(words[1]),
+        bytes.z = nk_e2m3x4_to_e4m3x4_ada_(words[2]), bytes.w = nk_e2m3x4_to_e4m3x4_ada_(words[3]);
         *address = bytes;
     }
     if (slab_sum != 0) *real_sum += slab_sum;
@@ -1155,6 +1168,13 @@ NUMKONG_DEVICE void nk_cross_copy_scales_pair_blackwell_(nk_u32_t scales, nk_u32
             scales + 16 + 4 * atom, nk_smem_descriptor_blackwell_(atoms + 512 * (atom_count + atom), 0, 128, 128));
 }
 
+/** @p sum plus the squares of the two F16 values of @p halves , low first. */
+NUMKONG_DEVICE nk_f32_t nk_f16x2_squares_add_blackwell_(nk_f32_t sum, nk_u32_t halves) {
+    float2 const values = __half22float2(*(__half2 const *)&halves);
+    sum += values.x * values.x;
+    return sum + values.y * values.y;
+}
+
 /** Adds the squares of the first @p blocks blocks of staged 128-byte nvfp4 row @p tile_row of
  *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
  *  chunks through the swizzle. */
@@ -1164,10 +1184,18 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_nvfp4_blackwell_(unsigned char con
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
-        for (unsigned element = block * 16; element != (block + 1) * 16; ++element) {
-            unsigned char const *bytes = operand + nk_swizzled_offset_simt_(tile_row, element / 32 * 16, 128);
-            nk_f32_t const value = nk_e2m1_load_f32_simt_(bytes, element % 32);
-            block_sum += value * value;
+        // A block's 16 codes are half a 16-byte chunk
+        uint2 const codes = *(uint2 const *)(operand + nk_swizzled_offset_simt_(tile_row, block / 2 * 16, 128) +
+                                             block % 2 * 8);
+        nk_u32_t const words[2] = {codes.x, codes.y};
+#pragma unroll 2
+        for (unsigned word = 0; word != 2; ++word) {
+            nk_u32_t halves[4];
+            nk_e2m1x4_to_f16x4_ampere_(words[word], &halves[0], &halves[1]);
+            nk_e2m1x4_to_f16x4_ampere_(words[word] >> 16, &halves[2], &halves[3]);
+#pragma unroll 4
+            for (unsigned pair = 0; pair != 4; ++pair)
+                block_sum = nk_f16x2_squares_add_blackwell_(block_sum, halves[pair]);
         }
         nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue4m3_k);
         slab_sum += block_sum * scale * scale;
@@ -1184,10 +1212,16 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp4_blackwell_(unsigned char con
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
-        for (unsigned element = block * 32; element != (block + 1) * 32; ++element) {
-            unsigned char const *bytes = operand + nk_swizzled_offset_simt_(tile_row, element / 32 * 16, 128);
-            nk_f32_t const value = nk_e2m1_load_f32_simt_(bytes, element % 32);
-            block_sum += value * value;
+        uint4 const codes = *(uint4 const *)(operand + nk_swizzled_offset_simt_(tile_row, block * 16, 128));
+        nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
+#pragma unroll 4
+        for (unsigned word = 0; word != 4; ++word) {
+            nk_u32_t halves[4];
+            nk_e2m1x4_to_f16x4_ampere_(words[word], &halves[0], &halves[1]);
+            nk_e2m1x4_to_f16x4_ampere_(words[word] >> 16, &halves[2], &halves[3]);
+#pragma unroll 4
+            for (unsigned pair = 0; pair != 4; ++pair)
+                block_sum = nk_f16x2_squares_add_blackwell_(block_sum, halves[pair]);
         }
         nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue8m0_k);
         slab_sum += block_sum * scale * scale;
@@ -1204,10 +1238,17 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(unsigned char
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
-        for (unsigned element = block * 32; element != (block + 1) * 32; ++element) {
-            unsigned char const *bytes = operand + nk_swizzled_offset_simt_(tile_row, element / 16 * 16, 128);
-            nk_f32_t const value = nk_e4m3_load_f32_simt_(bytes, element % 16);
-            block_sum += value * value;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            uint4 const codes = *(uint4 const *)(operand +
+                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word) {
+                nk_u32_t const low = nk_e4m3x2_to_f16x2_ada_((unsigned short)words[word]);
+                nk_u32_t const high = nk_e4m3x2_to_f16x2_ada_((unsigned short)(words[word] >> 16));
+                block_sum = nk_f16x2_squares_add_blackwell_(nk_f16x2_squares_add_blackwell_(block_sum, low), high);
+            }
         }
         nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue8m0_k);
         slab_sum += block_sum * scale * scale;
@@ -1224,13 +1265,76 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e5m2_blackwell_(unsigned char
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
-        for (unsigned element = block * 32; element != (block + 1) * 32; ++element) {
-            unsigned char const *bytes = operand + nk_swizzled_offset_simt_(tile_row, element / 16 * 16, 128);
-            nk_f32_t const value = nk_e5m2_load_f32_simt_(bytes, element % 16);
-            block_sum += value * value;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            uint4 const codes = *(uint4 const *)(operand +
+                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word) {
+                nk_u32_t low, high;
+                nk_e5m2x4_to_f16x4_ampere_(words[word], &low, &high);
+                block_sum = nk_f16x2_squares_add_blackwell_(nk_f16x2_squares_add_blackwell_(block_sum, low), high);
+            }
         }
         nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue8m0_k);
         slab_sum += block_sum * scale * scale;
+    }
+    *real_sum += slab_sum;
+}
+
+/** Adds the squares of the first @p blocks blocks of staged 128-byte mxfp6e2m3 row @p tile_row of
+ *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
+ *  chunks through the swizzle. */
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp6e2m3_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                                   nk_byte_t const *scales, nk_size_t blocks,
+                                                                   nk_f32_t *real_sum) {
+    nk_f32_t slab_sum = 0;
+    for (unsigned block = 0; block < blocks; ++block) {
+        nk_f32_t block_sum = 0;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            uint4 const codes = *(uint4 const *)(operand +
+                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word) {
+                nk_u32_t low, high;
+                nk_e2m3x4_to_f16x4_ampere_(words[word], &low, &high);
+                block_sum = nk_f16x2_squares_add_blackwell_(nk_f16x2_squares_add_blackwell_(block_sum, low), high);
+            }
+        }
+        // The F16 decode is E2M3 times 2⁻¹⁴, so squares are 2⁻²⁸ of the true ones
+        nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue8m0_k);
+        slab_sum += block_sum * 268435456.0f * scale * scale;
+    }
+    *real_sum += slab_sum;
+}
+
+/** Adds the squares of the first @p blocks blocks of staged 128-byte mxfp6e3m2 row @p tile_row of
+ *  @p operand, each block's times its scale squared, from the slab's @p scales, reading the 16-byte
+ *  chunks through the swizzle. */
+NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp6e3m2_blackwell_(nk_byte_t const *operand, unsigned tile_row,
+                                                                   nk_byte_t const *scales, nk_size_t blocks,
+                                                                   nk_f32_t *real_sum) {
+    nk_f32_t slab_sum = 0;
+    for (unsigned block = 0; block < blocks; ++block) {
+        nk_f32_t block_sum = 0;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            uint4 const codes = *(uint4 const *)(operand +
+                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
+#pragma unroll 4
+            for (unsigned word = 0; word != 4; ++word) {
+                nk_u32_t low, high;
+                nk_e3m2x4_to_f16x4_ampere_(words[word], &low, &high);
+                block_sum = nk_f16x2_squares_add_blackwell_(nk_f16x2_squares_add_blackwell_(block_sum, low), high);
+            }
+        }
+        // The F16 decode is E3M2 times 2⁻¹², so squares are 2⁻²⁴ of the true ones
+        nk_f32_t const scale = nk_block_scaled_decode_scale_serial_(scales[block], nk_ue8m0_k);
+        slab_sum += block_sum * 16777216.0f * scale * scale;
     }
     *real_sum += slab_sum;
 }
@@ -1244,6 +1348,40 @@ NUMKONG_DEVICE void nk_cross_zero_unscaled_blocks_blackwell_(unsigned char *oper
         unsigned const block = first_block + (__ffs(zeros) - 1) / 8;
         for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk)
             *(uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128)) = make_uint4(0, 0, 0, 0);
+    }
+}
+
+/** As @c nk_cross_zero_unscaled_blocks_blackwell_ for E4M3 codes, keeping NaNs as the NaN 0x7F a
+ *  zero scale makes of them. */
+NUMKONG_DEVICE void nk_cross_mask_unscaled_blocks_e4m3_blackwell_(nk_byte_t *operand, unsigned tile_row, nk_u32_t word,
+                                                                  unsigned first_block, unsigned block_chunks) {
+    for (unsigned byte = 0; byte != 4; ++byte) {
+        if ((word >> (8 * byte)) & 0xFFu) continue;
+        unsigned const block = first_block + byte;
+        for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk) {
+            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+            uint4 codes = *address;
+            codes.x = nk_e4m3x4_zero_scaled_simt_(codes.x), codes.y = nk_e4m3x4_zero_scaled_simt_(codes.y);
+            codes.z = nk_e4m3x4_zero_scaled_simt_(codes.z), codes.w = nk_e4m3x4_zero_scaled_simt_(codes.w);
+            *address = codes;
+        }
+    }
+}
+
+/** As @c nk_cross_zero_unscaled_blocks_blackwell_ for E5M2 codes, turning NaNs and infinities into
+ *  the NaN 0x7F a zero scale makes of them. */
+NUMKONG_DEVICE void nk_cross_mask_unscaled_blocks_e5m2_blackwell_(nk_byte_t *operand, unsigned tile_row, nk_u32_t word,
+                                                                  unsigned first_block, unsigned block_chunks) {
+    for (unsigned byte = 0; byte != 4; ++byte) {
+        if ((word >> (8 * byte)) & 0xFFu) continue;
+        unsigned const block = first_block + byte;
+        for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk) {
+            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+            uint4 codes = *address;
+            codes.x = nk_e5m2x4_zero_scaled_simt_(codes.x), codes.y = nk_e5m2x4_zero_scaled_simt_(codes.y);
+            codes.z = nk_e5m2x4_zero_scaled_simt_(codes.z), codes.w = nk_e5m2x4_zero_scaled_simt_(codes.w);
+            *address = codes;
+        }
     }
 }
 
@@ -2197,8 +2335,8 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e4m3_blackwell_(nk_cross_schedule_blac
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
                                              b_words[atom]);
     }
-    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_words[0], 0, 2);
-    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
+    nk_cross_mask_unscaled_blocks_e4m3_blackwell_(stage, tile_row, a_words[0], 0, 2);
+    nk_cross_mask_unscaled_blocks_e4m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
     if (squares && row < shape->rows_end)
         nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(stage, tile_row,
                                                        shape->a_scales + row * shape->a_scales_stride + scales_offset,
@@ -2208,6 +2346,44 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e4m3_blackwell_(nk_cross_schedule_blac
             stage + nk_cross_a_bytes_blackwell_k, tile_row,
             shape->b_scales + column * shape->b_scales_stride + scales_offset, slab_blocks,
             &statistics->column_real_norm);
+}
+
+/** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
+ *  zeros its rows' blocks of zero UE8M0 scales, adds their scaled squares for a metric, and recodes
+ *  both rows to Float8. */
+NUMKONG_DEVICE void nk_cross_prepare_mxfp6e2m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                          nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
+                                                          nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
+                                                          uint4 a_group, uint4 b_group,
+                                                          nk_cross_statistics_blackwell_t *statistics) {
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const scales_offset = slab * schedule->scale_bytes, remaining_blocks = schedule->blocks - scales_offset;
+    nk_size_t const slab_blocks = remaining_blocks < schedule->scale_bytes ? remaining_blocks : schedule->scale_bytes;
+    int const squares = schedule->metric != nk_cross_metric_dot_k;
+    unsigned const first_word = slab % 4 * 1;
+    nk_u32_t a_words[1], b_words[1];
+    // An MXFP6 slab, a code per byte, carries a single scale atom, so the atom loop runs once.
+#pragma unroll 1
+    for (unsigned atom = 0; atom != 1; ++atom) {
+        a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
+        b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
+        nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
+                                             b_words[atom]);
+    }
+    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_words[0], 0, 2);
+    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
+    if (squares && row < shape->rows_end)
+        nk_cross_stage_scaled_row_mxfp6e2m3_blackwell_(stage, tile_row,
+                                                       shape->a_scales + row * shape->a_scales_stride + scales_offset,
+                                                       slab_blocks, &statistics->row_real_norm);
+    if (squares && nk_cross_symmetric_simt_(schedule->band) && column < shape->column_count)
+        nk_cross_stage_scaled_row_mxfp6e2m3_blackwell_(
+            stage + nk_cross_a_bytes_blackwell_k, tile_row,
+            shape->b_scales + column * shape->b_scales_stride + scales_offset, slab_blocks,
+            &statistics->column_real_norm);
+    nk_cross_stage_row_e2m3_blackwell_(stage, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
+    nk_cross_stage_row_e2m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
 }
 
 /** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
@@ -2232,8 +2408,8 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e5m2_blackwell_(nk_cross_schedule_blac
         nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
                                              b_words[atom]);
     }
-    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_words[0], 0, 2);
-    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
+    nk_cross_mask_unscaled_blocks_e5m2_blackwell_(stage, tile_row, a_words[0], 0, 2);
+    nk_cross_mask_unscaled_blocks_e5m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
     if (squares && row < shape->rows_end)
         nk_cross_stage_scaled_row_mxfp8e5m2_blackwell_(stage, tile_row,
                                                        shape->a_scales + row * shape->a_scales_stride + scales_offset,
@@ -2243,6 +2419,44 @@ NUMKONG_DEVICE void nk_cross_prepare_mxfp8e5m2_blackwell_(nk_cross_schedule_blac
             stage + nk_cross_a_bytes_blackwell_k, tile_row,
             shape->b_scales + column * shape->b_scales_stride + scales_offset, slab_blocks,
             &statistics->column_real_norm);
+}
+
+/** Writes this thread's rows' scales of the slab from their 16-byte groups into the stage's atoms,
+ *  zeros its rows' blocks of zero UE8M0 scales, adds their scaled squares for a metric, and recodes
+ *  both rows to Float8. */
+NUMKONG_DEVICE void nk_cross_prepare_mxfp6e3m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                          nk_cross_tile_arguments_t const *shape, nk_byte_t *stage,
+                                                          nk_size_t slab, nk_size_t first_row, nk_size_t first_column,
+                                                          uint4 a_group, uint4 b_group,
+                                                          nk_cross_statistics_blackwell_t *statistics) {
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+    nk_size_t const scales_offset = slab * schedule->scale_bytes, remaining_blocks = schedule->blocks - scales_offset;
+    nk_size_t const slab_blocks = remaining_blocks < schedule->scale_bytes ? remaining_blocks : schedule->scale_bytes;
+    int const squares = schedule->metric != nk_cross_metric_dot_k;
+    unsigned const first_word = slab % 4 * 1;
+    nk_u32_t a_words[1], b_words[1];
+    // An MXFP6 slab, a code per byte, carries a single scale atom, so the atom loop runs once.
+#pragma unroll 1
+    for (unsigned atom = 0; atom != 1; ++atom) {
+        a_words[atom] = nk_cross_scale_word_blackwell_(a_group, first_word + atom);
+        b_words[atom] = nk_cross_scale_word_blackwell_(b_group, first_word + atom);
+        nk_cross_stage_scale_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, atom, 1, a_words[atom],
+                                             b_words[atom]);
+    }
+    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_words[0], 0, 2);
+    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, b_words[0], 0, 2);
+    if (squares && row < shape->rows_end)
+        nk_cross_stage_scaled_row_mxfp6e3m2_blackwell_(stage, tile_row,
+                                                       shape->a_scales + row * shape->a_scales_stride + scales_offset,
+                                                       slab_blocks, &statistics->row_real_norm);
+    if (squares && nk_cross_symmetric_simt_(schedule->band) && column < shape->column_count)
+        nk_cross_stage_scaled_row_mxfp6e3m2_blackwell_(
+            stage + nk_cross_a_bytes_blackwell_k, tile_row,
+            shape->b_scales + column * shape->b_scales_stride + scales_offset, slab_blocks,
+            &statistics->column_real_norm);
+    nk_cross_stage_row_e3m2_blackwell_(stage, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
+    nk_cross_stage_row_e3m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
 }
 
 /** Writes this pair thread's scales of the slab, from the 16-byte groups of its A row and its two B
@@ -2288,12 +2502,14 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e4m3_blackwell_(unsigned char *st
     nk_cross_stage_scale_pair_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, 0, 1, a_word,
                                               nk_cross_scale_word_blackwell_(b_low_group, word),
                                               nk_cross_scale_word_blackwell_(b_high_group, word));
-    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_word, 0, 2);
-    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row,
-                                             nk_cross_scale_word_blackwell_(b_own_group, word), 0, 2);
+    nk_cross_mask_unscaled_blocks_e4m3_blackwell_(stage, tile_row, a_word, 0, 2);
+    nk_cross_mask_unscaled_blocks_e4m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row,
+                                                  nk_cross_scale_word_blackwell_(b_own_group, word), 0, 2);
 }
 
-NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(unsigned char *stage, nk_size_t slab, uint4 a_group,
+/** Writes this pair thread's scales of the slab into the stage's atom, and zeros the blocks of zero
+ *  UE8M0 scales in its A row and in its row of this block's B rows, from @p b_own_group. */
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp6e2m3_blackwell_(nk_byte_t *stage, nk_size_t slab, uint4 a_group,
                                                                uint4 b_low_group, uint4 b_high_group,
                                                                uint4 b_own_group) {
     unsigned const tile_row = nk_cross_drain_row_blackwell_();
@@ -2305,6 +2521,40 @@ NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(unsigned char *st
     nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_word, 0, 2);
     nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row,
                                              nk_cross_scale_word_blackwell_(b_own_group, word), 0, 2);
+    nk_cross_stage_row_e2m3_blackwell_(stage, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
+    nk_cross_stage_row_e2m3_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
+}
+
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp8e5m2_blackwell_(unsigned char *stage, nk_size_t slab, uint4 a_group,
+                                                               uint4 b_low_group, uint4 b_high_group,
+                                                               uint4 b_own_group) {
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    unsigned const word = slab % 4;
+    nk_u32_t const a_word = nk_cross_scale_word_blackwell_(a_group, word);
+    nk_cross_stage_scale_pair_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, 0, 1, a_word,
+                                              nk_cross_scale_word_blackwell_(b_low_group, word),
+                                              nk_cross_scale_word_blackwell_(b_high_group, word));
+    nk_cross_mask_unscaled_blocks_e5m2_blackwell_(stage, tile_row, a_word, 0, 2);
+    nk_cross_mask_unscaled_blocks_e5m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row,
+                                                  nk_cross_scale_word_blackwell_(b_own_group, word), 0, 2);
+}
+
+/** Writes this pair thread's scales of the slab into the stage's atom, zeros the blocks of zero
+ *  UE8M0 scales in its A row and in its row of this block's B rows, and recodes both to Float8. */
+NUMKONG_DEVICE void nk_cross_prepare_pair_mxfp6e3m2_blackwell_(nk_byte_t *stage, nk_size_t slab, uint4 a_group,
+                                                               uint4 b_low_group, uint4 b_high_group,
+                                                               uint4 b_own_group) {
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    unsigned const word = slab % 4;
+    nk_u32_t const a_word = nk_cross_scale_word_blackwell_(a_group, word);
+    nk_cross_stage_scale_pair_atom_blackwell_(stage + nk_cross_stage_bytes_blackwell_k, tile_row, 0, 1, a_word,
+                                              nk_cross_scale_word_blackwell_(b_low_group, word),
+                                              nk_cross_scale_word_blackwell_(b_high_group, word));
+    nk_cross_zero_unscaled_blocks_blackwell_(stage, tile_row, a_word, 0, 2);
+    nk_cross_zero_unscaled_blocks_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row,
+                                             nk_cross_scale_word_blackwell_(b_own_group, word), 0, 2);
+    nk_cross_stage_row_e3m2_blackwell_(stage, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
+    nk_cross_stage_row_e3m2_blackwell_(stage + nk_cross_a_bytes_blackwell_k, tile_row, 0, NUMKONG_NULL, NUMKONG_NULL);
 }
 
 /** Converts 32 exact F32 chunk sums to I32 and adds the running sums at @p running, unless this is
@@ -3066,6 +3316,65 @@ NUMKONG_DEVICE void nk_cross_stage_mxfp8e4m3_blackwell_(nk_cross_schedule_blackw
     }
 }
 
+/** Loads scale group @p group of this thread's A row and B row and, for paired blocks, of its upper
+ *  and own B rows, as the next four slabs read them. */
+NUMKONG_DEVICE void nk_cross_load_paired_scale_groups_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                                 nk_cross_tile_arguments_t const *shape, nk_size_t row,
+                                                                 nk_size_t column, nk_size_t own_column,
+                                                                 nk_size_t group, uint4 *a_next, uint4 *b_next,
+                                                                 uint4 *b_high_next, uint4 *b_own_next) {
+    uint4 unused;
+    nk_cross_load_scale_groups_blackwell_(shape, row, column, schedule->blocks, group, a_next, b_next);
+    if (!schedule->paired) return;
+    nk_cross_load_scale_groups_blackwell_(shape, row, column + 128, schedule->blocks, group, &unused, b_high_next);
+    nk_cross_load_scale_groups_blackwell_(shape, row, own_column, schedule->blocks, group, &unused, b_own_next);
+}
+
+/** Prepares every stage of MXFP6E2M3 the products need prepared from the four stage warps, each
+ *  thread its row of A and of B, and publishes every tile's statistics. */
+NUMKONG_DEVICE void nk_cross_stage_mxfp6e2m3_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                        nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                        nk_u32_t tensor_memory,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+    nk_cross_tile_arguments_t const *const shape = &arguments->tile;
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
+    int const symmetric = nk_cross_symmetric_simt_(schedule->band);
+    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    if (!schedule->visits_stages) return;
+    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
+        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
+        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
+        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+        int const boxed = schedule->paired && arguments->scales_mapped;
+        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
+        if (!boxed)
+            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, 0, &a_next, &b_next,
+                                                         &b_high_next, &b_own_next);
+        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
+            if (slab % 4 == 0 && !boxed) {
+                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+                nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
+                                                             &a_next, &b_next, &b_high_next, &b_own_next);
+            }
+            nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
+            if (slab % 4 == 0 && boxed)
+                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                     &a_group, &b_group, &b_high_group, &b_own_group);
+            if (schedule->paired)
+                nk_cross_prepare_pair_mxfp6e2m3_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+            else
+                nk_cross_prepare_mxfp6e2m3_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                      b_group, &statistics);
+            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+        }
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    }
+}
+
 /** Prepares every stage of MXFP8E5M2 the products need prepared from the four stage warps, each
  *  thread its row of A and of B, and publishes every tile's statistics. */
 NUMKONG_DEVICE void nk_cross_stage_mxfp8e5m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
@@ -3112,6 +3421,51 @@ NUMKONG_DEVICE void nk_cross_stage_mxfp8e5m2_blackwell_(nk_cross_schedule_blackw
                 nk_cross_prepare_pair_mxfp8e5m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
             else
                 nk_cross_prepare_mxfp8e5m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
+                                                      b_group, &statistics);
+            nk_cross_stage_done_blackwell_(schedule, control, &cursor);
+        }
+        nk_cross_stage_publish_blackwell_(schedule, shape, control, lanes, first_column, &statistics, &cursor);
+    }
+}
+
+/** Prepares every stage of MXFP6E3M2 the products need prepared from the four stage warps, each
+ *  thread its row of A and of B, and publishes every tile's statistics. */
+NUMKONG_DEVICE void nk_cross_stage_mxfp6e3m2_blackwell_(nk_cross_schedule_blackwell_t const *schedule,
+                                                        nk_cross_control_blackwell_t *control, nk_byte_t *stages,
+                                                        nk_u32_t tensor_memory,
+                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
+    nk_cross_tile_arguments_t const *const shape = &arguments->tile;
+    unsigned const tile_row = nk_cross_drain_row_blackwell_();
+    nk_u32_t const lanes = nk_tmem_offset_blackwell_(tensor_memory, tile_row / 32 * 32, 0);
+    int const symmetric = nk_cross_symmetric_simt_(schedule->band);
+    nk_cross_cursor_blackwell_t cursor = {0, 0, 0, 0};
+    if (!schedule->visits_stages) return;
+    for (nk_size_t tile = schedule->first_tile; tile < shape->tiles; tile += schedule->tile_stride) {
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_blackwell_(arguments, schedule, tile, &first_row, &first_column)) continue;
+        first_row += schedule->pair_rank * nk_cross_rows_blackwell_k;
+        nk_cross_statistics_blackwell_t statistics = {0, 0, 0, 0, 0};
+        nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
+        nk_size_t const own_column = column + schedule->pair_rank * schedule->b_rows;
+        int const boxed = schedule->paired && arguments->scales_mapped;
+        uint4 a_group, b_group, a_next, b_next, b_high_group, b_high_next, b_own_group, b_own_next;
+        if (!boxed)
+            nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, 0, &a_next, &b_next,
+                                                         &b_high_next, &b_own_next);
+        for (nk_size_t slab = 0; slab < schedule->slabs; ++slab) {
+            if (slab % 4 == 0 && !boxed) {
+                a_group = a_next, b_group = b_next, b_high_group = b_high_next, b_own_group = b_own_next;
+                nk_cross_load_paired_scale_groups_blackwell_(schedule, shape, row, column, own_column, slab / 4 + 1,
+                                                             &a_next, &b_next, &b_high_next, &b_own_next);
+            }
+            nk_byte_t *const stage = nk_cross_stage_wait_blackwell_(schedule, control, stages, &cursor);
+            if (slab % 4 == 0 && boxed)
+                nk_cross_read_scale_boxes_blackwell_(stage, tile_row, tile_row + schedule->pair_rank * schedule->b_rows,
+                                                     &a_group, &b_group, &b_high_group, &b_own_group);
+            if (schedule->paired)
+                nk_cross_prepare_pair_mxfp6e3m2_blackwell_(stage, slab, a_group, b_group, b_high_group, b_own_group);
+            else
+                nk_cross_prepare_mxfp6e3m2_blackwell_(schedule, shape, stage, slab, first_row, first_column, a_group,
                                                       b_group, &statistics);
             nk_cross_stage_done_blackwell_(schedule, control, &cursor);
         }
@@ -3442,6 +3796,25 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwell_(nk_cross_metric_t metric,
     nk_cross_release_blackwell_(&schedule, tensor_memory);
 }
 
+/*  The MXFP6E2M3 tile multiplies the codes its stage warps recode to Float8 as MXFP8E4M3 does,
+ *  which reads each value a power of two below its own, restored by the output scale. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_blackwell_t const *arguments) {
+    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
+        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 4096.0f,
+        nk_cross_norm_f32_k, 1.0f);
+    nk_byte_t *const stages = nk_cross_stages_blackwell_();
+    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
+    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
+    else if (warp == 1 && (schedule.paired || lane == 0))
+        nk_cross_multiply_mxfp8e4m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    else if (warp >= 2) nk_cross_stage_mxfp6e2m3_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    nk_cross_release_blackwell_(&schedule, tensor_memory);
+}
+
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                        nk_cross_tile_arguments_blackwell_t const *arguments) {
     nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
@@ -3456,6 +3829,25 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwell_(nk_cross_metric_t metric,
         nk_cross_multiply_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
     else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
     else if (warp >= 2) nk_cross_stage_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    nk_cross_release_blackwell_(&schedule, tensor_memory);
+}
+
+/*  The MXFP6E3M2 tile multiplies the codes its stage warps recode to Float8 as MXFP8E5M2 does,
+ *  which reads each value a power of two below its own, restored by the output scale. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwell_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_blackwell_t const *arguments) {
+    nk_cross_schedule_blackwell_t const schedule = nk_cross_schedule_blackwell_(
+        &arguments->tile, metric, band, nk_cross_staging_block_scales_k, 0, 0, 32, 4, 0, 224, 16777216.0f,
+        nk_cross_norm_f32_k, 1.0f);
+    nk_byte_t *const stages = nk_cross_stages_blackwell_();
+    nk_cross_control_blackwell_t *const control = nk_cross_control_blackwell_(stages);
+    nk_u32_t const tensor_memory = nk_cross_initialize_blackwell_(&schedule, control);
+    unsigned const warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    if (warp == 0 && lane == 0) nk_cross_load_blackwell_(&schedule, control, stages, arguments);
+    else if (warp == 1 && (schedule.paired || lane == 0))
+        nk_cross_multiply_mxfp8e5m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    else if (warp >= 6) nk_cross_drain_blackwell_(&schedule, control, stages, tensor_memory, arguments);
+    else if (warp >= 2) nk_cross_stage_mxfp6e3m2_blackwell_(&schedule, control, stages, tensor_memory, arguments);
     nk_cross_release_blackwell_(&schedule, tensor_memory);
 }
 
@@ -3894,7 +4286,7 @@ nk_define_cross_tma_blackwell_(dot, e4m3, blackwell, e4m3, e4m3, f32, /*depth_si
 #pragma region E3M2
 
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_pack_cuda_(e3m2, blackwell, e3m2, e5m2, nk_load_f6_to_f8_ada_, /*norm_value_type=*/f32,
+nk_define_cross_pack_cuda_(e3m2, blackwell, e3m2, e5m2, nk_load_e3m2_to_e5m2_ada_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e3m2, blackwell, e3m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
@@ -3905,7 +4297,7 @@ nk_define_cross_tma_blackwell_(dot, e3m2, blackwell, e3m2, e5m2, f32, /*depth_si
 #pragma region E2M3
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_pack_cuda_(e2m3, blackwell, e2m3, e4m3, nk_load_f6_to_f8_ada_, /*norm_value_type=*/f32,
+nk_define_cross_pack_cuda_(e2m3, blackwell, e2m3, e4m3, nk_load_e2m3_to_e4m3_ada_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, e2m3, blackwell, e2m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
@@ -4083,9 +4475,9 @@ nk_define_cross_pack_rows_cuda_(nvfp4, blackwell, e2m1x2, e2m1x2, nk_load_b8_sim
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_nvfp4_simt_,
                                 /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_MXFP4
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*pair_columns=*/224)
 #endif
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_size_simt_(mxfp4, blackwell, e2m1x2, cross_wide_sum, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(mxfp4, blackwell)
@@ -4093,9 +4485,9 @@ nk_define_cross_pack_rows_cuda_(mxfp4, blackwell, e2m1x2, e2m1x2, nk_load_b8_sim
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp4_simt_,
                                 /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_MXFP8E4M3
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*pair_columns=*/224)
 #endif
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_size_simt_(mxfp8e4m3, blackwell, e4m3, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, blackwell)
@@ -4103,9 +4495,9 @@ nk_define_cross_pack_rows_cuda_(mxfp8e4m3, blackwell, e4m3, e4m3, nk_load_b8_sim
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp8e4m3_simt_,
                                 /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-#if NUMKONG_DTYPE_MXFP8E5M2
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
 #endif
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_size_simt_(mxfp8e5m2, blackwell, e5m2, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, blackwell)
@@ -4113,6 +4505,26 @@ nk_define_cross_pack_rows_cuda_(mxfp8e5m2, blackwell, e5m2, e5m2, nk_load_b8_sim
                                 /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp8e5m2_simt_,
                                 /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_tma_blackwell_(dot, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_pack_size_simt_(mxfp6e3m2, blackwell, e3m2, cross_wide_sum, /*depth_simd_dimensions=*/16,
+                                /*dimensions_per_value=*/1)
+nk_define_cross_packed_shape_cuda_(mxfp6e3m2, blackwell)
+nk_define_cross_pack_rows_cuda_(mxfp6e3m2, blackwell, e3m2, e3m2, nk_load_b8_simt_,
+                                /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp6e3m2_simt_,
+                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_tma_blackwell_(dot, mxfp6e3m2, blackwell, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_pack_size_simt_(mxfp6e2m3, blackwell, e2m3, cross_wide_sum, /*depth_simd_dimensions=*/16,
+                                /*dimensions_per_value=*/1)
+nk_define_cross_packed_shape_cuda_(mxfp6e2m3, blackwell)
+nk_define_cross_pack_rows_cuda_(mxfp6e2m3, blackwell, e2m3, e2m3, nk_load_b8_simt_,
+                                /*norm_value_type=*/cross_wide_sum, nk_cross_scaled_pack_norm_mxfp6e2m3_simt_,
+                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_tma_blackwell_(dot, mxfp6e2m3, blackwell, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/224)
 #endif
 

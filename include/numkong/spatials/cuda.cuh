@@ -94,6 +94,14 @@ nk_define_cross_cuda_(euclidean, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f3
 nk_define_cross_cuda_(angular, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
 nk_define_cross_cuda_(euclidean, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
 #endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_cuda_(angular, mxfp6e2m3, cuda, mxfp6e2m3_cuda, e2m3, e2m3, f32, 16, 1)
+nk_define_cross_cuda_(euclidean, mxfp6e2m3, cuda, mxfp6e2m3_cuda, e2m3, e2m3, f32, 16, 1)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_cuda_(angular, mxfp6e3m2, cuda, mxfp6e3m2_cuda, e3m2, e3m2, f32, 16, 1)
+nk_define_cross_cuda_(euclidean, mxfp6e3m2, cuda, mxfp6e3m2_cuda, e3m2, e3m2, f32, 16, 1)
+#endif
 #endif // NUMKONG_FAMILY_SPATIALS
 #endif // NUMKONG_TARGET_CUDA
 

@@ -144,6 +144,25 @@ NUMKONG_DEVICE void nk_wmma_e2m1_cdna5_(nk_fui32_t accumulator[8], nk_u32_t cons
                                                                                   nk_f32x8_load_cdna5_(accumulator)));
 }
 
+/** Eight E2M1 codes of @p codes as F32 in element order through @c v_cvt_scale_pk8_f32_fp4 at unit
+ *  scale, 127 being the E8M0 code of one. */
+NUMKONG_DEVICE void nk_e2m1x8_to_f32x8_cdna5_(nk_u32_t codes, nk_f32_t values[8]) {
+    nk_f32x8_cdna5_t const widened = __builtin_bit_cast(nk_f32x8_cdna5_t,
+                                                        __builtin_amdgcn_cvt_scale_pk8_f32_fp4(codes, 127u, 0));
+#pragma unroll 8
+    for (unsigned index = 0; index != 8; ++index) values[index] = widened[index];
+}
+
+/** One 16 × 16 × 128 NVFP4 step, each 16-deep block scaled by one UE4M3 byte of @p a_scales and
+ *  @p b_scales, eight blocks a lane, the lowest in the low byte, scale format 2 being E4M3. */
+NUMKONG_DEVICE void nk_wmma_nvfp4_cdna5_(nk_fui32_t accumulator[8], nk_u32_t const a[8], nk_u32_t const b[8],
+                                         nk_u64_t a_scales, nk_u64_t b_scales) {
+    nk_f32x8_store_cdna5_(accumulator,
+                          __builtin_amdgcn_wmma_scale16_f32_16x16x128_f8f6f4(
+                              4, nk_i32x16_load_cdna5_(a, 8), 4, nk_i32x16_load_cdna5_(b, 8), (short)0,
+                              nk_f32x8_load_cdna5_(accumulator), 0, 2, (long)a_scales, 0, 2, (long)b_scales, 0, 0));
+}
+
 /** Adds the four signed byte products of @p a and @p b to @p sum with CDNA5's @c v_dot4_i32_iu8 ,
  *  both operands marked signed. */
 NUMKONG_DEVICE nk_i32_t nk_dot_i8x4_cdna5_(nk_u32_t a, nk_u32_t b, nk_i32_t sum) {
@@ -384,20 +403,28 @@ NUMKONG_DEVICE void nk_dots_e4m3_multiply_cdna5_(nk_fui32_t accumulators[4][2][8
             nk_wmma_e4m3_cdna5_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile]);
 }
 
-/** Packs 64 Float6 codes, one per byte, into the 12 dense words one WMMA operand holds. */
-NUMKONG_DEVICE void nk_b8x64_to_b6x64_cdna5_(nk_u32_t const codes[16], nk_u32_t packed[12]) {
-    nk_b8x32_to_b6x32_cdna4_(codes, packed);
-    nk_b8x32_to_b6x32_cdna4_(codes + 8, packed + 6);
+/** Packs 64 E2M3 codes, one per byte, into the 12 dense words one WMMA operand holds. */
+NUMKONG_DEVICE void nk_e2m3x64_to_packed_cdna5_(nk_u32_t const codes[16], nk_u32_t packed[12]) {
+    nk_e2m3x32_to_packed_cdna4_(codes, packed);
+    nk_e2m3x32_to_packed_cdna4_(codes + 8, packed + 6);
+}
+
+/**
+ *  @copydoc nk_e2m3x64_to_packed_cdna5_
+ *  @note E3M2 codes pack bit for bit as E2M3 ones.
+ */
+NUMKONG_DEVICE void nk_e3m2x64_to_packed_cdna5_(nk_u32_t const codes[16], nk_u32_t packed[12]) {
+    nk_e2m3x64_to_packed_cdna5_(codes, packed);
 }
 
 NUMKONG_DEVICE void nk_dots_e3m2_multiply_cdna5_(nk_fui32_t accumulators[4][2][8], nk_u32_t const a[4][16],
                                                  nk_u32_t const b[2][16]) {
     nk_u32_t a_packed[4][12], b_packed[2][12];
 #pragma unroll 4
-    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) nk_b8x64_to_b6x64_cdna5_(a[row_tile], a_packed[row_tile]);
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) nk_e3m2x64_to_packed_cdna5_(a[row_tile], a_packed[row_tile]);
 #pragma unroll 2
     for (unsigned column_tile = 0; column_tile != 2; ++column_tile)
-        nk_b8x64_to_b6x64_cdna5_(b[column_tile], b_packed[column_tile]);
+        nk_e3m2x64_to_packed_cdna5_(b[column_tile], b_packed[column_tile]);
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
 #pragma unroll 2
@@ -409,10 +436,10 @@ NUMKONG_DEVICE void nk_dots_e2m3_multiply_cdna5_(nk_fui32_t accumulators[4][2][8
                                                  nk_u32_t const b[2][16]) {
     nk_u32_t a_packed[4][12], b_packed[2][12];
 #pragma unroll 4
-    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) nk_b8x64_to_b6x64_cdna5_(a[row_tile], a_packed[row_tile]);
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile) nk_e2m3x64_to_packed_cdna5_(a[row_tile], a_packed[row_tile]);
 #pragma unroll 2
     for (unsigned column_tile = 0; column_tile != 2; ++column_tile)
-        nk_b8x64_to_b6x64_cdna5_(b[column_tile], b_packed[column_tile]);
+        nk_e2m3x64_to_packed_cdna5_(b[column_tile], b_packed[column_tile]);
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
 #pragma unroll 2

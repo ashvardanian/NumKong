@@ -73,57 +73,78 @@ NUMKONG_DEVICE void nk_mfma_i8_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const 
 }
 
 /*  One 16 × 16 × 128 step per format: @c cbsz and @c blgp select E4M3 as 0, E5M2 as 1, E2M3 as 2,
- *  E3M2 as 3 and E2M1 as 4, for 8, 8, 6, 6 and 4 words a lane. */
+ *  E3M2 as 3 and E2M1 as 4, for 8, 8, 6, 6 and 4 words a lane. The low bytes of @p a_scales and
+ *  @p b_scales are the E8M0 scales of the 32 values this lane holds of A and of B. */
+
+NUMKONG_DEVICE void nk_mfma_scaled_e4m3_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[8], nk_u32_t const b[8],
+                                               nk_u32_t a_scales, nk_u32_t b_scales) {
+    nk_f32x4_store_cdna3_(accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
+                                           nk_i32x8_load_cdna4_(a, 8), nk_i32x8_load_cdna4_(b, 8),
+                                           nk_f32x4_load_cdna3_(accumulator), 0, 0, 0, a_scales, 0, b_scales));
+}
 
 NUMKONG_DEVICE void nk_mfma_e4m3_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[8], nk_u32_t const b[8]) {
-    nk_f32x4_store_cdna3_(
-        accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
-                         nk_i32x8_load_cdna4_(a, 8), nk_i32x8_load_cdna4_(b, 8), nk_f32x4_load_cdna3_(accumulator), 0,
-                         0, 0, nk_unit_scales_cdna4_k, 0, nk_unit_scales_cdna4_k));
+    nk_mfma_scaled_e4m3_cdna4_(accumulator, a, b, nk_unit_scales_cdna4_k, nk_unit_scales_cdna4_k);
+}
+
+NUMKONG_DEVICE void nk_mfma_scaled_e5m2_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[8], nk_u32_t const b[8],
+                                               nk_u32_t a_scales, nk_u32_t b_scales) {
+    nk_f32x4_store_cdna3_(accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
+                                           nk_i32x8_load_cdna4_(a, 8), nk_i32x8_load_cdna4_(b, 8),
+                                           nk_f32x4_load_cdna3_(accumulator), 1, 1, 0, a_scales, 0, b_scales));
 }
 
 NUMKONG_DEVICE void nk_mfma_e5m2_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[8], nk_u32_t const b[8]) {
-    nk_f32x4_store_cdna3_(
-        accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
-                         nk_i32x8_load_cdna4_(a, 8), nk_i32x8_load_cdna4_(b, 8), nk_f32x4_load_cdna3_(accumulator), 1,
-                         1, 0, nk_unit_scales_cdna4_k, 0, nk_unit_scales_cdna4_k));
+    nk_mfma_scaled_e5m2_cdna4_(accumulator, a, b, nk_unit_scales_cdna4_k, nk_unit_scales_cdna4_k);
+}
+
+NUMKONG_DEVICE void nk_mfma_scaled_e2m3_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[6], nk_u32_t const b[6],
+                                               nk_u32_t a_scales, nk_u32_t b_scales) {
+    nk_f32x4_store_cdna3_(accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
+                                           nk_i32x8_load_cdna4_(a, 6), nk_i32x8_load_cdna4_(b, 6),
+                                           nk_f32x4_load_cdna3_(accumulator), 2, 2, 0, a_scales, 0, b_scales));
 }
 
 NUMKONG_DEVICE void nk_mfma_e2m3_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[6], nk_u32_t const b[6]) {
-    nk_f32x4_store_cdna3_(
-        accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
-                         nk_i32x8_load_cdna4_(a, 6), nk_i32x8_load_cdna4_(b, 6), nk_f32x4_load_cdna3_(accumulator), 2,
-                         2, 0, nk_unit_scales_cdna4_k, 0, nk_unit_scales_cdna4_k));
+    nk_mfma_scaled_e2m3_cdna4_(accumulator, a, b, nk_unit_scales_cdna4_k, nk_unit_scales_cdna4_k);
+}
+
+NUMKONG_DEVICE void nk_mfma_scaled_e3m2_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[6], nk_u32_t const b[6],
+                                               nk_u32_t a_scales, nk_u32_t b_scales) {
+    nk_f32x4_store_cdna3_(accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
+                                           nk_i32x8_load_cdna4_(a, 6), nk_i32x8_load_cdna4_(b, 6),
+                                           nk_f32x4_load_cdna3_(accumulator), 3, 3, 0, a_scales, 0, b_scales));
 }
 
 NUMKONG_DEVICE void nk_mfma_e3m2_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[6], nk_u32_t const b[6]) {
-    nk_f32x4_store_cdna3_(
-        accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
-                         nk_i32x8_load_cdna4_(a, 6), nk_i32x8_load_cdna4_(b, 6), nk_f32x4_load_cdna3_(accumulator), 3,
-                         3, 0, nk_unit_scales_cdna4_k, 0, nk_unit_scales_cdna4_k));
+    nk_mfma_scaled_e3m2_cdna4_(accumulator, a, b, nk_unit_scales_cdna4_k, nk_unit_scales_cdna4_k);
+}
+
+NUMKONG_DEVICE void nk_mfma_scaled_e2m1_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[4], nk_u32_t const b[4],
+                                               nk_u32_t a_scales, nk_u32_t b_scales) {
+    nk_f32x4_store_cdna3_(accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
+                                           nk_i32x8_load_cdna4_(a, 4), nk_i32x8_load_cdna4_(b, 4),
+                                           nk_f32x4_load_cdna3_(accumulator), 4, 4, 0, a_scales, 0, b_scales));
 }
 
 NUMKONG_DEVICE void nk_mfma_e2m1_cdna4_(nk_fui32_t accumulator[4], nk_u32_t const a[4], nk_u32_t const b[4]) {
-    nk_f32x4_store_cdna3_(
-        accumulator, __builtin_amdgcn_mfma_scale_f32_16x16x128_f8f6f4(
-                         nk_i32x8_load_cdna4_(a, 4), nk_i32x8_load_cdna4_(b, 4), nk_f32x4_load_cdna3_(accumulator), 4,
-                         4, 0, nk_unit_scales_cdna4_k, 0, nk_unit_scales_cdna4_k));
+    nk_mfma_scaled_e2m1_cdna4_(accumulator, a, b, nk_unit_scales_cdna4_k, nk_unit_scales_cdna4_k);
 }
 
 #pragma endregion Instructions
 
 #pragma region Conversions
 
-/** Four 6-bit codes, one in the low bits of each byte, as 24 dense bits, code @c i at bit 6 × i. */
-NUMKONG_DEVICE nk_u32_t nk_b8x4_to_b6x4_cdna4_(nk_u32_t codes) {
+/** Four E2M3 codes, one in the low bits of each byte, as 24 dense bits, code @c i at bit 6 × i. */
+NUMKONG_DEVICE nk_u32_t nk_e2m3x4_to_packed_cdna4_(nk_u32_t codes) {
     return (codes & 0x3Fu) | ((codes >> 2) & 0xFC0u) | ((codes >> 4) & 0x3F000u) | ((codes >> 6) & 0xFC0000u);
 }
 
-/** Thirty-two 6-bit codes, one per byte, as the 192-bit stream a Float6 MFMA operand holds. */
-NUMKONG_DEVICE void nk_b8x32_to_b6x32_cdna4_(nk_u32_t const codes[8], nk_u32_t packed[6]) {
+/** Thirty-two E2M3 codes, one per byte, as the 192-bit stream an FP6 MFMA operand holds. */
+NUMKONG_DEVICE void nk_e2m3x32_to_packed_cdna4_(nk_u32_t const codes[8], nk_u32_t packed[6]) {
     nk_u32_t dense[8];
 #pragma unroll 8
-    for (unsigned word = 0; word != 8; ++word) dense[word] = nk_b8x4_to_b6x4_cdna4_(codes[word]);
+    for (unsigned word = 0; word != 8; ++word) dense[word] = nk_e2m3x4_to_packed_cdna4_(codes[word]);
 #pragma unroll 2
     for (unsigned half = 0; half != 2; ++half) {
         nk_u32_t const *quad = dense + half * 4;
@@ -131,6 +152,23 @@ NUMKONG_DEVICE void nk_b8x32_to_b6x32_cdna4_(nk_u32_t const codes[8], nk_u32_t p
         packed[half * 3 + 1] = (quad[1] >> 8) | (quad[2] << 16);
         packed[half * 3 + 2] = (quad[2] >> 16) | (quad[3] << 8);
     }
+}
+
+/**
+ *  @copydoc nk_e2m3x32_to_packed_cdna4_
+ *  @note E3M2 codes pack bit for bit as E2M3 ones.
+ */
+NUMKONG_DEVICE void nk_e3m2x32_to_packed_cdna4_(nk_u32_t const codes[8], nk_u32_t packed[6]) {
+    nk_e2m3x32_to_packed_cdna4_(codes, packed);
+}
+
+/** Eight E2M1 codes of @p codes as four F16 pairs in element order, one
+ *  @c v_cvt_scalef32_pk_f16_fp4 at scale one per byte, the byte picked by the instruction. */
+NUMKONG_DEVICE void nk_e2m1x8_to_f16x8_cdna4_(nk_u32_t codes, nk_u32_t pairs[4]) {
+    pairs[0] = __builtin_bit_cast(nk_u32_t, __builtin_amdgcn_cvt_scalef32_pk_f16_fp4(codes, 1.0f, 0));
+    pairs[1] = __builtin_bit_cast(nk_u32_t, __builtin_amdgcn_cvt_scalef32_pk_f16_fp4(codes, 1.0f, 1));
+    pairs[2] = __builtin_bit_cast(nk_u32_t, __builtin_amdgcn_cvt_scalef32_pk_f16_fp4(codes, 1.0f, 2));
+    pairs[3] = __builtin_bit_cast(nk_u32_t, __builtin_amdgcn_cvt_scalef32_pk_f16_fp4(codes, 1.0f, 3));
 }
 
 #pragma endregion Conversions
@@ -316,7 +354,7 @@ NUMKONG_DEVICE void nk_dots_e3m2_multiply_cdna4_(nk_fui32_t accumulators[4][4][4
     nk_u32_t a_packed[4][6], b_packed[4][6];
 #pragma unroll 4
     for (unsigned tile = 0; tile != 4; ++tile)
-        nk_b8x32_to_b6x32_cdna4_(a[tile], a_packed[tile]), nk_b8x32_to_b6x32_cdna4_(b[tile], b_packed[tile]);
+        nk_e3m2x32_to_packed_cdna4_(a[tile], a_packed[tile]), nk_e3m2x32_to_packed_cdna4_(b[tile], b_packed[tile]);
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
 #pragma unroll 4
@@ -329,7 +367,7 @@ NUMKONG_DEVICE void nk_dots_e2m3_multiply_cdna4_(nk_fui32_t accumulators[4][4][4
     nk_u32_t a_packed[4][6], b_packed[4][6];
 #pragma unroll 4
     for (unsigned tile = 0; tile != 4; ++tile)
-        nk_b8x32_to_b6x32_cdna4_(a[tile], a_packed[tile]), nk_b8x32_to_b6x32_cdna4_(b[tile], b_packed[tile]);
+        nk_e2m3x32_to_packed_cdna4_(a[tile], a_packed[tile]), nk_e2m3x32_to_packed_cdna4_(b[tile], b_packed[tile]);
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
 #pragma unroll 4
@@ -860,7 +898,787 @@ NUMKONG_DEVICE void nk_cross_tile_u4_cdna4_(nk_cross_metric_t metric, nk_diagona
     }
 }
 
+/** Stages one slab of E2M1 codes of A and B as F16 pairs through @c nk_e2m1x8_to_f16x8_cdna4_ ,
+ *  one byte a cell, zeros past the rows and past @p words . */
+NUMKONG_DEVICE void nk_cross_stage_slab_e2m1_f16x2_cdna4_(
+    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
+    nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+    nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1]) {
+#pragma unroll nk_cross_loads_simt_k
+    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+        nk_cross_cell_simt_t const cell = nk_cross_cell_simt_(arguments, first_row, first_column, slab, words, step);
+        nk_u32_t a_pairs[4] = {0, 0, 0, 0}, b_pairs[4] = {0, 0, 0, 0};
+        if (cell.a_row) nk_e2m1x8_to_f16x8_cdna4_(cell.a_row[cell.word], a_pairs);
+        if (cell.b_row) nk_e2m1x8_to_f16x8_cdna4_(cell.b_row[cell.word], b_pairs);
+        a_slab[cell.offset][cell.tile_row] = a_pairs[0], b_slab[cell.offset][cell.tile_row] = b_pairs[0];
+    }
+}
+
+/** @c nk_cross_tile_nvfp4_cdna3_ widening codes through CDNA4's @c v_cvt_scalef32_pk_f16_fp4 . */
+NUMKONG_DEVICE void nk_cross_tile_nvfp4_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                               nk_cross_tile_arguments_t const *arguments) {
+    // One extra column breaks the 64-word stride that would put a slab's stores on one bank.
+    __shared__ nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
+    __shared__ nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1];
+    __shared__ nk_f32_t a_scales[2][nk_cross_tile_simt_k], b_scales[2][nk_cross_tile_simt_k];
+    __shared__ nk_f32_t norms[2][nk_cross_tile_simt_k];
+    __shared__ nk_i32_t bases[2][nk_cross_tile_simt_k], spreads[2][nk_cross_tile_simt_k];
+    nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k, blocks = arguments->depth / 16;
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_simt_k)) continue;
+        nk_cross_rebase_tile_nvfp4_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
+        nk_f32_t totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{0}};
+        for (nk_size_t slab = 0; slab < words; slab += nk_cross_slab_simt_k) {
+            nk_cross_stage_slab_e2m1_f16x2_cdna4_(arguments, first_row, first_column, slab, words, a_slab, b_slab);
+            unsigned const slab_blocks = nk_cross_stage_scales_nvfp4_rocm_(arguments, first_row, first_column, slab / 8,
+                                                                           blocks, bases, a_scales, b_scales);
+            __syncthreads();
+            for (unsigned block = 0; block != slab_blocks; ++block)
+                nk_cross_fold_block_f16x2_cdna3_(a_slab, b_slab, block, a_scales[block], b_scales[block], totals);
+            __syncthreads();
+        }
+        nk_cross_store_tile_nvfp4_simt_(metric, band, arguments, first_row, first_column, &factors, totals, bases,
+                                        spreads, norms);
+    }
+}
+
 #pragma endregion Tiles
+
+/*  MX through the scaled MFMA: each lane's E8M0 operand scale covers the 32 values it holds, so
+ *  every block's scale is its rebased code, @c code − base, and the accumulators hold the rebased
+ *  sums of the @c cuda tiles. OCP reads a 0x00 scale as 2⁻¹²⁷ where NumKong reads zero, so a lane
+ *  whose block scale is zero masks its codes: finite to zero, NaN and infinity to NaN. A line
+ *  spreading past 157 binades has codes under E8M0's 2⁻¹²⁷ and takes the exact path. */
+#pragma region MX Tiles
+
+/** Shared memory of an MX tile: the stages, then each line's base, spread and rebased norm. */
+typedef struct {
+    nk_cross_shared_cdna3_t tile;
+    nk_f32_t norms[2][nk_cross_tile_cdna3_k];
+    nk_i32_t bases[2][nk_cross_tile_cdna3_k], spreads[2][nk_cross_tile_cdna3_k];
+} nk_cross_scaled_shared_cdna4_t;
+
+/** The widest spread a line's rebased codes keep above E8M0's smallest, 2⁻¹²⁷, from its 2³¹ top. */
+enum { nk_cross_ue8m0_spread_cdna4_k = 157 };
+
+/** The rebased E8M0 byte of block @p block of each of this lane's 4 A row tiles and 4 B column
+ *  tiles, 0 where the block's scale is zero or past the depth, so its codes are masked. */
+NUMKONG_DEVICE void nk_cross_scaled_lane_scales_cdna4_(nk_cross_scaled_shared_cdna4_t const *shared,
+                                                       nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                       nk_size_t first_column, nk_size_t block, nk_u32_t a_scales[4],
+                                                       nk_u32_t b_scales[4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64, lane_row = lane & 15;
+    nk_size_t const blocks = arguments->depth / 32;
+#pragma unroll 2
+    for (unsigned side = 0; side != 2; ++side) {
+        nk_u8_t const *scales = side ? arguments->b_scales : arguments->a_scales;
+        nk_size_t const stride = side ? arguments->b_scales_stride : arguments->a_scales_stride;
+        nk_size_t const first = side ? first_column : first_row;
+        nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+        unsigned const offset = side ? wave_column : wave_row;
+        nk_u32_t *bytes = side ? b_scales : a_scales;
+#pragma unroll 4
+        for (unsigned line_tile = 0; line_tile != 4; ++line_tile) {
+            unsigned const tile_line = offset + line_tile * 16 + lane_row;
+            nk_size_t const line = first + tile_line;
+            nk_i32_t const code = line < end && block < blocks ? scales[line * stride + block] : 0;
+            nk_i32_t const rebased = code - shared->bases[side][tile_line];
+            // Lines past 157 binades clamp to the smallest code and take the exact path
+            bytes[line_tile] = code == 0 || code == 0xFF ? (nk_u32_t)code
+                                                         : (nk_u32_t)(rebased < 1     ? 1
+                                                                      : rebased > 254 ? 254
+                                                                                      : rebased);
+        }
+    }
+}
+
+/** @copydoc nk_e4m3x4_zero_scaled_simt_ */
+NUMKONG_DEVICE void nk_e4m3x32_mask_cdna4_(nk_u32_t codes[8]) {
+#pragma unroll 8
+    for (unsigned word = 0; word != 8; ++word) codes[word] = nk_e4m3x4_zero_scaled_simt_(codes[word]);
+}
+
+/** @copydoc nk_e5m2x4_zero_scaled_simt_ */
+NUMKONG_DEVICE void nk_e5m2x32_mask_cdna4_(nk_u32_t codes[8]) {
+#pragma unroll 8
+    for (unsigned word = 0; word != 8; ++word) codes[word] = nk_e5m2x4_zero_scaled_simt_(codes[word]);
+}
+
+/** Zeros @p count words of codes, as Float6 and Float4 encode neither NaN nor infinity. */
+NUMKONG_DEVICE void nk_b32_mask_cdna4_(nk_u32_t *codes, unsigned count) {
+#pragma unroll 8
+    for (unsigned word = 0; word != 8; ++word)
+        if (word < count) codes[word] = 0;
+}
+
+/** Rebases this thread's A row, from the first 128 threads, or B column over its UE8M0 scales. */
+NUMKONG_DEVICE nk_i32_t nk_cross_scaled_rebase_line_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                           nk_cross_tile_arguments_t const *arguments,
+                                                           nk_size_t first_row, nk_size_t first_column,
+                                                           nk_size_t *line) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_u8_t const *scales = side ? arguments->b_scales : arguments->a_scales;
+    nk_size_t const stride = side ? arguments->b_scales_stride : arguments->a_scales_stride;
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    *line = (side ? first_column : first_row) + slot;
+    nk_i32_t spread = 0;
+    nk_i32_t const base =
+        *line < end ? nk_cross_scaled_base_ue8m0_simt_(scales + *line * stride, arguments->depth / 32, &spread) : 0;
+    shared->bases[side][slot] = base, shared->spreads[side][slot] = spread, shared->norms[side][slot] = 0;
+    return base;
+}
+
+/** Rebases every line of a mxfp4 tile and, for a @p normalized metric, its norm relative to its
+ *  base, packed columns reading theirs from the pack. */
+NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp4_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                        nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                        nk_size_t first_column, int normalized) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_size_t line;
+    nk_i32_t const base = nk_cross_scaled_rebase_line_cdna4_(shared, arguments, first_row, first_column, &line);
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    nk_cross_wide_sum_t const *packed_norms = side ? (nk_cross_wide_sum_t const *)arguments->b_norms : NUMKONG_NULL;
+    if (!normalized || line >= end) return;
+    if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
+    else if (side)
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_simt_(
+            arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
+            arguments->depth, base);
+    else
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_simt_(
+            arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
+            arguments->depth, base);
+}
+
+/** Writes this thread's outputs of one mxfp4 tile from its rebased F32 @p accumulators, with
+ *  bases and tensor factors applied once, and exact sums past the window or E8M0's range. */
+NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                       nk_cross_tile_arguments_t const *arguments,
+                                                       nk_cross_scaled_shared_cdna4_t const *shared,
+                                                       nk_cross_scaled_factors_simt_t const *factors,
+                                                       nk_size_t first_row, nk_size_t first_column,
+                                                       nk_fui32_t const accumulators[4][4][4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
+    unsigned const lane_row = lane & 15, quarter = lane >> 4;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+#pragma unroll 16
+    for (unsigned cell = 0; cell != 16; ++cell) {
+        unsigned const row_tile = cell >> 2, element = cell & 3;
+        unsigned const tile_row = wave_row + row_tile * 16 + quarter * 4 + element;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
+            unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(accumulators[row_tile][column_tile][element].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], shared->norms[0][tile_row],
+                                       shared->norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) ||
+                row_spread > nk_cross_ue8m0_spread_cdna4_k || column_spread > nk_cross_ue8m0_spread_cdna4_k) {
+                dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+}
+
+/** One slab of mxfp4: a lane's 64 codes of a line are two blocks, one 16 × 16 × 128 step each. */
+NUMKONG_DEVICE void nk_dots_mxfp4_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t a[4][8], nk_u32_t b[4][8],
+                                                  nk_u32_t const a_scales[2][4], nk_u32_t const b_scales[2][4]) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+#pragma unroll 4
+        for (unsigned tile = 0; tile != 4; ++tile) {
+            if (a_scales[half][tile] == 0) nk_b32_mask_cdna4_(a[tile] + half * 4, 4);
+            if (b_scales[half][tile] == 0) nk_b32_mask_cdna4_(b[tile] + half * 4, 4);
+        }
+#pragma unroll 4
+        for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+            for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+                nk_mfma_scaled_e2m1_cdna4_(accumulators[row_tile][column_tile], a[row_tile] + half * 4,
+                                           b[column_tile] + half * 4, a_scales[half][row_tile],
+                                           b_scales[half][column_tile]);
+    }
+}
+
+/** The GEMM of one 128 × 128 output tile of mxfp4 through the scaled MFMA on 64-lane
+ *  wavefronts, staging 128-byte slabs as the plain tiles do. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp4_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                               nk_cross_tile_arguments_t const *arguments) {
+    __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
+    nk_size_t const slabs = nk_size_divide_round_up_(arguments->depth_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
+        __syncthreads();
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_cdna3_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_cdna3_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_cdna3_k)) continue;
+        nk_cross_scaled_rebase_mxfp4_cdna4_(&shared, arguments, first_row, first_column,
+                                            metric != nk_cross_metric_dot_k);
+        __syncthreads();
+
+        nk_fui32_t accumulators[4][4][4];
+        nk_cross_accumulators_clear_cdna3_(accumulators);
+        uint4 chunks[2][nk_cross_loads_cdna3_k];
+        nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, 0);
+        for (nk_size_t slab = 0; slab < slabs; ++slab) {
+            unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared.tile.stages[slab & 1];
+            nk_cross_store_slab_cdna3_(stage, chunks);
+            nk_size_t const quarter = (threadIdx.x & 63) >> 4;
+            nk_u32_t a_scales[2][4], b_scales[2][4];
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 8 + quarter * 2,
+                                               a_scales[0], b_scales[0]);
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 8 + quarter * 2 + 1,
+                                               a_scales[1], b_scales[1]);
+            nk_u32_t a_fragments[4][8], b_fragments[4][8];
+            nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, slabs, stage, chunks, a_fragments,
+                                         b_fragments);
+            nk_dots_mxfp4_multiply_cdna4_(accumulators, a_fragments, b_fragments, a_scales, b_scales);
+        }
+        nk_cross_scaled_store_mxfp4_cdna4_(metric, band, arguments, &shared, &factors, first_row, first_column,
+                                           accumulators);
+    }
+}
+
+/** Rebases every line of a mxfp6e2m3 tile and, for a @p normalized metric, its norm relative to its
+ *  base, packed columns reading theirs from the pack. */
+NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp6e2m3_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                            nk_cross_tile_arguments_t const *arguments,
+                                                            nk_size_t first_row, nk_size_t first_column,
+                                                            int normalized) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_size_t line;
+    nk_i32_t const base = nk_cross_scaled_rebase_line_cdna4_(shared, arguments, first_row, first_column, &line);
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    nk_cross_wide_sum_t const *packed_norms = side ? (nk_cross_wide_sum_t const *)arguments->b_norms : NUMKONG_NULL;
+    if (!normalized || line >= end) return;
+    if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
+    else if (side)
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_simt_(
+            arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
+            arguments->depth, base);
+    else
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_simt_(
+            arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
+            arguments->depth, base);
+}
+
+/** Writes this thread's outputs of one mxfp6e2m3 tile from its rebased F32 @p accumulators, with
+ *  bases and tensor factors applied once, and exact sums past the window or E8M0's range. */
+NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e2m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_t const *arguments,
+                                                           nk_cross_scaled_shared_cdna4_t const *shared,
+                                                           nk_cross_scaled_factors_simt_t const *factors,
+                                                           nk_size_t first_row, nk_size_t first_column,
+                                                           nk_fui32_t const accumulators[4][4][4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
+    unsigned const lane_row = lane & 15, quarter = lane >> 4;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+#pragma unroll 16
+    for (unsigned cell = 0; cell != 16; ++cell) {
+        unsigned const row_tile = cell >> 2, element = cell & 3;
+        unsigned const tile_row = wave_row + row_tile * 16 + quarter * 4 + element;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
+            unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(accumulators[row_tile][column_tile][element].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], shared->norms[0][tile_row],
+                                       shared->norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) ||
+                row_spread > nk_cross_ue8m0_spread_cdna4_k || column_spread > nk_cross_ue8m0_spread_cdna4_k) {
+                dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+}
+
+/** One slab of mxfp6e2m3: each lane's 32 codes of a line are one block, packed to 6 bits for one
+ *  16 × 16 × 128 step. */
+NUMKONG_DEVICE void nk_dots_mxfp6e2m3_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t a[4][8],
+                                                      nk_u32_t b[4][8], nk_u32_t const a_scales[2][4],
+                                                      nk_u32_t const b_scales[2][4]) {
+    nk_u32_t a_packed[4][6], b_packed[4][6];
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile) {
+        if (a_scales[0][tile] == 0) nk_b32_mask_cdna4_(a[tile], 8);
+        if (b_scales[0][tile] == 0) nk_b32_mask_cdna4_(b[tile], 8);
+        nk_e2m3x32_to_packed_cdna4_(a[tile], a_packed[tile]), nk_e2m3x32_to_packed_cdna4_(b[tile], b_packed[tile]);
+    }
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+            nk_mfma_scaled_e2m3_cdna4_(accumulators[row_tile][column_tile], a_packed[row_tile], b_packed[column_tile],
+                                       a_scales[0][row_tile], b_scales[0][column_tile]);
+}
+
+/** The GEMM of one 128 × 128 output tile of mxfp6e2m3 through the scaled MFMA on 64-lane
+ *  wavefronts, staging 128-byte slabs as the plain tiles do. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                   nk_cross_tile_arguments_t const *arguments) {
+    __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
+    nk_size_t const slabs = nk_size_divide_round_up_(arguments->depth_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
+        __syncthreads();
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_cdna3_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_cdna3_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_cdna3_k)) continue;
+        nk_cross_scaled_rebase_mxfp6e2m3_cdna4_(&shared, arguments, first_row, first_column,
+                                                metric != nk_cross_metric_dot_k);
+        __syncthreads();
+
+        nk_fui32_t accumulators[4][4][4];
+        nk_cross_accumulators_clear_cdna3_(accumulators);
+        uint4 chunks[2][nk_cross_loads_cdna3_k];
+        nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, 0);
+        for (nk_size_t slab = 0; slab < slabs; ++slab) {
+            unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared.tile.stages[slab & 1];
+            nk_cross_store_slab_cdna3_(stage, chunks);
+            nk_size_t const quarter = (threadIdx.x & 63) >> 4;
+            nk_u32_t a_scales[2][4], b_scales[2][4];
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 4 + quarter,
+                                               a_scales[0], b_scales[0]);
+            nk_u32_t a_fragments[4][8], b_fragments[4][8];
+            nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, slabs, stage, chunks, a_fragments,
+                                         b_fragments);
+            nk_dots_mxfp6e2m3_multiply_cdna4_(accumulators, a_fragments, b_fragments, a_scales, b_scales);
+        }
+        nk_cross_scaled_store_mxfp6e2m3_cdna4_(metric, band, arguments, &shared, &factors, first_row, first_column,
+                                               accumulators);
+    }
+}
+
+/** Rebases every line of a mxfp6e3m2 tile and, for a @p normalized metric, its norm relative to its
+ *  base, packed columns reading theirs from the pack. */
+NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp6e3m2_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                            nk_cross_tile_arguments_t const *arguments,
+                                                            nk_size_t first_row, nk_size_t first_column,
+                                                            int normalized) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_size_t line;
+    nk_i32_t const base = nk_cross_scaled_rebase_line_cdna4_(shared, arguments, first_row, first_column, &line);
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    nk_cross_wide_sum_t const *packed_norms = side ? (nk_cross_wide_sum_t const *)arguments->b_norms : NUMKONG_NULL;
+    if (!normalized || line >= end) return;
+    if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
+    else if (side)
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_simt_(
+            arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
+            arguments->depth, base);
+    else
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_simt_(
+            arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
+            arguments->depth, base);
+}
+
+/** Writes this thread's outputs of one mxfp6e3m2 tile from its rebased F32 @p accumulators, with
+ *  bases and tensor factors applied once, and exact sums past the window or E8M0's range. */
+NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e3m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_t const *arguments,
+                                                           nk_cross_scaled_shared_cdna4_t const *shared,
+                                                           nk_cross_scaled_factors_simt_t const *factors,
+                                                           nk_size_t first_row, nk_size_t first_column,
+                                                           nk_fui32_t const accumulators[4][4][4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
+    unsigned const lane_row = lane & 15, quarter = lane >> 4;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+#pragma unroll 16
+    for (unsigned cell = 0; cell != 16; ++cell) {
+        unsigned const row_tile = cell >> 2, element = cell & 3;
+        unsigned const tile_row = wave_row + row_tile * 16 + quarter * 4 + element;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
+            unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(accumulators[row_tile][column_tile][element].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], shared->norms[0][tile_row],
+                                       shared->norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) ||
+                row_spread > nk_cross_ue8m0_spread_cdna4_k || column_spread > nk_cross_ue8m0_spread_cdna4_k) {
+                dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+}
+
+/** One slab of mxfp6e3m2: each lane's 32 codes of a line are one block, packed to 6 bits for one
+ *  16 × 16 × 128 step. */
+NUMKONG_DEVICE void nk_dots_mxfp6e3m2_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t a[4][8],
+                                                      nk_u32_t b[4][8], nk_u32_t const a_scales[2][4],
+                                                      nk_u32_t const b_scales[2][4]) {
+    nk_u32_t a_packed[4][6], b_packed[4][6];
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile) {
+        if (a_scales[0][tile] == 0) nk_b32_mask_cdna4_(a[tile], 8);
+        if (b_scales[0][tile] == 0) nk_b32_mask_cdna4_(b[tile], 8);
+        nk_e3m2x32_to_packed_cdna4_(a[tile], a_packed[tile]), nk_e3m2x32_to_packed_cdna4_(b[tile], b_packed[tile]);
+    }
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+            nk_mfma_scaled_e3m2_cdna4_(accumulators[row_tile][column_tile], a_packed[row_tile], b_packed[column_tile],
+                                       a_scales[0][row_tile], b_scales[0][column_tile]);
+}
+
+/** The GEMM of one 128 × 128 output tile of mxfp6e3m2 through the scaled MFMA on 64-lane
+ *  wavefronts, staging 128-byte slabs as the plain tiles do. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                   nk_cross_tile_arguments_t const *arguments) {
+    __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
+    nk_size_t const slabs = nk_size_divide_round_up_(arguments->depth_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
+        __syncthreads();
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_cdna3_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_cdna3_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_cdna3_k)) continue;
+        nk_cross_scaled_rebase_mxfp6e3m2_cdna4_(&shared, arguments, first_row, first_column,
+                                                metric != nk_cross_metric_dot_k);
+        __syncthreads();
+
+        nk_fui32_t accumulators[4][4][4];
+        nk_cross_accumulators_clear_cdna3_(accumulators);
+        uint4 chunks[2][nk_cross_loads_cdna3_k];
+        nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, 0);
+        for (nk_size_t slab = 0; slab < slabs; ++slab) {
+            unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared.tile.stages[slab & 1];
+            nk_cross_store_slab_cdna3_(stage, chunks);
+            nk_size_t const quarter = (threadIdx.x & 63) >> 4;
+            nk_u32_t a_scales[2][4], b_scales[2][4];
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 4 + quarter,
+                                               a_scales[0], b_scales[0]);
+            nk_u32_t a_fragments[4][8], b_fragments[4][8];
+            nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, slabs, stage, chunks, a_fragments,
+                                         b_fragments);
+            nk_dots_mxfp6e3m2_multiply_cdna4_(accumulators, a_fragments, b_fragments, a_scales, b_scales);
+        }
+        nk_cross_scaled_store_mxfp6e3m2_cdna4_(metric, band, arguments, &shared, &factors, first_row, first_column,
+                                               accumulators);
+    }
+}
+
+/** Rebases every line of a mxfp8e4m3 tile and, for a @p normalized metric, its norm relative to its
+ *  base, packed columns reading theirs from the pack. */
+NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp8e4m3_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                            nk_cross_tile_arguments_t const *arguments,
+                                                            nk_size_t first_row, nk_size_t first_column,
+                                                            int normalized) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_size_t line;
+    nk_i32_t const base = nk_cross_scaled_rebase_line_cdna4_(shared, arguments, first_row, first_column, &line);
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    nk_cross_wide_sum_t const *packed_norms = side ? (nk_cross_wide_sum_t const *)arguments->b_norms : NUMKONG_NULL;
+    if (!normalized || line >= end) return;
+    if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
+    else if (side)
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_simt_(
+            arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
+            arguments->depth, base);
+    else
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_simt_(
+            arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
+            arguments->depth, base);
+}
+
+/** Writes this thread's outputs of one mxfp8e4m3 tile from its rebased F32 @p accumulators, with
+ *  bases and tensor factors applied once, and exact sums past the window or E8M0's range. */
+NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_t const *arguments,
+                                                           nk_cross_scaled_shared_cdna4_t const *shared,
+                                                           nk_cross_scaled_factors_simt_t const *factors,
+                                                           nk_size_t first_row, nk_size_t first_column,
+                                                           nk_fui32_t const accumulators[4][4][4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
+    unsigned const lane_row = lane & 15, quarter = lane >> 4;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+#pragma unroll 16
+    for (unsigned cell = 0; cell != 16; ++cell) {
+        unsigned const row_tile = cell >> 2, element = cell & 3;
+        unsigned const tile_row = wave_row + row_tile * 16 + quarter * 4 + element;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
+            unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(accumulators[row_tile][column_tile][element].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], shared->norms[0][tile_row],
+                                       shared->norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) ||
+                row_spread > nk_cross_ue8m0_spread_cdna4_k || column_spread > nk_cross_ue8m0_spread_cdna4_k) {
+                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+}
+
+/** One slab of mxfp8e4m3: each lane's 32 codes of a line are one block, one 16 × 16 × 128 step. */
+NUMKONG_DEVICE void nk_dots_mxfp8e4m3_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t a[4][8],
+                                                      nk_u32_t b[4][8], nk_u32_t const a_scales[2][4],
+                                                      nk_u32_t const b_scales[2][4]) {
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile) {
+        if (a_scales[0][tile] == 0) nk_e4m3x32_mask_cdna4_(a[tile]);
+        if (b_scales[0][tile] == 0) nk_e4m3x32_mask_cdna4_(b[tile]);
+    }
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+            nk_mfma_scaled_e4m3_cdna4_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile],
+                                       a_scales[0][row_tile], b_scales[0][column_tile]);
+}
+
+/** The GEMM of one 128 × 128 output tile of mxfp8e4m3 through the scaled MFMA on 64-lane
+ *  wavefronts, staging 128-byte slabs as the plain tiles do. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                   nk_cross_tile_arguments_t const *arguments) {
+    __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
+    nk_size_t const slabs = nk_size_divide_round_up_(arguments->depth_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
+        __syncthreads();
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_cdna3_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_cdna3_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_cdna3_k)) continue;
+        nk_cross_scaled_rebase_mxfp8e4m3_cdna4_(&shared, arguments, first_row, first_column,
+                                                metric != nk_cross_metric_dot_k);
+        __syncthreads();
+
+        nk_fui32_t accumulators[4][4][4];
+        nk_cross_accumulators_clear_cdna3_(accumulators);
+        uint4 chunks[2][nk_cross_loads_cdna3_k];
+        nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, 0);
+        for (nk_size_t slab = 0; slab < slabs; ++slab) {
+            unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared.tile.stages[slab & 1];
+            nk_cross_store_slab_cdna3_(stage, chunks);
+            nk_size_t const quarter = (threadIdx.x & 63) >> 4;
+            nk_u32_t a_scales[2][4], b_scales[2][4];
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 4 + quarter,
+                                               a_scales[0], b_scales[0]);
+            nk_u32_t a_fragments[4][8], b_fragments[4][8];
+            nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, slabs, stage, chunks, a_fragments,
+                                         b_fragments);
+            nk_dots_mxfp8e4m3_multiply_cdna4_(accumulators, a_fragments, b_fragments, a_scales, b_scales);
+        }
+        nk_cross_scaled_store_mxfp8e4m3_cdna4_(metric, band, arguments, &shared, &factors, first_row, first_column,
+                                               accumulators);
+    }
+}
+
+/** Rebases every line of a mxfp8e5m2 tile and, for a @p normalized metric, its norm relative to its
+ *  base, packed columns reading theirs from the pack. */
+NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp8e5m2_cdna4_(nk_cross_scaled_shared_cdna4_t *shared,
+                                                            nk_cross_tile_arguments_t const *arguments,
+                                                            nk_size_t first_row, nk_size_t first_column,
+                                                            int normalized) {
+    unsigned const side = threadIdx.x >> 7, slot = threadIdx.x & 127;
+    nk_size_t line;
+    nk_i32_t const base = nk_cross_scaled_rebase_line_cdna4_(shared, arguments, first_row, first_column, &line);
+    nk_size_t const end = side ? arguments->column_count : arguments->rows_end;
+    nk_cross_wide_sum_t const *packed_norms = side ? (nk_cross_wide_sum_t const *)arguments->b_norms : NUMKONG_NULL;
+    if (!normalized || line >= end) return;
+    if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
+    else if (side)
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_simt_(
+            arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
+            arguments->depth, base);
+    else
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_simt_(
+            arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
+            arguments->depth, base);
+}
+
+/** Writes this thread's outputs of one mxfp8e5m2 tile from its rebased F32 @p accumulators, with
+ *  bases and tensor factors applied once, and exact sums past the window or E8M0's range. */
+NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                           nk_cross_tile_arguments_t const *arguments,
+                                                           nk_cross_scaled_shared_cdna4_t const *shared,
+                                                           nk_cross_scaled_factors_simt_t const *factors,
+                                                           nk_size_t first_row, nk_size_t first_column,
+                                                           nk_fui32_t const accumulators[4][4][4]) {
+    unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
+    unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
+    unsigned const lane_row = lane & 15, quarter = lane >> 4;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+#pragma unroll 16
+    for (unsigned cell = 0; cell != 16; ++cell) {
+        unsigned const row_tile = cell >> 2, element = cell & 3;
+        unsigned const tile_row = wave_row + row_tile * 16 + quarter * 4 + element;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
+            unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(accumulators[row_tile][column_tile][element].f, shared->bases[0][tile_row],
+                                       shared->bases[1][tile_column], shared->norms[0][tile_row],
+                                       shared->norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) ||
+                row_spread > nk_cross_ue8m0_spread_cdna4_k || column_spread > nk_cross_ue8m0_spread_cdna4_k) {
+                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+                    arguments->b + column * arguments->b_stride,
+                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+            }
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+}
+
+/** One slab of mxfp8e5m2: each lane's 32 codes of a line are one block, one 16 × 16 × 128 step. */
+NUMKONG_DEVICE void nk_dots_mxfp8e5m2_multiply_cdna4_(nk_fui32_t accumulators[4][4][4], nk_u32_t a[4][8],
+                                                      nk_u32_t b[4][8], nk_u32_t const a_scales[2][4],
+                                                      nk_u32_t const b_scales[2][4]) {
+#pragma unroll 4
+    for (unsigned tile = 0; tile != 4; ++tile) {
+        if (a_scales[0][tile] == 0) nk_e5m2x32_mask_cdna4_(a[tile]);
+        if (b_scales[0][tile] == 0) nk_e5m2x32_mask_cdna4_(b[tile]);
+    }
+#pragma unroll 4
+    for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
+#pragma unroll 4
+        for (unsigned column_tile = 0; column_tile != 4; ++column_tile)
+            nk_mfma_scaled_e5m2_cdna4_(accumulators[row_tile][column_tile], a[row_tile], b[column_tile],
+                                       a_scales[0][row_tile], b_scales[0][column_tile]);
+}
+
+/** The GEMM of one 128 × 128 output tile of mxfp8e5m2 through the scaled MFMA on 64-lane
+ *  wavefronts, staging 128-byte slabs as the plain tiles do. */
+NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                   nk_cross_tile_arguments_t const *arguments) {
+    __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
+    nk_size_t const slabs = nk_size_divide_round_up_(arguments->depth_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+
+    for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
+        // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
+        __syncthreads();
+        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_cdna3_k;
+        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_cdna3_k;
+        if (nk_cross_tile_outside_rocm_(band, first_row, first_column, nk_cross_tile_cdna3_k)) continue;
+        nk_cross_scaled_rebase_mxfp8e5m2_cdna4_(&shared, arguments, first_row, first_column,
+                                                metric != nk_cross_metric_dot_k);
+        __syncthreads();
+
+        nk_fui32_t accumulators[4][4][4];
+        nk_cross_accumulators_clear_cdna3_(accumulators);
+        uint4 chunks[2][nk_cross_loads_cdna3_k];
+        nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, 0);
+        for (nk_size_t slab = 0; slab < slabs; ++slab) {
+            unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared.tile.stages[slab & 1];
+            nk_cross_store_slab_cdna3_(stage, chunks);
+            nk_size_t const quarter = (threadIdx.x & 63) >> 4;
+            nk_u32_t a_scales[2][4], b_scales[2][4];
+            nk_cross_scaled_lane_scales_cdna4_(&shared, arguments, first_row, first_column, slab * 4 + quarter,
+                                               a_scales[0], b_scales[0]);
+            nk_u32_t a_fragments[4][8], b_fragments[4][8];
+            nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, slabs, stage, chunks, a_fragments,
+                                         b_fragments);
+            nk_dots_mxfp8e5m2_multiply_cdna4_(accumulators, a_fragments, b_fragments, a_scales, b_scales);
+        }
+        nk_cross_scaled_store_mxfp8e5m2_cdna4_(metric, band, arguments, &shared, &factors, first_row, first_column,
+                                               accumulators);
+    }
+}
+
+#pragma endregion MX Tiles
 
 #if NUMKONG_TARGET_CDNA4
 #if NUMKONG_FAMILY_DOTS
@@ -995,6 +1813,58 @@ nk_define_cross_rocm_(dot, u4, cdna4, cdna3, u4x2, u4x2, u32, /*depth_simd_dimen
 #endif
 
 #pragma endregion U4
+
+#pragma region NVFP4
+
+#if NUMKONG_DTYPE_NVFP4
+nk_define_cross_pack_rocm_(nvfp4, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_nvfp4_simt_, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/2, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+#endif
+
+#pragma endregion NVFP4
+
+#pragma region MX
+
+#if NUMKONG_DTYPE_MXFP4
+nk_define_cross_pack_rocm_(mxfp4, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_mxfp4_simt_, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/2, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, mxfp4, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_pack_rocm_(mxfp6e2m3, cdna4, e2m3, e2m3, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_mxfp6e2m3_simt_, /*depth_simd_dimensions=*/16,
+                           /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, mxfp6e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_pack_rocm_(mxfp6e3m2, cdna4, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_mxfp6e3m2_simt_, /*depth_simd_dimensions=*/16,
+                           /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, mxfp6e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_cross_pack_rocm_(mxfp8e4m3, cdna4, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, /*depth_simd_dimensions=*/16,
+                           /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, mxfp8e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_cross_pack_rocm_(mxfp8e5m2, cdna4, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
+                           nk_cross_scaled_pack_norm_mxfp8e5m2_simt_, /*depth_simd_dimensions=*/16,
+                           /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_rocm_(dot, mxfp8e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion MX
 #endif // NUMKONG_FAMILY_DOTS
 
 #endif // NUMKONG_TARGET_CDNA4

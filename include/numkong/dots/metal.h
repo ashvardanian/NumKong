@@ -89,8 +89,7 @@ NUMKONG_INLINE int nk_cross_small_int4_metal_(nk_dtype_t dtype, nk_capability_t 
 
 NUMKONG_INLINE nk_size_t nk_cross_tile_side_metal_(nk_dtype_t dtype, nk_capability_t capability, nk_size_t rows,
                                                    nk_size_t columns) {
-    if (nk_cross_small_int4_metal_(dtype, capability, rows, columns)) return 32;
-    return capability != nk_cap_metal_k && nk_block_scaled_format_of_dtype(dtype).block_size ? 32 : 64;
+    return nk_cross_small_int4_metal_(dtype, capability, rows, columns) ? 32 : 64;
 }
 
 /** Bytes of a packed B: the header, padded code and scale rows, and one norm per column. */

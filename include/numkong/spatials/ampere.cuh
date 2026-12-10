@@ -230,6 +230,17 @@ nk_define_cross_cuda_(euclidean, u4, ampere, u4_ampere, u4x2, u4x2, f32, /*depth
 #endif
 
 #pragma endregion U4
+
+#pragma region NVFP4
+
+#if NUMKONG_DTYPE_NVFP4
+nk_define_cross_cuda_(angular, nvfp4, ampere, nvfp4_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+nk_define_cross_cuda_(euclidean, nvfp4, ampere, nvfp4_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+#endif
+
+#pragma endregion NVFP4
 #endif // NUMKONG_FAMILY_SPATIALS
 
 #endif // NUMKONG_TARGET_AMPERE

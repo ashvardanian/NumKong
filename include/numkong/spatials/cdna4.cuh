@@ -147,6 +147,52 @@ nk_define_cross_rocm_(euclidean, u4, cdna4, cdna3, u4x2, u4x2, f32, /*depth_simd
 #endif
 
 #pragma endregion U4
+
+#pragma region NVFP4
+
+#if NUMKONG_DTYPE_NVFP4
+nk_define_cross_rocm_(angular, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+nk_define_cross_rocm_(euclidean, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+#endif
+
+#pragma endregion NVFP4
+
+#pragma region MX
+
+#if NUMKONG_DTYPE_MXFP4
+nk_define_cross_rocm_(angular, mxfp4, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+nk_define_cross_rocm_(euclidean, mxfp4, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
+                      /*dimensions_per_value=*/2)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_rocm_(angular, mxfp6e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_rocm_(euclidean, mxfp6e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_rocm_(angular, mxfp6e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_rocm_(euclidean, mxfp6e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_cross_rocm_(angular, mxfp8e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_rocm_(euclidean, mxfp8e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_cross_rocm_(angular, mxfp8e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+nk_define_cross_rocm_(euclidean, mxfp8e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
+                      /*dimensions_per_value=*/1)
+#endif
+
+#pragma endregion MX
 #endif // NUMKONG_FAMILY_SPATIALS
 #endif // NUMKONG_TARGET_CDNA4
 

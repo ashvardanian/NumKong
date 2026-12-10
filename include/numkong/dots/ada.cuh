@@ -23,15 +23,26 @@ extern "C" {
 
 #pragma region Conversions
 
-/** Four Float6 codes as Float8 ones: the five magnitude bits stay and the sign moves from bit 5 to
- *  bit 7, so E2M3 reads as E4M3 times 2⁻⁶ and E3M2 as E5M2 times 2⁻¹². */
-NUMKONG_DEVICE nk_u32_t nk_f6x4_to_f8x4_ada_(nk_u32_t codes) {
+/** Four E2M3 codes as E4M3 ones times 2⁻⁶: the five magnitude bits stay and the sign moves from
+ *  bit 5 to bit 7. */
+NUMKONG_DEVICE nk_u32_t nk_e2m3x4_to_e4m3x4_ada_(nk_u32_t codes) {
     return (codes & 0x1F1F1F1Fu) | ((codes << 2) & 0x80808080u);
 }
 
-/** Packs one Float6 code as the Float8 code the tensor cores read. */
-NUMKONG_DEVICE unsigned char nk_load_f6_to_f8_ada_(unsigned char code) {
-    return (unsigned char)nk_f6x4_to_f8x4_ada_(code);
+/** Four E3M2 codes as E5M2 ones times 2⁻¹²: the five magnitude bits stay and the sign moves from
+ *  bit 5 to bit 7. */
+NUMKONG_DEVICE nk_u32_t nk_e3m2x4_to_e5m2x4_ada_(nk_u32_t codes) {
+    return (codes & 0x1F1F1F1Fu) | ((codes << 2) & 0x80808080u);
+}
+
+/** One E2M3 code as the E4M3 code the tensor cores read. */
+NUMKONG_DEVICE unsigned char nk_load_e2m3_to_e4m3_ada_(unsigned char code) {
+    return (unsigned char)nk_e2m3x4_to_e4m3x4_ada_(code);
+}
+
+/** One E3M2 code as the E5M2 code the tensor cores read. */
+NUMKONG_DEVICE unsigned char nk_load_e3m2_to_e5m2_ada_(unsigned char code) {
+    return (unsigned char)nk_e3m2x4_to_e5m2x4_ada_(code);
 }
 
 #pragma endregion Conversions

@@ -309,15 +309,20 @@ NUMKONG_DEVICE nk_f32_t nk_e2m3_load_f32_simt_(unsigned char const *row, nk_size
     return code & 0x20u ? -magnitude : magnitude;
 }
 
-NUMKONG_DEVICE unsigned nk_b4_load_simt_(unsigned char const *row, nk_size_t index) {
-    return (row[index / 2] >> (index & 1) * 4) & 0x0Fu;
+NUMKONG_DEVICE nk_f32_t nk_e2m1_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
+    return nk_e2m1_nibble_to_f32_simt_(nk_cast_nibble_simt_(row, index));
 }
 
-NUMKONG_DEVICE nk_f32_t nk_e2m1_load_f32_simt_(unsigned char const *row, nk_size_t index) {
-    unsigned const code = nk_b4_load_simt_(row, index), exponent = (code >> 1) & 3u;
-    nk_f32_t const magnitude = exponent ? (nk_f32_t)((2u + (code & 1u)) << (exponent - 1)) * 0.5f
-                                        : (nk_f32_t)(code & 1u) * 0.5f;
-    return code & 8u ? -magnitude : magnitude;
+/** Four E4M3 codes of a zero-scale block: NaNs, @c 0x7F or @c 0xFF , as the NaN @c 0x7F and the
+ *  rest as zero. */
+NUMKONG_DEVICE nk_u32_t nk_e4m3x4_zero_scaled_simt_(nk_u32_t codes) {
+    return ((((codes & 0x7F7F7F7Fu) + 0x01010101u) & 0x80808080u) >> 7) * 0x7Fu;
+}
+
+/** Four E5M2 codes of a zero-scale block: infinities and NaNs as the NaN @c 0x7F and the rest as
+ *  zero. */
+NUMKONG_DEVICE nk_u32_t nk_e5m2x4_zero_scaled_simt_(nk_u32_t codes) {
+    return ((((codes & 0x7C7C7C7Cu) + 0x04040404u) & 0x80808080u) >> 7) * 0x7Fu;
 }
 
 #pragma endregion Conversions
@@ -502,7 +507,7 @@ NUMKONG_DEVICE nk_u64_t nk_i4_lane_sumsq_simt_(unsigned char const *row, nk_size
                                                unsigned char const *, nk_f32_t) {
     nk_u64_t sum = 0;
     for (nk_size_t index = lane; index < depth; index += 32) {
-        nk_i32_t const value = (nk_i32_t)(nk_b4_load_simt_(row, index) ^ 8u) - 8;
+        nk_i32_t const value = (nk_i32_t)(nk_cast_nibble_simt_(row, index) ^ 8u) - 8;
         sum += (nk_u64_t)(value * value);
     }
     return sum;
@@ -512,7 +517,7 @@ NUMKONG_DEVICE nk_u64_t nk_u4_lane_sumsq_simt_(unsigned char const *row, nk_size
                                                unsigned char const *, nk_f32_t) {
     nk_u64_t sum = 0;
     for (nk_size_t index = lane; index < depth; index += 32) {
-        nk_u64_t const value = nk_b4_load_simt_(row, index);
+        nk_u64_t const value = nk_cast_nibble_simt_(row, index);
         sum += value * value;
     }
     return sum;
@@ -937,7 +942,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_b4x8_simt_(unsigned char const *row, nk_si
     if (first + 8 <= depth) return *(nk_u32_t const *)(row + first / 2);
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 8; ++nibble)
-        if (first + nibble < depth) bits |= nk_b4_load_simt_(row, first + nibble) << (nibble * 4);
+        if (first + nibble < depth) bits |= nk_cast_nibble_simt_(row, first + nibble) << (nibble * 4);
     return bits;
 }
 
@@ -947,7 +952,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_i4x4_simt_(unsigned char const *row, nk_si
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 4; ++nibble) {
         if (first + nibble >= depth) continue;
-        nk_u32_t const code = nk_b4_load_simt_(row, first + nibble);
+        nk_u32_t const code = nk_cast_nibble_simt_(row, first + nibble);
         bits |= (((0u - (code & 8u)) | code) & 0xFFu) << (nibble * 8);
     }
     return bits;
@@ -958,7 +963,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_u4x4_simt_(unsigned char const *row, nk_si
     nk_size_t const first = word * 4;
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 4; ++nibble)
-        if (first + nibble < depth) bits |= nk_b4_load_simt_(row, first + nibble) << (nibble * 8);
+        if (first + nibble < depth) bits |= nk_cast_nibble_simt_(row, first + nibble) << (nibble * 8);
     return bits;
 }
 
@@ -1698,6 +1703,40 @@ NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp8e5m2_simt_(unsigned char const
     return sum;
 }
 
+/** The squared norm of a mxfp6e2m3 row of codes relative to its @p base: each block's squares
+ *  summed in F32 times its relative scale squared. */
+NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp6e2m3_simt_(nk_byte_t const *row, nk_byte_t const *scales,
+                                                             nk_size_t depth, nk_i32_t base) {
+    nk_f32_t sum = 0;
+    for (nk_size_t block = 0; block * 32 < depth; ++block) {
+        nk_f32_t block_sum = 0;
+        for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index) {
+            nk_f32_t const value = nk_e2m3_load_f32_simt_(row, index);
+            block_sum = __fmaf_rn(value, value, block_sum);
+        }
+        nk_f32_t const scale = nk_cross_relative_scale_ue8m0_simt_(scales[block], base);
+        sum = __fadd_rn(sum, __fmul_rn(block_sum, __fmul_rn(scale, scale)));
+    }
+    return sum;
+}
+
+/** The squared norm of a mxfp6e3m2 row of codes relative to its @p base: each block's squares
+ *  summed in F32 times its relative scale squared. */
+NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp6e3m2_simt_(nk_byte_t const *row, nk_byte_t const *scales,
+                                                             nk_size_t depth, nk_i32_t base) {
+    nk_f32_t sum = 0;
+    for (nk_size_t block = 0; block * 32 < depth; ++block) {
+        nk_f32_t block_sum = 0;
+        for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index) {
+            nk_f32_t const value = nk_e3m2_load_f32_simt_(row, index);
+            block_sum = __fmaf_rn(value, value, block_sum);
+        }
+        nk_f32_t const scale = nk_cross_relative_scale_ue8m0_simt_(scales[block], base);
+        sum = __fadd_rn(sum, __fmul_rn(block_sum, __fmul_rn(scale, scale)));
+    }
+    return sum;
+}
+
 /** A packed nvfp4 column's squared norm relative to four to the power of its base, at twice the
  *  base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles do, so
  *  both agree bit for bit. */
@@ -1751,6 +1790,34 @@ NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp8e5m2_simt_(uns
     nk_i32_t spread;
     nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);
     norm.sum = nk_cross_scaled_norm_mxfp8e5m2_simt_(row, scales, depth, base), norm.exponent = 2 * base;
+    return norm;
+}
+
+/** A packed mxfp6e2m3 column's squared norm relative to four to the power of its base, at twice the
+ *  base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles do, so
+ *  both agree bit for bit. */
+NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp6e2m3_simt_(nk_byte_t const *row, nk_size_t depth,
+                                                                             unsigned lane, nk_byte_t const *scales,
+                                                                             nk_f32_t) {
+    nk_cross_wide_sum_t norm = {0, 0};
+    if (lane != 0) return norm;
+    nk_i32_t spread;
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);
+    norm.sum = nk_cross_scaled_norm_mxfp6e2m3_simt_(row, scales, depth, base), norm.exponent = 2 * base;
+    return norm;
+}
+
+/** A packed mxfp6e3m2 column's squared norm relative to four to the power of its base, at twice the
+ *  base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles do, so
+ *  both agree bit for bit. */
+NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp6e3m2_simt_(nk_byte_t const *row, nk_size_t depth,
+                                                                             unsigned lane, nk_byte_t const *scales,
+                                                                             nk_f32_t) {
+    nk_cross_wide_sum_t norm = {0, 0};
+    if (lane != 0) return norm;
+    nk_i32_t spread;
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);
+    norm.sum = nk_cross_scaled_norm_mxfp6e3m2_simt_(row, scales, depth, base), norm.exponent = 2 * base;
     return norm;
 }
 
@@ -1867,6 +1934,48 @@ NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
     return dot;
 }
 
+/** The dot of an A row and a B row of mxfp6e2m3 codes as an unrounded wide sum of exact block sums,
+ *  summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */
+NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+    nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,
+    nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
+    nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};
+    for (nk_size_t block = 0; block * 32 < depth; ++block) {
+        nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};
+        for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)
+            nk_cross_two_sum_products_simt_(sums, errors, nk_e2m3_load_f32_simt_(a_row, index),
+                                            nk_e2m3_load_f32_simt_(b_row, index));
+        nk_i32_t a_exponent, b_exponent;
+        nk_f32_t const a_mantissa = nk_ue8m0_split_simt_(a_scales[block], &a_exponent);
+        nk_f32_t const b_mantissa = nk_ue8m0_split_simt_(b_scales[block], &b_exponent);
+        nk_cross_wide_block_simt_(&dot, &a_squares, &b_squares, sums, errors, a_mantissa, a_exponent, b_mantissa,
+                                  b_exponent);
+    }
+    *a_sumsq = a_squares, *b_sumsq = b_squares;
+    return dot;
+}
+
+/** The dot of an A row and a B row of mxfp6e3m2 codes as an unrounded wide sum of exact block sums,
+ *  summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */
+NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+    nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,
+    nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
+    nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};
+    for (nk_size_t block = 0; block * 32 < depth; ++block) {
+        nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};
+        for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)
+            nk_cross_two_sum_products_simt_(sums, errors, nk_e3m2_load_f32_simt_(a_row, index),
+                                            nk_e3m2_load_f32_simt_(b_row, index));
+        nk_i32_t a_exponent, b_exponent;
+        nk_f32_t const a_mantissa = nk_ue8m0_split_simt_(a_scales[block], &a_exponent);
+        nk_f32_t const b_mantissa = nk_ue8m0_split_simt_(b_scales[block], &b_exponent);
+        nk_cross_wide_block_simt_(&dot, &a_squares, &b_squares, sums, errors, a_mantissa, a_exponent, b_mantissa,
+                                  b_exponent);
+    }
+    *a_sumsq = a_squares, *b_sumsq = b_squares;
+    return dot;
+}
+
 /** The angular distance of wide sums: 0 for two zero vectors, else 1 for a zero dot, else
  *  max(0, 1 − cosine), the norms' product halved through an even exponent; NaNs propagate. */
 NUMKONG_DEVICE nk_f32_t nk_angular_f32_from_wide_simt_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
@@ -1911,6 +2020,569 @@ NUMKONG_DEVICE nk_f32_t nk_cross_scaled_metric_simt_(nk_cross_metric_t metric, n
     case nk_cross_metric_dot_k: return nk_f32_scale_simt_(dot.sum, dot.exponent);
     case nk_cross_metric_angular_k: return nk_angular_f32_from_wide_simt_(dot, a_sumsq, b_sumsq);
     default: return nk_euclidean_f32_from_wide_simt_(dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** Stages the UE8M0 scales of block @p block of the first 64 rows and columns relative to their
+ *  bases, zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_stage_scales_ue8m0_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                      nk_size_t first_column, nk_size_t block,
+                                                      nk_i32_t const bases[2][nk_cross_tile_simt_k],
+                                                      nk_f32_t a_scales[nk_cross_tile_simt_k],
+                                                      nk_f32_t b_scales[nk_cross_tile_simt_k]) {
+    if (threadIdx.x >= nk_cross_tile_simt_k) return;
+    nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;
+    a_scales[threadIdx.x] = row < arguments->rows_end
+                                ? nk_cross_relative_scale_ue8m0_simt_(
+                                      arguments->a_scales[row * arguments->a_scales_stride + block],
+                                      bases[0][threadIdx.x])
+                                : 0;
+    b_scales[threadIdx.x] = column < arguments->column_count
+                                ? nk_cross_relative_scale_ue8m0_simt_(
+                                      arguments->b_scales[column * arguments->b_scales_stride + block],
+                                      bases[1][threadIdx.x])
+                                : 0;
+}
+
+/** Stages the UE4M3 scales of block @p block of the first 64 rows and columns relative to their
+ *  bases, zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_stage_scales_ue4m3_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                      nk_size_t first_column, nk_size_t block,
+                                                      nk_i32_t const bases[2][nk_cross_tile_simt_k],
+                                                      nk_f32_t a_scales[nk_cross_tile_simt_k],
+                                                      nk_f32_t b_scales[nk_cross_tile_simt_k]) {
+    if (threadIdx.x >= nk_cross_tile_simt_k) return;
+    nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;
+    a_scales[threadIdx.x] = row < arguments->rows_end
+                                ? nk_cross_relative_scale_ue4m3_simt_(
+                                      arguments->a_scales[row * arguments->a_scales_stride + block],
+                                      bases[0][threadIdx.x])
+                                : 0;
+    b_scales[threadIdx.x] = column < arguments->column_count
+                                ? nk_cross_relative_scale_ue4m3_simt_(
+                                      arguments->b_scales[column * arguments->b_scales_stride + block],
+                                      bases[1][threadIdx.x])
+                                : 0;
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count nvfp4 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_nvfp4_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                     nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                     nk_size_t depth, int normalized,
+                                                     nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                     nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue4m3_simt_(scales + row * scales_stride, depth / 16, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else norms[slot] = nk_cross_scaled_norm_nvfp4_simt_(rows + row * stride, scales + row * scales_stride, depth, base);
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp4 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_mxfp4_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                     nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                     nk_size_t depth, int normalized,
+                                                     nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                     nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales + row * scales_stride, depth / 32, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else norms[slot] = nk_cross_scaled_norm_mxfp4_simt_(rows + row * stride, scales + row * scales_stride, depth, base);
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp8e4m3 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_mxfp8e4m3_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                         nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                         nk_size_t depth, int normalized,
+                                                         nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                         nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales + row * scales_stride, depth / 32, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else
+        norms[slot] = nk_cross_scaled_norm_mxfp8e4m3_simt_(rows + row * stride, scales + row * scales_stride, depth,
+                                                           base);
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp8e5m2 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_mxfp8e5m2_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                         nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                         nk_size_t depth, int normalized,
+                                                         nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                         nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales + row * scales_stride, depth / 32, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else
+        norms[slot] = nk_cross_scaled_norm_mxfp8e5m2_simt_(rows + row * stride, scales + row * scales_stride, depth,
+                                                           base);
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp6e2m3 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_mxfp6e2m3_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                         nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                         nk_size_t depth, int normalized,
+                                                         nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                         nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales + row * scales_stride, depth / 32, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else
+        norms[slot] = nk_cross_scaled_norm_mxfp6e2m3_simt_(rows + row * stride, scales + row * scales_stride, depth,
+                                                           base);
+}
+
+/** Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp6e3m2 rows into a slot of @p bases and
+ *  @p spreads and, for a @p normalized metric, its squared norm relative to the base into
+ *  @p norms, read from @p packed_norms unless null; zeros past the rows. */
+NUMKONG_DEVICE void nk_cross_rebase_rows_mxfp6e3m2_simt_(nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales,
+                                                         nk_size_t scales_stride, nk_size_t first, nk_size_t count,
+                                                         nk_size_t depth, int normalized,
+                                                         nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,
+                                                         nk_i32_t *spreads, nk_f32_t *norms) {
+    unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;
+    nk_size_t const row = first + slot;
+    if (row >= count) {
+        bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;
+        return;
+    }
+    nk_i32_t const base = nk_cross_scaled_base_ue8m0_simt_(scales + row * scales_stride, depth / 32, &spreads[slot]);
+    bases[slot] = base;
+    if (!normalized) norms[slot] = 0;
+    else if (packed_norms) norms[slot] = packed_norms[row].sum;
+    else
+        norms[slot] = nk_cross_scaled_norm_mxfp6e3m2_simt_(rows + row * stride, scales + row * scales_stride, depth,
+                                                           base);
+}
+
+/** The tensor scales' products as mantissas and powers of two: A with B, A with A, and B with B. */
+typedef struct {
+    nk_cross_tensor_factor_t dot, a_squares, b_squares;
+} nk_cross_scaled_factors_simt_t;
+
+NUMKONG_DEVICE nk_cross_scaled_factors_simt_t
+nk_cross_scaled_factors_simt_(nk_cross_tile_arguments_t const *arguments) {
+    nk_f32_t const a_tensor_scale = arguments->a_tensor_scale ? *arguments->a_tensor_scale : 1;
+    nk_f32_t const b_tensor_scale = arguments->b_tensor_scale ? *arguments->b_tensor_scale : 1;
+    nk_cross_scaled_factors_simt_t factors;
+    factors.dot = nk_cross_tensor_factor_simt_(a_tensor_scale, b_tensor_scale);
+    factors.a_squares = nk_cross_tensor_factor_simt_(a_tensor_scale, a_tensor_scale);
+    factors.b_squares = nk_cross_tensor_factor_simt_(b_tensor_scale, b_tensor_scale);
+    return factors;
+}
+
+/** Packs row, column and tensor-factor products into the wide dot and squared norms of one output
+ *  from its F32 @p total, rebased by both bases. */
+NUMKONG_DEVICE void nk_cross_scaled_wide_simt_(nk_f32_t total, nk_i32_t row_base, nk_i32_t column_base,
+                                               nk_f32_t row_norm, nk_f32_t column_norm,
+                                               nk_cross_scaled_factors_simt_t const *factors, nk_cross_wide_sum_t *dot,
+                                               nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
+    dot->sum = total * factors->dot.mantissa, dot->exponent = row_base + column_base + factors->dot.exponent;
+    a_sumsq->sum = row_norm * factors->a_squares.mantissa,
+    a_sumsq->exponent = 2 * row_base + factors->a_squares.exponent;
+    b_sumsq->sum = column_norm * factors->b_squares.mantissa,
+    b_sumsq->exponent = 2 * column_base + factors->b_squares.exponent;
+}
+
+/** Applies the tensor factors to wide sums that were computed exactly. */
+NUMKONG_DEVICE void nk_cross_scaled_apply_factors_simt_(nk_cross_scaled_factors_simt_t const *factors,
+                                                        nk_cross_wide_sum_t *dot, nk_cross_wide_sum_t *a_sumsq,
+                                                        nk_cross_wide_sum_t *b_sumsq) {
+    *dot = nk_cross_wide_times_simt_(*dot, factors->dot);
+    *a_sumsq = nk_cross_wide_times_simt_(*a_sumsq, factors->a_squares);
+    *b_sumsq = nk_cross_wide_times_simt_(*b_sumsq, factors->b_squares);
+}
+
+/** Adds the F32 partial sums of a block into the totals, times both relative scales, once the
+ *  block ends or the depth does. */
+NUMKONG_DEVICE void nk_cross_accumulate_scaled_simt_(
+    nk_size_t slab, nk_size_t depth, nk_size_t block_size, nk_f32_t const a_scales[nk_cross_tile_simt_k],
+    nk_f32_t const b_scales[nk_cross_tile_simt_k],
+    nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_f32_t totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
+    if ((slab + nk_cross_slab_simt_k) % block_size != 0 && slab + nk_cross_slab_simt_k < depth) return;
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
+            // Scales multiply first: a partial times one edge scale alone can underflow
+            totals[row_step][column_step] += partials[row_step][column_step].f *
+                                             (a_scales[thread_row + nk_cross_grid_side_simt_k * row_step] *
+                                              b_scales[thread_column + nk_cross_grid_side_simt_k * column_step]);
+            partials[row_step][column_step].f = 0;
+        }
+}
+
+/** Rebases the 64 rows of A from @p first_row and the 64 columns of B from @p first_column into
+ *  @p bases, @p spreads and, for a normalized @p metric, @p norms, one thread a row, B's norms read
+ *  from the pack when it has them. Its first barrier retires the previous tile's epilogue reads,
+ *  the second publishes these. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_nvfp4_simt_(nk_cross_metric_t metric,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                     nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                     nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_nvfp4_simt_(arguments->a, arguments->a_stride, arguments->a_scales,
+                                         arguments->a_scales_stride, first_row, arguments->rows_end, arguments->depth,
+                                         normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_nvfp4_simt_(arguments->b, arguments->b_stride, arguments->b_scales,
+                                         arguments->b_scales_stride, first_column, arguments->column_count,
+                                         arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+                                         bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Rebases the mxfp4 lines of the tile at @p first_row and @p first_column, A from the first 64
+ *  threads and B from the next, with their norms relative to the bases for a metric. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_mxfp4_simt_(nk_cross_metric_t metric,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                     nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                     nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp4_simt_(arguments->a, arguments->a_stride, arguments->a_scales,
+                                         arguments->a_scales_stride, first_row, arguments->rows_end, arguments->depth,
+                                         normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp4_simt_(arguments->b, arguments->b_stride, arguments->b_scales,
+                                         arguments->b_scales_stride, first_column, arguments->column_count,
+                                         arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+                                         bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Rebases the mxfp6e2m3 lines of the tile at @p first_row and @p first_column, A from the first 64
+ *  threads and B from the next, with their norms relative to the bases for a metric. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_mxfp6e2m3_simt_(nk_cross_metric_t metric,
+                                                         nk_cross_tile_arguments_t const *arguments,
+                                                         nk_size_t first_row, nk_size_t first_column,
+                                                         nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                         nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                         nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp6e2m3_simt_(
+            arguments->a, arguments->a_stride, arguments->a_scales, arguments->a_scales_stride, first_row,
+            arguments->rows_end, arguments->depth, normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp6e2m3_simt_(
+            arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,
+            arguments->column_count, arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+            bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Rebases the mxfp6e3m2 lines of the tile at @p first_row and @p first_column, A from the first 64
+ *  threads and B from the next, with their norms relative to the bases for a metric. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_mxfp6e3m2_simt_(nk_cross_metric_t metric,
+                                                         nk_cross_tile_arguments_t const *arguments,
+                                                         nk_size_t first_row, nk_size_t first_column,
+                                                         nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                         nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                         nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp6e3m2_simt_(
+            arguments->a, arguments->a_stride, arguments->a_scales, arguments->a_scales_stride, first_row,
+            arguments->rows_end, arguments->depth, normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp6e3m2_simt_(
+            arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,
+            arguments->column_count, arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+            bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Rebases the mxfp8e4m3 lines of the tile at @p first_row and @p first_column, A from the first 64
+ *  threads and B from the next, with their norms relative to the bases for a metric. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_mxfp8e4m3_simt_(nk_cross_metric_t metric,
+                                                         nk_cross_tile_arguments_t const *arguments,
+                                                         nk_size_t first_row, nk_size_t first_column,
+                                                         nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                         nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                         nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp8e4m3_simt_(
+            arguments->a, arguments->a_stride, arguments->a_scales, arguments->a_scales_stride, first_row,
+            arguments->rows_end, arguments->depth, normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp8e4m3_simt_(
+            arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,
+            arguments->column_count, arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+            bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Rebases the mxfp8e5m2 lines of the tile at @p first_row and @p first_column, A from the first 64
+ *  threads and B from the next, with their norms relative to the bases for a metric. */
+NUMKONG_DEVICE void nk_cross_rebase_tile_mxfp8e5m2_simt_(nk_cross_metric_t metric,
+                                                         nk_cross_tile_arguments_t const *arguments,
+                                                         nk_size_t first_row, nk_size_t first_column,
+                                                         nk_i32_t bases[2][nk_cross_tile_simt_k],
+                                                         nk_i32_t spreads[2][nk_cross_tile_simt_k],
+                                                         nk_f32_t norms[2][nk_cross_tile_simt_k]) {
+    int const normalized = metric != nk_cross_metric_dot_k;
+    __syncthreads();
+    if (threadIdx.x < nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp8e5m2_simt_(
+            arguments->a, arguments->a_stride, arguments->a_scales, arguments->a_scales_stride, first_row,
+            arguments->rows_end, arguments->depth, normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);
+    else if (threadIdx.x < 2 * nk_cross_tile_simt_k)
+        nk_cross_rebase_rows_mxfp8e5m2_simt_(
+            arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,
+            arguments->column_count, arguments->depth, normalized, (nk_cross_wide_sum_t const *)arguments->b_norms,
+            bases[1], spreads[1], norms[1]);
+    __syncthreads();
+}
+
+/** Writes this thread's outputs of one block-scaled tile from its rebased F32 @p totals, both bases
+ *  and the tensor factors applied once, and answers the cells whose spreads leave the rebased
+ *  window, bit <tt>row_step × 4 + column_step</tt>, for the format's exact sums. */
+NUMKONG_DEVICE unsigned nk_cross_store_tile_rebased_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
+    int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
+    unsigned exact = 0;
+#pragma unroll nk_cross_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
+        unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
+        nk_size_t const row = first_row + tile_row;
+        if (row >= arguments->rows_end) continue;
+        nk_size_t column_begin, column_end;
+        nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
+        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+#pragma unroll nk_cross_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
+            unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
+            nk_size_t const column = first_column + tile_column;
+            if (column < column_begin || column >= column_end) continue;
+            if (!packed && normalized && column == row) {
+                output[column] = 0;
+                continue;
+            }
+            if (nk_cross_scaled_exceeds_simt_(spreads[0][tile_row], spreads[1][tile_column], normalized)) {
+                exact |= 1u << (row_step * nk_cross_thread_tile_simt_k + column_step);
+                continue;
+            }
+            nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+            nk_cross_scaled_wide_simt_(totals[row_step][column_step], bases[0][tile_row], bases[1][tile_column],
+                                       norms[0][tile_row], norms[1][tile_column], factors, &dot, &a_sumsq, &b_sumsq);
+            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+        }
+    }
+    return exact;
+}
+
+/** The row and column of this thread's output @p cell, numbered as the rebased store's bits. */
+NUMKONG_DEVICE void nk_cross_exact_cell_simt_(nk_size_t first_row, nk_size_t first_column, unsigned cell,
+                                              nk_size_t *row, nk_size_t *column) {
+    *row = first_row + threadIdx.x / nk_cross_grid_side_simt_k +
+           nk_cross_grid_side_simt_k * (cell / nk_cross_thread_tile_simt_k);
+    *column = first_column + threadIdx.x % nk_cross_grid_side_simt_k +
+              nk_cross_grid_side_simt_k * (cell % nk_cross_thread_tile_simt_k);
+}
+
+/** Writes output @p row, @p column of the @p metric from exact wide sums and the tensor factors. */
+NUMKONG_DEVICE void nk_cross_store_exact_simt_(nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,
+                                               nk_cross_scaled_factors_simt_t const *factors, nk_size_t row,
+                                               nk_size_t column, nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
+                                               nk_cross_wide_sum_t b_sumsq) {
+    nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);
+    output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+}
+
+/** Writes this thread's outputs of one nvfp4 tile through @c nk_cross_store_tile_rebased_simt_, and
+ *  exact sums where spreads leave the rebased window. */
+NUMKONG_DEVICE void nk_cross_store_tile_nvfp4_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_nvfp4_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_store_tile_nvfp4_simt_ */
+NUMKONG_DEVICE void nk_cross_store_tile_mxfp4_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_store_tile_nvfp4_simt_ */
+NUMKONG_DEVICE void nk_cross_store_tile_mxfp6e2m3_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_store_tile_nvfp4_simt_ */
+NUMKONG_DEVICE void nk_cross_store_tile_mxfp6e3m2_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_store_tile_nvfp4_simt_ */
+NUMKONG_DEVICE void nk_cross_store_tile_mxfp8e4m3_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_store_tile_nvfp4_simt_ */
+NUMKONG_DEVICE void nk_cross_store_tile_mxfp8e5m2_simt_(
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,
+    nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],
+    nk_f32_t const norms[2][nk_cross_tile_simt_k]) {
+    unsigned const exact = nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, factors,
+                                                             totals, bases, spreads, norms);
+    for (unsigned cell = 0; exact >> cell; ++cell) {
+        if (!(exact >> cell & 1u)) continue;
+        nk_size_t row, column;
+        nk_cross_exact_cell_simt_(first_row, first_column, cell, &row, &column);
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+            arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
+            arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
+            arguments->depth, &a_sumsq, &b_sumsq);
+        nk_cross_store_exact_simt_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);
     }
 }
 
