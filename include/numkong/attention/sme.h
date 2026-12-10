@@ -1440,8 +1440,8 @@ NUMKONG_INLINE svuint16_t nk_attention_load_mx_e2m1_sme_(nk_u8_t const *codes, n
         svadd_n_u16_m(svcmpne_n_u16(predicate_all_b16x, first_entries_u16x, 0), first_entries_u16x, shift_bits),
         svadd_n_u16_m(svcmpne_n_u16(predicate_all_b16x, second_entries_u16x, 0), second_entries_u16x, shift_bits));
     svuint8_t const pairs_u8x = svld1_u8(svwhilelt_b8_u64(0, count / 2), codes + first / 2);
-    svuint8_t const nibbles_u8x = svzip1_u8(svlsr_n_u8_x(predicate_all_b8x, pairs_u8x, 4),
-                                            svand_n_u8_x(predicate_all_b8x, pairs_u8x, 0x0F));
+    svuint8_t const nibbles_u8x = svzip1_u8(svand_n_u8_x(predicate_all_b8x, pairs_u8x, 0x0F),
+                                            svlsr_n_u8_x(predicate_all_b8x, pairs_u8x, 4));
     return svtbl2_u16(shifted_u16x, svunpklo_u16(nibbles_u8x));
 }
 

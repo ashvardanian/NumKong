@@ -545,12 +545,12 @@ NUMKONG_API void nk_e3m2_to_f32_serial(nk_e3m2_t const *src, nk_f32_t *dest);
 /** @copydoc nk_f32_to_e3m2_best */
 NUMKONG_API void nk_f32_to_e3m2_serial(nk_f32_t const *src, nk_e3m2_t *dest);
 
-/** Unpacks a byte of two E2M1 nibbles into two f32 values: the high nibble lands in <tt>dest[0]</tt> and
- *  the low nibble in <tt>dest[1]</tt>, as in @c nk_i4x2_t and @c nk_u4x2_t. */
+/** Unpacks a byte of two E2M1 nibbles into two f32 values: the low nibble lands in <tt>dest[0]</tt> and
+ *  the high nibble in <tt>dest[1]</tt>, as in @c nk_i4x2_t and @c nk_u4x2_t. */
 NUMKONG_API void nk_e2m1x2_to_f32x2_serial(nk_e2m1x2_t const *src, nk_f32_t *dest);
 
-/** Packs two f32 values into one byte of two E2M1 nibbles: <tt>src[0]</tt> becomes the high nibble and
- *  <tt>src[1]</tt> the low one, as in @c nk_i4x2_t and @c nk_u4x2_t. */
+/** Packs two f32 values into one byte of two E2M1 nibbles: <tt>src[0]</tt> becomes the low nibble and
+ *  <tt>src[1]</tt> the high one, as in @c nk_i4x2_t and @c nk_u4x2_t. */
 NUMKONG_API void nk_f32x2_to_e2m1x2_serial(nk_f32_t const *src, nk_e2m1x2_t *dest);
 
 /** @copydoc nk_ue8m0_to_f32_best */

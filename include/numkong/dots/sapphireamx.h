@@ -3172,7 +3172,7 @@ NUMKONG_INLINE __m512i nk_e2m1x32_row_indices_sapphireamx_(__m128i codes_u8x16) 
         0, 7, 0, 7, 0, 6, 0, 6, 0, 5, 0, 5, 0, 4, 0, 4, 0, 3, 0, 3, 0, 2, 0, 2, 0, 1, 0, 1, 0, 0, 0, 0);
     __m512i const bytes_u16x32 = _mm512_maskz_permutexvar_epi8(0x5555555555555555ull, spread_u8x64,
                                                                _mm512_castsi128_si512(codes_u8x16));
-    return _mm512_srlv_epi16(bytes_u16x32, _mm512_set1_epi32(0x00000004));
+    return _mm512_srlv_epi16(bytes_u16x32, _mm512_set1_epi32(0x00040000));
 }
 
 /** The 32 E2M1 codes of one NVFP4 record row, one per word, valid in their low 4 bits. */
@@ -3264,9 +3264,9 @@ NUMKONG_INLINE void nk_dots_pack_codes_nvfp4_sapphireamx_(nk_u8_t *records, nk_s
                                            nk_min_of_two(depth / 2 - record * 16, 16));
         nk_dots_transpose_b8x16x16_sapphireamx_(rows_u8x64);
         for (nk_size_t quarter = 0; quarter < 4; quarter++) {
-            __m512i const earlier_u8x64 = _mm512_and_si512(_mm512_srli_epi16(rows_u8x64[quarter], 4),
-                                                           _mm512_set1_epi8(0x0F));
-            __m512i const later_u8x64 = _mm512_and_si512(rows_u8x64[quarter], _mm512_set1_epi8(0x0F));
+            __m512i const earlier_u8x64 = _mm512_and_si512(rows_u8x64[quarter], _mm512_set1_epi8(0x0F));
+            __m512i const later_u8x64 = _mm512_and_si512(_mm512_srli_epi16(rows_u8x64[quarter], 4),
+                                                         _mm512_set1_epi8(0x0F));
             __m512i const low_u8x64 = _mm512_permutex2var_epi8(earlier_u8x64, pick_low_u8x64, later_u8x64);
             __m512i const high_u8x64 = _mm512_permutex2var_epi8(earlier_u8x64, pick_high_u8x64, later_u8x64);
             _mm512_storeu_si512(records + record * record_bytes + quarter * 64,
@@ -3594,8 +3594,8 @@ NUMKONG_INLINE void nk_dots_widen_a_i8_mxfp4_sapphireamx_(nk_dots_i8_a16x64_sapp
                                                           nk_size_t depth_tile, nk_size_t valid_rows,
                                                           nk_size_t valid_depth) {
     __m512i const table_i8x64 = nk_e2m1_shifted_i8x64_sapphireamx_();
-    // Byte e of each qword takes code e of 4 bytes, whose earlier code is the high nibble
-    __m512i const nibbles_u8x64 = _mm512_set1_epi64(0x181C1014080C0004ll);
+    // Byte e of each qword takes code e of 4 bytes, whose earlier code is the low nibble
+    __m512i const nibbles_u8x64 = _mm512_set1_epi64(0x1C1814100C080400ll);
     __mmask32 const bytes_m32 = valid_depth < 64 ? (__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned int)valid_depth / 2)
                                                  : (__mmask32)0xFFFFFFFFu;
     for (nk_size_t row = 0; row < 16; row++) {
@@ -3655,12 +3655,8 @@ NUMKONG_INLINE void nk_dots_pack_codes_mxfp4_sapphireamx_(nk_u8_t *records, nk_s
         nk_dots_load_b8x16x32_sapphireamx_(rows_u16x32, values + record * 32, stride, columns,
                                            nk_min_of_two(depth / 2 - record * 32, 32));
         nk_dots_transpose_b16x16x16_sapphireamx_(rows_u16x32);
-        // Swapping the nibbles of every byte puts each column's earlier depth low
         for (nk_size_t pair = 0; pair < 8; pair++)
-            _mm512_storeu_si512(
-                records + record * record_bytes + pair * 64,
-                _mm512_ternarylogic_epi32(_mm512_slli_epi16(rows_u16x32[pair], 4),
-                                          _mm512_srli_epi16(rows_u16x32[pair], 4), _mm512_set1_epi8((char)0xF0), 0xE4));
+            _mm512_storeu_si512(records + record * record_bytes + pair * 64, rows_u16x32[pair]);
     }
 }
 
@@ -3681,10 +3677,8 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_mxfp4_sapphireamx_(
     for (nk_size_t block = 0; block < depth / 32; block++) {
         nk_u8_t const *record = records + block / 2 * view->record_bytes;
         nk_u8_t codes[16];
-        for (nk_size_t byte = 0; byte < 16; byte++) {
-            nk_u8_t const packed = record[(block % 2 * 8 + byte / 2) * 32 + lane * 2 + byte % 2];
-            codes[byte] = (nk_u8_t)((packed << 4) | (packed >> 4));
-        }
+        for (nk_size_t byte = 0; byte < 16; byte++)
+            codes[byte] = record[(block % 2 * 8 + byte / 2) * 32 + lane * 2 + byte % 2];
         nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
         nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp4_serial_(
             a_row + block * 16, a_scales + block, codes, record + 512 + block % 2 * 16 + lane, 32, &block_a_sumsq,
@@ -4853,15 +4847,15 @@ NUMKONG_INLINE nk_status_t nk_gram_e2m3_sapphireamx_(                  //
 
 #pragma region E2M1 Floats
 
-/** Decode 64 E2M1 nibbles from 32 bytes into doubled signed I8 values, the high nibble of each
+/** Decode 64 E2M1 nibbles from 32 bytes into doubled signed I8 values, the low nibble of each
  *  byte first. */
 NUMKONG_INLINE __m512i nk_e2m1x64_to_i8x64_sapphireamx_(__m256i packed_u8x32) {
     __m512i const lut_i8x64 = _mm512_broadcast_i32x4(
         _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
     __m512i bytes_u16x32 = _mm512_cvtepu8_epi16(packed_u8x32);
-    __m512i high_u16x32 = _mm512_srli_epi16(bytes_u16x32, 4);
-    __m512i low_u16x32 = _mm512_slli_epi16(_mm512_and_si512(bytes_u16x32, _mm512_set1_epi16(0x0F)), 8);
-    __m512i nibbles_u8x64 = _mm512_or_si512(high_u16x32, low_u16x32);
+    __m512i low_u16x32 = _mm512_and_si512(bytes_u16x32, _mm512_set1_epi16(0x0F));
+    __m512i high_u16x32 = _mm512_slli_epi16(_mm512_srli_epi16(bytes_u16x32, 4), 8);
+    __m512i nibbles_u8x64 = _mm512_or_si512(low_u16x32, high_u16x32);
     return _mm512_permutexvar_epi8(nibbles_u8x64, lut_i8x64);
 }
 
@@ -7197,7 +7191,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e2m1_sapphireamx(             //
             for (nk_size_t column_idx = 0; column_idx < depth; column_idx++) {
                 nk_u8_t raw = source_row[column_idx / 2];
                 column_edge_ptr[row_idx * depth + column_idx] = nk_e2m1_nibble_to_i8x2_serial_(
-                    (column_idx & 1) ? (raw & 0x0F) : (raw >> 4));
+                    (column_idx & 1) ? (raw >> 4) : (raw & 0x0F));
             }
         }
     }

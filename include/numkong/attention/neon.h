@@ -485,8 +485,8 @@ NUMKONG_INLINE void nk_attention_nvfp4_row_to_f16_neon_(nk_u8_t const *codes, nk
     uint8x16_t const high_bytes_u8x16 = vld1q_u8(high_bytes_u8);
     for (nk_size_t block = 0; block * 16 < depth; block++) {
         uint8x8_t const codes_u8x8 = vld1_u8(codes + block * 8);
-        // Even elements sit in the high nibbles
-        uint8x8x2_t const nibbles_u8x8x2 = vzip_u8(vshr_n_u8(codes_u8x8, 4), vand_u8(codes_u8x8, vdup_n_u8(0x0F)));
+        // Even elements sit in the low nibbles
+        uint8x8x2_t const nibbles_u8x8x2 = vzip_u8(vand_u8(codes_u8x8, vdup_n_u8(0x0F)), vshr_n_u8(codes_u8x8, 4));
         uint8x16_t const elements_u8x16 = vqtbl1q_u8(high_bytes_u8x16,
                                                      vcombine_u8(nibbles_u8x8x2.val[0], nibbles_u8x8x2.val[1]));
         nk_e4m3_t const scale_code = (nk_e4m3_t)(scales[block] & 0x7F);

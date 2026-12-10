@@ -108,12 +108,12 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m1_haswell_(nk_e2m1x2_t const *da
         nk_partial_load_b8x32_haswell_(ptr, &raw_vec, chunk);
         __m256i low_u8x32 = _mm256_and_si256(raw_vec.ymm, mask_0f_u8x32);
         __m256i high_u8x32 = _mm256_and_si256(_mm256_srli_epi16(raw_vec.ymm, 4), mask_0f_u8x32);
-        // An odd count leaves the last low nibble outside the row.
+        // An odd count leaves the last high nibble outside the row.
         if ((count & 1) && chunk == bytes) {
             nk_b256_vec_t keep_vec;
             keep_vec.ymm = mask_0f_u8x32;
             keep_vec.u8s[chunk - 1] = 0;
-            low_u8x32 = _mm256_and_si256(low_u8x32, keep_vec.ymm);
+            high_u8x32 = _mm256_and_si256(high_u8x32, keep_vec.ymm);
         }
         squares_u64x4 = _mm256_add_epi64(
             squares_u64x4, _mm256_sad_epu8(_mm256_shuffle_epi8(squares_lut_u8x32, low_u8x32), zero_u8x32));

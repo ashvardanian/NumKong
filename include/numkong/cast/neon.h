@@ -1247,17 +1247,18 @@ NUMKONG_INLINE void nk_store_f32x4_as_e4m3_neon_(nk_e4m3_t *dst, float32x4_t val
     vst1_lane_u32((nk_u32_t *)dst, vdup_n_u32(packed_vec.u32), 0);
 }
 
+/** Four nibbles of two bytes as U32 lanes, element 0 from the low nibble. */
 NUMKONG_INLINE uint32x4_t nk_load_u4x4_as_u32_neon_(nk_u8_t const *src) {
     uint8x8_t packed_u8x8 = vld1_lane_u8(src + 1, vld1_dup_u8(src), 1);
-    uint8x8_t unpacked_u8x8 = vand_u8(vzip1_u8(vshr_n_u8(packed_u8x8, 4), packed_u8x8), vdup_n_u8(15));
+    uint8x8_t unpacked_u8x8 = vand_u8(vzip1_u8(packed_u8x8, vshr_n_u8(packed_u8x8, 4)), vdup_n_u8(15));
     return vmovl_u16(vget_low_u16(vmovl_u8(unpacked_u8x8)));
 }
 
+/** Packs the low nibbles of four U32 lanes into two bytes, element 0 into the low nibble. */
 NUMKONG_INLINE void nk_store_u32x4_as_u4_neon_(nk_u8_t *dst, uint32x4_t values_u32x4) {
     uint16x4_t narrow_u16x4 = vmovn_u32(vandq_u32(values_u32x4, vdupq_n_u32(15)));
     uint8x8_t narrow_u8x8 = vmovn_u16(vcombine_u16(narrow_u16x4, narrow_u16x4));
-    // The even element occupies the high nibble of each byte.
-    uint8x8_t pairs_u8x8 = vorr_u8(vshl_n_u8(narrow_u8x8, 4), vext_u8(narrow_u8x8, narrow_u8x8, 1));
+    uint8x8_t pairs_u8x8 = vorr_u8(narrow_u8x8, vshl_n_u8(vext_u8(narrow_u8x8, narrow_u8x8, 1), 4));
     uint8x8_t packed_u8x8 = vuzp1_u8(pairs_u8x8, pairs_u8x8);
     vst1_lane_u16((nk_u16_t *)dst, vreinterpret_u16_u8(packed_u8x8), 0);
 }

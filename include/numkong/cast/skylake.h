@@ -277,10 +277,10 @@ NUMKONG_INLINE __m512 nk_e5m2x16_to_f32x16_skylake_(__m128i e5m2_i8x16) {
     return _mm512_cvtph_ps(f16_u16x16);
 }
 
-/** Decodes the 16 E2M1 nibbles in the low 8 bytes, element 0 in the first byte's high nibble. */
+/** Decodes the 16 E2M1 nibbles in the low 8 bytes, element 0 in the first byte's low nibble. */
 NUMKONG_INLINE __m512 nk_e2m1x16_to_f32x16_skylake_(__m128i e2m1_u8x16) {
     __m512i const doubled_u32x16 = _mm512_cvtepu8_epi32(_mm_unpacklo_epi8(e2m1_u8x16, e2m1_u8x16));
-    __m512i const shifts_u32x16 = _mm512_set_epi32(0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4);
+    __m512i const shifts_u32x16 = _mm512_set_epi32(4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0, 4, 0);
     __m512i const codes_u32x16 = _mm512_and_si512(_mm512_srlv_epi32(doubled_u32x16, shifts_u32x16),
                                                   _mm512_set1_epi32(0x0F));
     __m512 const values_f32x16 = _mm512_set_ps(-6.0f, -4.0f, -3.0f, -2.0f, -1.5f, -1.0f, -0.5f, -0.0f, 6.0f, 4.0f, 3.0f,

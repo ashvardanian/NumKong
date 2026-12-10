@@ -254,14 +254,14 @@ inline uint nk_f32_to_ue4m3_metal_(uint bits) {
     return nk_f32_to_minifloat_metal_<3, 7, 7, 0x7E, 0x7F>(bits & 0x7FFFFFFFu);
 }
 
-/** Code @p index of a packed 4-bit type: the high nibble of its byte for even indices. */
+/** Code @p index of a packed 4-bit type: the low nibble of its byte for even indices. */
 inline uint nk_cast_nibble_metal_(device uchar const *bytes, ulong index) {
-    return index & 1 ? bytes[index / 2] & 0xFu : bytes[index / 2] >> 4;
+    return (bytes[index / 2] >> (index & 1) * 4) & 0xFu;
 }
 
-/** Bit @p index of packed bits, the most significant bit of each byte first. */
+/** Bit @p index of packed bits, the least significant bit of each byte first. */
 inline uint nk_cast_bit_metal_(device uchar const *bytes, ulong index) {
-    return (bytes[index / 8] >> (7 - index % 8)) & 1u;
+    return (bytes[index / 8] >> (index % 8)) & 1u;
 }
 
 /** Reads value @p index of @p dtype, which F32 holds exactly, as an F32 pair quieted like the
@@ -541,13 +541,13 @@ inline void nk_cast_unit_metal_(device uchar const *from, device uchar *to, cons
         uint packed = 0;
         for (uint offset = 0; offset != values; ++offset)
             packed |= nk_cast_code_metal_(hub, nk_cast_load_metal_(hub, from, from_dtype, first + offset), nk_u1_k)
-                      << (7 - offset);
+                      << offset;
         to[first / 8] = uchar(packed);
     }
     else if (to_dtype == nk_i4_k || to_dtype == nk_u4_k || to_dtype == nk_e2m1_k) {
         for (uint offset = 0; offset + 2 <= values; offset += 2) {
-            ulong2 const high = nk_cast_load_metal_(hub, from, from_dtype, first + offset);
-            ulong2 const low = nk_cast_load_metal_(hub, from, from_dtype, first + offset + 1);
+            ulong2 const low = nk_cast_load_metal_(hub, from, from_dtype, first + offset);
+            ulong2 const high = nk_cast_load_metal_(hub, from, from_dtype, first + offset + 1);
             to[(first + offset) / 2] = uchar((nk_cast_code_metal_(hub, high, to_dtype) << 4) |
                                              nk_cast_code_metal_(hub, low, to_dtype));
         }
@@ -672,14 +672,14 @@ inline void nk_cast_encode_f32s_metal_(thread uint const *values, uint count, de
         for (uint begin = 0; begin < count; begin += 8) {
             uint packed = 0;
             for (uint offset = 0; offset != 8 && begin + offset < count; ++offset)
-                packed |= uint((values[begin + offset] << 1) != 0) << (7 - offset);
+                packed |= uint((values[begin + offset] << 1) != 0) << offset;
             bytes[(first + begin) / 8] = uchar(packed);
         }
     else if (dtype == nk_i4_k || dtype == nk_u4_k || dtype == nk_e2m1_k)
         for (uint offset = 0; offset + 2 <= count; offset += 2)
             bytes[(first + offset) / 2] = uchar(
-                (nk_cast_code_f64_metal_(nk_f64_from_f32_metal_(values[offset]), dtype) << 4) |
-                nk_cast_code_f64_metal_(nk_f64_from_f32_metal_(values[offset + 1]), dtype));
+                (nk_cast_code_f64_metal_(nk_f64_from_f32_metal_(values[offset + 1]), dtype) << 4) |
+                nk_cast_code_f64_metal_(nk_f64_from_f32_metal_(values[offset]), dtype));
     else {
         device uint *u32s = (device uint *)bytes;
         device ushort *u16s = (device ushort *)bytes;

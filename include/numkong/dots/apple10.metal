@@ -761,9 +761,8 @@ void nk_cross_i4_tile_apple10_(nk_cross_metric_metal_t metric, constant nk_cross
         if (tile.is_valid_element(index)) tile[index] = 0;
     for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
         for (uint cell = thread_index; cell < side * step; cell += threads) {
-            uint const line = cell / step, offset = cell % step, dimension = depth_start + (offset ^ 1);
+            uint const line = cell / step, offset = cell % step, dimension = depth_start + offset;
             uint const row = first_row + line;
-            // Metal reads the low nibble first, so permute A's adjacent dimensions to match B.
             a_stage[line][offset] = row < arguments.rows_end && dimension < arguments.depth
                                         ? int8_t(nk_i4_load_i32_metal_(a + row * arguments.a_stride, dimension))
                                         : int8_t(0);
@@ -820,9 +819,8 @@ void nk_cross_u4_tile_apple10_(nk_cross_metric_metal_t metric, constant nk_cross
         if (tile.is_valid_element(index)) tile[index] = 0;
     for (uint depth_start = 0; depth_start < arguments.depth; depth_start += step) {
         for (uint cell = thread_index; cell < side * step; cell += threads) {
-            uint const line = cell / step, offset = cell % step, dimension = depth_start + (offset ^ 1);
+            uint const line = cell / step, offset = cell % step, dimension = depth_start + offset;
             uint const row = first_row + line;
-            // Metal reads the low nibble first, so permute A's adjacent dimensions to match B.
             a_stage[line][offset] = row < arguments.rows_end && dimension < arguments.depth
                                         ? uchar(nk_u4_load_u32_metal_(a + row * arguments.a_stride, dimension))
                                         : uchar(0);

@@ -1521,7 +1521,7 @@ impl From<e3m2> for f32 {
 
 /// Packed 8-bit bit-vector — 8 booleans in one byte.
 ///
-/// Layout: 8 bits packed into one byte, MSB = dimension 0.
+/// Layout: 8 bits packed into one byte, LSB = dimension 0.
 /// Used for Hamming distance and Jaccard similarity via popcount.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -1570,33 +1570,33 @@ impl u1x8 {
         self.0
     }
 
-    /// Construct from 8 booleans (b0 = MSB, b7 = LSB).
+    /// Construct from 8 booleans (b0 = LSB, b7 = MSB).
     #[inline(always)]
     pub const fn from_bools(b0: bool, b1: bool, b2: bool, b3: bool, b4: bool, b5: bool, b6: bool, b7: bool) -> Self {
         u1x8(
-            ((b0 as u8) << 7)
-                | ((b1 as u8) << 6)
-                | ((b2 as u8) << 5)
-                | ((b3 as u8) << 4)
-                | ((b4 as u8) << 3)
-                | ((b5 as u8) << 2)
-                | ((b6 as u8) << 1)
-                | (b7 as u8),
+            (b0 as u8)
+                | ((b1 as u8) << 1)
+                | ((b2 as u8) << 2)
+                | ((b3 as u8) << 3)
+                | ((b4 as u8) << 4)
+                | ((b5 as u8) << 5)
+                | ((b6 as u8) << 6)
+                | ((b7 as u8) << 7),
         )
     }
 
-    /// Extract to 8 booleans (b0 = MSB, b7 = LSB).
+    /// Extract to 8 booleans (b0 = LSB, b7 = MSB).
     #[inline(always)]
     pub const fn to_bools(self) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
         (
-            (self.0 & 128) != 0,
-            (self.0 & 64) != 0,
-            (self.0 & 32) != 0,
-            (self.0 & 16) != 0,
-            (self.0 & 8) != 0,
-            (self.0 & 4) != 0,
-            (self.0 & 2) != 0,
             (self.0 & 1) != 0,
+            (self.0 & 2) != 0,
+            (self.0 & 4) != 0,
+            (self.0 & 8) != 0,
+            (self.0 & 16) != 0,
+            (self.0 & 32) != 0,
+            (self.0 & 64) != 0,
+            (self.0 & 128) != 0,
         )
     }
 }
@@ -1621,7 +1621,7 @@ impl From<u1x8> for (bool, bool, bool, bool, bool, bool, bool, bool) {
 
 /// Packed 4-bit unsigned integer pair (2 × u4 in one byte).
 ///
-/// Layout: high nibble = first element, low nibble = second element.
+/// Layout: low nibble = first element, high nibble = second element.
 /// Range per element: [0, 15]. Elements zero-extended to u8 for arithmetic.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -1676,18 +1676,18 @@ impl u4x2 {
         self.0
     }
 
-    /// Construct from two u8 values with saturation to 0..15, `first` in the high nibble.
+    /// Construct from two u8 values with saturation to 0..15, `first` in the low nibble.
     #[inline(always)]
     pub const fn from_u8s(first: u8, second: u8) -> Self {
         let first_sat = if first > 15 { 15 } else { first };
         let second_sat = if second > 15 { 15 } else { second };
-        u4x2((first_sat << 4) | second_sat)
+        u4x2((second_sat << 4) | first_sat)
     }
 
-    /// Extract to two u8 values (0..15 each), the high nibble first.
+    /// Extract to two u8 values (0..15 each), the low nibble first.
     #[inline(always)]
     pub const fn to_u8s(self) -> (u8, u8) {
-        (self.0 >> 4, self.0 & 0x0F)
+        (self.0 & 0x0F, self.0 >> 4)
     }
 }
 
@@ -1711,7 +1711,7 @@ impl From<u4x2> for (u8, u8) {
 
 /// Packed 4-bit signed integer pair (2 × i4 in one byte).
 ///
-/// Layout: high nibble = first element, low nibble = second element, two's complement. Range per
+/// Layout: low nibble = first element, high nibble = second element, two's complement. Range per
 /// element: [−8, +7]. Elements sign-extended to i8 for arithmetic.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -1766,7 +1766,7 @@ impl i4x2 {
         self.0
     }
 
-    /// Construct from two i8 values with saturation to -8..7, `first` in the high nibble.
+    /// Construct from two i8 values with saturation to -8..7, `first` in the low nibble.
     #[inline(always)]
     pub const fn from_i8s(first: i8, second: i8) -> Self {
         let first_sat = if first < -8 {
@@ -1783,14 +1783,14 @@ impl i4x2 {
         } else {
             second
         };
-        i4x2((((first_sat as u8) & 0x0F) << 4) | ((second_sat as u8) & 0x0F))
+        i4x2((((second_sat as u8) & 0x0F) << 4) | ((first_sat as u8) & 0x0F))
     }
 
-    /// Extract to two i8 values, sign-extended from 4 bits, the high nibble first.
+    /// Extract to two i8 values, sign-extended from 4 bits, the low nibble first.
     #[inline(always)]
     pub const fn to_i8s(self) -> (i8, i8) {
-        let first = ((self.0 >> 4) & 0x0F) as i8;
-        let second = (self.0 & 0x0F) as i8;
+        let first = (self.0 & 0x0F) as i8;
+        let second = ((self.0 >> 4) & 0x0F) as i8;
         // Sign extend from 4 bits: if bit 3 is set, fill upper bits with 1s
         let first = if first & 0x08 != 0 { first | (!0x0Fi8) } else { first };
         let second = if second & 0x08 != 0 { second | (!0x0Fi8) } else { second };
@@ -3164,7 +3164,7 @@ impl FloatConvertible for u1x8 {
     fn unpack(self) -> [u8; 8] {
         let mut out = [0u8; 8];
         for (i, slot) in out.iter_mut().enumerate() {
-            *slot = (self.0 >> (7 - i)) & 1;
+            *slot = (self.0 >> i) & 1;
         }
         out
     }
@@ -3173,7 +3173,7 @@ impl FloatConvertible for u1x8 {
         let mut byte = 0u8;
         for (i, &dim) in dims.iter().enumerate() {
             if dim != 0 {
-                byte |= 0x80 >> i;
+                byte |= 1 << i;
             }
         }
         u1x8(byte)
@@ -3336,6 +3336,17 @@ where
 mod tests {
     use super::*;
     use crate::testing::assert_close;
+
+    #[test]
+    fn sub_byte_order_is_lowest_first() {
+        assert_eq!(i4x2::from_i8s(1, -6).0, 0xA1);
+        assert_eq!(i4x2(0xA1).to_i8s(), (1, -6));
+        assert_eq!(u4x2::from_u8s(1, 15).0, 0xF1);
+        assert_eq!(u4x2(0xF1).to_u8s(), (1, 15));
+        assert_eq!(u1x8::from_bools(true, false, false, false, false, false, false, true).0, 0x81);
+        assert_eq!(u1x8::pack([1, 0, 0, 0, 0, 0, 0, 0]).0, 0x01);
+        assert_eq!(u1x8(0x01).unpack(), [1, 0, 0, 0, 0, 0, 0, 0]);
+    }
 
     fn check_arithmetic<Scalar>(a_val: f32, b_val: f32, atol: f64, rtol: f64)
     where

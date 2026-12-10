@@ -1276,9 +1276,9 @@ NUMKONG_INLINE nk_i8_t nk_e2m1_nibble_to_i8x2_serial_(nk_u8_t nibble) NUMKONG_ST
     return doubled_values[nibble & 0x0F];
 }
 
-/** Element @p index of a row of E2M1 nibble pairs, element 0 in the high nibble, exactly in F32. */
+/** Element @p index of a row of E2M1 nibble pairs, element 0 in the low nibble, exactly in F32. */
 NUMKONG_INLINE nk_f32_t nk_e2m1_load_f32_serial_(nk_u8_t const *row, nk_size_t index) NUMKONG_STREAMABLE_ {
-    return 0.5f * nk_e2m1_nibble_to_i8x2_serial_((nk_u8_t)(row[index / 2] >> (index & 1 ? 0 : 4)));
+    return 0.5f * nk_e2m1_nibble_to_i8x2_serial_((nk_u8_t)(row[index / 2] >> (index & 1 ? 4 : 0)));
 }
 
 /** Convert a single f32 to an E2M1 nibble (returned in low 4 bits of @p nibble_out). RNE rounding,
@@ -1330,18 +1330,18 @@ NUMKONG_CONSTEXPR void nk_f32_to_e2m1_nibble_serial_(nk_f32_t src, nk_u8_t *nibb
     *nibble_out = sign_bit | mag;
 }
 
-/** Widens the two E2M1 nibbles of one byte to F32, the high nibble first. */
+/** Widens the two E2M1 nibbles of one byte to F32, the low nibble first. */
 NUMKONG_INLINE void nk_e2m1x2_to_f32x2_serial_(nk_e2m1x2_t const *src, nk_f32_t *dest) {
     nk_u8_t byte = *(nk_u8_t const *)src;
-    nk_e2m1_nibble_to_f32_serial_(byte >> 4, &dest[0]);
-    nk_e2m1_nibble_to_f32_serial_(byte & 0x0F, &dest[1]);
+    nk_e2m1_nibble_to_f32_serial_(byte & 0x0F, &dest[0]);
+    nk_e2m1_nibble_to_f32_serial_(byte >> 4, &dest[1]);
 }
 
-/** Narrows two F32 values to the E2M1 nibbles of one byte, the first into the high nibble. */
+/** Narrows two F32 values to the E2M1 nibbles of one byte, the first into the low nibble. */
 NUMKONG_CONSTEXPR void nk_f32x2_to_e2m1x2_serial_(nk_f32_t const *src, nk_e2m1x2_t *dest) {
-    nk_u8_t high_nibble, low_nibble;
-    nk_f32_to_e2m1_nibble_serial_(src[0], &high_nibble);
-    nk_f32_to_e2m1_nibble_serial_(src[1], &low_nibble);
+    nk_u8_t low_nibble, high_nibble;
+    nk_f32_to_e2m1_nibble_serial_(src[0], &low_nibble);
+    nk_f32_to_e2m1_nibble_serial_(src[1], &high_nibble);
     *(nk_u8_t *)dest = (nk_u8_t)((high_nibble << 4) | (low_nibble & 0x0F));
 }
 
@@ -1644,18 +1644,18 @@ NUMKONG_CONSTEXPR void nk_i64_to_u64_serial_(nk_i64_t const *x, nk_u64_t *y) { *
 NUMKONG_INLINE void nk_i4x2_to_i8x2_serial_(nk_i4x2_t const *src, nk_i8_t *dest) {
     // Each nibble is a signed 4-bit integer in [-8, 7]
     nk_u8_t byte = *(nk_u8_t const *)src;
-    nk_u8_t high_nibble = byte >> 4;
     nk_u8_t low_nibble = byte & 0x0F;
+    nk_u8_t high_nibble = byte >> 4;
     // Sign extend: 0-7 → 0-7, 8-15 → -8 to -1
-    dest[0] = (nk_i8_t)((high_nibble ^ 8) - 8);
-    dest[1] = (nk_i8_t)((low_nibble ^ 8) - 8);
+    dest[0] = (nk_i8_t)((low_nibble ^ 8) - 8);
+    dest[1] = (nk_i8_t)((high_nibble ^ 8) - 8);
 }
 
 NUMKONG_INLINE void nk_u4x2_to_u8x2_serial_(nk_u4x2_t const *src, nk_u8_t *dest) {
     // Each nibble is an unsigned 4-bit integer in [0, 15]
     nk_u8_t byte = *(nk_u8_t const *)src;
-    dest[0] = byte >> 4;
-    dest[1] = byte & 0x0F;
+    dest[0] = byte & 0x0F;
+    dest[1] = byte >> 4;
 }
 
 /** Widens one F32 value to F64 exactly, quieting a NaN and keeping its sign and payload on every
@@ -1769,12 +1769,12 @@ NUMKONG_INLINE void nk_scalar_buffers_to_f64c_serial_(                 //
 
     nk_size_t i;
     switch (from_dtype) {
-    // Sub-byte: u1 - 8 bits from 1 byte, MSB-first
+    // Sub-byte: u1 - 8 bits from 1 byte, LSB-first
     case nk_u1_k: {
         nk_u8_t byte = *(nk_u8_t const *)from_ptr;
-        for (i = 0; i < 8; ++i) to_buffers[i].f64c.real = (byte >> (7 - i)) & 1, to_buffers[i].f64c.imag = 0;
+        for (i = 0; i < 8; ++i) to_buffers[i].f64c.real = (byte >> i) & 1, to_buffers[i].f64c.imag = 0;
     } break;
-    // Sub-byte: i4 - 8 nibbles from 4 bytes, high nibble = even index, sign-extended
+    // Sub-byte: i4 - 8 nibbles from 4 bytes, low nibble = even index, sign-extended
     case nk_i4_k: {
         nk_i4x2_t const *pairs = (nk_i4x2_t const *)from_ptr;
         nk_i8_t unpacked[2];
@@ -1784,7 +1784,7 @@ NUMKONG_INLINE void nk_scalar_buffers_to_f64c_serial_(                 //
             to_buffers[i * 2 + 1].f64c.real = unpacked[1], to_buffers[i * 2 + 1].f64c.imag = 0;
         }
     } break;
-    // Sub-byte: u4 - 8 nibbles from 4 bytes, high nibble = even index
+    // Sub-byte: u4 - 8 nibbles from 4 bytes, low nibble = even index
     case nk_u4_k: {
         nk_u4x2_t const *pairs = (nk_u4x2_t const *)from_ptr;
         nk_u8_t unpacked[2];
@@ -1794,7 +1794,7 @@ NUMKONG_INLINE void nk_scalar_buffers_to_f64c_serial_(                 //
             to_buffers[i * 2 + 1].f64c.real = unpacked[1], to_buffers[i * 2 + 1].f64c.imag = 0;
         }
     } break;
-    // Sub-byte: e2m1 - 8 nibbles from 4 bytes, high nibble = even index
+    // Sub-byte: e2m1 - 8 nibbles from 4 bytes, low nibble = even index
     case nk_e2m1_k: {
         nk_e2m1x2_t const *pairs = (nk_e2m1x2_t const *)from_ptr;
         nk_f32_t unpacked[2];
@@ -1909,18 +1909,18 @@ NUMKONG_INLINE void nk_scalar_buffers_from_f64c_serial_(    //
 
     nk_size_t i;
     switch (to_dtype) {
-    // Sub-byte: u1 - 8 bits to 1 byte, MSB-first, non-zero → 1
+    // Sub-byte: u1 - 8 bits to 1 byte, LSB-first, non-zero → 1
     case nk_u1_k: {
         nk_u8_t *p = (nk_u8_t *)to_ptr;
         nk_u8_t byte = 0;
-        for (i = 0; i < 8; ++i) byte |= (from_buffers[i].f64c.real != 0) << (7 - i);
+        for (i = 0; i < 8; ++i) byte |= (from_buffers[i].f64c.real != 0) << i;
         *p = byte;
     } break;
-    // Sub-byte: i4 - 8 nibbles to 4 bytes, high nibble = even index
+    // Sub-byte: i4 - 8 nibbles to 4 bytes, low nibble = even index
     case nk_i4_k: {
         nk_u8_t *p = (nk_u8_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            nk_f64_t high = from_buffers[i * 2].f64c.real, low = from_buffers[i * 2 + 1].f64c.real;
+            nk_f64_t low = from_buffers[i * 2].f64c.real, high = from_buffers[i * 2 + 1].f64c.real;
             nk_i8_t high_code, low_code;
             high = high > 7 ? 7 : (high < -8 ? -8 : high);
             low = low > 7 ? 7 : (low < -8 ? -8 : low);
@@ -1928,11 +1928,11 @@ NUMKONG_INLINE void nk_scalar_buffers_from_f64c_serial_(    //
             p[i] = (nk_u8_t)(((high_code & 0x0F) << 4) | (low_code & 0x0F));
         }
     } break;
-    // Sub-byte: u4 - 8 nibbles to 4 bytes, high nibble = even index
+    // Sub-byte: u4 - 8 nibbles to 4 bytes, low nibble = even index
     case nk_u4_k: {
         nk_u8_t *p = (nk_u8_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            nk_f64_t high = from_buffers[i * 2].f64c.real, low = from_buffers[i * 2 + 1].f64c.real;
+            nk_f64_t low = from_buffers[i * 2].f64c.real, high = from_buffers[i * 2 + 1].f64c.real;
             nk_u8_t high_code, low_code;
             high = high > 15 ? 15 : (high < 0 ? 0 : high);
             low = low > 15 ? 15 : (low < 0 ? 0 : low);
@@ -1940,7 +1940,7 @@ NUMKONG_INLINE void nk_scalar_buffers_from_f64c_serial_(    //
             p[i] = (nk_u8_t)((high_code << 4) | low_code);
         }
     } break;
-    // Sub-byte: e2m1 - 8 nibbles to 4 bytes, high nibble = even index
+    // Sub-byte: e2m1 - 8 nibbles to 4 bytes, low nibble = even index
     case nk_e2m1_k: {
         nk_e2m1x2_t *pairs = (nk_e2m1x2_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
@@ -2014,14 +2014,14 @@ NUMKONG_INLINE void nk_scalar_buffers_to_i64_serial_(                  //
     case nk_u4_k: {
         nk_u8_t const *p = (nk_u8_t const *)from_ptr;
         for (i = 0; i < from_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            to_buffers[i * 2].i64 = (nk_i64_t)(p[i] >> 4);
-            to_buffers[i * 2 + 1].i64 = (nk_i64_t)(p[i] & 0xF);
+            to_buffers[i * 2].i64 = (nk_i64_t)(p[i] & 0xF);
+            to_buffers[i * 2 + 1].i64 = (nk_i64_t)(p[i] >> 4);
         }
     } break;
-    // Sub-byte: u1 - 1 byte to 8 bits, MSB-first
+    // Sub-byte: u1 - 1 byte to 8 bits, LSB-first
     case nk_u1_k: {
         nk_u8_t byte = *(nk_u8_t const *)from_ptr;
-        for (i = 0; i < 8; ++i) to_buffers[i].i64 = (byte >> (7 - i)) & 1;
+        for (i = 0; i < 8; ++i) to_buffers[i].i64 = (byte >> i) & 1;
     } break;
     default: break;
     }
@@ -2073,8 +2073,8 @@ NUMKONG_INLINE void nk_scalar_buffers_from_i64_serial_(      //
     case nk_i4_k: {
         nk_i4x2_t *p = (nk_i4x2_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            nk_i64_t high = from_buffers[i * 2].i64;
-            nk_i64_t low = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].i64 : 0;
+            nk_i64_t low = from_buffers[i * 2].i64;
+            nk_i64_t high = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].i64 : 0;
             high = high > 7 ? 7 : (high < -8 ? -8 : high);
             low = low > 7 ? 7 : (low < -8 ? -8 : low);
             p[i] = (nk_u8_t)(((high & 0xF) << 4) | (low & 0xF));
@@ -2084,17 +2084,17 @@ NUMKONG_INLINE void nk_scalar_buffers_from_i64_serial_(      //
     case nk_u4_k: {
         nk_u4x2_t *p = (nk_u4x2_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            nk_i64_t high = from_buffers[i * 2].i64;
-            nk_i64_t low = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].i64 : 0;
+            nk_i64_t low = from_buffers[i * 2].i64;
+            nk_i64_t high = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].i64 : 0;
             high = high < 0 ? 0 : (high > 15 ? 15 : high);
             low = low < 0 ? 0 : (low > 15 ? 15 : low);
             p[i] = (nk_u8_t)((high << 4) | low);
         }
     } break;
-    // Sub-byte: u1 - 8 bits to 1 byte, MSB-first, non-zero becomes 1
+    // Sub-byte: u1 - 8 bits to 1 byte, LSB-first, non-zero becomes 1
     case nk_u1_k: {
         nk_u8_t byte = 0;
-        for (i = 0; i < 8; ++i) byte |= (nk_u8_t)((from_buffers[i].i64 != 0) << (7 - i));
+        for (i = 0; i < 8; ++i) byte |= (nk_u8_t)((from_buffers[i].i64 != 0) << i);
         *(nk_u8_t *)to_ptr = byte;
     } break;
     default: break;
@@ -2133,10 +2133,10 @@ NUMKONG_INLINE void nk_scalar_buffers_to_u64_serial_(                  //
             to_buffers[i * 2 + 1].u64 = unpacked[1];
         }
     } break;
-    // Sub-byte: u1 - 1 byte to 8 bits, MSB-first
+    // Sub-byte: u1 - 1 byte to 8 bits, LSB-first
     case nk_u1_k: {
         nk_u8_t byte = *(nk_u8_t const *)from_ptr;
-        for (i = 0; i < 8; ++i) to_buffers[i].u64 = (byte >> (7 - i)) & 1;
+        for (i = 0; i < 8; ++i) to_buffers[i].u64 = (byte >> i) & 1;
     } break;
     default: break;
     }
@@ -2188,18 +2188,18 @@ NUMKONG_INLINE void nk_scalar_buffers_from_u64_serial_(      //
     case nk_u4_k: {
         nk_u4x2_t *p = (nk_u4x2_t *)to_ptr;
         for (i = 0; i < to_count / NUMKONG_NIBBLES_PER_BYTE; ++i) {
-            nk_u64_t high = from_buffers[i * 2].u64;
-            nk_u64_t low = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].u64 : 0;
+            nk_u64_t low = from_buffers[i * 2].u64;
+            nk_u64_t high = (i * 2 + 1 < to_count) ? from_buffers[i * 2 + 1].u64 : 0;
             high = high > 15 ? 15 : high;
             low = low > 15 ? 15 : low;
             p[i] = (nk_u8_t)((high << 4) | low);
         }
     } break;
-    // Sub-byte: u1 - 8 bits to 1 byte, MSB-first, non-zero becomes 1
+    // Sub-byte: u1 - 8 bits to 1 byte, LSB-first, non-zero becomes 1
     case nk_u1_k: {
         nk_u8_t *p = (nk_u8_t *)to_ptr;
         nk_u8_t byte = 0;
-        for (i = 0; i < 8; ++i) byte |= (from_buffers[i].u64 != 0) << (7 - i);
+        for (i = 0; i < 8; ++i) byte |= (from_buffers[i].u64 != 0) << i;
         *p = byte;
     } break;
     default: break;

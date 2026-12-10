@@ -487,7 +487,7 @@ NUMKONG_INLINE svint8_t nk_e2m3x_to_i8x_sme_streaming_(svbool_t predicate_b8x,
 }
 
 /** Widens up to <tt>svcntb()</tt> E2M1 dimensions into doubled signed i8 lanes, zeroing lanes past
- *  @p dimensions. Even dimensions live in high nibbles. */
+ *  @p dimensions. Even dimensions live in low nibbles. */
 NUMKONG_INLINE svint8_t nk_e2m1x_to_i8x_sme_streaming_(nk_e2m1x2_t const *pairs,
                                                        nk_size_t dimensions) NUMKONG_STREAMING_ {
     static nk_align_(64) nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
@@ -498,7 +498,7 @@ NUMKONG_INLINE svint8_t nk_e2m1x_to_i8x_sme_streaming_(nk_e2m1x2_t const *pairs,
     svuint8_t pairs_u8x = svld1_u8(pairs_predicate_b8x, (nk_u8_t const *)pairs);
     svuint8_t high_u8x = svlsr_n_u8_x(predicate_all_b8x, pairs_u8x, 4);
     svuint8_t low_u8x = svand_n_u8_x(predicate_all_b8x, pairs_u8x, 0x0F);
-    svuint8_t codes_u8x = svzip1_u8(high_u8x, low_u8x);
+    svuint8_t codes_u8x = svzip1_u8(low_u8x, high_u8x);
     svint8_t lut_i8x = svld1_s8(svwhilelt_b8_u64(0u, 16u), lut_data);
     svint8_t doubled_i8x = svtbl_s8(lut_i8x, codes_u8x);
     return svsel_s8(svwhilelt_b8_u64(0u, dimensions), doubled_i8x, svdup_n_s8(0));
@@ -587,8 +587,8 @@ NUMKONG_INLINE svuint16_t nk_load_mx_e2m1_sme_(nk_u8_t const *codes, nk_size_t f
                                                nk_i32_t exponent_shift) NUMKONG_STREAMING_ {
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t const pairs_u8x = svld1_u8(svwhilelt_b8_u64(0, count / 2), codes + first / 2);
-    svuint8_t const nibbles_u8x = svzip1_u8(svlsr_n_u8_x(all_b8x, pairs_u8x, 4),
-                                            svand_n_u8_x(all_b8x, pairs_u8x, 0x0F));
+    svuint8_t const nibbles_u8x = svzip1_u8(svand_n_u8_x(all_b8x, pairs_u8x, 0x0F),
+                                            svlsr_n_u8_x(all_b8x, pairs_u8x, 4));
     return svqsub_n_u16(svtbl2_u16(nk_table16_u16_sme_(nk_mxfp4_table_data_sme_), svunpklo_u16(nibbles_u8x)),
                         (nk_u16_t)(-exponent_shift * 128));
 }
@@ -677,8 +677,8 @@ NUMKONG_INLINE svuint16_t nk_nvfp4x_to_f16x_sme_streaming_(nk_u8_t const *codes,
     nk_u16_t const *scale_data = nk_ue4m3_table_data_sme_;
     svbool_t const predicate_b8x = svptrue_b8(), predicate_b16x = svptrue_b16();
     svuint8_t const pairs_u8x = svld1_u8(svwhilelt_b8_u64(0, count / 2), codes + first / 2);
-    svuint8_t const nibbles_u8x = svzip1_u8(svlsr_n_u8_x(predicate_b8x, pairs_u8x, 4),
-                                            svand_n_u8_x(predicate_b8x, pairs_u8x, 0x0F));
+    svuint8_t const nibbles_u8x = svzip1_u8(svand_n_u8_x(predicate_b8x, pairs_u8x, 0x0F),
+                                            svlsr_n_u8_x(predicate_b8x, pairs_u8x, 4));
     svuint16_t const values_u16x = svtbl2_u16(nk_table16_u16_sme_(nk_nvfp4_table_data_sme_), svunpklo_u16(nibbles_u8x));
     nk_u8_t const *block_scales = scales + first / 16;
     svuint16_t const scales_u16x = svsel_u16(svwhilelt_b16_u64(0, 16), svdup_n_u16(scale_data[block_scales[0] & 0x7F]),
@@ -2467,8 +2467,8 @@ NUMKONG_INLINE void nk_pack_fp4_codes_sme_(nk_u8_t const *b, nk_size_t b_stride,
         svzero_mask_za(nk_sme_zero_za16_tile_0_k);
         for (nk_size_t column = 0; column < tile_columns; ++column) {
             svuint8_t const pairs_u8x = svld1_u8(pairs_b8x, b + (column_first + column) * b_stride + dims / 2);
-            svuint8_t const codes_u8x = svzip1_u8(svlsr_n_u8_x(predicate_all_b8x, pairs_u8x, 4),
-                                                  svand_n_u8_x(predicate_all_b8x, pairs_u8x, 0x0F));
+            svuint8_t const codes_u8x = svzip1_u8(svand_n_u8_x(predicate_all_b8x, pairs_u8x, 0x0F),
+                                                  svlsr_n_u8_x(predicate_all_b8x, pairs_u8x, 4));
             svwrite_hor_za16_u16_m(0, (uint32_t)column, predicate_all_b16x, svreinterpret_u16_u8(codes_u8x));
         }
         for (nk_size_t step = 0; step < count / 2; ++step)

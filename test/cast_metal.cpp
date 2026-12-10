@@ -125,6 +125,8 @@ void run_cast_metal_cases() {
                     cpu_best<nk_cast_best>);
     run_kernel_case("test_cast_pairs<metal_backend_t>(nk_cast_metal)", test_cast_pairs<metal_backend_t>, metal,
                     nk_cast_metal);
+    run_kernel_case("test_cast_packed_order<metal_backend_t>(nk_cast_metal)", test_cast_packed_order<metal_backend_t>,
+                    metal, nk_cast_metal);
     run_kernel_case("test_cast_block_scaled<metal_backend_t>(nk_cast_metal)", test_cast_block_scaled<metal_backend_t>,
                     metal, nk_cast_metal);
 #endif // NUMKONG_TARGET_METAL

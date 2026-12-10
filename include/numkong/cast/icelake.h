@@ -259,16 +259,16 @@ NUMKONG_INLINE void nk_bf16x32_to_f32x32_icelake_(__m512i bf16x32, __m512 *low_f
 }
 
 /** Convert 32x e2m1 (16 packed bytes) → 32x f32 via a 16-entry BF16 LUT widened to f32. Input
- *  nibble order matches the serial codec: byte i holds element 2i in the high nibble and element
- *  2i+1 in the low nibble. The LUT bakes both magnitude and sign into BF16 half-words
+ *  nibble order matches the serial codec: byte i holds element 2i in the low nibble and element
+ *  2i+1 in the high nibble. The LUT bakes both magnitude and sign into BF16 half-words
  *  {0,0.5,1,1.5,2,3,4,6} × {+,−}; widening to f32 is exact because every FP4 magnitude round-trips
  *  through BF16. Faster than Skylake's per-32-bit permute: one VPERMW covers all 32 elements. */
 NUMKONG_INLINE void nk_e2m1x32_to_f32x32_icelake_(__m128i packed, __m512 *low_f32x16, __m512 *high_f32x16) {
     // Expand 16 packed bytes to 32 nibble bytes via shift + mask + unpack interleave.
     __m128i low_nibbles_b8x16 = _mm_and_si128(packed, _mm_set1_epi8(0x0F));
     __m128i high_nibbles_b8x16 = _mm_and_si128(_mm_srli_epi16(packed, 4), _mm_set1_epi8(0x0F));
-    __m128i nibbles_low_b8x16 = _mm_unpacklo_epi8(high_nibbles_b8x16, low_nibbles_b8x16);  // elements 0..15
-    __m128i nibbles_high_b8x16 = _mm_unpackhi_epi8(high_nibbles_b8x16, low_nibbles_b8x16); // elements 16..31
+    __m128i nibbles_low_b8x16 = _mm_unpacklo_epi8(low_nibbles_b8x16, high_nibbles_b8x16);  // elements 0..15
+    __m128i nibbles_high_b8x16 = _mm_unpackhi_epi8(low_nibbles_b8x16, high_nibbles_b8x16); // elements 16..31
     __m256i nibbles_b8x32 = _mm256_set_m128i(nibbles_high_b8x16, nibbles_low_b8x16);
     __m512i nibble_index_i16x32 = _mm512_cvtepu8_epi16(nibbles_b8x32);
 
@@ -329,14 +329,14 @@ NUMKONG_INLINE __m512i nk_f32x16_to_e2m1_nibbles_icelake_(__m512 f32x16) {
 }
 
 /** Convert 32x f32 → 32x e2m1 packed into 16 bytes via the Skylake RNE bit-manipulation widened to
- *  x32, then a byte pack. Lane ordering matches @c nk_f32x2_to_e2m1x2_serial: element 2i → high
- *  nibble of byte i, element 2i+1 → low nibble. Byte-identical to serial. */
+ *  x32, then a byte pack. Lane ordering matches @c nk_f32x2_to_e2m1x2_serial: element 2i → low
+ *  nibble of byte i, element 2i+1 → high nibble. Byte-identical to serial. */
 NUMKONG_INLINE __m128i nk_f32x32_to_e2m1x32_icelake_(__m512 low_f32x16, __m512 high_f32x16) {
     __m128i nibble_low_b8x16 = _mm512_cvtepi32_epi8(nk_f32x16_to_e2m1_nibbles_icelake_(low_f32x16));
     __m128i nibble_high_b8x16 = _mm512_cvtepi32_epi8(nk_f32x16_to_e2m1_nibbles_icelake_(high_f32x16));
     __m256i nibbles_b8x32 = _mm256_set_m128i(nibble_high_b8x16, nibble_low_b8x16);
-    // Pack pairs: byte i = (elem[2i] << 4) | elem[2i+1] via maddubs with coefficients {0x10, 0x01}.
-    __m256i pack_coeff_i16x16 = _mm256_set1_epi16(0x0110);
+    // Pack pairs via maddubs by {0x01, 0x10}: byte i = element[2i] | (element[2i+1] << 4).
+    __m256i pack_coeff_i16x16 = _mm256_set1_epi16(0x1001);
     __m256i packed_i16x16 = _mm256_maddubs_epi16(nibbles_b8x32, pack_coeff_i16x16);
     return _mm256_cvtepi16_epi8(packed_i16x16);
 }

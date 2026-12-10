@@ -102,7 +102,7 @@ NUMKONG_DEVICE nk_u64_t nk_reduce_load_simt_(unsigned char const *address, unsig
 }
 
 /** Value @p index of @p dtype as the bits its min/max output stores: packed values unpacked, I4
- *  sign-extended, and U1 bits counted from the most significant, like the serial kernels. */
+ *  sign-extended, and U1 bits counted from the least significant, like the serial kernels. */
 NUMKONG_DEVICE nk_u64_t nk_reduce_raw_simt_(nk_dtype_t dtype, nk_reduce_arguments_t const *arguments, nk_size_t index) {
     unsigned char const *data = arguments->data;
     nk_size_t const stride = arguments->stride;
@@ -110,7 +110,7 @@ NUMKONG_DEVICE nk_u64_t nk_reduce_raw_simt_(nk_dtype_t dtype, nk_reduce_argument
     case nk_i4_k: return (nk_u8_t)nk_get_i4x2_serial_(data[index / 2 * stride], (int)(index & 1));
     case nk_u4_k:
     case nk_e2m1_k: return nk_get_u4x2_serial_(data[index / 2 * stride], (int)(index & 1));
-    case nk_u1_k: return (data[index / 8 * stride] >> (7 - index % 8)) & 1u;
+    case nk_u1_k: return (data[index / 8 * stride] >> (index % 8)) & 1u;
     default:
         return nk_reduce_load_simt_(data + index * stride, (unsigned)(nk_dtype_bits(dtype) / NUMKONG_BITS_PER_BYTE),
                                     arguments->aligned);
@@ -257,19 +257,19 @@ NUMKONG_DEVICE void nk_reduce_copy_simt_(void *target, unsigned char const *sour
     for (nk_size_t byte = 0; byte != bytes; ++byte) target_bytes[byte] = source[byte];
 }
 
-/** Widens the two I4 nibbles of one byte to I64, the high nibble first. */
+/** Widens the two I4 nibbles of one byte to I64, the low nibble first. */
 NUMKONG_DEVICE void nk_i4x2_to_i64x2_simt_(nk_i4x2_t const *src, nk_i64_t *dest) {
-    dest[0] = nk_i4x2_high_(*src), dest[1] = nk_i4x2_low_(*src);
+    dest[0] = nk_i4x2_low_(*src), dest[1] = nk_i4x2_high_(*src);
 }
 
-/** Widens the two U4 nibbles of one byte to U64, the high nibble first. */
+/** Widens the two U4 nibbles of one byte to U64, the low nibble first. */
 NUMKONG_DEVICE void nk_u4x2_to_u64x2_simt_(nk_u4x2_t const *src, nk_u64_t *dest) {
-    dest[0] = nk_u4x2_high_(*src), dest[1] = nk_u4x2_low_(*src);
+    dest[0] = nk_u4x2_low_(*src), dest[1] = nk_u4x2_high_(*src);
 }
 
-/** Widens the eight bits of one byte to U64, the most significant first. */
+/** Widens the eight bits of one byte to U64, the least significant first. */
 NUMKONG_DEVICE void nk_u1x8_to_u64x8_simt_(nk_u1x8_t const *src, nk_u64_t *dest) {
-    for (unsigned bit = 0; bit != NUMKONG_BITS_PER_BYTE; ++bit) dest[bit] = (*src >> (7 - bit)) & 1u;
+    for (unsigned bit = 0; bit != NUMKONG_BITS_PER_BYTE; ++bit) dest[bit] = (*src >> bit) & 1u;
 }
 
 /** One thread's or one block's plain F32 sums, which narrow floats widen into exactly. */

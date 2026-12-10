@@ -157,8 +157,8 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m1_rvv_(nk_e2m1x2_t const *data, 
         for (nk_size_t vector_length; remaining > 0; remaining -= vector_length, cursor += vector_length) {
             vector_length = __riscv_vsetvl_e8m1(remaining);
             vuint8m1_t raw_u8m1 = __riscv_vle8_v_u8m1(cursor, vector_length);
-            vuint8m1_t nibble_u8m1 = pass == 0 ? __riscv_vsrl_vx_u8m1(raw_u8m1, 4, vector_length)
-                                               : __riscv_vand_vx_u8m1(raw_u8m1, 0x0F, vector_length);
+            vuint8m1_t nibble_u8m1 = pass == 0 ? __riscv_vand_vx_u8m1(raw_u8m1, 0x0F, vector_length)
+                                               : __riscv_vsrl_vx_u8m1(raw_u8m1, 4, vector_length);
             vint8m1_t doubled_i8m1 = __riscv_vluxei8_v_i8m1(nk_e2m1_doubled_lut_rvv_, nibble_u8m1, vector_length);
             vuint16m2_t squares_u16m2 = __riscv_vreinterpret_v_i16m2_u16m2(
                 __riscv_vwmul_vv_i16m2(doubled_i8m1, doubled_i8m1, vector_length));

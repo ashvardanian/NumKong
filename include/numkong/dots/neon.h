@@ -54,10 +54,10 @@ NUMKONG_INLINE void nk_pack_mxfp8_scales_neon_(nk_u8_t const *source, nk_size_t 
 }
 
 /** Element @p index of an E2M1 pack row, read back from where @c nk_e2m1x64_to_i8x64_neon_ puts it:
- *  odd elements in the first two registers, even ones in the last two. */
+ *  even elements in the first two registers, odd ones in the last two. */
 NUMKONG_INLINE nk_f32_t nk_e2m1_lanes_load_f32_neon_(nk_u8_t const *row, nk_size_t index) NUMKONG_STREAMABLE_ {
     nk_size_t const within = index % 64, byte = within % 32 / 2, word = byte / 4;
-    nk_size_t const lane_register = (within & 1 ? 0 : 2) + (word & 1), slot = within / 32 * 2 + word / 2;
+    nk_size_t const lane_register = (within & 1 ? 2 : 0) + (word & 1), slot = within / 32 * 2 + word / 2;
     nk_i8_t const *lanes = (nk_i8_t const *)row;
     return 0.5f * lanes[index / 64 * 64 + lane_register * 16 + slot * 4 + byte % 4];
 }

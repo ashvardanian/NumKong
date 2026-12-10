@@ -291,8 +291,8 @@ typedef struct nk_dot_scaled_f16x32_operand_neon_t {
     float32x4_t scales_f32x4;
 } nk_dot_scaled_f16x32_operand_neon_t;
 
-/** Doubled E2M1 values of 16 code bytes as signed bytes: the low nibbles, odd elements, in one
- *  register and the high nibbles, even elements, in the other. */
+/** Doubled E2M1 values of 16 code bytes as signed bytes: the low nibbles, even elements, in one
+ *  register and the high nibbles, odd elements, in the other. */
 NUMKONG_INLINE void nk_e2m1x32_to_i8x16x2_neon_(uint8x16_t codes_u8x16, int8x16_t *low_i8x16, int8x16_t *high_i8x16) {
     static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     int8x16_t const lut_i8x16 = vld1q_s8(lut_data);

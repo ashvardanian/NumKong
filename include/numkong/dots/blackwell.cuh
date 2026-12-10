@@ -1029,9 +1029,9 @@ NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, u
         if (squares) nk_cross_norm_words_i4_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
         for (unsigned word = 0; word != 4; ++word) {
-            // Element 2i sits in the high nibble of byte i; flipping I4's sign bit adds 8.
-            nk_u32_t const odd = (words[word] & 0x0F0F0F0Fu) ^ 0x08080808u,
-                           even = ((words[word] >> 4) & 0x0F0F0F0Fu) ^ 0x08080808u;
+            // Element 2i sits in the low nibble of byte i; flipping I4's sign bit adds 8.
+            nk_u32_t const even = (words[word] & 0x0F0F0F0Fu) ^ 0x08080808u,
+                           odd = ((words[word] >> 4) & 0x0F0F0F0Fu) ^ 0x08080808u;
             nk_u8x4_to_f16x4_blackwell_(__byte_perm(even, odd, 0x5140), subtrahend, &halves[16 * chunk + 4 * word],
                                         &halves[16 * chunk + 4 * word + 1]);
             nk_u8x4_to_f16x4_blackwell_(__byte_perm(even, odd, 0x7362), subtrahend, &halves[16 * chunk + 4 * word + 2],
@@ -1050,8 +1050,8 @@ NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, u
         if (squares) nk_cross_norm_words_u4_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
         for (unsigned word = 0; word != 4; ++word) {
-            // Element 2i sits in the high nibble of byte i.
-            nk_u32_t const odd = words[word] & 0x0F0F0F0Fu, even = (words[word] >> 4) & 0x0F0F0F0Fu;
+            // Element 2i sits in the low nibble of byte i.
+            nk_u32_t const even = words[word] & 0x0F0F0F0Fu, odd = (words[word] >> 4) & 0x0F0F0F0Fu;
             nk_u8x4_to_f16x4_blackwell_(__byte_perm(even, odd, 0x5140), subtrahend, &halves[16 * chunk + 4 * word],
                                         &halves[16 * chunk + 4 * word + 1]);
             nk_u8x4_to_f16x4_blackwell_(__byte_perm(even, odd, 0x7362), subtrahend, &halves[16 * chunk + 4 * word + 2],

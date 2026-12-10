@@ -176,7 +176,7 @@ A NumKong `Tensor` is the way to name a dtype NumPy cannot express, such as `bfl
 The native conversion runs without the GIL.
 
 Packed dtypes — `uint1`, `int4`, `uint4`, and `e2m1` — count __logical dimensions__ in a `Tensor` shape.
-Dimension count must be a multiple of the values per byte: 8 for `uint1` and 2 for the nibble types, with element 0 in the high nibble.
+Dimension count must be a multiple of the values per byte: 8 for `uint1` and 2 for the nibble types, with element 0 in the low nibble and, for `uint1`, the lowest bit.
 The buffer protocol, `__array_interface__`, `nbytes`, and DLPack expose the whole bytes, so a raw NumPy byte array passed with `dtype="int4"` holds two dimensions per byte.
 
 ```python
@@ -205,7 +205,7 @@ import numkong as nk
 
 a_bits = np.random.randint(0, 2, size=256, dtype=np.uint8)
 b_bits = np.random.randint(0, 2, size=256, dtype=np.uint8)
-a, b = np.packbits(a_bits), np.packbits(b_bits)  # 32 bytes each
+a, b = np.packbits(a_bits, bitorder="little"), np.packbits(b_bits, bitorder="little")  # 32 bytes each
 
 hamming = nk.hamming(a, b, dtype="uint1")
 jaccard = nk.jaccard(a, b, dtype="uint1")

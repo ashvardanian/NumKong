@@ -1655,17 +1655,17 @@ typedef __vector double nk_vf64x2_t;
 extern "C" {
 #endif
 
-/** Packed 8-bit bit-vector (8 booleans in one byte), MSB = dimension 0. Used for Hamming
- *  distance and Jaccard similarity via popcount. Dimension count must be a multiple of 8, the
- *  values per byte. */
+/** Packed 8-bit bit-vector (8 booleans in one byte), element 0 in the least significant bit. Used
+ *  for Hamming distance and Jaccard similarity via popcount. Dimension count must be a multiple of
+ *  8, the values per byte. */
 typedef unsigned char nk_u1x8_t;
 
-/** Packed 4-bit signed integer pair (2 × i4 in one byte), [high nibble : low nibble]. Range per
+/** Packed 4-bit signed integer pair (2 × i4 in one byte), element 0 in the low nibble. Range per
  *  element: [−8, +7]. Elements sign-extended to i8 for arithmetic. Dimension count must be a
  *  multiple of 2, the values per byte. */
 typedef unsigned char nk_i4x2_t;
 
-/** Packed 4-bit unsigned integer pair (2 × u4 in one byte), [high nibble : low nibble]. Range per
+/** Packed 4-bit unsigned integer pair (2 × u4 in one byte), element 0 in the low nibble. Range per
  *  element: [0, 15]. Elements zero-extended to u8 for arithmetic. Dimension count must be a
  *  multiple of 2, the values per byte. */
 typedef unsigned char nk_u4x2_t;
@@ -1693,11 +1693,11 @@ typedef unsigned char nk_e2m3_t;
  *  (normals) or normalizing (subnormals). */
 typedef unsigned char nk_e3m2_t;
 
-/** Packed 4-bit E2M1 micro-float pair (2 × e2m1 in one byte), [high nibble : low nibble]. OCP MX
- *  v1.0 sub-format: sign(1) + exponent(2) + mantissa(1), bias=1. Range: ±6.0, no Inf or NaN. 16
- *  total codes: 8 magnitudes {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0} × 2 signs (two zeros). Used as
- *  the element type of MXFP4 (block=32, UE8M0 scales) and NVFP4 (block=16, UE4M3 scales). Dimension
- *  count must be a multiple of 2, the values per byte. */
+/** Packed 4-bit E2M1 micro-float pair (2 × e2m1 in one byte), element 0 in the low nibble, as PTX,
+ *  AMD and PyTorch store it. OCP MX v1.0 sub-format: sign(1) + exponent(2) + mantissa(1), bias=1.
+ *  It spans ±6.0, with no Inf or NaN, in 16 codes: 8 magnitudes {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0,
+ *  6.0} times 2 signs, two of them zeros. Used as the element type of MXFP4, blocks of 32 under
+ *  UE8M0 scales, and NVFP4, blocks of 16 under UE4M3 scales. Dimension count must be even. */
 typedef unsigned char nk_e2m1x2_t;
 
 /** Unsigned 8-bit power-of-two scale (OCP MX v1.0): 8-bit biased exponent, no sign or mantissa.

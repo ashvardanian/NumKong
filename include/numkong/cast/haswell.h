@@ -657,7 +657,7 @@ NUMKONG_INLINE __m128i nk_f32x8_to_e3m2x8_haswell_(__m256 f32x8) {
 /**
  *  @brief Convert 8× e2m1 → 8× f32 via 8-magnitude LUT + sign flip (AVX2).
  *
- *  Input: 4 bytes (low 32 bits of @p packed) holding 8 nibbles, high nibble of byte → even lane.
+ *  Input: 4 bytes (low 32 bits of @p packed) holding 8 nibbles, low nibble of byte → even lane.
  *  E2M1 magnitudes {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0} are indexed by nibble bits 2..0, and
  *  bit 3 carries the sign.
  */
@@ -665,7 +665,7 @@ NUMKONG_INLINE __m256 nk_e2m1x8_to_f32x8_haswell_(__m128i packed) {
     // Expand 4 packed bytes to 8 nibble bytes via shift + mask + unpack interleave
     __m128i low_nibbles_b8x16 = _mm_and_si128(packed, _mm_set1_epi8(0x0F));
     __m128i high_nibbles_b8x16 = _mm_and_si128(_mm_srli_epi32(packed, 4), _mm_set1_epi8(0x0F));
-    __m128i nibbles_b8x8 = _mm_unpacklo_epi8(high_nibbles_b8x16, low_nibbles_b8x16);
+    __m128i nibbles_b8x8 = _mm_unpacklo_epi8(low_nibbles_b8x16, high_nibbles_b8x16);
     __m256i nibbles_i32x8 = _mm256_cvtepu8_epi32(nibbles_b8x8);
 
     // Magnitude LUT indexed by bits 2..0 (8 entries, gathered via permutevar within a 256-bit lane).
@@ -682,7 +682,7 @@ NUMKONG_INLINE __m256 nk_e2m1x8_to_f32x8_haswell_(__m128i packed) {
  *  @brief Convert 8× f32 → 8× e2m1 via bit manipulation, packed to 4 bytes (AVX2).
  *
  *  Output: 4 bytes in the low 32 bits of the result.
- *  Lane 0 lands in the high nibble of byte 0, and lane 1 in its low nibble.
+ *  Lane 0 lands in the low nibble of byte 0, and lane 1 in its high nibble.
  */
 NUMKONG_INLINE __m128i nk_f32x8_to_e2m1x8_haswell_(__m256 f32x8) {
     __m256i bits_i32x8 = _mm256_castps_si256(f32x8);
@@ -724,12 +724,12 @@ NUMKONG_INLINE __m128i nk_f32x8_to_e2m1x8_haswell_(__m256 f32x8) {
 
     __m256i nibble_i32x8 = _mm256_blendv_epi8(normal_nibble_i32x8, subnorm_nibble_i32x8, is_subnormal_i32x8);
 
-    // Pack 8 nibbles (each in low 4 bits of a byte) to 4 bytes: even idx → high nibble, odd → low.
+    // Pack 8 nibbles, each in the low 4 bits of a byte, into 4 bytes: even index low, odd high.
     __m128i low_i32x4 = _mm256_castsi256_si128(nibble_i32x8);
     __m128i high_i32x4 = _mm256_extracti128_si256(nibble_i32x8, 1);
     __m128i nibble_i16x8 = _mm_packus_epi32(low_i32x4, high_i32x4);
     __m128i nibble_b8x8 = _mm_packus_epi16(nibble_i16x8, _mm_setzero_si128());
-    __m128i pack_coeff_i16x8 = _mm_set1_epi16(0x0110); // byte 0 coefficient 0x10, byte 1 coefficient 0x01
+    __m128i pack_coeff_i16x8 = _mm_set1_epi16(0x1001); // byte 0 coefficient 0x01, byte 1 coefficient 0x10
     __m128i packed_i16x4 = _mm_maddubs_epi16(nibble_b8x8, pack_coeff_i16x8);
     return _mm_packus_epi16(packed_i16x4, _mm_setzero_si128());
 }

@@ -298,49 +298,49 @@ extension E2M3: ExpressibleByFloatLiteral {
 
 // MARK: - Nibble Storage Types
 
-/// Packed pair of 4-bit signed integers, `[high nibble : low nibble]`, each in -8...7.
+/// Packed pair of 4-bit signed integers, the first in the low nibble, each in -8...7.
 @frozen
 public struct I4x2: Equatable, Hashable, Sendable {
     public var bitPattern: UInt8
     @inlinable public init(_ bits: UInt8) { self.bitPattern = bits }
     @inlinable public init(bitPattern: UInt8) { self.bitPattern = bitPattern }
-    /// Packs two lanes, `first` into the high nibble, keeping the low four bits of each.
+    /// Packs two lanes, `first` into the low nibble, keeping the low four bits of each.
     @inlinable public init(first: Int8, second: Int8) {
-        self.bitPattern = (UInt8(bitPattern: first) << 4) | (UInt8(bitPattern: second) & 0x0F)
+        self.bitPattern = (UInt8(bitPattern: first) & 0x0F) | (UInt8(bitPattern: second) << 4)
     }
-    /// The first lane, in the high nibble, sign-extended.
-    @inlinable public var first: Int8 { Int8(bitPattern: bitPattern) >> 4 }
-    /// The second lane, in the low nibble, sign-extended.
-    @inlinable public var second: Int8 { Int8(bitPattern: bitPattern << 4) >> 4 }
+    /// The first lane, in the low nibble, sign-extended.
+    @inlinable public var first: Int8 { Int8(bitPattern: bitPattern << 4) >> 4 }
+    /// The second lane, in the high nibble, sign-extended.
+    @inlinable public var second: Int8 { Int8(bitPattern: bitPattern) >> 4 }
 }
 
-/// Packed pair of 4-bit unsigned integers, `[high nibble : low nibble]`, each in 0...15.
+/// Packed pair of 4-bit unsigned integers, the first in the low nibble, each in 0...15.
 @frozen
 public struct U4x2: Equatable, Hashable, Sendable {
     public var bitPattern: UInt8
     @inlinable public init(_ bits: UInt8) { self.bitPattern = bits }
     @inlinable public init(bitPattern: UInt8) { self.bitPattern = bitPattern }
-    /// Packs two lanes, `first` into the high nibble, keeping the low four bits of each.
-    @inlinable public init(first: UInt8, second: UInt8) { self.bitPattern = (first << 4) | (second & 0x0F) }
-    /// The first lane, in the high nibble.
-    @inlinable public var first: UInt8 { bitPattern >> 4 }
-    /// The second lane, in the low nibble.
-    @inlinable public var second: UInt8 { bitPattern & 0x0F }
+    /// Packs two lanes, `first` into the low nibble, keeping the low four bits of each.
+    @inlinable public init(first: UInt8, second: UInt8) { self.bitPattern = (first & 0x0F) | (second << 4) }
+    /// The first lane, in the low nibble.
+    @inlinable public var first: UInt8 { bitPattern & 0x0F }
+    /// The second lane, in the high nibble.
+    @inlinable public var second: UInt8 { bitPattern >> 4 }
 }
 
-/// Packed pair of 4-bit E2M1 floats, `[high nibble : low nibble]`, each of 1 sign, 2 exponent and 1
+/// Packed pair of 4-bit E2M1 floats, the first in the low nibble, each of 1 sign, 2 exponent and 1
 /// mantissa bits.
 @frozen
 public struct E2M1x2: Equatable, Hashable, Sendable {
     public var bitPattern: UInt8
     @inlinable public init(_ bits: UInt8) { self.bitPattern = bits }
     @inlinable public init(bitPattern: UInt8) { self.bitPattern = bitPattern }
-    /// Packs two lane codes, `first` into the high nibble, keeping the low four bits of each.
-    @inlinable public init(first: UInt8, second: UInt8) { self.bitPattern = (first << 4) | (second & 0x0F) }
-    /// The first lane code, in the high nibble.
-    @inlinable public var first: UInt8 { bitPattern >> 4 }
-    /// The second lane code, in the low nibble.
-    @inlinable public var second: UInt8 { bitPattern & 0x0F }
+    /// Packs two lane codes, `first` into the low nibble, keeping the low four bits of each.
+    @inlinable public init(first: UInt8, second: UInt8) { self.bitPattern = (first & 0x0F) | (second << 4) }
+    /// The first lane code, in the low nibble.
+    @inlinable public var first: UInt8 { bitPattern & 0x0F }
+    /// The second lane code, in the high nibble.
+    @inlinable public var second: UInt8 { bitPattern >> 4 }
 }
 
 extension I4x2: CustomStringConvertible {

@@ -40,10 +40,13 @@ void run_cast_cases() {
     run_kernel_case("test_cast<f32_t, i4x2_t>(nk_cast_serial)", test_cast<f32_t, i4x2_t>, serial, nk_cast_serial);
     run_kernel_case("test_cast<f32_t, u4x2_t>(nk_cast_serial)", test_cast<f32_t, u4x2_t>, serial, nk_cast_serial);
     run_kernel_case("test_cast_pairs<>(nk_cast_serial)", test_cast_pairs<>, serial, nk_cast_serial);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_serial)", test_cast_packed_order<>, serial, nk_cast_serial);
     run_kernel_case("test_cast_block_scaled<>(nk_cast_serial)", test_cast_block_scaled<>, serial, nk_cast_serial);
 
     run_kernel_case("test_cast_pairs<>(cpu_best<nk_cast_best>)", test_cast_pairs<>, serial, cpu_best<nk_cast_best>);
     run_kernel_case("test_cast_block_scaled<>(cpu_best<nk_cast_best>)", test_cast_block_scaled<>, serial,
+                    cpu_best<nk_cast_best>);
+    run_kernel_case("test_cast_packed_order<>(cpu_best<nk_cast_best>)", test_cast_packed_order<>, serial,
                     cpu_best<nk_cast_best>);
     run_kernel_case("test_cast<f32_t, f16_t>(cpu_best<nk_cast_best>)", test_cast<f32_t, f16_t>, serial,
                     cpu_best<nk_cast_best>);
@@ -128,6 +131,10 @@ void run_cast_cases() {
     run_kernel_case("test_cast<e2m3_t, f32_t>(nk_cast_haswell)", test_cast<e2m3_t, f32_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast<f32_t, e3m2_t>(nk_cast_haswell)", test_cast<f32_t, e3m2_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast<e3m2_t, f32_t>(nk_cast_haswell)", test_cast<e3m2_t, f32_t>, haswell, nk_cast_haswell);
+    run_kernel_case("test_cast<f32_t, e2m1x2_t>(nk_cast_haswell)", test_cast<f32_t, e2m1x2_t>, haswell,
+                    nk_cast_haswell);
+    run_kernel_case("test_cast<e2m1x2_t, f32_t>(nk_cast_haswell)", test_cast<e2m1x2_t, f32_t>, haswell,
+                    nk_cast_haswell);
     run_kernel_case("test_cast<i8_t, f32_t>(nk_cast_haswell)", test_cast<i8_t, f32_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast<f32_t, i8_t>(nk_cast_haswell)", test_cast<f32_t, i8_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast<i16_t, f32_t>(nk_cast_haswell)", test_cast<i16_t, f32_t>, haswell, nk_cast_haswell);
@@ -142,6 +149,7 @@ void run_cast_cases() {
     run_kernel_case("test_cast<i32_t, f64_t>(nk_cast_haswell)", test_cast<i32_t, f64_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast<f64_t, f32_t>(nk_cast_haswell)", test_cast<f64_t, f32_t>, haswell, nk_cast_haswell);
     run_kernel_case("test_cast_block_scaled<>(nk_cast_haswell)", test_cast_block_scaled<>, haswell, nk_cast_haswell);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_haswell)", test_cast_packed_order<>, haswell, nk_cast_haswell);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
@@ -193,6 +201,7 @@ void run_cast_cases() {
     run_kernel_case("test_cast<i8_t, f64_t>(nk_cast_skylake)", test_cast<i8_t, f64_t>, skylake, nk_cast_skylake);
     run_kernel_case("test_cast<f64_t, bf16_t>(nk_cast_skylake)", test_cast<f64_t, bf16_t>, skylake, nk_cast_skylake);
     run_kernel_case("test_cast_block_scaled<>(nk_cast_skylake)", test_cast_block_scaled<>, skylake, nk_cast_skylake);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_skylake)", test_cast_packed_order<>, skylake, nk_cast_skylake);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_ICELAKE
@@ -211,7 +220,12 @@ void run_cast_cases() {
     run_kernel_case("test_cast<f32_t, e2m3_t>(nk_cast_icelake)", test_cast<f32_t, e2m3_t>, icelake, nk_cast_icelake);
     run_kernel_case("test_cast<e3m2_t, f32_t>(nk_cast_icelake)", test_cast<e3m2_t, f32_t>, icelake, nk_cast_icelake);
     run_kernel_case("test_cast<f32_t, e3m2_t>(nk_cast_icelake)", test_cast<f32_t, e3m2_t>, icelake, nk_cast_icelake);
+    run_kernel_case("test_cast<f32_t, e2m1x2_t>(nk_cast_icelake)", test_cast<f32_t, e2m1x2_t>, icelake,
+                    nk_cast_icelake);
+    run_kernel_case("test_cast<e2m1x2_t, f32_t>(nk_cast_icelake)", test_cast<e2m1x2_t, f32_t>, icelake,
+                    nk_cast_icelake);
     run_kernel_case("test_cast_block_scaled<>(nk_cast_icelake)", test_cast_block_scaled<>, icelake, nk_cast_icelake);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_icelake)", test_cast_packed_order<>, icelake, nk_cast_icelake);
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if NUMKONG_TARGET_SAPPHIRE
@@ -234,7 +248,14 @@ void run_cast_cases() {
     run_kernel_case("test_cast<f32_t, e5m2_t>(nk_cast_neon)", test_cast<f32_t, e5m2_t>, nk_cap_neon_k, nk_cast_neon);
     run_kernel_case("test_cast<f32_t, i4x2_t>(nk_cast_neon)", test_cast<f32_t, i4x2_t>, nk_cap_neon_k, nk_cast_neon);
     run_kernel_case("test_cast<f32_t, u4x2_t>(nk_cast_neon)", test_cast<f32_t, u4x2_t>, nk_cap_neon_k, nk_cast_neon);
+    run_kernel_case("test_cast<i4x2_t, f32_t>(nk_cast_neon)", test_cast<i4x2_t, f32_t>, nk_cap_neon_k, nk_cast_neon);
+    run_kernel_case("test_cast<u4x2_t, f32_t>(nk_cast_neon)", test_cast<u4x2_t, f32_t>, nk_cap_neon_k, nk_cast_neon);
+    run_kernel_case("test_cast<f32_t, e2m1x2_t>(nk_cast_neon)", test_cast<f32_t, e2m1x2_t>, nk_cap_neon_k,
+                    nk_cast_neon);
+    run_kernel_case("test_cast<e2m1x2_t, f32_t>(nk_cast_neon)", test_cast<e2m1x2_t, f32_t>, nk_cap_neon_k,
+                    nk_cast_neon);
     run_kernel_case("test_cast_block_scaled<>(nk_cast_neon)", test_cast_block_scaled<>, nk_cap_neon_k, nk_cast_neon);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_neon)", test_cast_packed_order<>, nk_cap_neon_k, nk_cast_neon);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_V128RELAXED
@@ -283,6 +304,7 @@ void run_cast_cases() {
     run_kernel_case("test_cast<e4m3_t, f32_t>(nk_cast_rvv)", test_cast<e4m3_t, f32_t>, nk_cap_rvv_k, nk_cast_rvv);
     run_kernel_case("test_cast<e5m2_t, f32_t>(nk_cast_rvv)", test_cast<e5m2_t, f32_t>, nk_cap_rvv_k, nk_cast_rvv);
     run_kernel_case("test_cast<e5m2_t, bf16_t>(nk_cast_rvv)", test_cast<e5m2_t, bf16_t>, nk_cap_rvv_k, nk_cast_rvv);
+    run_kernel_case("test_cast_packed_order<>(nk_cast_rvv)", test_cast_packed_order<>, nk_cap_rvv_k, nk_cast_rvv);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_POWERVSX

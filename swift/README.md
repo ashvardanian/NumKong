@@ -372,8 +372,8 @@ NumKong ships storage wrappers instead.
 - __`E2M3`__ — 1+2+3 bit layout, 1 byte (6 bits used).
   Range ±7.5.
   No Inf, no NaN.
-- __`I4x2`__ and __`U4x2`__ — two 4-bit lanes per byte, high nibble first.
-  Signed lanes span -8...7, unsigned 0...15; `first` and `second` unpack them and `init(first:second:)` packs them, with `first` in the high nibble.
+- __`I4x2`__ and __`U4x2`__ — two 4-bit lanes per byte, low nibble first.
+  Signed lanes span -8...7, unsigned 0...15; `first` and `second` unpack them and `init(first:second:)` packs them, with `first` in the low nibble.
   Supports dot, angular, and Euclidean scalar and matrix kernels.
 - __`U1x8`__ — 8 packed bits per byte.
   Used for binary embeddings and semantic hashing.

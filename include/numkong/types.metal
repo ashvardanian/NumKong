@@ -180,17 +180,17 @@ inline half4 nk_e2m1x4_to_f16x4_metal_(ushort4 nibbles) {
                               nk_e2m1_nibble_to_f32_metal_(nibbles.z), nk_e2m1_nibble_to_f32_metal_(nibbles.w))));
 }
 
-/** One dimension's code of a row of nibble pairs, the high nibble first as in @c nk_i4x2_t, so
+/** One dimension's code of a row of nibble pairs, the low nibble first as in @c nk_i4x2_t, so
  *  dimensions 2k and 2k + 1 share byte k. */
 inline ushort nk_b4_load_metal_(device uchar const *row, uint index) {
-    return (ushort)((row[index >> 1] >> (~index & 1) * 4) & 15);
+    return (ushort)((row[index >> 1] >> (index & 1) * 4) & 15);
 }
 
-/** The four nibble codes from dimension 4 × @p index of a 16-byte chunk, the high nibble first. */
+/** The four nibble codes from dimension 4 × @p index of a 16-byte chunk, the low nibble first. */
 inline ushort4 nk_b4x4_from_chunk_metal_(uint4 chunk, uint index) {
     uchar4 const bytes = as_type<uchar4>(chunk[index / 2]);
     uchar2 const pair = index & 1 ? bytes.zw : bytes.xy;
-    return ushort4(pair.x >> 4, pair.x & 15, pair.y >> 4, pair.y & 15);
+    return ushort4(pair.x & 15, pair.x >> 4, pair.y & 15, pair.y >> 4);
 }
 
 /*  One dimension of a row, as the @c simt loads of <tt>dots/simt.cuh</tt> read it: floats widen
@@ -415,7 +415,7 @@ struct e2m3_t {
     }
 };
 
-/** E2M1, OCP FP4, two to a byte with the high nibble first: bias 1, eight magnitudes up to 6. Its
+/** E2M1, OCP FP4, two to a byte with the low nibble first: bias 1, eight magnitudes up to 6. Its
  *  @c store rewrites the whole byte, so one thread writes both nibbles of a byte. */
 struct e2m1x2_t {
     using raw_t = uchar;
@@ -426,7 +426,7 @@ struct e2m1x2_t {
     static constant constexpr uint chunk_values = 32;
     static float load(device uchar const *row, uint index) { return nk_e2m1_load_f32_metal_(row, index); }
     static void store(device uchar *row, uint index, float value) {
-        uint const code = nk_minifloat_encode_metal_<1, 1, 3, 7, 7>(value), shift = (~index & 1) * 4;
+        uint const code = nk_minifloat_encode_metal_<1, 1, 3, 7, 7>(value), shift = (index & 1) * 4;
         row[index >> 1] = (uchar)((row[index >> 1] & ~(15u << shift)) | (code << shift));
     }
     static half4 quad(uint4 chunk, uint index) {

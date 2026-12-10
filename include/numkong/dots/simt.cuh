@@ -235,7 +235,7 @@ NUMKONG_DEVICE nk_f32_t nk_dot_f16x2_simt_(nk_u32_t a, nk_u32_t b, nk_f32_t sum)
 /*  Widenings every vendor's tiles share, then element decoders that widen one element exactly: F64
  *  and F32 to F64 for the F64 tile, and every narrower float to F32. The Float8 and Float6 ones go
  *  through F16, which holds E5M2 exactly, E4M3 over 256 and E3M2 over 4096. Nibble types hold
- *  element 2 × i in the high nibble of byte i and element 2 × i + 1 in the low one. 16-bit types
+ *  element 2 × i in the low nibble of byte i and element 2 × i + 1 in the high one. 16-bit types
  *  read bytewise, since a pack's source row stride need not be a whole number of elements. */
 #pragma region Conversions
 
@@ -310,7 +310,7 @@ NUMKONG_DEVICE nk_f32_t nk_e2m3_load_f32_simt_(unsigned char const *row, nk_size
 }
 
 NUMKONG_DEVICE unsigned nk_b4_load_simt_(unsigned char const *row, nk_size_t index) {
-    return (index & 1) ? (row[index / 2] & 0x0Fu) : (row[index / 2] >> 4);
+    return (row[index / 2] >> (index & 1) * 4) & 0x0Fu;
 }
 
 NUMKONG_DEVICE nk_f32_t nk_e2m1_load_f32_simt_(unsigned char const *row, nk_size_t index) {
@@ -937,8 +937,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_b4x8_simt_(unsigned char const *row, nk_si
     if (first + 8 <= depth) return *(nk_u32_t const *)(row + first / 2);
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 8; ++nibble)
-        if (first + nibble < depth)
-            bits |= nk_b4_load_simt_(row, first + nibble) << (nibble / 2 * 8 + (nibble & 1 ? 0 : 4));
+        if (first + nibble < depth) bits |= nk_b4_load_simt_(row, first + nibble) << (nibble * 4);
     return bits;
 }
 

@@ -122,9 +122,9 @@ NUMKONG_DEVICE nk_f32_t nk_e2m1_nibble_to_f32_simt_(nk_u32_t nibble) {
     return __uint_as_float(__float_as_uint(magnitude) | ((nibble & 8u) << 28));
 }
 
-/** Widens the two E2M1 nibbles of one byte to F32, the high nibble first. */
+/** Widens the two E2M1 nibbles of one byte to F32, the low nibble first. */
 NUMKONG_DEVICE void nk_e2m1x2_to_f32x2_simt_(nk_e2m1x2_t const *src, nk_f32_t *dest) {
-    dest[0] = nk_e2m1_nibble_to_f32_simt_((nk_u32_t)*src >> 4), dest[1] = nk_e2m1_nibble_to_f32_simt_(*src & 0x0Fu);
+    dest[0] = nk_e2m1_nibble_to_f32_simt_(*src & 0x0Fu), dest[1] = nk_e2m1_nibble_to_f32_simt_((nk_u32_t)*src >> 4);
 }
 
 /** Narrows one F32 value to BF16, rounding to nearest even and keeping NaNs. */
@@ -183,7 +183,7 @@ NUMKONG_DEVICE void nk_f32_to_e2m3_simt_(nk_f32_t const *src, nk_e2m3_t *dest) {
 /** Narrows one F32 value to E3M2FN, rounding to nearest even and saturating at 28. */
 NUMKONG_DEVICE void nk_f32_to_e3m2_simt_(nk_f32_t const *src, nk_e3m2_t *dest) { nk_f32_to_e3m2_serial_(src, dest); }
 
-/** Narrows two F32 values to the E2M1 nibbles of one byte, the first into the high nibble. */
+/** Narrows two F32 values to the E2M1 nibbles of one byte, the first into the low nibble. */
 NUMKONG_DEVICE void nk_f32x2_to_e2m1x2_simt_(nk_f32_t const *src, nk_e2m1x2_t *dest) {
     nk_f32x2_to_e2m1x2_serial_(src, dest);
 }
@@ -263,15 +263,14 @@ enum {
     nk_cast_threads_simt_k = 256,
 };
 
-/** Code @p index of a packed 4-bit type: the high nibble of its byte for even indices. */
+/** Code @p index of a packed 4-bit type: the low nibble of its byte for even indices. */
 NUMKONG_DEVICE nk_u32_t nk_cast_nibble_simt_(unsigned char const *bytes, nk_size_t index) {
-    nk_u32_t const byte = bytes[index / 2];
-    return index & 1 ? byte & 0x0Fu : byte >> 4;
+    return ((nk_u32_t)bytes[index / 2] >> (index & 1) * 4) & 0x0Fu;
 }
 
-/** Bit @p index of packed bits, the most significant bit of each byte first. */
+/** Bit @p index of packed bits, the least significant bit of each byte first. */
 NUMKONG_DEVICE nk_u32_t nk_cast_bit_simt_(unsigned char const *bytes, nk_size_t index) {
-    return ((nk_u32_t)bytes[index / 8] >> (7 - index % 8)) & 1u;
+    return ((nk_u32_t)bytes[index / 8] >> (index % 8)) & 1u;
 }
 
 /** Reads value @p index of @p dtype, which F32 holds exactly, as a pair quieted like the serial F64
@@ -587,7 +586,7 @@ NUMKONG_DEVICE void nk_cast_unit_simt_(nk_cast_arguments_t const *arguments, nk_
     case nk_u1_k:
         for (unsigned offset = 0; offset != values; ++offset) {
             nk_cast_load_simt_(hub, arguments->from, plan->from_dtype, first + offset, &value);
-            packed |= nk_cast_code_simt_(hub, &value, nk_u1_k) << (7 - offset);
+            packed |= nk_cast_code_simt_(hub, &value, nk_u1_k) << offset;
         }
         arguments->to[first / 8] = (unsigned char)packed;
         break;
@@ -597,8 +596,8 @@ NUMKONG_DEVICE void nk_cast_unit_simt_(nk_cast_arguments_t const *arguments, nk_
         for (unsigned offset = 0; offset + 2 <= values; offset += 2) {
             nk_cast_load_simt_(hub, arguments->from, plan->from_dtype, first + offset, &value);
             nk_cast_load_simt_(hub, arguments->from, plan->from_dtype, first + offset + 1, &partner);
-            nk_u32_t const high = nk_cast_code_simt_(hub, &value, plan->to_dtype);
-            nk_u32_t const low = nk_cast_code_simt_(hub, &partner, plan->to_dtype);
+            nk_u32_t const low = nk_cast_code_simt_(hub, &value, plan->to_dtype);
+            nk_u32_t const high = nk_cast_code_simt_(hub, &partner, plan->to_dtype);
             arguments->to[(first + offset) / 2] = (unsigned char)((high << 4) | low);
         }
         break;

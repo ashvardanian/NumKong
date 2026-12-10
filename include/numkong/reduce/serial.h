@@ -71,10 +71,10 @@ NUMKONG_INLINE nk_size_t nk_reduce_find_f64_serial_(nk_f64_t const *data, nk_siz
     return NUMKONG_SIZE_MAX;
 }
 
-/** Extract n-th nibble (n=0: high, n=1: low) — branchless. */
-NUMKONG_CONSTEXPR nk_u8_t nk_get_u4x2_serial_(nk_u4x2_t byte_val, int n) { return (byte_val >> ((~n & 1) * 4)) & 0x0F; }
+/** Extract n-th nibble (n=0: low, n=1: high) — branchless. */
+NUMKONG_CONSTEXPR nk_u8_t nk_get_u4x2_serial_(nk_u4x2_t byte_val, int n) { return (byte_val >> ((n & 1) * 4)) & 0x0F; }
 NUMKONG_CONSTEXPR nk_i8_t nk_get_i4x2_serial_(nk_i4x2_t byte_val, int n) {
-    nk_u8_t nibble = (byte_val >> ((~n & 1) * 4)) & 0x0F;
+    nk_u8_t nibble = (byte_val >> ((n & 1) * 4)) & 0x0F;
     return (nk_i8_t)((nibble ^ 8) - 8);
 }
 
@@ -560,7 +560,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m1_serial_(     //
     unsigned char const *ptr = (unsigned char const *)data;
     for (nk_size_t i = 0; i < count; ++i) {
         unsigned char byte_val = ptr[(i / 2) * stride];
-        nk_i64_t doubled = nk_e2m1_nibble_to_i8x2_serial_((i & 1) ? (byte_val & 0x0F) : (byte_val >> 4));
+        nk_i64_t doubled = nk_e2m1_nibble_to_i8x2_serial_((i & 1) ? (byte_val >> 4) : (byte_val & 0x0F));
         doubled_sum += doubled, quadrupled_sumsq += doubled * doubled;
     }
     *sum_ptr = (nk_f32_t)doubled_sum * 0.5f, *sumsq_ptr = (nk_f32_t)quadrupled_sumsq * 0.25f;
@@ -978,7 +978,7 @@ NUMKONG_INLINE void nk_reduce_minmax_strided_u1_serial_(      //
     for (nk_size_t i = 0; i < count; ++i) {
         nk_size_t byte_idx = i / 8;
         unsigned char byte_val = ptr[byte_idx * stride];
-        nk_u8_t bit = (byte_val >> (7 - i % 8)) & 1;
+        nk_u8_t bit = (byte_val >> (i % 8)) & 1;
         if (bit < min_value) {
             min_value = bit;
             min_idx = i;

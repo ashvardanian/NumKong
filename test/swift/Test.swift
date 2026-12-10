@@ -160,14 +160,14 @@ func kernel(_ kernel: Kernel) throws {
 
 @Test func i4x2Lanes() {
     let x = I4x2(first: 7, second: -8)
-    #expect(x.bitPattern == 0x78)
+    #expect(x.bitPattern == 0x87)
     #expect((x.first, x.second) == (7, -8))
     #expect((I4x2(bitPattern: 0xFF).first, I4x2(bitPattern: 0xFF).second) == (-1, -1))
 }
 
 @Test func u4x2Lanes() {
     let x = U4x2(first: 1, second: 15)
-    #expect(x.bitPattern == 0x1F)
+    #expect(x.bitPattern == 0xF1)
     #expect((x.first, x.second) == (1, 15))
 }
 

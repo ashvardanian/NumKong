@@ -116,8 +116,8 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m1_skylake_(nk_e2m1x2_t const *da
         }
         __m512i low_u8x64 = _mm512_and_si512(raw_u8x64, mask_0f_u8x64);
         __m512i high_u8x64 = _mm512_and_si512(_mm512_srli_epi16(raw_u8x64, 4), mask_0f_u8x64);
-        // An odd count leaves the last low nibble outside the row.
-        if ((count & 1) && chunk == bytes) low_u8x64 = _mm512_maskz_mov_epi8(~(1ull << (chunk - 1)), low_u8x64);
+        // An odd count leaves the last high nibble outside the row.
+        if ((count & 1) && chunk == bytes) high_u8x64 = _mm512_maskz_mov_epi8(~(1ull << (chunk - 1)), high_u8x64);
         squares_u64x8 = _mm512_add_epi64(
             squares_u64x8, _mm512_sad_epu8(_mm512_shuffle_epi8(squares_lut_u8x64, low_u8x64), zero_u8x64));
         squares_u64x8 = _mm512_add_epi64(

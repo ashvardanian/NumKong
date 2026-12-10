@@ -4830,7 +4830,7 @@ struct sub_byte_ref<u1x8_t> {
     nk_u1x8_t bit_mask_;
 
     constexpr sub_byte_ref(nk_u1x8_t *data, std::size_t scalar_index) noexcept
-        : raw_ptr_(data + scalar_index / 8), bit_mask_(static_cast<nk_u1x8_t>(0x80u >> (scalar_index & 7))) {}
+        : raw_ptr_(data + scalar_index / 8), bit_mask_(static_cast<nk_u1x8_t>(1u << (scalar_index & 7))) {}
 
     constexpr bool get() const noexcept { return (*raw_ptr_ & bit_mask_) != 0; }
     constexpr operator bool() const noexcept { return get(); }
@@ -4853,7 +4853,7 @@ struct sub_byte_ref<i4x2_t> {
     bool high_nibble_;
 
     constexpr sub_byte_ref(nk_i4x2_t *data, std::size_t scalar_index) noexcept
-        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) == 0) {}
+        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
     constexpr std::int8_t get() const noexcept {
         nk_i4x2_t nibble = high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F);
@@ -4885,7 +4885,7 @@ struct sub_byte_ref<u4x2_t> {
     bool high_nibble_;
 
     constexpr sub_byte_ref(nk_u4x2_t *data, std::size_t scalar_index) noexcept
-        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) == 0) {}
+        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
     constexpr std::uint8_t get() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
     constexpr operator std::uint8_t() const noexcept { return get(); }
@@ -4913,7 +4913,7 @@ struct sub_byte_ref<e2m1x2_t> {
     bool high_nibble_;
 
     constexpr sub_byte_ref(nk_e2m1x2_t *data, std::size_t scalar_index) noexcept
-        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) == 0) {}
+        : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
     constexpr std::uint8_t get() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
     constexpr operator std::uint8_t() const noexcept { return get(); }
@@ -4936,14 +4936,14 @@ struct sub_byte_ref<nvfp4_t> {
 
     constexpr std::uint8_t get() const noexcept {
         nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
-        return (index_in_block_ & 1) ? (byte & 0x0F) : (byte >> 4);
+        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
     }
     constexpr operator std::uint8_t() const noexcept { return get(); }
 
     constexpr sub_byte_ref &operator=(std::uint8_t nibble) noexcept {
         nk_u8_t *byte = &block_ptr_->elements_[index_in_block_ / 2];
-        if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
-        else *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
+        if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
+        else *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
         return *this;
     }
 };
@@ -4959,14 +4959,14 @@ struct sub_byte_ref<mxfp4_t> {
 
     constexpr std::uint8_t get() const noexcept {
         nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
-        return (index_in_block_ & 1) ? (byte & 0x0F) : (byte >> 4);
+        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
     }
     constexpr operator std::uint8_t() const noexcept { return get(); }
 
     constexpr sub_byte_ref &operator=(std::uint8_t nibble) noexcept {
         nk_u8_t *byte = &block_ptr_->elements_[index_in_block_ / 2];
-        if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
-        else *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
+        if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
+        else *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
         return *this;
     }
 };
@@ -5064,7 +5064,7 @@ struct sub_byte_ref<mxint8_t> {
 /**
  *  @brief Packed 8-bit bit-vector, 8 booleans in one byte.
  *
- *  Layout: 8 bits packed into one byte, MSB = dimension 0.
+ *  Layout: 8 bits packed into one byte, element 0 in the least significant bit.
  *  Used for Hamming distance and Jaccard similarity via popcount.
  */
 struct u1x8_t {
@@ -5152,13 +5152,13 @@ struct u1x8_t {
     static constexpr u1x8_t finite_max() noexcept { return all_ones(); }
     static constexpr u1x8_t finite_min() noexcept { return u1x8_t {}; }
 
-    constexpr bool bit(unsigned i) const noexcept { return (raw_ >> (7 - i)) & 1; }
+    constexpr bool bit(unsigned i) const noexcept { return (raw_ >> i) & 1; }
     constexpr bool operator[](unsigned i) const & noexcept { return bit(i); }
     constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    constexpr u1x8_t set_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ | (0x80 >> i))}; }
-    constexpr u1x8_t clear_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ & ~(0x80 >> i))}; }
-    constexpr u1x8_t toggle_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ ^ (0x80 >> i))}; }
+    constexpr u1x8_t set_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ | (1u << i))}; }
+    constexpr u1x8_t clear_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ & ~(1u << i))}; }
+    constexpr u1x8_t toggle_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ ^ (1u << i))}; }
 
     constexpr u1x8_t operator~() const noexcept { return u1x8_t {static_cast<raw_t>(~raw_)}; }
     constexpr u1x8_t operator&(u1x8_t o) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ & o.raw_)}; }
@@ -5192,7 +5192,7 @@ struct u1x8_t {
 /**
  *  @brief Packed 4-bit signed integer pair, 2 × i4 in one byte.
  *
- *  Layout: [high nibble : low nibble]. Elements sign-extended to i8 for arithmetic.
+ *  Layout: element 0 in the low nibble. Elements sign-extended to i8 for arithmetic.
  *  Range per element: [−8, +7].
  */
 struct i4x2_t {
@@ -5264,7 +5264,7 @@ struct i4x2_t {
     constexpr i4x2_t() noexcept : raw_(0) {}
     constexpr explicit i4x2_t(raw_t v) noexcept : raw_(v) {}
     constexpr i4x2_t(component_t first, component_t second) noexcept
-        : raw_(static_cast<raw_t>(((first.raw() & 0x0F) << 4) | (second.raw() & 0x0F))) {}
+        : raw_(static_cast<raw_t>((first.raw() & 0x0F) | ((second.raw() & 0x0F) << 4))) {}
     constexpr raw_t raw() const noexcept { return raw_; }
     static constexpr i4x2_t from_raw(raw_t r) noexcept { return i4x2_t {r}; }
 
@@ -5272,8 +5272,8 @@ struct i4x2_t {
     static constexpr i4x2_t finite_max() noexcept { return i4x2_t {component_t(7), component_t(7)}; }
     static constexpr i4x2_t finite_min() noexcept { return i4x2_t {component_t(-8), component_t(-8)}; }
 
-    constexpr component_t first() const noexcept { return sign_extend((raw_ >> 4) & 0x0F); }
-    constexpr component_t second() const noexcept { return sign_extend(raw_ & 0x0F); }
+    constexpr component_t first() const noexcept { return sign_extend(raw_ & 0x0F); }
+    constexpr component_t second() const noexcept { return sign_extend((raw_ >> 4) & 0x0F); }
     constexpr component_t nibble(unsigned i) const noexcept { return i ? second() : first(); }
     constexpr component_t operator[](unsigned i) const & noexcept { return nibble(i); }
     constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
@@ -5316,7 +5316,7 @@ struct i4x2_t {
 /**
  *  @brief Packed 4-bit unsigned integer pair, 2 × u4 in one byte.
  *
- *  Layout: [high nibble : low nibble]. Elements zero-extended to u8 for arithmetic.
+ *  Layout: element 0 in the low nibble. Elements zero-extended to u8 for arithmetic.
  *  Range per element: [0, 15].
  */
 struct u4x2_t {
@@ -5384,7 +5384,7 @@ struct u4x2_t {
     constexpr u4x2_t() noexcept : raw_(0) {}
     constexpr explicit u4x2_t(raw_t v) noexcept : raw_(v) {}
     constexpr u4x2_t(component_t first, component_t second) noexcept
-        : raw_(static_cast<raw_t>(((first.raw() & 0x0F) << 4) | (second.raw() & 0x0F))) {}
+        : raw_(static_cast<raw_t>((first.raw() & 0x0F) | ((second.raw() & 0x0F) << 4))) {}
     constexpr raw_t raw() const noexcept { return raw_; }
     static constexpr u4x2_t from_raw(raw_t r) noexcept { return u4x2_t {r}; }
 
@@ -5392,8 +5392,8 @@ struct u4x2_t {
     static constexpr u4x2_t finite_max() noexcept { return u4x2_t {component_t(15), component_t(15)}; }
     static constexpr u4x2_t finite_min() noexcept { return u4x2_t {}; }
 
-    constexpr component_t first() const noexcept { return component_t(static_cast<nk_u8_t>((raw_ >> 4) & 0x0F)); }
-    constexpr component_t second() const noexcept { return component_t(static_cast<nk_u8_t>(raw_ & 0x0F)); }
+    constexpr component_t first() const noexcept { return component_t(static_cast<nk_u8_t>(raw_ & 0x0F)); }
+    constexpr component_t second() const noexcept { return component_t(static_cast<nk_u8_t>((raw_ >> 4) & 0x0F)); }
     constexpr component_t nibble(unsigned i) const noexcept { return i ? second() : first(); }
     constexpr component_t operator[](unsigned i) const & noexcept { return nibble(i); }
     constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
@@ -5434,8 +5434,9 @@ struct u4x2_t {
 /**
  *  @brief Packed 4-bit E2M1 micro-float pair, 2 × e2m1 in one byte.
  *
- *  Layout: [high nibble : low nibble]. Each nibble: sign(1) + exponent(2) + mantissa(1), bias=1.
- *  Eight magnitudes {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0} × 2 signs. Range: ±6.0, no Inf/NaN.
+ *  Layout: element 0 in the low nibble, as PTX, AMD and PyTorch store it. Each nibble: sign(1) +
+ *  exponent(2) + mantissa(1), bias=1. Eight magnitudes {0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0} × 2
+ *  signs. Range: ±6.0, no Inf/NaN.
  *  Element of MXFP4, block=32, UE8M0 scales, and NVFP4, block=16, UE4M3 scales.
  */
 struct e2m1x2_t {
@@ -5505,11 +5506,11 @@ struct e2m1x2_t {
         return (nibble & 0x08) ? -magnitudes[nibble & 0x07] : magnitudes[nibble & 0x07];
     }
 
-    /** The first element, stored in the high nibble. */
-    constexpr float first() const noexcept { return nibble_to_f32((raw_ >> 4) & 0x0F); }
+    /** The first element, stored in the low nibble. */
+    constexpr float first() const noexcept { return nibble_to_f32(raw_ & 0x0F); }
 
-    /** The second element, stored in the low nibble. */
-    constexpr float second() const noexcept { return nibble_to_f32(raw_ & 0x0F); }
+    /** The second element, stored in the high nibble. */
+    constexpr float second() const noexcept { return nibble_to_f32((raw_ >> 4) & 0x0F); }
 
     constexpr std::strong_ordering operator<=>(e2m1x2_t const &o) const noexcept = default;
 };

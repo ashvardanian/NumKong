@@ -421,19 +421,19 @@ def f32_downcast_to_bf16(array: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _pack_nibbles(array: Any) -> np.ndarray:
-    """Pack pairs of nibbles along the last axis, preserving leading dimensions: high nibble = even index.
+    """Pack pairs of nibbles along the last axis, preserving leading dimensions: low nibble = even index.
 
     The last axis must hold an even number of nibbles. Returns a uint8 array.
     """
     nibbles = np.asarray(array).astype(np.uint8) & 0x0F
     assert nibbles.shape[-1] % 2 == 0, "last axis must hold an even number of nibbles"
-    return ((nibbles[..., 0::2] << 4) | nibbles[..., 1::2]).astype(np.uint8)
+    return (nibbles[..., 0::2] | (nibbles[..., 1::2] << 4)).astype(np.uint8)
 
 
 def i8_downcast_to_i4(array: Any) -> np.ndarray:
     """Pack signed 8-bit integers into signed 4-bit pairs (2 per byte).
 
-    Layout matches C ``nk_i4x2_t``: high nibble = even index, low nibble = odd index.
+    Layout matches C ``nk_i4x2_t``: low nibble = even index, high nibble = odd index.
     Input values must be in [-8, 7]. Preserves leading dimensions for 2-D+ inputs.
     """
     array = np.asarray(array, dtype=np.int8)
@@ -445,7 +445,7 @@ def i8_downcast_to_i4(array: Any) -> np.ndarray:
 def u8_downcast_to_u4(array: Any) -> np.ndarray:
     """Pack unsigned 8-bit integers into unsigned 4-bit pairs (2 per byte).
 
-    Layout matches C ``nk_u4x2_t``: high nibble = even index, low nibble = odd index.
+    Layout matches C ``nk_u4x2_t``: low nibble = even index, high nibble = odd index.
     Input values must be in [0, 15]. Preserves leading dimensions for 2-D+ inputs.
     """
     array = np.asarray(array, dtype=np.uint8)
@@ -454,7 +454,7 @@ def u8_downcast_to_u4(array: Any) -> np.ndarray:
 
 
 def e2m1_codes_to_e2m1x2(codes: Any) -> np.ndarray:
-    """Pack E2M1 nibble codes along the last axis, matching C ``nk_e2m1x2_t``: high nibble = even index."""
+    """Pack E2M1 nibble codes along the last axis, matching C ``nk_e2m1x2_t``: low nibble = even index."""
     return _pack_nibbles(codes)
 
 
