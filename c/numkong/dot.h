@@ -215,6 +215,32 @@ NUMKONG_API nk_status_t nk_dot_e3m2_best(nk_e3m2_t const *a, nk_e3m2_t const *b,
                                          nk_capability_t capabilities, nk_stream_t stream);
 
 /**
+ *  @copydoc nk_dot_f32_best
+ *  @note An NVFP4 row is its E2M1 codes, then its UE4M3 block scales; @p n is a multiple of 16.
+ */
+NUMKONG_API nk_status_t nk_dot_nvfp4_best(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+
+/**
+ *  @copydoc nk_dot_f32_best
+ *  @note An MX row is its element codes, then one UE8M0 scale per 32; @p n is a multiple of 32.
+ */
+NUMKONG_API nk_status_t nk_dot_mxfp4_best(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_best(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_best(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_best(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_best(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream);
+
+/**
  *  @brief Complex dot product computing the sum of elementwise products between
  *      two complex vectors.
  *
@@ -336,6 +362,24 @@ NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t con
 /** @copydoc nk_dot_e3m2_best */
 NUMKONG_API nk_status_t nk_dot_e3m2_serial(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream);
 
 #if NUMKONG_TARGET_NEON
 /** @copydoc nk_dot_f32_best */
@@ -389,6 +433,24 @@ NUMKONG_API nk_status_t nk_dot_f16c_neon(nk_f16c_t const *a, nk_f16c_t const *b,
 /** @copydoc nk_vdot_f16c_best */
 NUMKONG_API nk_status_t nk_vdot_f16c_neon(nk_f16c_t const *a, nk_f16c_t const *b, nk_size_t n, nk_f32c_t *result,
                                           nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_neon(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_neon(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_neon(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_neon(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_neon(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_neon(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONFHM
@@ -398,6 +460,12 @@ NUMKONG_API nk_status_t nk_dot_f16_neonfhm(nk_f16_t const *a, nk_f16_t const *b,
 /** @copydoc nk_dot_e4m3_best */
 NUMKONG_API nk_status_t nk_dot_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_neonfhm(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_neonfhm(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_dot_e5m2_best */
 NUMKONG_API nk_status_t nk_dot_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
@@ -431,6 +499,15 @@ NUMKONG_API nk_status_t nk_dot_e2m1_neonsdot(nk_e2m1x2_t const *a, nk_e2m1x2_t c
 /** @copydoc nk_dot_e3m2_best */
 NUMKONG_API nk_status_t nk_dot_e3m2_neonsdot(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_neonsdot(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_neonsdot(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONSDOT
 
 #if NUMKONG_TARGET_SVESDOT
@@ -585,6 +662,24 @@ NUMKONG_API nk_status_t nk_dot_u4_haswell(nk_u4x2_t const *a, nk_u4x2_t const *b
 /** @copydoc nk_dot_u1_best */
 NUMKONG_API nk_status_t nk_dot_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                           nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_haswell(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_haswell(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_haswell(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_haswell(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_haswell(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_haswell(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
+                                                 nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
@@ -637,6 +732,9 @@ NUMKONG_API nk_status_t nk_dot_i8_skylake(nk_i8_t const *a, nk_i8_t const *b, nk
 /** @copydoc nk_dot_u8_best */
 NUMKONG_API nk_status_t nk_dot_u8_skylake(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                           nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_ICELAKE
@@ -664,6 +762,9 @@ NUMKONG_API nk_status_t nk_dot_u1_icelake(nk_u1x8_t const *a, nk_u1x8_t const *b
 /** @copydoc nk_dot_e4m3_best */
 NUMKONG_API nk_status_t nk_dot_e4m3_icelake(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if NUMKONG_TARGET_GENOA
@@ -692,6 +793,9 @@ NUMKONG_API nk_status_t nk_dot_e4m3_diamond(nk_e4m3_t const *a, nk_e4m3_t const 
 /** @copydoc nk_dot_e5m2_best */
 NUMKONG_API nk_status_t nk_dot_e5m2_diamond(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_diamond(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_DIAMOND
 
 #if NUMKONG_TARGET_ALDER
@@ -722,6 +826,9 @@ NUMKONG_API nk_status_t nk_dot_e2m3_sierra(nk_e2m3_t const *a, nk_e2m3_t const *
 /** @copydoc nk_dot_e2m1_best */
 NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                            nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SIERRA
 
 #if NUMKONG_TARGET_RVV
@@ -779,6 +886,24 @@ NUMKONG_API nk_status_t nk_dot_f64c_rvv(nk_f64c_t const *a, nk_f64c_t const *b, 
 /** @copydoc nk_vdot_f64c_best */
 NUMKONG_API nk_status_t nk_vdot_f64c_rvv(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                          nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                         nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_rvv(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                         nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_rvv(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_rvv(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_rvv(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_RVVHALF
@@ -878,6 +1003,24 @@ NUMKONG_API nk_status_t nk_dot_f64c_v128relaxed(nk_f64c_t const *a, nk_f64c_t co
 /** @copydoc nk_vdot_f64c_best */
 NUMKONG_API nk_status_t nk_vdot_f64c_v128relaxed(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                                  nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                                 nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_v128relaxed(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                                 nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_v128relaxed(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_v128relaxed(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
+                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_v128relaxed(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
+                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
+                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128RELAXED
 
 #if NUMKONG_TARGET_POWERVSX
@@ -902,6 +1045,24 @@ NUMKONG_API nk_status_t nk_dot_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, n
 /** @copydoc nk_dot_u1_best */
 NUMKONG_API nk_status_t nk_dot_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                            nk_stream_t stream);
+/** @copydoc nk_dot_nvfp4_best */
+NUMKONG_API nk_status_t nk_dot_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp4_best */
+NUMKONG_API nk_status_t nk_dot_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e2m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp6e3m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
+                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e4m3_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
+                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_dot_mxfp8e5m2_best */
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
+                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_POWERVSX
 
 #if NUMKONG_TARGET_LOONGSONASX
@@ -1115,6 +1276,42 @@ NUMKONG_API nk_status_t nk_dot_e2m3_best(nk_e2m3_t const *a, nk_e2m3_t const *b,
 
 NUMKONG_API nk_status_t nk_dot_e2m1_best(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                          nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_nvfp4_best(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp4_best(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                          nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_best(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_best(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_best(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
+    nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_best(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                              nk_f32_t *result, nk_capability_t capabilities, nk_stream_t stream) {
     nk_unused_(a), nk_unused_(b), nk_unused_(n), nk_unused_(result), nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;
 }

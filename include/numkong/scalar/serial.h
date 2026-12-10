@@ -1075,6 +1075,17 @@ NUMKONG_INLINE nk_f32_t nk_scale_f32_serial_(nk_f32_t value, nk_i32_t exponent) 
     return nk_f32_opaque_serial_(unit * low.f) * high.f;
 }
 
+/** @p value times the F32 tensor scales behind @p first and @p second, null reading as 1: their
+ *  mantissas multiply and their exponents add, so the product never leaves F32's range on its own,
+ *  and the power of two applies through @c nk_scale_f32_serial_, rounding once. */
+NUMKONG_INLINE nk_f32_t nk_f32_tensor_scaled_serial_(nk_f32_t value, nk_f32_t const *first,
+                                                     nk_f32_t const *second) NUMKONG_STREAMABLE_ {
+    nk_i32_t first_exponent = 0, second_exponent = 0;
+    nk_f32_t const first_mantissa = first ? nk_split_f32_serial_(*first, &first_exponent) : 1;
+    nk_f32_t const second_mantissa = second ? nk_split_f32_serial_(*second, &second_exponent) : 1;
+    return nk_scale_f32_serial_(value * (first_mantissa * second_mantissa), first_exponent + second_exponent);
+}
+
 /** Splits 2ˣ into a degree-7 polynomial mantissa in [2^−½, 2^½] and @p exponent = round(x), for x
  *  clamped to ±100000, so that 2ˣ = mantissa × 2^exponent past F32's range on both sides. −∞ gives
  *  a zero mantissa, and +∞ and NaN return themselves, all with a zero exponent. */

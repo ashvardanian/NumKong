@@ -821,6 +821,383 @@ NUMKONG_INLINE void nk_dot_e2m1x16_finalize_serial(                             
     result->f32s[3] = (nk_f32_t)state_d->sum * 0.25f;
 }
 
+/** An F32 sum scaled by 2^exponent: exact block terms of any scales add without overflow or
+ *  underflow, shedding only bits 2⁻¹⁴⁹ below the largest term, and round once at the end. */
+typedef struct nk_cross_wide_sum_t {
+    nk_f32_t sum;
+    nk_i32_t exponent;
+} nk_cross_wide_sum_t;
+
+NUMKONG_INLINE void nk_cross_wide_add_serial_(nk_cross_wide_sum_t *state, nk_f32_t value,
+                                              nk_i32_t exponent) NUMKONG_STREAMABLE_ {
+    if (value == 0) return;
+    if (state->sum == 0 || exponent > state->exponent)
+        state->sum = nk_scale_f32_serial_(state->sum, state->exponent - exponent), state->exponent = exponent;
+    else value = nk_scale_f32_serial_(value, exponent - state->exponent);
+    state->sum += value;
+}
+
+/*  Metrics of one pair from its wide dot and wide squared norms, tensor scales applied, rounding
+ *  once: the exact paths of block-scaled kernels finish through them. */
+
+/** The dot product, rounded once; the norms go unused. */
+NUMKONG_INLINE nk_f32_t nk_dot_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
+                                                     nk_cross_wide_sum_t b_sumsq) {
+    nk_unused_(a_sumsq), nk_unused_(b_sumsq);
+    return nk_scale_f32_serial_(dot.sum, dot.exponent);
+}
+
+/** The angular distance: 0 for two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine),
+ *  the norms' product halved through an even exponent; NaNs propagate. */
+NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
+                                                         nk_cross_wide_sum_t b_sumsq) {
+    if (a_sumsq.sum == 0 && b_sumsq.sum == 0) return 0;
+    if (dot.sum == 0) return 1;
+    nk_i32_t dot_exponent, a_exponent, b_exponent;
+    nk_f32_t const dot_mantissa = nk_split_f32_serial_(dot.sum, &dot_exponent);
+    nk_f32_t norms_mantissa = nk_split_f32_serial_(a_sumsq.sum, &a_exponent) *
+                              nk_split_f32_serial_(b_sumsq.sum, &b_exponent);
+    nk_i32_t norms_exponent = a_exponent + a_sumsq.exponent + b_exponent + b_sumsq.exponent;
+    if (norms_exponent & 1) norms_mantissa *= 2, norms_exponent -= 1;
+    nk_f32_t const cosine = nk_scale_f32_serial_(dot_mantissa * nk_rsqrt_f32_serial_(norms_mantissa),
+                                                 dot_exponent + dot.exponent - norms_exponent / 2);
+    nk_f32_t const angular = 1 - cosine;
+    return angular < 0 ? 0 : angular;
+}
+
+/** The euclidean distance: ‖a‖² + ‖b‖² − 2 · dot as a wide sum of split terms,
+ *  clamped at zero, its root taken through an even exponent; NaNs propagate. */
+NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
+                                                           nk_cross_wide_sum_t b_sumsq) {
+    nk_cross_wide_sum_t squares = {0, 0};
+    nk_i32_t exponent;
+    nk_f32_t mantissa = nk_split_f32_serial_(a_sumsq.sum, &exponent);
+    nk_cross_wide_add_serial_(&squares, mantissa, exponent + a_sumsq.exponent);
+    mantissa = nk_split_f32_serial_(b_sumsq.sum, &exponent);
+    nk_cross_wide_add_serial_(&squares, mantissa, exponent + b_sumsq.exponent);
+    mantissa = nk_split_f32_serial_(dot.sum, &exponent);
+    nk_cross_wide_add_serial_(&squares, -mantissa, exponent + dot.exponent + 1);
+    if (squares.sum != squares.sum) return squares.sum;
+    if (squares.sum <= 0) return 0;
+    if (squares.exponent & 1) squares.sum *= 2, squares.exponent -= 1;
+    return nk_scale_f32_serial_(nk_sqrt_f32_serial_(squares.sum), squares.exponent / 2);
+}
+
+/** 128 NVFP4 values of one planar row as doubled codes, an exact i8 each, and their eight block
+ *  scales in F32. */
+typedef struct nk_dot_nvfp4x128_operand_serial_t {
+    nk_i8_t values[128];
+    nk_f32_t scales[8];
+} nk_dot_nvfp4x128_operand_serial_t;
+
+/** Exact block partials times exact scale products, relative to both tensor scales, times 4. */
+typedef struct nk_dot_nvfp4x128_state_serial_t {
+    nk_f32_t sum;
+} nk_dot_nvfp4x128_state_serial_t;
+
+/** The first @p dimensions of a step, a multiple of 16; missing codes and scales read as zero. */
+NUMKONG_INLINE void nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_t source,
+                                                      nk_dot_nvfp4x128_operand_serial_t *destination,
+                                                      nk_size_t dimensions) {
+    nk_u8_t const *codes = (nk_u8_t const *)source.elements;
+    for (nk_size_t byte = 0; byte != 64; ++byte) {
+        nk_u8_t const code = byte < dimensions / 2 ? codes[byte] : 0;
+        destination->values[2 * byte] = nk_e2m1_nibble_to_i8x2_serial_((nk_u8_t)(code & 0x0F));
+        destination->values[2 * byte + 1] = nk_e2m1_nibble_to_i8x2_serial_((nk_u8_t)(code >> 4));
+    }
+    for (nk_size_t block = 0; block != 8; ++block)
+        if (block < dimensions / 16) nk_ue4m3_to_f32_serial_(source.scales + block, &destination->scales[block]);
+        else destination->scales[block] = 0;
+}
+
+NUMKONG_INLINE void nk_load_nvfp4x128_serial_(nk_nvfp4_cref_t source, nk_dot_nvfp4x128_operand_serial_t *destination) {
+    nk_partial_load_nvfp4x128_serial_(source, destination, 128);
+}
+
+NUMKONG_INLINE void nk_dot_nvfp4x128_init_serial(nk_dot_nvfp4x128_state_serial_t *state) { state->sum = 0; }
+
+/** Each block partial is an integer of at most 2304, and its product with two scales is exact in
+ *  F32. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_update_serial(nk_dot_nvfp4x128_state_serial_t *state,
+                                                   nk_dot_nvfp4x128_operand_serial_t a,
+                                                   nk_dot_nvfp4x128_operand_serial_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    nk_f32_t sum = state->sum;
+    for (nk_size_t block = 0; block != 8; ++block) {
+        nk_i32_t partial = 0;
+        for (nk_size_t i = block * 16; i != block * 16 + 16; ++i) partial += (nk_i32_t)a.values[i] * b.values[i];
+        sum += (nk_f32_t)partial * (a.scales[block] * b.scales[block]);
+    }
+    state->sum = sum;
+}
+
+NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_serial(                                               //
+    nk_dot_nvfp4x128_state_serial_t const *state_a, nk_dot_nvfp4x128_state_serial_t const *state_b, //
+    nk_dot_nvfp4x128_state_serial_t const *state_c, nk_dot_nvfp4x128_state_serial_t const *state_d, //
+    nk_size_t total_dimensions, nk_b128_vec_t *result) {
+    nk_unused_(total_dimensions);
+    result->f32s[0] = state_a->sum * 0.25f, result->f32s[1] = state_b->sum * 0.25f;
+    result->f32s[2] = state_c->sum * 0.25f, result->f32s[3] = state_d->sum * 0.25f;
+}
+
+/** Adds a step's squared differences to @p squares: each element is its doubled code times its
+ *  block scale, exact in F32, times @p a_factor or @p b_factor, and the pair subtracts once. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_serial(nk_f32_t *squares, nk_dot_nvfp4x128_operand_serial_t a,
+                                                               nk_dot_nvfp4x128_operand_serial_t b, nk_f32_t a_factor,
+                                                               nk_f32_t b_factor) {
+    nk_f32_t sum = 0;
+    for (nk_size_t i = 0; i != 128; ++i) {
+        nk_f32_t const difference = (nk_f32_t)a.values[i] * a.scales[i / 16] * a_factor -
+                                    (nk_f32_t)b.values[i] * b.scales[i / 16] * b_factor;
+        sum += difference * difference;
+    }
+    *squares += sum;
+}
+
+/** The operand of 128 values of 1 under unit scales, whose dot with a row sums the row. */
+NUMKONG_INLINE void nk_nvfp4x128_ones_serial_(nk_dot_nvfp4x128_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 128; ++i) destination->values[i] = 2;
+    for (nk_size_t block = 0; block != 8; ++block) destination->scales[block] = 1;
+}
+
+#if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_nvfp4_k);
+    nk_dot_nvfp4x128_state_serial_t state;
+    nk_dot_nvfp4x128_operand_serial_t a_operand, b_operand;
+    nk_b128_vec_t sums_vec;
+    nk_dot_nvfp4x128_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
+        nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
+        if (active_dimensions == 128) {
+            nk_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(a, dimensions), &a_operand);
+            nk_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(b, dimensions), &b_operand);
+        }
+        else {
+            nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
+            nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
+        }
+        nk_dot_nvfp4x128_update_serial(&state, a_operand, b_operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_serial(&state, &state, &state, &state, n, &sums_vec);
+    *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_REDUCE
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_serial(             //
+    nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(count, nk_nvfp4_k);
+    // Sums dot the run with ones and squares dot it with itself; other strides step one block
+    nk_dot_nvfp4x128_state_serial_t sum_state, sumsq_state;
+    nk_dot_nvfp4x128_operand_serial_t ones_operand, operand;
+    nk_b128_vec_t sums_vec;
+    nk_nvfp4x128_ones_serial_(&ones_operand);
+    nk_dot_nvfp4x128_init_serial(&sum_state), nk_dot_nvfp4x128_init_serial(&sumsq_state);
+    nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
+    for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
+        nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
+        nk_nvfp4_cref_t source;
+        source.elements = data->elements + dimensions / 16 * stride;
+        source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
+        if (active_dimensions == 128) nk_load_nvfp4x128_serial_(source, &operand);
+        else nk_partial_load_nvfp4x128_serial_(source, &operand, active_dimensions);
+        nk_dot_nvfp4x128_update_serial(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_nvfp4x128_update_serial(&sumsq_state, operand, operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_serial(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
+    *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_REDUCE
+#endif // NUMKONG_TARGET_SERIAL
+
+/** One MX block of 32 values decoded to F32, exact for every MX element format, and its UE8M0
+ *  scale code. */
+typedef struct nk_dot_ue8m0_f32x32_operand_serial_t {
+    nk_f32_t values[32];
+    nk_u8_t scale;
+} nk_dot_ue8m0_f32x32_operand_serial_t;
+
+NUMKONG_INLINE void nk_load_mxfp4x32_serial_(nk_mxfp4_cref_t source,
+                                             nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 32; ++i)
+        destination->values[i] = nk_e2m1_load_f32_serial_((nk_u8_t const *)source.elements, i);
+    destination->scale = *(nk_u8_t const *)source.scales;
+}
+
+NUMKONG_INLINE void nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_t source,
+                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 32; ++i)
+        destination->values[i] = nk_e2m3_load_f32_serial_((nk_u8_t const *)source.elements, i);
+    destination->scale = *(nk_u8_t const *)source.scales;
+}
+
+NUMKONG_INLINE void nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_t source,
+                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 32; ++i)
+        destination->values[i] = nk_e3m2_load_f32_serial_((nk_u8_t const *)source.elements, i);
+    destination->scale = *(nk_u8_t const *)source.scales;
+}
+
+NUMKONG_INLINE void nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_t source,
+                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 32; ++i)
+        destination->values[i] = nk_e4m3_load_f32_serial_((nk_u8_t const *)source.elements, i);
+    destination->scale = *(nk_u8_t const *)source.scales;
+}
+
+NUMKONG_INLINE void nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_t source,
+                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+    for (nk_size_t i = 0; i != 32; ++i)
+        destination->values[i] = nk_e5m2_load_f32_serial_((nk_u8_t const *)source.elements, i);
+    destination->scale = *(nk_u8_t const *)source.scales;
+}
+
+NUMKONG_INLINE void nk_dot_ue8m0_init_serial(nk_cross_wide_sum_t *state) { state->sum = 0, state->exponent = 0; }
+
+/** A block's F32 partial is exact for MXFP4 and MXFP6 and rounds for MXFP8; it joins the wide
+ *  sum at two to its scale codes' sum less 254, 0x00 dropping it and 0xFF making it NaN. */
+NUMKONG_INLINE void nk_dot_ue8m0_f32x32_update_serial(nk_cross_wide_sum_t *state,
+                                                      nk_dot_ue8m0_f32x32_operand_serial_t a,
+                                                      nk_dot_ue8m0_f32x32_operand_serial_t b, nk_size_t depth_offset,
+                                                      nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    nk_f32_t partial = 0;
+    for (nk_size_t i = 0; i != 32; ++i) partial += a.values[i] * b.values[i];
+    if (a.scale == 0xFF || b.scale == 0xFF) {
+        nk_fui32_t nan;
+        nan.u = 0x7FC00000u, partial = nan.f;
+    }
+    else if (a.scale == 0 || b.scale == 0) return;
+    nk_cross_wide_add_serial_(state, partial, (nk_i32_t)a.scale + b.scale - 254);
+}
+
+/** A block's squared differences: both blocks align to the larger scale code, so each difference
+ *  subtracts before it rounds, and the F32 sum of squares joins the wide sum at twice that code
+ *  less 254; a 0x00 scale reads its block as zeros and 0xFF makes the block NaN. */
+NUMKONG_INLINE void nk_dot_ue8m0_f32x32_differences_update_serial(nk_cross_wide_sum_t *state,
+                                                                  nk_dot_ue8m0_f32x32_operand_serial_t a,
+                                                                  nk_dot_ue8m0_f32x32_operand_serial_t b,
+                                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    nk_u8_t const larger = a.scale > b.scale ? a.scale : b.scale;
+    if (larger == 0) return;
+    nk_f32_t partial = 0;
+    if (larger == 0xFF) {
+        nk_fui32_t nan;
+        nan.u = 0x7FC00000u, partial = nan.f;
+    }
+    else {
+        nk_f32_t const a_factor = a.scale ? nk_scale_f32_serial_(1, (nk_i32_t)a.scale - larger) : 0;
+        nk_f32_t const b_factor = b.scale ? nk_scale_f32_serial_(1, (nk_i32_t)b.scale - larger) : 0;
+        for (nk_size_t i = 0; i != 32; ++i) {
+            nk_f32_t const difference = a.values[i] * a_factor - b.values[i] * b_factor;
+            partial += difference * difference;
+        }
+    }
+    nk_cross_wide_add_serial_(state, partial, 2 * (nk_i32_t)larger - 254);
+}
+
+#if NUMKONG_TARGET_SERIAL
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_mxfp4_k);
+    nk_cross_wide_sum_t state;
+    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
+    nk_dot_ue8m0_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
+        nk_load_mxfp4x32_serial_(nk_mxfp4_cref_at_(a, dimensions), &a_operand);
+        nk_load_mxfp4x32_serial_(nk_mxfp4_cref_at_(b, dimensions), &b_operand);
+        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+    }
+    *result = nk_dot_from_wide_f32_serial_(state, state, state);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_mxfp6e2m3_k);
+    nk_cross_wide_sum_t state;
+    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
+    nk_dot_ue8m0_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
+        nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_at_(a, dimensions), &a_operand);
+        nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand);
+        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+    }
+    *result = nk_dot_from_wide_f32_serial_(state, state, state);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_mxfp6e3m2_k);
+    nk_cross_wide_sum_t state;
+    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
+    nk_dot_ue8m0_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
+        nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_at_(a, dimensions), &a_operand);
+        nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand);
+        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+    }
+    *result = nk_dot_from_wide_f32_serial_(state, state, state);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_mxfp8e4m3_k);
+    nk_cross_wide_sum_t state;
+    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
+    nk_dot_ue8m0_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
+        nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_at_(a, dimensions), &a_operand);
+        nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand);
+        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+    }
+    *result = nk_dot_from_wide_f32_serial_(state, state, state);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
+                                                nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_mxfp8e5m2_k);
+    nk_cross_wide_sum_t state;
+    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
+    nk_dot_ue8m0_init_serial(&state);
+    for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
+        nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_at_(a, dimensions), &a_operand);
+        nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand);
+        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+    }
+    *result = nk_dot_from_wide_f32_serial_(state, state, state);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+#endif // NUMKONG_TARGET_SERIAL
+
 #pragma endregion F16 and BF16 Floats
 
 #pragma region I8 and U8 Integers

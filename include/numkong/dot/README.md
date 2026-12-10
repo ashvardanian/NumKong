@@ -374,6 +374,10 @@ Measured with wasmtime 49.0.2, Cranelift.
 | __e2m3__                  | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_dot_e2m3_serial`      |         2.37 gb/s, 0 ulp |         2.11 gb/s, 0 ulp |         2.13 gb/s, 0 ulp |
 | `nk_dot_e2m3_neonsdot`    |         44.1 gb/s, 0 ulp |         44.2 gb/s, 0 ulp |         40.4 gb/s, 0 ulp |
+| __nvfp4__                 | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
+| `nk_dot_nvfp4_serial`     |       1.59 gb/s, 0.5 ulp |       1.62 gb/s, 5.1 ulp |       1.60 gb/s, 3.9 ulp |
+| `nk_dot_nvfp4_neon`       |      28.5 gb/s, 0.62 ulp |       30.4 gb/s, 5.9 ulp |       30.7 gb/s, 2.8 ulp |
+| `nk_dot_nvfp4_neonsdot`   |      35.4 gb/s, 0.62 ulp |       37.8 gb/s, 5.9 ulp |       38.3 gb/s, 2.8 ulp |
 | __i8__                    | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_dot_i8_serial`        |                 107 gb/s |                95.0 gb/s |                86.0 gb/s |
 | `nk_dot_i8_neonsdot`      |                86.4 gb/s |                81.4 gb/s |                55.8 gb/s |

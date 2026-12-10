@@ -3048,6 +3048,14 @@ typedef union NUMKONG_MAY_ALIAS_ nk_b512_vec_t {
     nk_e3m2_t e3m2s[64];
 } nk_b512_vec_t;
 
+/** A 128-byte memory slice, one depth step of the NEON MX packs. */
+typedef union NUMKONG_MAY_ALIAS_ nk_b1024_vec_t {
+#if NUMKONG_ARCH_ARM64_NEON_
+    uint8x16_t u8x16s[8];
+#endif
+    nk_u8_t u8s[128];
+} nk_b1024_vec_t;
+
 /**
  *  @brief SWAR population count for 64-bit integers.
  *
@@ -3144,6 +3152,109 @@ NUMKONG_INLINE nk_f32_t nk_f32_compensated_sum_(nk_f32_t sum, nk_f32_t compensat
     nk_u32_t bits;
     nk_copy_bytes_(&bits, &total, sizeof(bits));
     return (bits & 0x7FFFFFFFu) > 0x7F800000u ? sum : total;
+}
+
+/** The reference @p dimensions into the contiguous NVFP4 run of @p row, a multiple of 16. */
+NUMKONG_INLINE nk_nvfp4_cref_t nk_nvfp4_cref_at_(nk_nvfp4_cref_t const *row, nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_nvfp4_cref_t result;
+    result.elements = row->elements + dimensions / 2, result.scales = row->scales + dimensions / 16;
+    result.tensor_scale = row->tensor_scale;
+    return result;
+}
+
+/** The reference @p dimensions into the contiguous MXFP4 run of @p row, a multiple of 32. */
+NUMKONG_INLINE nk_mxfp4_cref_t nk_mxfp4_cref_at_(nk_mxfp4_cref_t const *row, nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_mxfp4_cref_t result;
+    result.elements = row->elements + dimensions / 2, result.scales = row->scales + dimensions / 32;
+    return result;
+}
+
+/** The reference @p dimensions into the contiguous MXFP6E2M3 run of @p row, a multiple of 32. */
+NUMKONG_INLINE nk_mxfp6e2m3_cref_t nk_mxfp6e2m3_cref_at_(nk_mxfp6e2m3_cref_t const *row,
+                                                         nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_mxfp6e2m3_cref_t result;
+    result.elements = row->elements + dimensions, result.scales = row->scales + dimensions / 32;
+    return result;
+}
+
+/** The reference @p dimensions into the contiguous MXFP6E3M2 run of @p row, a multiple of 32. */
+NUMKONG_INLINE nk_mxfp6e3m2_cref_t nk_mxfp6e3m2_cref_at_(nk_mxfp6e3m2_cref_t const *row,
+                                                         nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_mxfp6e3m2_cref_t result;
+    result.elements = row->elements + dimensions, result.scales = row->scales + dimensions / 32;
+    return result;
+}
+
+/** The reference @p dimensions into the contiguous MXFP8E4M3 run of @p row, a multiple of 32. */
+NUMKONG_INLINE nk_mxfp8e4m3_cref_t nk_mxfp8e4m3_cref_at_(nk_mxfp8e4m3_cref_t const *row,
+                                                         nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_mxfp8e4m3_cref_t result;
+    result.elements = row->elements + dimensions, result.scales = row->scales + dimensions / 32;
+    return result;
+}
+
+/** The reference @p dimensions into the contiguous MXFP8E5M2 run of @p row, a multiple of 32. */
+NUMKONG_INLINE nk_mxfp8e5m2_cref_t nk_mxfp8e5m2_cref_at_(nk_mxfp8e5m2_cref_t const *row,
+                                                         nk_size_t dimensions) NUMKONG_STREAMABLE_ {
+    nk_mxfp8e5m2_cref_t result;
+    result.elements = row->elements + dimensions, result.scales = row->scales + dimensions / 32;
+    return result;
+}
+
+/** One UE8M0 scale byte rebased to its line, as packs store it, to F32 relative to the line's base:
+ *  the byte goes into the exponent field, so 0 decodes to zero and 255 to a quiet NaN. */
+NUMKONG_INLINE nk_f32_t nk_ue8m0_rebased_to_f32_(nk_u8_t rebased) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.u = (nk_u32_t)rebased << 23 | (nk_u32_t)(rebased == 0xFF) << 22;
+    return bits.f;
+}
+
+/** The F32 scale of block @p block of a scale row the block-scaled kernels staged, relative to its
+ *  line's base: staged rows keep their scale bytes at @p scales and the decoded scales right
+ *  before them, last block first. */
+NUMKONG_INLINE nk_f32_t nk_f32_staged_scale_(nk_u8_t const *scales, nk_size_t block) NUMKONG_STREAMABLE_ {
+    nk_f32_t scale;
+    nk_copy_bytes_(&scale, scales - 4 * (block + 1), sizeof(scale));
+    return scale;
+}
+
+/** Whether @p squares, an NVFP4 squared distance formed as AA + BB − 2AB from block-exact dot
+ *  products over @p dimensions with AA + BB = @p norms, already meets the one-to-one contract of
+ *  @c nk_sqeuclidean_error_bound. Each block partial passes at most dimensions / 16 + 8 F32
+ *  roundings, so the three sums and their combination err by at most (4γ + 4u) × norms, which
+ *  must stay within half of the contract's γ(n + 1) × squares, taken from below. */
+NUMKONG_INLINE int nk_nvfp4_three_dot_certified_(nk_f32_t squares, nk_f32_t norms, nk_size_t dimensions) {
+    nk_f32_t const unit = 0x1p-24f, roundings = (nk_f32_t)(dimensions / 16 + 8);
+    nk_f32_t const gamma = roundings * unit / (1 - roundings * unit);
+    nk_f32_t const tolerance = (nk_f32_t)(dimensions + 1) * 0x1p-22f;
+    return (4 * gamma + 4 * unit) * norms * 2 <= tolerance * squares;
+}
+
+/** How a subtract-first NVFP4 distance meets its two tensor scales: through three dots, equal, or
+ *  folded into each element. */
+typedef enum {
+    nk_nvfp4_difference_three_dot_k,
+    nk_nvfp4_difference_equal_k,
+    nk_nvfp4_difference_folded_k,
+} nk_nvfp4_difference_t;
+
+/** How a subtract-first NVFP4 distance meets the tensor scales behind @p first and @p second, null
+ *  reading as 1. Equal scales give factors of 1. Unequal scales within [2⁻⁵⁰, 2⁴⁰] become
+ *  @p first_factor and @p second_factor, folded into each element before subtracting, where every
+ *  value and square stays normal and finite. */
+NUMKONG_INLINE nk_nvfp4_difference_t nk_nvfp4_difference_factors_(nk_f32_t const *first, nk_f32_t const *second,
+                                                                  nk_f32_t *first_factor,
+                                                                  nk_f32_t *second_factor) NUMKONG_STREAMABLE_ {
+    nk_f32_t const first_scale = first ? *first : 1, second_scale = second ? *second : 1;
+    *first_factor = 1, *second_factor = 1;
+    if (first_scale == second_scale) return nk_nvfp4_difference_equal_k;
+    nk_f32_t const first_magnitude = first_scale < 0 ? -first_scale : first_scale;
+    nk_f32_t const second_magnitude = second_scale < 0 ? -second_scale : second_scale;
+    if (!(first_magnitude >= 0x1p-50f && first_magnitude <= 0x1p40f && second_magnitude >= 0x1p-50f &&
+          second_magnitude <= 0x1p40f))
+        return nk_nvfp4_difference_three_dot_k;
+    *first_factor = first_scale, *second_factor = second_scale;
+    return nk_nvfp4_difference_folded_k;
 }
 
 /** @copydoc nk_f32_compensated_sum_ */

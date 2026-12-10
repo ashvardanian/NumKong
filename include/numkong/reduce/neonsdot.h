@@ -214,117 +214,59 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_u8_neonsdot_(     //
     }
 }
 
-NUMKONG_INLINE void nk_reduce_moments_contiguous_e2m3_neonsdot_( //
-    nk_e2m3_t const *data_ptr, nk_size_t count,                  //
-    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    uint8x16x2_t lut_e2m3_u8x16x2;
-    // table[0]: values for magnitudes 0..15
-    // 0x0E0C0A0806040200 → bytes [0..7]  = 0,2,4,6,8,10,12,14
-    // 0x1E1C1A1816141210 → bytes [8..15] = 16,18,20,22,24,26,28,30
-    lut_e2m3_u8x16x2.val[0] = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0E0C0A0806040200ULL)),
-                                          vreinterpret_u8_u64(vcreate_u64(0x1E1C1A1816141210ULL)));
-    // table[1]: values for magnitudes 16..31
-    // 0x3C3834302C282420 → bytes [0..7]  = 32,36,40,44,48,52,56,60
-    // 0x7870686058504840 → bytes [8..15] = 64,72,80,88,96,104,112,120
-    lut_e2m3_u8x16x2.val[1] = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x3C3834302C282420ULL)),
-                                          vreinterpret_u8_u64(vcreate_u64(0x7870686058504840ULL)));
-    int8x16_t ones_i8x16 = vdupq_n_s8(1);
-    int32x4_t sum_i32x4 = vdupq_n_s32(0);
-    int32x4_t sumsq_i32x4 = vdupq_n_s32(0);
-    nk_size_t idx = 0;
-    for (; idx + 16 <= count; idx += 16) {
-        uint8x16_t raw_u8x16 = vld1q_u8((nk_u8_t const *)(data_ptr + idx));
-        uint8x16_t magnitude_u8x16 = vandq_u8(raw_u8x16, vdupq_n_u8(0x1F));
-        uint8x16_t unsigned_u8x16 = vqtbl2q_u8(lut_e2m3_u8x16x2, magnitude_u8x16);
-        uint8x16_t is_negative_u8x16 = vtstq_u8(raw_u8x16, vdupq_n_u8(0x20));
-        int8x16_t positive_i8x16 = vreinterpretq_s8_u8(unsigned_u8x16);
-        int8x16_t negative_i8x16 = vnegq_s8(positive_i8x16);
-        int8x16_t scaled_i8x16 = vbslq_s8(is_negative_u8x16, negative_i8x16, positive_i8x16);
-        sum_i32x4 = vdotq_s32(sum_i32x4, scaled_i8x16, ones_i8x16);
-        sumsq_i32x4 = vdotq_s32(sumsq_i32x4, scaled_i8x16, scaled_i8x16);
-    }
-    int64x2_t sum_i64x2 = vpaddlq_s32(sum_i32x4);
-    nk_i64_t sum = vgetq_lane_s64(sum_i64x2, 0) + vgetq_lane_s64(sum_i64x2, 1);
-    uint64x2_t sumsq_u64x2 = vpaddlq_u32(vreinterpretq_u32_s32(sumsq_i32x4));
-    nk_u64_t sumsq = vgetq_lane_u64(sumsq_u64x2, 0) + vgetq_lane_u64(sumsq_u64x2, 1);
-    for (; idx < count; ++idx) {
-        nk_f32_t value;
-        nk_e2m3_to_f32_serial_(&data_ptr[idx], &value);
-        sum += (nk_i64_t)(value * 16.0f), sumsq += (nk_u64_t)(nk_i64_t)(value * value * 256.0f);
-    }
-    *sum_ptr = (nk_f32_t)sum / 16.0f, *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
+/** Adds 16 E2M3 values times eight and their squares to I64 totals, each SDOT step widened once. */
+NUMKONG_INLINE void nk_reduce_moments_e2m3x16_update_neonsdot_(uint8x16_t codes_u8x16, int64x2_t *sum_i64x2,
+                                                               int64x2_t *sumsq_i64x2) {
+    int8x16_t const values_i8x16 = nk_e2m3x16_to_i8x16_neon_(codes_u8x16);
+    int32x4_t const zeros_i32x4 = vdupq_n_s32(0);
+    *sum_i64x2 = vpadalq_s32(*sum_i64x2, vdotq_s32(zeros_i32x4, values_i8x16, vdupq_n_s8(1)));
+    *sumsq_i64x2 = vpadalq_s32(*sumsq_i64x2, vdotq_s32(zeros_i32x4, values_i8x16, values_i8x16));
 }
 
+/** Sums E2M3 values one to four bytes apart, and their squares, from one decode at eight times
+ *  their values: integer totals, converted to F32 once. */
 NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_neonsdot_(              //
     nk_e2m3_t const *data_ptr, nk_size_t count, nk_size_t stride_elements, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    uint8x16x2_t lut_e2m3_u8x16x2;
-    // table[0]: values for magnitudes 0..15
-    // 0x0E0C0A0806040200 → bytes [0..7]  = 0,2,4,6,8,10,12,14
-    // 0x1E1C1A1816141210 → bytes [8..15] = 16,18,20,22,24,26,28,30
-    lut_e2m3_u8x16x2.val[0] = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x0E0C0A0806040200ULL)),
-                                          vreinterpret_u8_u64(vcreate_u64(0x1E1C1A1816141210ULL)));
-    // table[1]: values for magnitudes 16..31
-    // 0x3C3834302C282420 → bytes [0..7]  = 32,36,40,44,48,52,56,60
-    // 0x7870686058504840 → bytes [8..15] = 64,72,80,88,96,104,112,120
-    lut_e2m3_u8x16x2.val[1] = vcombine_u8(vreinterpret_u8_u64(vcreate_u64(0x3C3834302C282420ULL)),
-                                          vreinterpret_u8_u64(vcreate_u64(0x7870686058504840ULL)));
-    int8x16_t ones_i8x16 = vdupq_n_s8(1);
-    int32x4_t sum_i32x4 = vdupq_n_s32(0);
-    int32x4_t sumsq_i32x4 = vdupq_n_s32(0);
-    nk_size_t idx = 0;
-    if (stride_elements == 2) {
-        for (; idx + 16 < count; idx += 16) {
-            uint8x16x2_t loaded_u8x16x2 = vld2q_u8((nk_u8_t const *)(data_ptr + idx * 2));
-            uint8x16_t raw_u8x16 = loaded_u8x16x2.val[0];
-            uint8x16_t magnitude_u8x16 = vandq_u8(raw_u8x16, vdupq_n_u8(0x1F));
-            uint8x16_t unsigned_u8x16 = vqtbl2q_u8(lut_e2m3_u8x16x2, magnitude_u8x16);
-            uint8x16_t is_negative_u8x16 = vtstq_u8(raw_u8x16, vdupq_n_u8(0x20));
-            int8x16_t positive_i8x16 = vreinterpretq_s8_u8(unsigned_u8x16);
-            int8x16_t negative_i8x16 = vnegq_s8(positive_i8x16);
-            int8x16_t scaled_i8x16 = vbslq_s8(is_negative_u8x16, negative_i8x16, positive_i8x16);
-            sum_i32x4 = vdotq_s32(sum_i32x4, scaled_i8x16, ones_i8x16);
-            sumsq_i32x4 = vdotq_s32(sumsq_i32x4, scaled_i8x16, scaled_i8x16);
-        }
+    nk_u8_t const *bytes = (nk_u8_t const *)data_ptr;
+    int64x2_t sum_i64x2 = vdupq_n_s64(0), sumsq_i64x2 = vdupq_n_s64(0);
+    nk_size_t index = 0;
+    // Interleaved loads read past a step's last code, so strided steps stop one code early
+    nk_size_t const full_steps_end = stride_elements == 1 ? count : count - 1;
+    for (; index + 16 <= full_steps_end; index += 16) {
+        nk_u8_t const *step = bytes + index * stride_elements;
+        uint8x16_t codes_u8x16;
+        if (stride_elements == 1) codes_u8x16 = vld1q_u8(step);
+        else if (stride_elements == 2) codes_u8x16 = vld2q_u8(step).val[0];
+        else if (stride_elements == 3) codes_u8x16 = vld3q_u8(step).val[0];
+        else codes_u8x16 = vld4q_u8(step).val[0];
+        nk_reduce_moments_e2m3x16_update_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
     }
-    else if (stride_elements == 3) {
-        for (; idx + 16 < count; idx += 16) {
-            uint8x16x3_t loaded_u8x16x3 = vld3q_u8((nk_u8_t const *)(data_ptr + idx * 3));
-            uint8x16_t raw_u8x16 = loaded_u8x16x3.val[0];
-            uint8x16_t magnitude_u8x16 = vandq_u8(raw_u8x16, vdupq_n_u8(0x1F));
-            uint8x16_t unsigned_u8x16 = vqtbl2q_u8(lut_e2m3_u8x16x2, magnitude_u8x16);
-            uint8x16_t is_negative_u8x16 = vtstq_u8(raw_u8x16, vdupq_n_u8(0x20));
-            int8x16_t positive_i8x16 = vreinterpretq_s8_u8(unsigned_u8x16);
-            int8x16_t negative_i8x16 = vnegq_s8(positive_i8x16);
-            int8x16_t scaled_i8x16 = vbslq_s8(is_negative_u8x16, negative_i8x16, positive_i8x16);
-            sum_i32x4 = vdotq_s32(sum_i32x4, scaled_i8x16, ones_i8x16);
-            sumsq_i32x4 = vdotq_s32(sumsq_i32x4, scaled_i8x16, scaled_i8x16);
-        }
+    if (index < count) {
+        // Missing codes read as zeros, which add nothing
+        nk_b128_vec_t parts_vec[4];
+        nk_size_t const tail_bytes = (count - index - 1) * stride_elements + 1;
+        nk_u8_t const *step = bytes + index * stride_elements;
+        nk_partial_load_b8x16_neon_(step, &parts_vec[0], tail_bytes < 16 ? tail_bytes : 16);
+        nk_partial_load_b8x16_neon_(step + 16, &parts_vec[1],
+                                    tail_bytes > 32   ? 16
+                                    : tail_bytes > 16 ? tail_bytes - 16
+                                                      : 0);
+        nk_partial_load_b8x16_neon_(step + 32, &parts_vec[2],
+                                    tail_bytes > 48   ? 16
+                                    : tail_bytes > 32 ? tail_bytes - 32
+                                                      : 0);
+        nk_partial_load_b8x16_neon_(step + 48, &parts_vec[3], tail_bytes > 48 ? tail_bytes - 48 : 0);
+        nk_byte_t const *tail = (nk_byte_t const *)parts_vec;
+        uint8x16_t codes_u8x16;
+        if (stride_elements == 1) codes_u8x16 = parts_vec[0].u8x16;
+        else if (stride_elements == 2) codes_u8x16 = vld2q_u8(tail).val[0];
+        else if (stride_elements == 3) codes_u8x16 = vld3q_u8(tail).val[0];
+        else codes_u8x16 = vld4q_u8(tail).val[0];
+        nk_reduce_moments_e2m3x16_update_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
     }
-    else if (stride_elements == 4) {
-        for (; idx + 16 < count; idx += 16) {
-            uint8x16x4_t loaded_u8x16x4 = vld4q_u8((nk_u8_t const *)(data_ptr + idx * 4));
-            uint8x16_t raw_u8x16 = loaded_u8x16x4.val[0];
-            uint8x16_t magnitude_u8x16 = vandq_u8(raw_u8x16, vdupq_n_u8(0x1F));
-            uint8x16_t unsigned_u8x16 = vqtbl2q_u8(lut_e2m3_u8x16x2, magnitude_u8x16);
-            uint8x16_t is_negative_u8x16 = vtstq_u8(raw_u8x16, vdupq_n_u8(0x20));
-            int8x16_t positive_i8x16 = vreinterpretq_s8_u8(unsigned_u8x16);
-            int8x16_t negative_i8x16 = vnegq_s8(positive_i8x16);
-            int8x16_t scaled_i8x16 = vbslq_s8(is_negative_u8x16, negative_i8x16, positive_i8x16);
-            sum_i32x4 = vdotq_s32(sum_i32x4, scaled_i8x16, ones_i8x16);
-            sumsq_i32x4 = vdotq_s32(sumsq_i32x4, scaled_i8x16, scaled_i8x16);
-        }
-    }
-    int64x2_t sum_i64x2 = vpaddlq_s32(sum_i32x4);
-    nk_i64_t sum = vgetq_lane_s64(sum_i64x2, 0) + vgetq_lane_s64(sum_i64x2, 1);
-    uint64x2_t sumsq_u64x2 = vpaddlq_u32(vreinterpretq_u32_s32(sumsq_i32x4));
-    nk_u64_t sumsq = vgetq_lane_u64(sumsq_u64x2, 0) + vgetq_lane_u64(sumsq_u64x2, 1);
-    for (; idx < count; ++idx) {
-        nk_f32_t value;
-        nk_e2m3_to_f32_serial_(data_ptr + idx * stride_elements, &value);
-        sum += (nk_i64_t)(value * 16.0f), sumsq += (nk_u64_t)(nk_i64_t)(value * value * 256.0f);
-    }
-    *sum_ptr = (nk_f32_t)sum / 16.0f, *sumsq_ptr = (nk_f32_t)sumsq / 256.0f;
+    *sum_ptr = (nk_f32_t)vaddvq_s64(sum_i64x2) * 0.125f;
+    *sumsq_ptr = (nk_f32_t)vaddvq_s64(sumsq_i64x2) * 0.015625f;
 }
 
 NUMKONG_INLINE void nk_reduce_moments_chunked_e2m3_neonsdot_(     //
@@ -333,21 +275,9 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_e2m3_neonsdot_(     //
     nk_size_t stride_elements = stride / sizeof(nk_e2m3_t);
     int aligned = (stride % sizeof(nk_e2m3_t) == 0);
     if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
-    else if (!aligned) nk_reduce_moments_strided_e2m3_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
-    else {
-        nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_I16_MAX + 1) * 16;
-        for (nk_size_t start = 0; start < count; start += chunk_limit) {
-            nk_e2m3_t const *chunk_ptr = data_ptr + start * stride_elements;
-            nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
-            nk_f32_t sum, sumsq;
-            if (stride_elements == 1) nk_reduce_moments_contiguous_e2m3_neonsdot_(chunk_ptr, chunk_count, &sum, &sumsq);
-            else if (stride_elements <= 4)
-                nk_reduce_moments_strided_e2m3_neonsdot_(chunk_ptr, chunk_count, stride_elements, &sum, &sumsq);
-            else nk_reduce_moments_strided_e2m3_serial_(chunk_ptr, chunk_count, stride, &sum, &sumsq);
-            if (start == 0) *sum_ptr = sum, *sumsq_ptr = sumsq;
-            else *sum_ptr += sum, *sumsq_ptr += sumsq;
-        }
-    }
+    else if (!aligned || stride_elements == 0 || stride_elements > 4)
+        nk_reduce_moments_strided_e2m3_serial_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
+    else nk_reduce_moments_strided_e2m3_neonsdot_(data_ptr, count, stride_elements, sum_ptr, sumsq_ptr);
 }
 
 /** Sums U4 nibbles and their squares through UDOT, widening each step's lanes, sixteen bytes at a

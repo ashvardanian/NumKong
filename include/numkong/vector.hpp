@@ -339,6 +339,21 @@ struct vector_view {
         return {{data(), dimensions_ / dimensions_per_value<value_type>()}, status_t::success_k};
     }
 
+    /** The planar row of a block-scaled view, as its kernels read it: the codes from the start,
+     *  the scales right after all of them, and for NVFP4 a null tensor scale, reading as 1. The
+     *  view must be contiguous and hold whole storage units. */
+    template <typename block_scaled_type_ = value_type>
+        requires requires { typename block_scaled_type_::cref_t; }
+    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
+        using elements_t = typename block_scaled_type_::element_t::raw_t;
+        using scales_t = typename block_scaled_type_::scale_t::raw_t;
+        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_));
+        typename block_scaled_type_::cref_t row {};
+        row.elements = reinterpret_cast<elements_t const *>(data_);
+        row.scales = reinterpret_cast<scales_t const *>(data_ + dimensions_ * block_scaled_type_::element_bits() / 8);
+        return row;
+    }
+
     /** Integral indexing: signed negatives wrap from end. */
     template <std::integral index_type_>
     constexpr decltype(auto) operator[](index_type_ idx) const noexcept {
@@ -463,6 +478,19 @@ struct vector_span {
     /** Implicit conversion to const view. */
     constexpr operator vector_view<value_type>() const noexcept {
         return {static_cast<char const *>(data_), dimensions_, stride_};
+    }
+
+    /** The writable twin of @ref vector_view::cref. */
+    template <typename block_scaled_type_ = value_type>
+        requires requires { typename block_scaled_type_::ref_t; }
+    constexpr typename block_scaled_type_::ref_t ref() const noexcept {
+        using elements_t = typename block_scaled_type_::element_t::raw_t;
+        using scales_t = typename block_scaled_type_::scale_t::raw_t;
+        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_));
+        typename block_scaled_type_::ref_t row {};
+        row.elements = reinterpret_cast<elements_t *>(data_);
+        row.scales = reinterpret_cast<scales_t *>(data_ + dimensions_ * block_scaled_type_::element_bits() / 8);
+        return row;
     }
 
     /** Mutable integral indexing. Signed negatives wrap from end. */

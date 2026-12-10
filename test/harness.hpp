@@ -115,6 +115,8 @@
 #include "numkong/vector.hpp" // `nk::vector`
 #include "numkong/memory.hpp" // `nk::allocator`
 
+#include "block_scaled.hpp" // `fill_random_block_scaled`, `block_scaled_code_bytes`
+
 #if NUMKONG_OS_WINDOWS_
 #include <csignal> // `std::signal`, `std::raise`
 #include <io.h>    // `_write`
@@ -504,9 +506,7 @@ void decode_values(scalar_type_ const *values, std::size_t count, double *decode
         if constexpr (per_value == 1) decoded[i] = to_double(values[i]);
         else {
             scalar_type_ value = values[i / per_value];
-            if constexpr (std::is_same_v<scalar_type_, e2m1x2_t>)
-                decoded[i] = e2m1x2_t::nibble_to_f32(value[static_cast<unsigned>(i % per_value)].get());
-            else decoded[i] = static_cast<double>(value[static_cast<unsigned>(i % per_value)].get());
+            decoded[i] = to_double(value[static_cast<unsigned>(i % per_value)].get());
         }
     }
 }
@@ -1870,6 +1870,57 @@ template <typename value_type_>
 nk::matrix_span<value_type_> resize_matrix(nk::matrix<value_type_> &matrix, std::size_t rows, std::size_t columns) {
     if (nk::failed(matrix.reserve(rows * columns)) || nk::failed(matrix.resize({rows, columns}))) std::abort();
     return matrix.span();
+}
+
+/** The value of element @p code of a block-scaled format, only its low nibble for 4-bit codes. */
+template <typename scalar_type_>
+double block_scaled_code_value(nk_u8_t code) noexcept {
+    using element_t = typename scalar_type_::element_t;
+    if constexpr (scalar_type_::bits_per_dimension() == 4)
+        return element_t::nibble_to_f32(static_cast<nk_u8_t>(code & 0x0F));
+    else return to_double(element_t::from_raw(code));
+}
+
+/** Dimension @p index of a planar block-scaled row: its code times its block's scale. */
+template <typename scalar_type_>
+double block_scaled_value_at(typename scalar_type_::cref_t row, std::size_t index) noexcept {
+    nk_u8_t const *const codes = reinterpret_cast<nk_u8_t const *>(row.elements);
+    nk_u8_t const code = scalar_type_::bits_per_dimension() == 4
+                             ? static_cast<nk_u8_t>(codes[index / 2] >> (index & 1 ? 4 : 0))
+                             : codes[index];
+    return block_scaled_code_value<scalar_type_>(code) *
+           to_double(scalar_type_::scale_t::from_raw(row.scales[index / scalar_type_::elements()]));
+}
+
+/** Sets element @p index of a planar block-scaled row's @p codes to @p code. */
+template <typename scalar_type_>
+void set_block_scaled_code(nk_u8_t *codes, std::size_t index, nk_u8_t code) noexcept {
+    if constexpr (scalar_type_::bits_per_dimension() == 4) {
+        unsigned const shift = index & 1 ? 4 : 0;
+        codes[index / 2] = static_cast<nk_u8_t>((codes[index / 2] & ~(0x0F << shift)) | code << shift);
+    }
+    else codes[index] = code;
+}
+
+/** Codes of a narrow float: its largest finite value, smallest positive value, one, and its first
+ *  NaN, zero where it has none. */
+struct narrow_codes_t {
+    nk_u8_t largest = 0, smallest = 0, one = 0, nan = 0;
+};
+
+/** The @c narrow_codes_t of a narrow float, decoding its @p bits wide codes through @p decode. */
+template <typename decode_type_>
+narrow_codes_t find_narrow_codes(unsigned bits, decode_type_ decode) noexcept {
+    narrow_codes_t codes;
+    double largest = 0, smallest = std::numeric_limits<double>::infinity();
+    for (unsigned code = 0; code != 1u << bits; ++code) {
+        double const value = decode(static_cast<nk_u8_t>(code));
+        if (std::isnan(value) && codes.nan == 0) codes.nan = static_cast<nk_u8_t>(code);
+        if (std::isfinite(value) && value > largest) largest = value, codes.largest = static_cast<nk_u8_t>(code);
+        if (value > 0 && value < smallest) smallest = value, codes.smallest = static_cast<nk_u8_t>(code);
+        if (value == 1) codes.one = static_cast<nk_u8_t>(code);
+    }
+    return codes;
 }
 
 /**

@@ -148,6 +148,7 @@ The final horizontal reduction across lanes uses pairwise `VSHUFPS` + `VMINPS` c
 The tables below follow the [benchmark methodology](../../../bench/README.md#methodology).
 The input size is controlled by the `NUMWARS_BATCH_PER_CORE` environment variable and set to 256, 1024, and 4096 elements.
 The throughput is measured in GB/s as the number of input bytes per second.
+On the Apple M5, the `nvfp4` rows ran for 2 to 20 seconds each rather than 20.
 
 ### Intel Xeon 6 with B300
 
@@ -462,6 +463,10 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_reduce_moments_e2m3_neon`      |         15.9 gb/s, ? ulp |         14.2 gb/s, ? ulp |         11.1 gb/s, ? ulp |
 | `nk_reduce_moments_e2m3_neonsdot`  |         27.4 gb/s, 0 ulp |         27.3 gb/s, 0 ulp |         22.7 gb/s, 0 ulp |
 | `nk_reduce_minmax_e2m3_neon`       |         15.8 gb/s, 0 ulp |         18.0 gb/s, 0 ulp |         18.3 gb/s, 0 ulp |
+| __nvfp4__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
+| `nk_reduce_moments_nvfp4_serial`   |     0.861 gb/s, 0.24 ulp |     0.882 gb/s, 0.56 ulp |      0.875 gb/s, 1.8 ulp |
+| `nk_reduce_moments_nvfp4_neon`     |      12.5 gb/s, 0.18 ulp |      13.5 gb/s, 0.22 ulp |       13.8 gb/s, 0.5 ulp |
+| `nk_reduce_moments_nvfp4_neonsdot` |      18.6 gb/s, 0.18 ulp |      20.6 gb/s, 0.22 ulp |       21.2 gb/s, 0.5 ulp |
 | __i8__                             | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_reduce_moments_i8_serial`      |                2.79 gb/s |                3.26 gb/s |                2.99 gb/s |
 | `nk_reduce_minmax_i8_serial`       |                1.69 gb/s |                1.81 gb/s |                1.76 gb/s |

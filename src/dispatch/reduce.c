@@ -2185,6 +2185,79 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m1_best(nk_e2m1x2_t const *data, nk_
     return kernel ? kernel(data, count, stride, sum, sumsq, stream) : nk_kernel_miss_(lists);
 }
 
+static nk_capability_kernels_t const *nk_reduce_moments_nvfp4_capabilities(void) {
+    enum {
+        kept_k = NUMKONG_FAMILY_REDUCE && NUMKONG_DTYPE_NVFP4,
+        best_k = !kept_k                      ? nk_cap_end_index_k
+                 : NUMKONG_MULTIVERSIONED     ? 0
+                 : NUMKONG_TARGET_POWERVSX    ? nk_cap_powervsx_index_k
+                 : NUMKONG_TARGET_V128RELAXED ? nk_cap_v128relaxed_index_k
+                 : NUMKONG_TARGET_RVV         ? nk_cap_rvv_index_k
+                 : NUMKONG_TARGET_DIAMOND     ? nk_cap_diamond_index_k
+                 : NUMKONG_TARGET_ICELAKE     ? nk_cap_icelake_index_k
+                 : NUMKONG_TARGET_SKYLAKE     ? nk_cap_skylake_index_k
+                 : NUMKONG_TARGET_SIERRA      ? nk_cap_sierra_index_k
+                 : NUMKONG_TARGET_HASWELL     ? nk_cap_haswell_index_k
+                 : NUMKONG_TARGET_NEONSDOT    ? nk_cap_neonsdot_index_k
+                 : NUMKONG_TARGET_NEON        ? nk_cap_neon_index_k
+                                              : nk_cap_serial_index_k,
+    };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_serial,
+#if NUMKONG_TARGET_NEON
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_neon,
+#endif
+#if NUMKONG_TARGET_NEONSDOT
+        best_k > nk_cap_neonsdot_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_neonsdot,
+#endif
+#if NUMKONG_TARGET_HASWELL
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_haswell,
+#endif
+#if NUMKONG_TARGET_SIERRA
+        best_k > nk_cap_sierra_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_sierra,
+#endif
+#if NUMKONG_TARGET_SKYLAKE
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_skylake,
+#endif
+#if NUMKONG_TARGET_ICELAKE
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_icelake,
+#endif
+#if NUMKONG_TARGET_DIAMOND
+        best_k > nk_cap_diamond_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_diamond,
+#endif
+#if NUMKONG_TARGET_RVV
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_rvv,
+#endif
+#if NUMKONG_TARGET_V128RELAXED
+        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_v128relaxed,
+#endif
+#if NUMKONG_TARGET_POWERVSX
+        best_k > nk_cap_powervsx_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_reduce_moments_nvfp4_powervsx,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonsdot_k * NUMKONG_TARGET_NEONSDOT |
+             nk_cap_haswell_k * NUMKONG_TARGET_HASWELL | nk_cap_sierra_k * NUMKONG_TARGET_SIERRA |
+             nk_cap_skylake_k * NUMKONG_TARGET_SKYLAKE | nk_cap_icelake_k * NUMKONG_TARGET_ICELAKE |
+             nk_cap_diamond_k * NUMKONG_TARGET_DIAMOND | nk_cap_rvv_k * NUMKONG_TARGET_RVV |
+             nk_cap_v128relaxed_k * NUMKONG_TARGET_V128RELAXED | nk_cap_powervsx_k * NUMKONG_TARGET_POWERVSX,
+         cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_best(nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride,
+                                                     nk_f32_t *sum, nk_f32_t *sumsq, nk_capability_t capabilities,
+                                                     nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_reduce_moments_nvfp4_capabilities();
+    nk_reduce_moments_punned_t const kernel = (nk_reduce_moments_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(data, count, stride, sum, sumsq, stream) : nk_kernel_miss_(lists);
+}
+
 static nk_capability_kernels_t const *nk_reduce_moments_i4_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_REDUCE && NUMKONG_DTYPE_I4,
@@ -2515,6 +2588,12 @@ NUMKONG_API nk_status_t nk_reduce_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
         switch (kind) {
         case nk_kernel_reduce_moments_k: lists = nk_reduce_moments_e2m3_capabilities(); break;
         case nk_kernel_reduce_minmax_k: lists = nk_reduce_minmax_e2m3_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_nvfp4_k:
+        switch (kind) {
+        case nk_kernel_reduce_moments_k: lists = nk_reduce_moments_nvfp4_capabilities(); break;
         default: break;
         }
         break;

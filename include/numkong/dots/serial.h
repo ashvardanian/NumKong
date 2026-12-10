@@ -283,22 +283,6 @@ NUMKONG_INLINE nk_cross_tensor_factor_t nk_cross_tensor_factor_serial_(nk_f32_t 
     return factor;
 }
 
-/** An F32 sum scaled by 2^exponent: exact block terms of any scales add without overflow or
- *  underflow, shedding only bits 2⁻¹⁴⁹ below the largest term, and round once at the end. */
-typedef struct nk_cross_wide_sum_t {
-    nk_f32_t sum;
-    nk_i32_t exponent;
-} nk_cross_wide_sum_t;
-
-NUMKONG_INLINE void nk_cross_wide_add_serial_(nk_cross_wide_sum_t *state, nk_f32_t value,
-                                              nk_i32_t exponent) NUMKONG_STREAMABLE_ {
-    if (value == 0) return;
-    if (state->sum == 0 || exponent > state->exponent)
-        state->sum = nk_scale_f32_serial_(state->sum, state->exponent - exponent), state->exponent = exponent;
-    else value = nk_scale_f32_serial_(value, exponent - state->exponent);
-    state->sum += value;
-}
-
 /** @p value times a tensor @p factor, its mantissa into the sum and its power into the exponent. */
 NUMKONG_INLINE nk_cross_wide_sum_t nk_cross_wide_times_serial_(nk_cross_wide_sum_t value,
                                                                nk_cross_tensor_factor_t factor) NUMKONG_STREAMABLE_ {
@@ -326,52 +310,6 @@ NUMKONG_INLINE int nk_cross_all_in_range_bf16_serial_(nk_f32_t const *norms, nk_
         outside |= (norm != 0) & (norm == norm) & ((norm < 0x1p-100f) | (norm * padding >= 0x1p126f));
     }
     return !outside;
-}
-
-/*  Metrics of one pair from its wide dot and wide squared norms, tensor scales applied, rounding
- *  once: the exact paths of block-scaled kernels finish through them. */
-
-/** The dot product, rounded once; the norms go unused. */
-NUMKONG_INLINE nk_f32_t nk_dot_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                     nk_cross_wide_sum_t b_sumsq) {
-    nk_unused_(a_sumsq), nk_unused_(b_sumsq);
-    return nk_scale_f32_serial_(dot.sum, dot.exponent);
-}
-
-/** The angular distance: 0 for two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine),
- *  the norms' product halved through an even exponent; NaNs propagate. */
-NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                         nk_cross_wide_sum_t b_sumsq) {
-    if (a_sumsq.sum == 0 && b_sumsq.sum == 0) return 0;
-    if (dot.sum == 0) return 1;
-    nk_i32_t dot_exponent, a_exponent, b_exponent;
-    nk_f32_t const dot_mantissa = nk_split_f32_serial_(dot.sum, &dot_exponent);
-    nk_f32_t norms_mantissa = nk_split_f32_serial_(a_sumsq.sum, &a_exponent) *
-                              nk_split_f32_serial_(b_sumsq.sum, &b_exponent);
-    nk_i32_t norms_exponent = a_exponent + a_sumsq.exponent + b_exponent + b_sumsq.exponent;
-    if (norms_exponent & 1) norms_mantissa *= 2, norms_exponent -= 1;
-    nk_f32_t const cosine = nk_scale_f32_serial_(dot_mantissa * nk_rsqrt_f32_serial_(norms_mantissa),
-                                                 dot_exponent + dot.exponent - norms_exponent / 2);
-    nk_f32_t const angular = 1 - cosine;
-    return angular < 0 ? 0 : angular;
-}
-
-/** The euclidean distance: ‖a‖² + ‖b‖² − 2 · dot as a wide sum of split terms,
- *  clamped at zero, its root taken through an even exponent; NaNs propagate. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                           nk_cross_wide_sum_t b_sumsq) {
-    nk_cross_wide_sum_t squares = {0, 0};
-    nk_i32_t exponent;
-    nk_f32_t mantissa = nk_split_f32_serial_(a_sumsq.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, mantissa, exponent + a_sumsq.exponent);
-    mantissa = nk_split_f32_serial_(b_sumsq.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, mantissa, exponent + b_sumsq.exponent);
-    mantissa = nk_split_f32_serial_(dot.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, -mantissa, exponent + dot.exponent + 1);
-    if (squares.sum != squares.sum) return squares.sum;
-    if (squares.sum <= 0) return 0;
-    if (squares.exponent & 1) squares.sum *= 2, squares.exponent -= 1;
-    return nk_scale_f32_serial_(nk_sqrt_f32_serial_(squares.sum), squares.exponent / 2);
 }
 
 /** The scale row of packed column @p column, among the scale rows between a pack's packed rows and

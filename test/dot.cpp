@@ -127,6 +127,104 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
     return stats;
 }
 
+/** Block-scaled dots of planar rows against an F64 oracle: random rows within the bound, and pinned
+ *  rows judged exactly, whose ones under the largest scale cancel across two blocks beside the
+ *  largest codes against the smallest positive ones under the smallest and largest scales and a
+ *  zero scale code over nonzero codes, then a NaN scale. Given a moments kernel, the sums and sums
+ *  of squares of the same rows too, also with every block a stride apart. */
+template <typename scalar_type_, typename dot_kernel_type_, typename... moments_kernel_types_>
+error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_types_... moments_kernels) {
+    using cref_t = typename scalar_type_::cref_t;
+    using scale_t = typename scalar_type_::scale_t;
+    constexpr std::size_t block = scalar_type_::elements(), block_bytes = block_scaled_code_bytes<scalar_type_>(block);
+    // A width past whole 128-dimension steps exercises the partial loaders too
+    std::size_t n = nk::divide_round_up(test_run.settings.dense_dimensions, block) * block;
+    if (n % 128 == 0) n += block;
+    error_stats_t stats(nk_dot_error_bound(scalar_type_::dtype(), n));
+    split_mix_generator_t generator(case_stream_key());
+    auto a = make_vector<scalar_type_>(n), b = make_vector<scalar_type_>(n);
+    cref_t const a_row = a.view().cref(), b_row = b.view().cref();
+    double const bound = stats.error_bound.magnitude;
+    auto const expect_moments = [&](cref_t const &row, cref_t const &reference_row, std::size_t count,
+                                    std::size_t stride, double magnitude_bound) -> void {
+        double sum = 0, sum_magnitude = 0, sumsq = 0;
+        for (std::size_t i = 0; i != count; ++i) {
+            double const x = block_scaled_value_at<scalar_type_>(reference_row, i);
+            sum += x, sum_magnitude += std::fabs(x), sumsq += x * x;
+        }
+        f32_t result_sum, result_sumsq;
+        (stats.expect_status(moments_kernels(&row, count, stride, &result_sum.raw_, &result_sumsq.raw_, nullptr)), ...);
+        stats.accumulate_bounded(result_sum, sum, magnitude_bound * sum_magnitude);
+        stats.accumulate_bounded(result_sumsq, sumsq, magnitude_bound * sumsq);
+    };
+
+    for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
+        fill_random_block_scaled(generator, a);
+        fill_random_block_scaled(generator, b);
+        double dot = 0, dot_magnitude = 0;
+        for (std::size_t i = 0; i != n; ++i) {
+            double const x = block_scaled_value_at<scalar_type_>(a_row, i),
+                         y = block_scaled_value_at<scalar_type_>(b_row, i);
+            dot += x * y, dot_magnitude += std::fabs(x * y);
+        }
+        f32_t result;
+        stats.expect_status(dot_kernel(&a_row, &b_row, n, &result.raw_, nullptr));
+        stats.accumulate_bounded(result, dot, bound * dot_magnitude);
+        if constexpr (sizeof...(moments_kernel_types_) != 0) expect_moments(a_row, a_row, n, block_bytes, bound);
+    }
+
+    if constexpr (sizeof...(moments_kernel_types_) != 0) {
+        // The same row with every block's codes and scale twice as far from the previous one's
+        auto strided = make_vector<u8_t>(2 * (block_scaled_code_bytes<scalar_type_>(n) + n / block));
+        nk_u8_t *const strided_bytes = &strided.values_data()->raw_;
+        nk_u8_t const *const a_codes = reinterpret_cast<nk_u8_t const *>(a_row.elements);
+        std::size_t const strided_codes = 2 * block_scaled_code_bytes<scalar_type_>(n);
+        for (std::size_t index = 0; index != n / block; ++index) {
+            std::copy_n(a_codes + index * block_bytes, block_bytes, strided_bytes + 2 * index * block_bytes);
+            strided_bytes[strided_codes + 2 * index] = a_row.scales[index];
+        }
+        cref_t strided_row = a_row;
+        strided_row.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(strided_bytes);
+        strided_row.scales = reinterpret_cast<typename scale_t::raw_t const *>(strided_bytes + strided_codes);
+        expect_moments(strided_row, a_row, n, 2 * block_bytes, bound);
+    }
+
+    constexpr unsigned code_bits = 1 + scalar_type_::exponent_bits() + scalar_type_::mantissa_bits();
+    narrow_codes_t const codes = find_narrow_codes(code_bits, block_scaled_code_value<scalar_type_>);
+    narrow_codes_t const scales = find_narrow_codes(8, [](nk_u8_t code) { return to_double(scale_t::from_raw(code)); });
+    nk_u8_t const negative = static_cast<nk_u8_t>(1u << (code_bits - 1));
+    auto first = make_vector<scalar_type_>(4 * block), second = make_vector<scalar_type_>(4 * block);
+    nk_u8_t *const first_bytes = reinterpret_cast<nk_u8_t *>(first.values_data());
+    nk_u8_t *const second_bytes = reinterpret_cast<nk_u8_t *>(second.values_data());
+    for (std::size_t i = 0; i != block; ++i) {
+        set_block_scaled_code<scalar_type_>(first_bytes, i, codes.one);
+        set_block_scaled_code<scalar_type_>(second_bytes, i, codes.one);
+        set_block_scaled_code<scalar_type_>(first_bytes, block + i, static_cast<nk_u8_t>(codes.one | negative));
+        set_block_scaled_code<scalar_type_>(second_bytes, block + i, codes.one);
+        set_block_scaled_code<scalar_type_>(first_bytes, 2 * block + i, codes.largest);
+        set_block_scaled_code<scalar_type_>(second_bytes, 2 * block + i, codes.smallest);
+        set_block_scaled_code<scalar_type_>(first_bytes, 3 * block + i, codes.largest);
+        set_block_scaled_code<scalar_type_>(second_bytes, 3 * block + i, codes.largest);
+    }
+    nk_u8_t *const first_scales = first_bytes + 4 * block_bytes, *const second_scales = second_bytes + 4 * block_bytes;
+    first_scales[0] = second_scales[0] = first_scales[1] = second_scales[1] = second_scales[2] = scales.largest;
+    first_scales[2] = scales.smallest, first_scales[3] = second_scales[3] = 0;
+    cref_t const first_row = first.view().cref(), second_row = second.view().cref();
+    double pinned_dot = 0;
+    for (std::size_t i = 0; i != 4 * block; ++i)
+        pinned_dot += block_scaled_value_at<scalar_type_>(first_row, i) *
+                      block_scaled_value_at<scalar_type_>(second_row, i);
+    f32_t pinned;
+    stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr));
+    stats.accumulate_bounded(pinned, pinned_dot, 0.0);
+    if constexpr (sizeof...(moments_kernel_types_) != 0)
+        expect_moments(first_row, first_row, 4 * block, block_bytes, 0.0);
+    first_scales[3] = scales.nan;
+    stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr));
+    stats.expect_true(std::isnan(pinned.raw_), "a NaN scale gives a number");
+    return stats;
+}
+
 void run_dot_cases() {
 
     run_kernel_case("nk_dot_f64_serial", test_dot<f64_t>, nk_cap_serial_k, nk_dot_f64_serial);
@@ -138,6 +236,17 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_e3m2_serial", test_dot<e3m2_t>, nk_cap_serial_k, nk_dot_e3m2_serial);
     run_kernel_case("nk_dot_e2m3_serial", test_dot<e2m3_t>, nk_cap_serial_k, nk_dot_e2m3_serial);
     run_kernel_case("nk_dot_e2m1_serial", test_dot<e2m1x2_t>, nk_cap_serial_k, nk_dot_e2m1_serial);
+    run_kernel_case("nk_dot_nvfp4_serial", test_dot_block_scaled<nvfp4_t>, nk_cap_serial_k, nk_dot_nvfp4_serial,
+                    nk_reduce_moments_nvfp4_serial);
+    run_kernel_case("nk_dot_mxfp4_serial", test_dot_block_scaled<mxfp4_t>, nk_cap_serial_k, nk_dot_mxfp4_serial);
+    run_kernel_case("nk_dot_mxfp6e2m3_serial", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_serial_k,
+                    nk_dot_mxfp6e2m3_serial);
+    run_kernel_case("nk_dot_mxfp6e3m2_serial", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_serial_k,
+                    nk_dot_mxfp6e3m2_serial);
+    run_kernel_case("nk_dot_mxfp8e4m3_serial", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_serial_k,
+                    nk_dot_mxfp8e4m3_serial);
+    run_kernel_case("nk_dot_mxfp8e5m2_serial", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_serial_k,
+                    nk_dot_mxfp8e5m2_serial);
     run_kernel_case("nk_dot_i8_serial", test_dot<i8_t>, nk_cap_serial_k, nk_dot_i8_serial);
     run_kernel_case("nk_dot_i4_serial", test_dot<i4x2_t>, nk_cap_serial_k, nk_dot_i4_serial);
     run_kernel_case("nk_dot_u8_serial", test_dot<u8_t>, nk_cap_serial_k, nk_dot_u8_serial);
@@ -161,6 +270,17 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_e3m2_best", test_dot<e3m2_t>, nk_cap_serial_k, cpu_best<nk_dot_e3m2_best>);
     run_kernel_case("nk_dot_e2m3_best", test_dot<e2m3_t>, nk_cap_serial_k, cpu_best<nk_dot_e2m3_best>);
     run_kernel_case("nk_dot_e2m1_best", test_dot<e2m1x2_t>, nk_cap_serial_k, cpu_best<nk_dot_e2m1_best>);
+    run_kernel_case("nk_dot_nvfp4_best", test_dot_block_scaled<nvfp4_t>, nk_cap_serial_k, cpu_best<nk_dot_nvfp4_best>,
+                    cpu_best<nk_reduce_moments_nvfp4_best>);
+    run_kernel_case("nk_dot_mxfp4_best", test_dot_block_scaled<mxfp4_t>, nk_cap_serial_k, cpu_best<nk_dot_mxfp4_best>);
+    run_kernel_case("nk_dot_mxfp6e2m3_best", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_serial_k,
+                    cpu_best<nk_dot_mxfp6e2m3_best>);
+    run_kernel_case("nk_dot_mxfp6e3m2_best", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_serial_k,
+                    cpu_best<nk_dot_mxfp6e3m2_best>);
+    run_kernel_case("nk_dot_mxfp8e4m3_best", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_serial_k,
+                    cpu_best<nk_dot_mxfp8e4m3_best>);
+    run_kernel_case("nk_dot_mxfp8e5m2_best", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_serial_k,
+                    cpu_best<nk_dot_mxfp8e5m2_best>);
     run_kernel_case("nk_dot_i8_best", test_dot<i8_t>, nk_cap_serial_k, cpu_best<nk_dot_i8_best>);
     run_kernel_case("nk_dot_i4_best", test_dot<i4x2_t>, nk_cap_serial_k, cpu_best<nk_dot_i4_best>);
     run_kernel_case("nk_dot_u8_best", test_dot<u8_t>, nk_cap_serial_k, cpu_best<nk_dot_u8_best>);
@@ -191,6 +311,13 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_f16c_neon", test_dot<f16c_t>, nk_cap_neon_k, nk_dot_f16c_neon);
     run_kernel_case("nk_vdot_f16c_neon", test_vdot<f16c_t>, nk_cap_neon_k, nk_vdot_f16c_neon);
     run_kernel_case("nk_dot_u1_neon", test_dot<u1x8_t>, nk_cap_neon_k, nk_dot_u1_neon);
+    run_kernel_case("nk_dot_nvfp4_neon", test_dot_block_scaled<nvfp4_t>, nk_cap_neon_k, nk_dot_nvfp4_neon,
+                    nk_reduce_moments_nvfp4_neon);
+    run_kernel_case("nk_dot_mxfp4_neon", test_dot_block_scaled<mxfp4_t>, nk_cap_neon_k, nk_dot_mxfp4_neon);
+    run_kernel_case("nk_dot_mxfp6e2m3_neon", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_neon_k, nk_dot_mxfp6e2m3_neon);
+    run_kernel_case("nk_dot_mxfp6e3m2_neon", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_neon_k, nk_dot_mxfp6e3m2_neon);
+    run_kernel_case("nk_dot_mxfp8e4m3_neon", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_neon_k, nk_dot_mxfp8e4m3_neon);
+    run_kernel_case("nk_dot_mxfp8e5m2_neon", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_neon_k, nk_dot_mxfp8e5m2_neon);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONSDOT
@@ -201,6 +328,11 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_i4_neonsdot", test_dot<i4x2_t>, nk_cap_neonsdot_k, nk_dot_i4_neonsdot);
     run_kernel_case("nk_dot_u8_neonsdot", test_dot<u8_t>, nk_cap_neonsdot_k, nk_dot_u8_neonsdot);
     run_kernel_case("nk_dot_u4_neonsdot", test_dot<u4x2_t>, nk_cap_neonsdot_k, nk_dot_u4_neonsdot);
+    run_kernel_case("nk_dot_nvfp4_neonsdot", test_dot_block_scaled<nvfp4_t>, nk_cap_neonsdot_k, nk_dot_nvfp4_neonsdot,
+                    nk_reduce_moments_nvfp4_neonsdot);
+    run_kernel_case("nk_dot_mxfp4_neonsdot", test_dot_block_scaled<mxfp4_t>, nk_cap_neonsdot_k, nk_dot_mxfp4_neonsdot);
+    run_kernel_case("nk_dot_mxfp6e2m3_neonsdot", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_neonsdot_k,
+                    nk_dot_mxfp6e2m3_neonsdot);
 #endif // NUMKONG_TARGET_NEONSDOT
 
 #if NUMKONG_TARGET_NEONFHM
@@ -209,6 +341,10 @@ void run_dot_cases() {
     run_kernel_case("nk_vdot_f16c_neonfhm", test_vdot<f16c_t>, nk_cap_neonfhm_k, nk_vdot_f16c_neonfhm);
     run_kernel_case("nk_dot_e5m2_neonfhm", test_dot<e5m2_t>, nk_cap_neonfhm_k, nk_dot_e5m2_neonfhm);
     run_kernel_case("nk_dot_e4m3_neonfhm", test_dot<e4m3_t>, nk_cap_neonfhm_k, nk_dot_e4m3_neonfhm);
+    run_kernel_case("nk_dot_mxfp8e4m3_neonfhm", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_neonfhm_k,
+                    nk_dot_mxfp8e4m3_neonfhm);
+    run_kernel_case("nk_dot_mxfp8e5m2_neonfhm", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_neonfhm_k,
+                    nk_dot_mxfp8e5m2_neonfhm);
 #endif // NUMKONG_TARGET_NEONFHM
 
 #if NUMKONG_TARGET_NEONBFDOT
@@ -273,6 +409,17 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_u8_haswell", test_dot<u8_t>, nk_cap_haswell_k, nk_dot_u8_haswell);
     run_kernel_case("nk_dot_u4_haswell", test_dot<u4x2_t>, nk_cap_haswell_k, nk_dot_u4_haswell);
     run_kernel_case("nk_dot_u1_haswell", test_dot<u1x8_t>, nk_cap_haswell_k, nk_dot_u1_haswell);
+    run_kernel_case("nk_dot_nvfp4_haswell", test_dot_block_scaled<nvfp4_t>, nk_cap_haswell_k, nk_dot_nvfp4_haswell,
+                    nk_reduce_moments_nvfp4_haswell);
+    run_kernel_case("nk_dot_mxfp4_haswell", test_dot_block_scaled<mxfp4_t>, nk_cap_haswell_k, nk_dot_mxfp4_haswell);
+    run_kernel_case("nk_dot_mxfp6e2m3_haswell", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_haswell_k,
+                    nk_dot_mxfp6e2m3_haswell);
+    run_kernel_case("nk_dot_mxfp6e3m2_haswell", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_haswell_k,
+                    nk_dot_mxfp6e3m2_haswell);
+    run_kernel_case("nk_dot_mxfp8e4m3_haswell", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_haswell_k,
+                    nk_dot_mxfp8e4m3_haswell);
+    run_kernel_case("nk_dot_mxfp8e5m2_haswell", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_haswell_k,
+                    nk_dot_mxfp8e5m2_haswell);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
@@ -291,6 +438,8 @@ void run_dot_cases() {
     run_kernel_case("nk_vdot_f32c_skylake", test_vdot<f32c_t>, nk_cap_skylake_k, nk_vdot_f32c_skylake);
     run_kernel_case("nk_dot_f64c_skylake", test_dot<f64c_t>, nk_cap_skylake_k, nk_dot_f64c_skylake);
     run_kernel_case("nk_vdot_f64c_skylake", test_vdot<f64c_t>, nk_cap_skylake_k, nk_vdot_f64c_skylake);
+    run_kernel_case("nk_dot_nvfp4_skylake", test_dot_block_scaled<nvfp4_t>, nk_cap_skylake_k, nk_dot_nvfp4_skylake,
+                    nk_reduce_moments_nvfp4_skylake);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_ICELAKE
@@ -302,6 +451,8 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_u8_icelake", test_dot<u8_t>, nk_cap_icelake_k, nk_dot_u8_icelake);
     run_kernel_case("nk_dot_u4_icelake", test_dot<u4x2_t>, nk_cap_icelake_k, nk_dot_u4_icelake);
     run_kernel_case("nk_dot_u1_icelake", test_dot<u1x8_t>, nk_cap_icelake_k, nk_dot_u1_icelake);
+    run_kernel_case("nk_dot_nvfp4_icelake", test_dot_block_scaled<nvfp4_t>, nk_cap_icelake_k, nk_dot_nvfp4_icelake,
+                    nk_reduce_moments_nvfp4_icelake);
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if NUMKONG_TARGET_ALDER
@@ -316,6 +467,8 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_e2m1_sierra", test_dot<e2m1x2_t>, nk_cap_sierra_k, nk_dot_e2m1_sierra);
     run_kernel_case("nk_dot_i8_sierra", test_dot<i8_t>, nk_cap_sierra_k, nk_dot_i8_sierra);
     run_kernel_case("nk_dot_u8_sierra", test_dot<u8_t>, nk_cap_sierra_k, nk_dot_u8_sierra);
+    run_kernel_case("nk_dot_nvfp4_sierra", test_dot_block_scaled<nvfp4_t>, nk_cap_sierra_k, nk_dot_nvfp4_sierra,
+                    nk_reduce_moments_nvfp4_sierra);
 #endif // NUMKONG_TARGET_SIERRA
 
 #if NUMKONG_TARGET_GENOA
@@ -329,6 +482,8 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_f16_diamond", test_dot<f16_t>, nk_cap_diamond_k, nk_dot_f16_diamond);
     run_kernel_case("nk_dot_e5m2_diamond", test_dot<e5m2_t>, nk_cap_diamond_k, nk_dot_e5m2_diamond);
     run_kernel_case("nk_dot_e4m3_diamond", test_dot<e4m3_t>, nk_cap_diamond_k, nk_dot_e4m3_diamond);
+    run_kernel_case("nk_dot_nvfp4_diamond", test_dot_block_scaled<nvfp4_t>, nk_cap_diamond_k, nk_dot_nvfp4_diamond,
+                    nk_reduce_moments_nvfp4_diamond);
 #endif // NUMKONG_TARGET_DIAMOND
 
 #if NUMKONG_TARGET_RVV
@@ -350,6 +505,13 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_u8_rvv", test_dot<u8_t>, nk_cap_rvv_k, nk_dot_u8_rvv);
     run_kernel_case("nk_dot_u4_rvv", test_dot<u4x2_t>, nk_cap_rvv_k, nk_dot_u4_rvv);
     run_kernel_case("nk_dot_u1_rvv", test_dot<u1x8_t>, nk_cap_rvv_k, nk_dot_u1_rvv);
+    run_kernel_case("nk_dot_nvfp4_rvv", test_dot_block_scaled<nvfp4_t>, nk_cap_rvv_k, nk_dot_nvfp4_rvv,
+                    nk_reduce_moments_nvfp4_rvv);
+    run_kernel_case("nk_dot_mxfp4_rvv", test_dot_block_scaled<mxfp4_t>, nk_cap_rvv_k, nk_dot_mxfp4_rvv);
+    run_kernel_case("nk_dot_mxfp6e2m3_rvv", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_rvv_k, nk_dot_mxfp6e2m3_rvv);
+    run_kernel_case("nk_dot_mxfp6e3m2_rvv", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_rvv_k, nk_dot_mxfp6e3m2_rvv);
+    run_kernel_case("nk_dot_mxfp8e4m3_rvv", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_rvv_k, nk_dot_mxfp8e4m3_rvv);
+    run_kernel_case("nk_dot_mxfp8e5m2_rvv", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_rvv_k, nk_dot_mxfp8e5m2_rvv);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_V128RELAXED
@@ -370,6 +532,18 @@ void run_dot_cases() {
     run_kernel_case("nk_vdot_f32c_v128relaxed", test_vdot<f32c_t>, nk_cap_v128relaxed_k, nk_vdot_f32c_v128relaxed);
     run_kernel_case("nk_dot_f64c_v128relaxed", test_dot<f64c_t>, nk_cap_v128relaxed_k, nk_dot_f64c_v128relaxed);
     run_kernel_case("nk_vdot_f64c_v128relaxed", test_vdot<f64c_t>, nk_cap_v128relaxed_k, nk_vdot_f64c_v128relaxed);
+    run_kernel_case("nk_dot_nvfp4_v128relaxed", test_dot_block_scaled<nvfp4_t>, nk_cap_v128relaxed_k,
+                    nk_dot_nvfp4_v128relaxed, nk_reduce_moments_nvfp4_v128relaxed);
+    run_kernel_case("nk_dot_mxfp4_v128relaxed", test_dot_block_scaled<mxfp4_t>, nk_cap_v128relaxed_k,
+                    nk_dot_mxfp4_v128relaxed);
+    run_kernel_case("nk_dot_mxfp6e2m3_v128relaxed", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_v128relaxed_k,
+                    nk_dot_mxfp6e2m3_v128relaxed);
+    run_kernel_case("nk_dot_mxfp6e3m2_v128relaxed", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_v128relaxed_k,
+                    nk_dot_mxfp6e3m2_v128relaxed);
+    run_kernel_case("nk_dot_mxfp8e4m3_v128relaxed", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_v128relaxed_k,
+                    nk_dot_mxfp8e4m3_v128relaxed);
+    run_kernel_case("nk_dot_mxfp8e5m2_v128relaxed", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_v128relaxed_k,
+                    nk_dot_mxfp8e5m2_v128relaxed);
 #endif // NUMKONG_TARGET_V128RELAXED
 
 #if NUMKONG_TARGET_V128
@@ -411,6 +585,17 @@ void run_dot_cases() {
     run_kernel_case("nk_dot_i8_powervsx", test_dot<i8_t>, nk_cap_powervsx_k, nk_dot_i8_powervsx);
     run_kernel_case("nk_dot_u8_powervsx", test_dot<u8_t>, nk_cap_powervsx_k, nk_dot_u8_powervsx);
     run_kernel_case("nk_dot_u1_powervsx", test_dot<u1x8_t>, nk_cap_powervsx_k, nk_dot_u1_powervsx);
+    run_kernel_case("nk_dot_nvfp4_powervsx", test_dot_block_scaled<nvfp4_t>, nk_cap_powervsx_k, nk_dot_nvfp4_powervsx,
+                    nk_reduce_moments_nvfp4_powervsx);
+    run_kernel_case("nk_dot_mxfp4_powervsx", test_dot_block_scaled<mxfp4_t>, nk_cap_powervsx_k, nk_dot_mxfp4_powervsx);
+    run_kernel_case("nk_dot_mxfp6e2m3_powervsx", test_dot_block_scaled<mxfp6e2m3_t>, nk_cap_powervsx_k,
+                    nk_dot_mxfp6e2m3_powervsx);
+    run_kernel_case("nk_dot_mxfp6e3m2_powervsx", test_dot_block_scaled<mxfp6e3m2_t>, nk_cap_powervsx_k,
+                    nk_dot_mxfp6e3m2_powervsx);
+    run_kernel_case("nk_dot_mxfp8e4m3_powervsx", test_dot_block_scaled<mxfp8e4m3_t>, nk_cap_powervsx_k,
+                    nk_dot_mxfp8e4m3_powervsx);
+    run_kernel_case("nk_dot_mxfp8e5m2_powervsx", test_dot_block_scaled<mxfp8e5m2_t>, nk_cap_powervsx_k,
+                    nk_dot_mxfp8e5m2_powervsx);
 #endif // NUMKONG_TARGET_POWERVSX
 }
 

@@ -295,6 +295,14 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m1_best(nk_e2m1x2_t const *data, nk_
                                                     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr,
                                                     nk_capability_t capabilities, nk_stream_t stream);
 
+/**
+ *  @copydoc nk_reduce_moments_f64_best
+ *  @note @p count is a multiple of 16; @p stride is code bytes per block, 8 when contiguous.
+ */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_best(nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride,
+                                                     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr,
+                                                     nk_capability_t capabilities, nk_stream_t stream);
+
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_i4_best(nk_i4x2_t const *data, nk_size_t count, nk_size_t stride,
                                                   nk_i64_t *sum_ptr, nk_u64_t *sumsq_ptr, nk_capability_t capabilities,
@@ -373,6 +381,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_serial(nk_e2m3_t const *, nk_size
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_e2m1_serial(nk_e2m1x2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                       nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_serial(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                       nk_f32_t *, nk_stream_t stream);
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_e3m2_serial(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                       nk_stream_t stream);
@@ -544,6 +555,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_neon(nk_f16_t const *, nk_size_t, 
 /** @copydoc nk_reduce_moments_bf16_serial */
 NUMKONG_API nk_status_t nk_reduce_moments_bf16_neon(nk_bf16_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                     nk_stream_t);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_neon(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                     nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONBFDOT
@@ -568,6 +582,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_u4_neonsdot(nk_u4x2_t const *, nk_size
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_neonsdot(nk_e2m3_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                         nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_neonsdot(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                         nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONSDOT
 
 #if NUMKONG_TARGET_NEONFHM
@@ -685,6 +702,9 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_haswell(nk_e2m3_t const *, nk_size
 /** @copydoc nk_reduce_minmax_f64_best */
 NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_haswell(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_e3m2_t *, nk_size_t *,
                                                       nk_e3m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_haswell(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                        nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
@@ -793,6 +813,9 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_skylake(nk_e2m3_t const *, nk_size
 /** @copydoc nk_reduce_minmax_f64_best */
 NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_skylake(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_e3m2_t *, nk_size_t *,
                                                       nk_e3m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_skylake(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                        nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_ICELAKE
@@ -811,6 +834,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_icelake(nk_e2m3_t const *, nk_siz
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_e3m2_icelake(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                        nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_icelake(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                        nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if NUMKONG_TARGET_GENOA
@@ -824,6 +850,12 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_genoa(nk_e4m3_t const *, nk_size_
 NUMKONG_API nk_status_t nk_reduce_moments_e5m2_genoa(nk_e5m2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                      nk_stream_t stream);
 #endif // NUMKONG_TARGET_GENOA
+
+#if NUMKONG_TARGET_DIAMOND
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_diamond(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                        nk_f32_t *, nk_stream_t stream);
+#endif // NUMKONG_TARGET_DIAMOND
 
 #if NUMKONG_TARGET_ALDER
 /** @copydoc nk_reduce_moments_f64_best */
@@ -853,6 +885,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_u8_sierra(nk_u8_t const *, nk_size_t, 
 /** @copydoc nk_reduce_moments_f64_best */
 NUMKONG_API nk_status_t nk_reduce_moments_e2m3_sierra(nk_e2m3_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
                                                       nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_sierra(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                       nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SIERRA
 
 #if NUMKONG_TARGET_RVV
@@ -952,6 +987,9 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_rvv(nk_e2m3_t const *, nk_size_t, 
 /** @copydoc nk_reduce_minmax_f64_best */
 NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_rvv(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_e3m2_t *, nk_size_t *,
                                                   nk_e3m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_rvv(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                    nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_V128
@@ -1054,7 +1092,16 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_v128relaxed(nk_e2m3_t const *, nk_
 /** @copydoc nk_reduce_minmax_f64_best */
 NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_v128relaxed(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_e3m2_t *,
                                                           nk_size_t *, nk_e3m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_v128relaxed(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                            nk_f32_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128RELAXED
+
+#if NUMKONG_TARGET_POWERVSX
+/** @copydoc nk_reduce_moments_nvfp4_best */
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_powervsx(nk_nvfp4_cref_t const *, nk_size_t, nk_size_t, nk_f32_t *,
+                                                         nk_f32_t *, nk_stream_t stream);
+#endif // NUMKONG_TARGET_POWERVSX
 
 /*  GPU kernels take their CPU counterparts' arguments and return without waiting on the device;
  *  every operand is device memory of the vendor their capability names. */
@@ -1560,6 +1607,14 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_best(nk_e2m3_t const *data, nk_siz
 NUMKONG_API nk_status_t nk_reduce_moments_e2m1_best(nk_e2m1x2_t const *data, nk_size_t count, nk_size_t stride,
                                                     nk_f32_t *sum, nk_f32_t *sumsq, nk_capability_t capabilities,
                                                     nk_stream_t stream) {
+    nk_unused_(data), nk_unused_(count), nk_unused_(stride), nk_unused_(sum), nk_unused_(sumsq),
+        nk_unused_(capabilities), nk_unused_(stream);
+    return nk_missing_library_k;
+}
+
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_best(nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride,
+                                                     nk_f32_t *sum, nk_f32_t *sumsq, nk_capability_t capabilities,
+                                                     nk_stream_t stream) {
     nk_unused_(data), nk_unused_(count), nk_unused_(stride), nk_unused_(sum), nk_unused_(sumsq),
         nk_unused_(capabilities), nk_unused_(stream);
     return nk_missing_library_k;

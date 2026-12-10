@@ -404,6 +404,13 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_sqeuclidean_e2m3_neon`      |         4.35 gb/s, 0 ulp |         4.71 gb/s, 0 ulp |         4.72 gb/s, 0 ulp |
 | `nk_euclidean_e2m3_neon`        |         4.51 gb/s, 0 ulp |         4.81 gb/s, 0 ulp |         4.64 gb/s, 0 ulp |
 | `nk_angular_e2m3_neon`          |         4.14 gb/s, 0 ulp |         4.54 gb/s, 0 ulp |         4.41 gb/s, 0 ulp |
+| __nvfp4__                       | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
+| `nk_euclidean_nvfp4_serial`     |     0.994 gb/s, 0.59 ulp |      1.03 gb/s, 0.69 ulp |       1.02 gb/s, 1.3 ulp |
+| `nk_angular_nvfp4_serial`       |    0.996 gb/s, 0.016 ulp |     1.02 gb/s, 0.016 ulp |     1.03 gb/s, 0.047 ulp |
+| `nk_euclidean_nvfp4_neon`       |       15.2 gb/s, 0.2 ulp |      16.5 gb/s, 0.34 ulp |      16.8 gb/s, 0.39 ulp |
+| `nk_angular_nvfp4_neon`         |     13.4 gb/s, 0.047 ulp |     16.0 gb/s, 0.016 ulp |     16.6 gb/s, 0.016 ulp |
+| `nk_euclidean_nvfp4_neonsdot`   |       21.6 gb/s, 0.2 ulp |      24.1 gb/s, 0.34 ulp |      24.6 gb/s, 0.39 ulp |
+| `nk_angular_nvfp4_neonsdot`     |     17.6 gb/s, 0.047 ulp |     23.2 gb/s, 0.016 ulp |     24.4 gb/s, 0.016 ulp |
 | __i8__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_sqeuclidean_i8_serial`      |                57.4 gb/s |                70.0 gb/s |                60.4 gb/s |
 | `nk_euclidean_i8_serial`        |                40.5 gb/s |                50.3 gb/s |                59.9 gb/s |

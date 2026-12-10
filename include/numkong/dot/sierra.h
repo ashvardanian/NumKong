@@ -83,6 +83,7 @@
 #include "numkong/types.h"
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x32_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
+#include "numkong/dot/haswell.h"    // `nk_dot_nvfp4x128_operand_haswell_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -485,6 +486,82 @@ NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t con
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_DOT
+
+/** VPDPBSSD multiplies signed by signed, so no sign transfer: lane j of a half sums block j / 2. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_update_sierra(nk_dot_nvfp4x128_state_haswell_t *state,
+                                                   nk_dot_nvfp4x128_operand_haswell_t a,
+                                                   nk_dot_nvfp4x128_operand_haswell_t b, nk_size_t depth_offset,
+                                                   nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    __m256i const zero_i32x8 = _mm256_setzero_si256();
+    __m256i const leading_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[0], b.low_i8x32[0]),
+                                                      a.high_i8x32[0], b.high_i8x32[0]);
+    __m256i const trailing_i32x8 = _mm256_dpbssd_epi32(_mm256_dpbssd_epi32(zero_i32x8, a.low_i8x32[1], b.low_i8x32[1]),
+                                                       a.high_i8x32[1], b.high_i8x32[1]);
+    __m256i const blocks_i32x8 = _mm256_hadd_epi32(leading_i32x8, trailing_i32x8);
+    __m256 const scales_f32x8 = _mm256_permutevar8x32_ps(_mm256_mul_ps(a.scales_f32x8, b.scales_f32x8),
+                                                         _mm256_setr_epi32(0, 1, 4, 5, 2, 3, 6, 7));
+    state->sum_f32x8 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(blocks_i32x8), scales_f32x8, state->sum_f32x8);
+}
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                            nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_nvfp4_k);
+    nk_dot_nvfp4x128_state_haswell_t state;
+    nk_dot_nvfp4x128_operand_haswell_t a_operand, b_operand;
+    nk_b128_vec_t sums_vec;
+    nk_dot_nvfp4x128_init_haswell(&state);
+    for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
+        nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
+        if (active_dimensions == 128) {
+            nk_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(a, dimensions), &a_operand);
+            nk_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(b, dimensions), &b_operand);
+        }
+        else {
+            nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
+            nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
+        }
+        nk_dot_nvfp4x128_update_sierra(&state, a_operand, b_operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_haswell(&state, &state, &state, &state, n, &sums_vec);
+    *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_REDUCE
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_sierra(             //
+    nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(count, nk_nvfp4_k);
+    // Sums dot the run with ones and squares dot it with itself; other strides step one block
+    nk_dot_nvfp4x128_state_haswell_t sum_state, sumsq_state;
+    nk_dot_nvfp4x128_operand_haswell_t ones_operand, operand;
+    nk_b128_vec_t sums_vec;
+    nk_nvfp4x128_ones_haswell_(&ones_operand);
+    nk_dot_nvfp4x128_init_haswell(&sum_state), nk_dot_nvfp4x128_init_haswell(&sumsq_state);
+    nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
+    for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
+        nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
+        nk_nvfp4_cref_t source;
+        source.elements = data->elements + dimensions / 16 * stride;
+        source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
+        if (active_dimensions == 128) nk_load_nvfp4x128_haswell_(source, &operand);
+        else nk_partial_load_nvfp4x128_haswell_(source, &operand, active_dimensions);
+        nk_dot_nvfp4x128_update_sierra(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_nvfp4x128_update_sierra(&sumsq_state, operand, operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_haswell(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
+    *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_REDUCE
 
 #if defined(__clang__)
 #pragma clang attribute pop

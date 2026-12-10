@@ -563,6 +563,29 @@ NUMKONG_INLINE void nk_dot_u1x512_finalize_icelake( //
 
 #pragma endregion Binary
 
+#pragma region Block Scaled Floats
+
+/** VPDPBUSD with the sign of A moved onto B: lane j sums the eight products of block j / 2. */
+NUMKONG_INLINE void nk_dot_nvfp4x128_update_icelake(nk_dot_nvfp4x128_state_skylake_t *state,
+                                                    nk_dot_nvfp4x128_operand_skylake_t a,
+                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
+                                                    nk_size_t active_dimensions) {
+    nk_unused_(depth_offset), nk_unused_(active_dimensions);
+    __m512i const zero_i8x64 = _mm512_setzero_si512();
+    __m512i const low_signed_i8x64 = _mm512_mask_sub_epi8(b.low_i8x64, _mm512_movepi8_mask(a.low_i8x64), zero_i8x64,
+                                                          b.low_i8x64);
+    __m512i const high_signed_i8x64 = _mm512_mask_sub_epi8(b.high_i8x64, _mm512_movepi8_mask(a.high_i8x64), zero_i8x64,
+                                                           b.high_i8x64);
+    __m512i const blocks_i32x16 = _mm512_dpbusd_epi32(
+        _mm512_dpbusd_epi32(zero_i8x64, _mm512_abs_epi8(a.low_i8x64), low_signed_i8x64), _mm512_abs_epi8(a.high_i8x64),
+        high_signed_i8x64);
+    state->sum_f32x16 = _mm512_fmadd_ps(_mm512_cvtepi32_ps(blocks_i32x16),
+                                        nk_nvfp4x128_scales_f32x16_skylake_(a.scales_f32x8, b.scales_f32x8),
+                                        state->sum_f32x16);
+}
+
+#pragma endregion Block Scaled Floats
+
 #if NUMKONG_TARGET_ICELAKE
 #if NUMKONG_FAMILY_DOT
 
@@ -1074,6 +1097,65 @@ nk_dot_u1_icelake_cycle:
 
 #pragma endregion Binary
 #endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_DOT
+NUMKONG_API nk_status_t nk_dot_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+                                             nk_f32_t *result, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(n, nk_nvfp4_k);
+    nk_dot_nvfp4x128_state_skylake_t state;
+    nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
+    nk_b128_vec_t sums_vec;
+    nk_dot_nvfp4x128_init_skylake(&state);
+    for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
+        nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
+        if (active_dimensions == 128) {
+            nk_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(a, dimensions), &a_operand);
+            nk_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(b, dimensions), &b_operand);
+        }
+        else {
+            nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
+            nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
+        }
+        nk_dot_nvfp4x128_update_icelake(&state, a_operand, b_operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_skylake(&state, &state, &state, &state, n, &sums_vec);
+    *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_DOT
+
+#if NUMKONG_FAMILY_REDUCE
+NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_icelake(            //
+    nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
+    nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_assert_dims_(count, nk_nvfp4_k);
+    // Sums dot the run with ones and squares dot it with itself; other strides step one block
+    nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;
+    nk_dot_nvfp4x128_operand_skylake_t ones_operand, operand;
+    nk_b128_vec_t sums_vec;
+    nk_nvfp4x128_ones_skylake_(&ones_operand);
+    nk_dot_nvfp4x128_init_skylake(&sum_state), nk_dot_nvfp4x128_init_skylake(&sumsq_state);
+    nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
+    for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
+        nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
+        nk_nvfp4_cref_t source;
+        source.elements = data->elements + dimensions / 16 * stride;
+        source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
+        if (active_dimensions == 128) nk_load_nvfp4x128_skylake_(source, &operand);
+        else nk_partial_load_nvfp4x128_skylake_(source, &operand, active_dimensions);
+        nk_dot_nvfp4x128_update_icelake(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_nvfp4x128_update_icelake(&sumsq_state, operand, operand, dimensions, active_dimensions);
+    }
+    nk_dot_nvfp4x128_finalize_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
+    *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
+    return nk_success_k;
+}
+#endif // NUMKONG_FAMILY_REDUCE
 
 #endif // NUMKONG_TARGET_ICELAKE
 

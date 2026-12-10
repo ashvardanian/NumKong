@@ -538,18 +538,20 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e5m2_serial_(   //
     *sum_ptr = sum, *sumsq_ptr = sumsq;
 }
 
-/** Sums E2M3 values @p stride apart, and their squares, in F32. */
+/** Sums E2M3 values @p stride apart, and their squares, exactly in integers: E2M3 values times
+ *  8 are integers, so both totals convert to F32 once. */
 NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_serial_(   //
     nk_e2m3_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_f32_t sum = 0, sumsq = 0;
-    unsigned char const *ptr = (unsigned char const *)data;
+    nk_i64_t lifted_sum = 0, lifted_sumsq = 0;
+    nk_byte_t const *ptr = (nk_byte_t const *)data;
     for (nk_size_t i = 0; i < count; ++i, ptr += stride) {
-        nk_f32_t val;
-        nk_e2m3_to_f32_serial_((nk_e2m3_t const *)ptr, &val);
-        sum += val, sumsq += val * val;
+        nk_f32_t value;
+        nk_e2m3_to_f32_serial_((nk_e2m3_t const *)ptr, &value);
+        nk_i64_t const lifted = (nk_i64_t)(value * 8);
+        lifted_sum += lifted, lifted_sumsq += lifted * lifted;
     }
-    *sum_ptr = sum, *sumsq_ptr = sumsq;
+    *sum_ptr = (nk_f32_t)lifted_sum * 0.125f, *sumsq_ptr = (nk_f32_t)lifted_sumsq * 0.015625f;
 }
 
 /** Sums E2M1 nibbles in bytes @p stride apart, and their squares, exactly in integers. */
@@ -566,18 +568,20 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m1_serial_(     //
     *sum_ptr = (nk_f32_t)doubled_sum * 0.5f, *sumsq_ptr = (nk_f32_t)quadrupled_sumsq * 0.25f;
 }
 
-/** Sums E3M2 values @p stride apart, and their squares, in F32. */
+/** Sums E3M2 values @p stride apart, and their squares, exactly in integers: E3M2 values times
+ *  16 are integers, so both totals convert to F32 once. */
 NUMKONG_INLINE void nk_reduce_moments_strided_e3m2_serial_(   //
     nk_e3m2_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
-    nk_f32_t sum = 0, sumsq = 0;
-    unsigned char const *ptr = (unsigned char const *)data;
+    nk_i64_t lifted_sum = 0, lifted_sumsq = 0;
+    nk_byte_t const *ptr = (nk_byte_t const *)data;
     for (nk_size_t i = 0; i < count; ++i, ptr += stride) {
-        nk_f32_t val;
-        nk_e3m2_to_f32_serial_((nk_e3m2_t const *)ptr, &val);
-        sum += val, sumsq += val * val;
+        nk_f32_t value;
+        nk_e3m2_to_f32_serial_((nk_e3m2_t const *)ptr, &value);
+        nk_i64_t const lifted = (nk_i64_t)(value * 16);
+        lifted_sum += lifted, lifted_sumsq += lifted * lifted;
     }
-    *sum_ptr = sum, *sumsq_ptr = sumsq;
+    *sum_ptr = (nk_f32_t)lifted_sum * 0.0625f, *sumsq_ptr = (nk_f32_t)lifted_sumsq * 0x1p-8f;
 }
 
 /** Sums I4 nibble pairs in bytes @p stride apart, and their squares, in 64-bit integers. */
