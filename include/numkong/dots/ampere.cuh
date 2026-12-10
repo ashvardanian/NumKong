@@ -3431,7 +3431,7 @@ nk_define_cross_cuda_(dot, u4, ampere, u4_ampere, u4x2, u4x2, u32, /*depth_simd_
 #pragma region NVFP4
 
 #if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_size_simt_(nvfp4, ampere, e2m1x2, cross_wide_sum, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(nvfp4, ampere)
@@ -3448,7 +3448,7 @@ nk_define_cross_cuda_(dot, nvfp4, ampere, nvfp4_ampere, e2m1x2, e2m1x2, f32, /*d
 #pragma region MXFP4
 
 #if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_size_simt_(mxfp4, ampere, e2m1x2, cross_wide_sum, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(mxfp4, ampere)
@@ -3465,7 +3465,7 @@ nk_define_cross_cuda_(dot, mxfp4, ampere, mxfp4_ampere, e2m1x2, e2m1x2, f32, /*d
 #pragma region MXFP8E4M3
 
 #if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_size_simt_(mxfp8e4m3, ampere, e4m3, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, ampere)
@@ -3482,7 +3482,7 @@ nk_define_cross_cuda_(dot, mxfp8e4m3, ampere, mxfp8e4m3_ampere, e4m3, e4m3, f32,
 #pragma region MXFP8E5M2
 
 #if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_size_simt_(mxfp8e5m2, ampere, e5m2, cross_wide_sum, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, ampere)

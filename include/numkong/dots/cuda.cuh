@@ -1910,28 +1910,28 @@ nk_define_cross_cuda_(dot, i4, cuda, i4_cuda, i4x2, i4x2, i32, 32, 2)
 nk_define_cross_pack_cuda_(u4, cuda, u4x2, u4x2, nk_load_b8_simt_, u32, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, u4, cuda, u4_cuda, u4x2, u4x2, u32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_size_simt_(nvfp4, cuda, e2m1x2, cross_wide_sum, 32, 2)
 nk_define_cross_packed_shape_cuda_(nvfp4, cuda)
 nk_define_cross_pack_rows_cuda_(nvfp4, cuda, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_nvfp4_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_size_simt_(mxfp4, cuda, e2m1x2, cross_wide_sum, 32, 2)
 nk_define_cross_packed_shape_cuda_(mxfp4, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp4, cuda, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_mxfp4_simt_, 32, 2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_size_simt_(mxfp8e4m3, cuda, e4m3, cross_wide_sum, 16, 1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp8e4m3, cuda, e4m3, e4m3, nk_load_b8_simt_, cross_wide_sum,
                                 nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, 16, 1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
 #endif
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_size_simt_(mxfp8e5m2, cuda, e5m2, cross_wide_sum, 16, 1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, cuda)
 nk_define_cross_pack_rows_cuda_(mxfp8e5m2, cuda, e5m2, e5m2, nk_load_b8_simt_, cross_wide_sum,

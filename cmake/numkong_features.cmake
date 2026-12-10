@@ -75,7 +75,7 @@ numkong_member(FAMILIES trigonometry SWITCH NUMKONG_FAMILY_TRIGONOMETRY)
 # Always compiled, as their non-status helpers have no status to answer; a list may still name them.
 set(numkong_FAMILIES_always_compiled_ cast scalar)
 
-# Base dtypes of `nk_dtype_t`; a block-scaled dtype keeps its kernels when every part does.
+# Dtypes of `nk_dtype_t`, every block-scaled format under its own switch.
 numkong_member(DTYPES f64 SWITCH NUMKONG_DTYPE_F64)
 numkong_member(DTYPES f32 SWITCH NUMKONG_DTYPE_F32)
 numkong_member(DTYPES f16 SWITCH NUMKONG_DTYPE_F16)
@@ -100,5 +100,10 @@ numkong_member(DTYPES i4 SWITCH NUMKONG_DTYPE_I4)
 numkong_member(DTYPES u4 SWITCH NUMKONG_DTYPE_U4)
 numkong_member(DTYPES u1 SWITCH NUMKONG_DTYPE_U1)
 numkong_member(DTYPES e2m1 SWITCH NUMKONG_DTYPE_E2M1)
-numkong_member(DTYPES ue8m0 SWITCH NUMKONG_DTYPE_UE8M0)
-numkong_member(DTYPES ue4m3 SWITCH NUMKONG_DTYPE_UE4M3)
+numkong_member(DTYPES nvfp4 SWITCH NUMKONG_DTYPE_NVFP4)
+numkong_member(DTYPES mxfp4 SWITCH NUMKONG_DTYPE_MXFP4)
+numkong_member(DTYPES mxfp6e2m3 SWITCH NUMKONG_DTYPE_MXFP6E2M3)
+numkong_member(DTYPES mxfp6e3m2 SWITCH NUMKONG_DTYPE_MXFP6E3M2)
+numkong_member(DTYPES mxfp8e4m3 SWITCH NUMKONG_DTYPE_MXFP8E4M3)
+numkong_member(DTYPES mxfp8e5m2 SWITCH NUMKONG_DTYPE_MXFP8E5M2)
+numkong_member(DTYPES mxint8 SWITCH NUMKONG_DTYPE_MXINT8)

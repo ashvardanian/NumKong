@@ -21,8 +21,7 @@ extern "C" {
 
 #if NUMKONG_TARGET_NEONFHM // Kernels only: an empty pragma region would fail under -Werror
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0)
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8.2-a+simd+fp16+fp16fml"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -96,7 +95,7 @@ nk_define_cross_normalized_symmetric_(euclidean, e5m2, neonfhm, e5m2, f32, /*nor
                                       nk_partial_store_b32x4_serial_, 1)
 #endif
 
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 /*  Block-scaled distances finish in the scaled kernels' epilogue, from relative dots and norms */
 nk_define_cross_scaled_packed_(angulars, mxfp8e4m3, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_f16x32_neon_,
@@ -121,7 +120,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e4m3, neonfhm, f16, nk_euclid
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_scaled_packed_(angulars, mxfp8e5m2, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_f16x32_neon_,
                                nk_dot_scaled_f16x32_update_neonfhm, nk_dot_scaled_f32_finalize_neon,
@@ -145,8 +144,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e5m2, neonfhm, f16, nk_euclid
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0)
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)

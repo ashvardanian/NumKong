@@ -1217,7 +1217,7 @@ NUMKONG_INLINE void nk_pack_ue8m0_scales_skylake_(nk_u8_t const *source, nk_size
 }
 
 #if NUMKONG_FAMILY_DOTS
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_size_(dots, nvfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, nvfp4, skylake)
@@ -1238,7 +1238,7 @@ nk_define_cross_scaled_symmetric_(dots, nvfp4, skylake, e2m1x2, nk_dot_from_wide
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_size_(dots, mxfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp4, skylake)
@@ -1259,7 +1259,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp4, skylake, e2m1x2, nk_dot_from_wide
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_pack_size_(dots, mxfp6e2m3, skylake, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, skylake)
@@ -1281,7 +1281,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, skylake, e2m3, nk_dot_from_wi
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_pack_size_(dots, mxfp6e3m2, skylake, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, skylake)
@@ -1303,7 +1303,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, skylake, e3m2, nk_dot_from_wi
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_size_(dots, mxfp8e4m3, skylake, e4m3, e4m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, skylake)
@@ -1325,7 +1325,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, skylake, e4m3, nk_dot_from_wi
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_size_(dots, mxfp8e5m2, skylake, e5m2, e5m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, skylake)

@@ -115,7 +115,7 @@ nk_define_cross_packed_(dots, e5m2, neonfhm, e5m2, e5m2, f32, nk_b128_vec_t, nk_
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
 #endif
 
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 /*  MXFP8 shares the base NEON F16 packs, accumulating each block with FMLAL */
 nk_define_cross_pack_size_(dots, mxfp8e4m3, neonfhm, e4m3, f16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5)
@@ -137,7 +137,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, neonfhm, f16, nk_dot_from_wid
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_size_(dots, mxfp8e5m2, neonfhm, e5m2, f16, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, neonfhm)

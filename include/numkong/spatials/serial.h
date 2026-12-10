@@ -223,28 +223,28 @@ nk_define_cross_normalized_symmetric_(euclidean, e2m1, serial, e2m1x2, f32, /*no
                                       nk_partial_store_b32x4_serial_, 2)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 /*  Block-scaled distances take every output from wide exact sums, as the serial dots do */
 nk_define_cross_scaled_serial_(angulars, nvfp4, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, nvfp4, nk_euclidean_from_wide_f32_serial_)
 #endif
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_scaled_serial_(angulars, mxfp4, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, mxfp4, nk_euclidean_from_wide_f32_serial_)
 #endif
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_scaled_serial_(angulars, mxfp8e4m3, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, mxfp8e4m3, nk_euclidean_from_wide_f32_serial_)
 #endif
-#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_scaled_serial_(angulars, mxfp6e2m3, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, mxfp6e2m3, nk_euclidean_from_wide_f32_serial_)
 #endif
-#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_scaled_serial_(angulars, mxfp6e3m2, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, mxfp6e3m2, nk_euclidean_from_wide_f32_serial_)
 #endif
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_scaled_serial_(angulars, mxfp8e5m2, nk_angular_from_wide_f32_serial_)
 nk_define_cross_scaled_serial_(euclideans, mxfp8e5m2, nk_euclidean_from_wide_f32_serial_)
 #endif

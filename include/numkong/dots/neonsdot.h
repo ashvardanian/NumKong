@@ -223,7 +223,7 @@ nk_define_cross_packed_(dots, e3m2, neonsdot, e3m2, e3m2, f32, nk_b256_vec_t, nk
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 /*  NVFP4, MXFP4 and MXFP6 E2M3 share the base NEON packs and lane layout, with 4 SDOT per step */
 nk_define_cross_pack_size_(dots, nvfp4, neonsdot, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/5)
@@ -245,7 +245,7 @@ nk_define_cross_scaled_symmetric_(dots, nvfp4, neonsdot, u16, nk_dot_from_wide_f
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_size_(dots, mxfp4, neonsdot, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/9)
 nk_define_cross_packed_shape_(dots, mxfp4, neonsdot)
@@ -266,7 +266,7 @@ nk_define_cross_scaled_symmetric_(dots, mxfp4, neonsdot, u16, nk_dot_from_wide_f
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_pack_size_(dots, mxfp6e2m3, neonsdot, e2m3, i8, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/9)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, neonsdot)

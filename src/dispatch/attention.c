@@ -554,7 +554,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_i8_best(nk_size_t key_value_head_
 
 static nk_capability_kernels_t const *nk_attention_pack_size_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SME     ? nk_cap_sme_index_k
@@ -620,7 +620,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_best(nk_size_t key_value_he
 
 static nk_capability_kernels_t const *nk_attention_pack_size_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -686,7 +686,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_best(nk_size_t key_value_he
 
 static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -755,7 +755,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_best(nk_size_t key_valu
 
 static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -824,7 +824,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_best(nk_size_t key_valu
 
 static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -893,7 +893,7 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_best(nk_size_t key_valu
 
 static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -1522,7 +1522,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_i8_best(void const *key_value_
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SME     ? nk_cap_sme_index_k
@@ -1590,7 +1590,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_best(void const *key_val
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -1659,7 +1659,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_best(void const *key_val
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -1729,7 +1729,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_best(void const *key
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -1799,7 +1799,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_best(void const *key
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -1869,7 +1869,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_best(void const *key
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -2494,7 +2494,7 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_best(nk_size_t key_value_head_count
 
 static nk_capability_kernels_t const *nk_attention_pack_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SME     ? nk_cap_sme_index_k
@@ -2564,7 +2564,7 @@ NUMKONG_API nk_status_t nk_attention_pack_nvfp4_best(nk_size_t key_value_head_co
 
 static nk_capability_kernels_t const *nk_attention_pack_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -2634,7 +2634,7 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp4_best(nk_size_t key_value_head_co
 
 static nk_capability_kernels_t const *nk_attention_pack_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -2704,7 +2704,7 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_best(nk_size_t key_value_hea
 
 static nk_capability_kernels_t const *nk_attention_pack_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -2774,7 +2774,7 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_best(nk_size_t key_value_hea
 
 static nk_capability_kernels_t const *nk_attention_pack_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -2844,7 +2844,7 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_best(nk_size_t key_value_hea
 
 static nk_capability_kernels_t const *nk_attention_pack_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -3680,7 +3680,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_bf16_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_nvfp4_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_nvfp4_serial,
@@ -3714,7 +3714,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_nvfp4_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_nvfp4_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_nvfp4_serial,
@@ -3741,7 +3741,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_nvfp4_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_mxfp4_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_mxfp4_serial,
@@ -3775,7 +3775,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp4_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_mxfp4_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_mxfp4_serial,
@@ -3802,7 +3802,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp4_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_mxfp6e2m3_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_mxfp6e2m3_serial,
@@ -3836,7 +3836,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e2m3_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_mxfp6e2m3_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_mxfp6e2m3_serial,
@@ -3863,7 +3863,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e2m3_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_mxfp6e3m2_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_mxfp6e3m2_serial,
@@ -3897,7 +3897,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp6e3m2_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_mxfp6e3m2_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_mxfp6e3m2_serial,
@@ -3924,7 +3924,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp6e3m2_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_mxfp8e4m3_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_mxfp8e4m3_serial,
@@ -3958,7 +3958,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e4m3_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_mxfp8e4m3_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_mxfp8e4m3_serial,
@@ -3985,7 +3985,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_mxfp8e4m3_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_mxfp8e5m2_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_mxfp8e5m2_serial,
@@ -4019,7 +4019,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_best(
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_gradients_workspace_mxfp8e5m2_capabilities(void) {
-    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0 };
+    enum { kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2 };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
         !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_gradients_workspace_mxfp8e5m2_serial,
@@ -4680,7 +4680,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_i8_best(nk_size_t head_cou
 
 static nk_capability_kernels_t const *nk_attention_packed_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SME     ? nk_cap_sme_index_k
@@ -4750,7 +4750,7 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SME     ? nk_cap_sme_index_k
@@ -4823,7 +4823,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_nvfp4_best(nk_size_t head_
 
 static nk_capability_kernels_t const *nk_attention_packed_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -4893,7 +4893,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -4966,7 +4966,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp4_best(nk_size_t head_
 
 static nk_capability_kernels_t const *nk_attention_packed_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5037,7 +5037,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5111,7 +5111,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e2m3_best(nk_size_t h
 
 static nk_capability_kernels_t const *nk_attention_packed_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5182,7 +5182,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5256,7 +5256,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp6e3m2_best(nk_size_t h
 
 static nk_capability_kernels_t const *nk_attention_packed_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5327,7 +5327,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5401,7 +5401,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e4m3_best(nk_size_t h
 
 static nk_capability_kernels_t const *nk_attention_packed_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k
@@ -5472,7 +5472,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_best(
 
 static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_ATTENTION && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                    ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED   ? 0
                  : NUMKONG_TARGET_SME       ? nk_cap_sme_index_k

@@ -21,10 +21,9 @@ extern "C" {
 
 #if NUMKONG_TARGET_NEON // Kernels only: an empty pragma region would fail under -Werror
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_F64 ||          \
-    (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3) || (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0)
+#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_NVFP4 || \
+    NUMKONG_DTYPE_MXFP4 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2 || NUMKONG_DTYPE_MXFP6E2M3 ||     \
+    NUMKONG_DTYPE_MXFP6E3M2
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("arch=armv8-a+simd"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -111,7 +110,7 @@ nk_define_cross_normalized_symmetric_(euclidean, f64, neon, f64, f64, /*norm_val
                                       nk_store_b256_neon_, nk_partial_store_b64x4_serial_, 1)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 /*  Block-scaled distances finish in the scaled kernels' epilogue, from relative dots and norms */
 nk_define_cross_scaled_packed_(angulars, nvfp4, neon, u16, nk_dot_scaled_i8x64_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_i8x64_neon_,
@@ -135,7 +134,7 @@ nk_define_cross_scaled_symmetric_(euclideans, nvfp4, neon, u16, nk_euclidean_fro
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_scaled_packed_(angulars, mxfp4, neon, u16, nk_dot_scaled_i8x64_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_i8x64_neon_,
                                nk_dot_scaled_i8x64_update_neon, nk_dot_scaled_f32_finalize_neon,
@@ -158,7 +157,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp4, neon, u16, nk_euclidean_fro
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_scaled_packed_(angulars, mxfp8e4m3, neon, f16, nk_dot_scaled_f16x32_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_f16x32_neon_,
                                nk_dot_scaled_f16x32_update_neon, nk_dot_scaled_f32_finalize_neon,
@@ -182,7 +181,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e4m3, neon, f16, nk_euclidean
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_scaled_packed_(angulars, mxfp8e5m2, neon, f16, nk_dot_scaled_f16x32_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_f16x32_neon_,
                                nk_dot_scaled_f16x32_update_neon, nk_dot_scaled_f32_finalize_neon,
@@ -206,7 +205,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e5m2, neon, f16, nk_euclidean
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_scaled_packed_(angulars, mxfp6e2m3, neon, i8, nk_dot_scaled_i8x64_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_i8x64_neon_,
                                nk_dot_scaled_i8x64_update_neon, nk_dot_scaled_f32_finalize_neon,
@@ -229,7 +228,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e2m3, neon, i8, nk_euclidean_
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_scaled_packed_(angulars, mxfp6e3m2, neon, i16, nk_dot_scaled_i16x32_operand_neon_t,
                                nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon, nk_load_scaled_i16x32_neon_,
                                nk_dot_scaled_i16x32_update_neon, nk_dot_scaled_f32_finalize_neon,
@@ -253,10 +252,9 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e3m2, neon, i16, nk_euclidean
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_F64 ||          \
-    (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3) || (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0) || \
-    (NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0)
+#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_NVFP4 || \
+    NUMKONG_DTYPE_MXFP4 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2 || NUMKONG_DTYPE_MXFP6E2M3 ||     \
+    NUMKONG_DTYPE_MXFP6E3M2
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)

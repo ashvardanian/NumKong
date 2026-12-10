@@ -78,19 +78,19 @@ nk_define_cross_cuda_(euclidean, i4, cuda, i4_cuda, i4x2, i4x2, f32, 32, 2)
 nk_define_cross_cuda_(angular, u4, cuda, u4_cuda, u4x2, u4x2, f32, 32, 2)
 nk_define_cross_cuda_(euclidean, u4, cuda, u4_cuda, u4x2, u4x2, f32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_cuda_(angular, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 nk_define_cross_cuda_(euclidean, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_cuda_(angular, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 nk_define_cross_cuda_(euclidean, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
 #endif
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_cuda_(angular, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
 nk_define_cross_cuda_(euclidean, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
 #endif
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_cuda_(angular, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
 nk_define_cross_cuda_(euclidean, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
 #endif

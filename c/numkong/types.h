@@ -477,11 +477,26 @@ NUMKONG_MAYBE_UNUSED_ NUMKONG_C_INLINE_ void nk_assert_failure_(char const *cond
 #if !defined(NUMKONG_DTYPE_E2M1)
 #define NUMKONG_DTYPE_E2M1 1
 #endif
-#if !defined(NUMKONG_DTYPE_UE8M0)
-#define NUMKONG_DTYPE_UE8M0 1
+#if !defined(NUMKONG_DTYPE_NVFP4)
+#define NUMKONG_DTYPE_NVFP4 1
 #endif
-#if !defined(NUMKONG_DTYPE_UE4M3)
-#define NUMKONG_DTYPE_UE4M3 1
+#if !defined(NUMKONG_DTYPE_MXFP4)
+#define NUMKONG_DTYPE_MXFP4 1
+#endif
+#if !defined(NUMKONG_DTYPE_MXFP6E2M3)
+#define NUMKONG_DTYPE_MXFP6E2M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_MXFP6E3M2)
+#define NUMKONG_DTYPE_MXFP6E3M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_MXFP8E4M3)
+#define NUMKONG_DTYPE_MXFP8E4M3 1
+#endif
+#if !defined(NUMKONG_DTYPE_MXFP8E5M2)
+#define NUMKONG_DTYPE_MXFP8E5M2 1
+#endif
+#if !defined(NUMKONG_DTYPE_MXINT8)
+#define NUMKONG_DTYPE_MXINT8 1
 #endif
 
 /*  Compiling for 64-bit Arm: NUMKONG_ARCH_ARM64_

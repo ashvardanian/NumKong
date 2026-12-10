@@ -1262,6 +1262,47 @@ NUMKONG_CONSTEXPR nk_capability_t nk_capabilities_compiled_cpu_mask(void) {
     return caps;
 }
 
+/** Whether the <tt>NUMKONG_DTYPE_*</tt> switches of the including unit compile kernels for
+ *  @p dtype; in the library, what @c nk_dtype_compiled reports. */
+NUMKONG_CONSTEXPR int nk_dtype_compiled_(nk_dtype_t dtype) {
+    switch (dtype) {
+    case nk_f64_k: return NUMKONG_DTYPE_F64;
+    case nk_f32_k: return NUMKONG_DTYPE_F32;
+    case nk_f16_k: return NUMKONG_DTYPE_F16;
+    case nk_bf16_k: return NUMKONG_DTYPE_BF16;
+    case nk_e4m3_k: return NUMKONG_DTYPE_E4M3;
+    case nk_e5m2_k: return NUMKONG_DTYPE_E5M2;
+    case nk_e2m3_k: return NUMKONG_DTYPE_E2M3;
+    case nk_e3m2_k: return NUMKONG_DTYPE_E3M2;
+    case nk_f64c_k: return NUMKONG_DTYPE_F64C;
+    case nk_f32c_k: return NUMKONG_DTYPE_F32C;
+    case nk_f16c_k: return NUMKONG_DTYPE_F16C;
+    case nk_bf16c_k: return NUMKONG_DTYPE_BF16C;
+    case nk_i64_k: return NUMKONG_DTYPE_I64;
+    case nk_i32_k: return NUMKONG_DTYPE_I32;
+    case nk_i16_k: return NUMKONG_DTYPE_I16;
+    case nk_i8_k: return NUMKONG_DTYPE_I8;
+    case nk_u64_k: return NUMKONG_DTYPE_U64;
+    case nk_u32_k: return NUMKONG_DTYPE_U32;
+    case nk_u16_k: return NUMKONG_DTYPE_U16;
+    case nk_u8_k: return NUMKONG_DTYPE_U8;
+    case nk_i4_k: return NUMKONG_DTYPE_I4;
+    case nk_u4_k: return NUMKONG_DTYPE_U4;
+    case nk_u1_k: return NUMKONG_DTYPE_U1;
+    case nk_e2m1_k: return NUMKONG_DTYPE_E2M1;
+    case nk_nvfp4_k: return NUMKONG_DTYPE_NVFP4;
+    case nk_mxfp4_k: return NUMKONG_DTYPE_MXFP4;
+    case nk_mxfp6e2m3_k: return NUMKONG_DTYPE_MXFP6E2M3;
+    case nk_mxfp6e3m2_k: return NUMKONG_DTYPE_MXFP6E3M2;
+    case nk_mxfp8e4m3_k: return NUMKONG_DTYPE_MXFP8E4M3;
+    case nk_mxfp8e5m2_k: return NUMKONG_DTYPE_MXFP8E5M2;
+    case nk_mxint8_k: return NUMKONG_DTYPE_MXINT8;
+    case nk_ue8m0_k: return 1;
+    case nk_ue4m3_k: return 1;
+    default: return 0;
+    }
+}
+
 /*  CPU capabilities, reported along two independent axes and the mask dispatch runs within:
  *
  *  - @b nk_capabilities_detected_cpu() — what this CPU can execute, from CPUID or the OS, or from
@@ -1285,9 +1326,9 @@ NUMKONG_API nk_status_t nk_capabilities_compiled_cpu(nk_capability_t *capabiliti
 /** Writes the CPU capabilities dispatch runs within: detected and compiled together. */
 NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilities);
 
-/** The base dtypes this library compiles kernels for, as @c nk_dtype_t bits; a block-scaled
- *  dtype's kernels are compiled when every one of its bits is set. */
-NUMKONG_API nk_u64_t nk_dtypes_compiled(void);
+/** Whether this library compiles kernels for @p dtype, as its own @c NUMKONG_DTYPE_* switch says.
+ *  Every block-scaled format has its own switch, and the UE8M0 and UE4M3 scale codes always do. */
+NUMKONG_API int nk_dtype_compiled(nk_dtype_t dtype);
 
 /**
  *  @brief Prepares the calling thread for the kernels of @p capabilities, and only those.
@@ -1526,17 +1567,7 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_cpu(nk_capability_t *capabilitie
     *capabilities = nk_capabilities_enable_amx_(nk_capabilities_detected_cpu_() & nk_capabilities_compiled_cpu_mask());
     return nk_success_k;
 }
-NUMKONG_API nk_u64_t nk_dtypes_compiled(void) {
-    return nk_f64_k * NUMKONG_DTYPE_F64 | nk_f32_k * NUMKONG_DTYPE_F32 | nk_f16_k * NUMKONG_DTYPE_F16 |
-           nk_bf16_k * NUMKONG_DTYPE_BF16 | nk_e4m3_k * NUMKONG_DTYPE_E4M3 | nk_e5m2_k * NUMKONG_DTYPE_E5M2 |
-           nk_e2m3_k * NUMKONG_DTYPE_E2M3 | nk_e3m2_k * NUMKONG_DTYPE_E3M2 | nk_f64c_k * NUMKONG_DTYPE_F64C |
-           nk_f32c_k * NUMKONG_DTYPE_F32C | nk_f16c_k * NUMKONG_DTYPE_F16C | nk_bf16c_k * NUMKONG_DTYPE_BF16C |
-           nk_i64_k * NUMKONG_DTYPE_I64 | nk_i32_k * NUMKONG_DTYPE_I32 | nk_i16_k * NUMKONG_DTYPE_I16 |
-           nk_i8_k * NUMKONG_DTYPE_I8 | nk_u64_k * NUMKONG_DTYPE_U64 | nk_u32_k * NUMKONG_DTYPE_U32 |
-           nk_u16_k * NUMKONG_DTYPE_U16 | nk_u8_k * NUMKONG_DTYPE_U8 | nk_i4_k * NUMKONG_DTYPE_I4 |
-           nk_u4_k * NUMKONG_DTYPE_U4 | nk_u1_k * NUMKONG_DTYPE_U1 | nk_e2m1_k * NUMKONG_DTYPE_E2M1 |
-           nk_ue8m0_k * NUMKONG_DTYPE_UE8M0 | nk_ue4m3_k * NUMKONG_DTYPE_UE4M3;
-}
+NUMKONG_API int nk_dtype_compiled(nk_dtype_t dtype) { return nk_dtype_compiled_(dtype); }
 
 /** @copydoc nk_configure_thread_cpu */
 NUMKONG_API nk_status_t nk_configure_thread_cpu(nk_capability_t capabilities) {

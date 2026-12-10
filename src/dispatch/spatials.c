@@ -3617,7 +3617,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_e2m1_best(nk_e2m1x2_t const *a, void 
 
 static nk_capability_kernels_t const *nk_angulars_packed_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -3709,7 +3709,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_best(nk_nvfp4_cref_t const *a, 
 
 static nk_capability_kernels_t const *nk_angulars_packed_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -3789,7 +3789,7 @@ static nk_capability_kernels_t const *nk_angulars_packed_mxfp4_capabilities(void
 }
 static nk_capability_kernels_t const *nk_angulars_packed_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -3873,7 +3873,7 @@ static nk_capability_kernels_t const *nk_angulars_packed_mxfp8e4m3_capabilities(
 
 static nk_capability_kernels_t const *nk_angulars_packed_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -3934,7 +3934,7 @@ static nk_capability_kernels_t const *nk_angulars_packed_mxfp6e2m3_capabilities(
 
 static nk_capability_kernels_t const *nk_angulars_packed_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -3990,7 +3990,7 @@ static nk_capability_kernels_t const *nk_angulars_packed_mxfp6e3m2_capabilities(
 }
 static nk_capability_kernels_t const *nk_angulars_packed_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -4457,7 +4457,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_e2m1_best(nk_e2m1x2_t const *vecto
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -4552,7 +4552,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_nvfp4_best(nk_nvfp4_cref_t const *
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -4634,7 +4634,7 @@ static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp4_capabilities(v
 }
 static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -4719,7 +4719,7 @@ static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp8e4m3_capabiliti
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -4781,7 +4781,7 @@ static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp6e2m3_capabiliti
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -4838,7 +4838,7 @@ static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp6e3m2_capabiliti
 }
 static nk_capability_kernels_t const *nk_angulars_symmetric_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -5309,7 +5309,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_e2m1_best(nk_e2m1x2_t const *a, voi
 
 static nk_capability_kernels_t const *nk_euclideans_packed_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -5403,7 +5403,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_best(nk_nvfp4_cref_t const *a
 
 static nk_capability_kernels_t const *nk_euclideans_packed_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -5485,7 +5485,7 @@ static nk_capability_kernels_t const *nk_euclideans_packed_mxfp4_capabilities(vo
 }
 static nk_capability_kernels_t const *nk_euclideans_packed_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -5570,7 +5570,7 @@ static nk_capability_kernels_t const *nk_euclideans_packed_mxfp8e4m3_capabilitie
 
 static nk_capability_kernels_t const *nk_euclideans_packed_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -5632,7 +5632,7 @@ static nk_capability_kernels_t const *nk_euclideans_packed_mxfp6e2m3_capabilitie
 
 static nk_capability_kernels_t const *nk_euclideans_packed_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -5689,7 +5689,7 @@ static nk_capability_kernels_t const *nk_euclideans_packed_mxfp6e3m2_capabilitie
 }
 static nk_capability_kernels_t const *nk_euclideans_packed_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -6161,7 +6161,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_e2m1_best(nk_e2m1x2_t const *vec
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -6258,7 +6258,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_nvfp4_best(nk_nvfp4_cref_t const
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -6341,7 +6341,7 @@ static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp4_capabilities
 }
 static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -6427,7 +6427,7 @@ static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp8e4m3_capabili
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -6491,7 +6491,7 @@ static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp6e2m3_capabili
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -6549,7 +6549,7 @@ static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp6e3m2_capabili
 }
 static nk_capability_kernels_t const *nk_euclideans_symmetric_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15113,7 +15113,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_e3m2_best(nk_size_t ve
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15210,7 +15210,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_nvfp4_best(nk_size_t rows, 
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15310,7 +15310,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_nvfp4_best(nk_size_t vec
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15409,7 +15409,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_nvfp4_best(nk_size_t rows
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_nvfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_NVFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15509,7 +15509,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_nvfp4_best(nk_size_t v
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15606,7 +15606,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_mxfp4_best(nk_size_t rows, 
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15706,7 +15706,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_mxfp4_best(nk_size_t vec
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15805,7 +15805,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_mxfp4_best(nk_size_t rows
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_mxfp4_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP4,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -15905,7 +15905,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_mxfp4_best(nk_size_t v
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16004,7 +16004,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_mxfp8e4m3_best(nk_size_t ro
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16108,7 +16108,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_mxfp8e4m3_best(nk_size_t
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16210,7 +16210,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_mxfp8e4m3_best(nk_size_t 
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_mxfp8e4m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E4M3,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16316,7 +16316,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_mxfp8e4m3_best(nk_size
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16415,7 +16415,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_mxfp8e5m2_best(nk_size_t ro
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16519,7 +16519,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_mxfp8e5m2_best(nk_size_t
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16621,7 +16621,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_mxfp8e5m2_best(nk_size_t 
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_mxfp8e5m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP8E5M2,
         best_k = !kept_k                      ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED     ? 0
                  : NUMKONG_TARGET_SAPPHIREAMX ? nk_cap_sapphireamx_index_k
@@ -16727,7 +16727,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_mxfp8e5m2_best(nk_size
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -16802,7 +16802,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_mxfp6e2m3_best(nk_size_t ro
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -16880,7 +16880,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_mxfp6e2m3_best(nk_size_t
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -16957,7 +16957,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_mxfp6e2m3_best(nk_size_t 
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_mxfp6e2m3_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E2M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED  ? 0
                  : NUMKONG_TARGET_SKYLAKE  ? nk_cap_skylake_index_k
@@ -17037,7 +17037,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_mxfp6e2m3_best(nk_size
 
 static nk_capability_kernels_t const *nk_angulars_packed_workspace_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -17107,7 +17107,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_workspace_mxfp6e3m2_best(nk_size_t ro
 
 static nk_capability_kernels_t const *nk_angulars_symmetric_workspace_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -17180,7 +17180,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_mxfp6e3m2_best(nk_size_t
 
 static nk_capability_kernels_t const *nk_euclideans_packed_workspace_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k
@@ -17252,7 +17252,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_workspace_mxfp6e3m2_best(nk_size_t 
 
 static nk_capability_kernels_t const *nk_euclideans_symmetric_workspace_mxfp6e3m2_capabilities(void) {
     enum {
-        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0,
+        kept_k = NUMKONG_FAMILY_SPATIALS && NUMKONG_DTYPE_MXFP6E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
                  : NUMKONG_MULTIVERSIONED ? 0
                  : NUMKONG_TARGET_SKYLAKE ? nk_cap_skylake_index_k

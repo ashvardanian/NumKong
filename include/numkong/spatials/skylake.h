@@ -23,11 +23,10 @@ extern "C" {
 
 #if NUMKONG_TARGET_SKYLAKE // Kernels only: an empty pragma region would fail under -Werror
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 ||       \
-    NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E2M1 || (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3) || \
-    (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0) ||                    \
-    (NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) ||                    \
-    (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0) || NUMKONG_DTYPE_E3M2
+#if NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 ||      \
+    NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E2M1 || NUMKONG_DTYPE_NVFP4 || NUMKONG_DTYPE_MXFP4 || \
+    NUMKONG_DTYPE_MXFP6E2M3 || NUMKONG_DTYPE_MXFP6E3M2 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2 ||     \
+    NUMKONG_DTYPE_E3M2
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("avx2,avx512f,avx512vl,avx512bw,avx512dq,f16c,fma,bmi,bmi2"))), \
                              apply_to = function)
@@ -221,7 +220,7 @@ nk_define_cross_normalized_symmetric_(euclidean, e2m1, skylake, e2m1x2, f32, /*n
                                       nk_partial_store_b32x4_skylake_, 2)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 /*  Block-scaled distances finish in the scaled kernels' epilogue, from relative dots and norms */
 nk_define_cross_scaled_packed_(angulars, nvfp4, skylake, e2m1x2, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
@@ -248,7 +247,7 @@ nk_define_cross_scaled_symmetric_(euclideans, nvfp4, skylake, e2m1x2, nk_euclide
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
 nk_define_cross_scaled_packed_(angulars, mxfp4, skylake, e2m1x2, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                nk_load_scaled_mxfp4x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
@@ -274,7 +273,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp4, skylake, e2m1x2, nk_euclide
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_scaled_packed_(angulars, mxfp6e2m3, skylake, e2m3, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                nk_load_scaled_mxfp6e2m3x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
@@ -299,7 +298,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e2m3, skylake, e2m3, nk_eucli
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_scaled_packed_(angulars, mxfp6e3m2, skylake, e3m2, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                nk_load_scaled_mxfp6e3m2x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
@@ -324,7 +323,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp6e3m2, skylake, e3m2, nk_eucli
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_scaled_packed_(angulars, mxfp8e4m3, skylake, e4m3, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                nk_load_scaled_mxfp8e4m3x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
@@ -349,7 +348,7 @@ nk_define_cross_scaled_symmetric_(euclideans, mxfp8e4m3, skylake, e4m3, nk_eucli
                                   /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_scaled_packed_(angulars, mxfp8e5m2, skylake, e5m2, nk_dot_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                nk_load_scaled_mxfp8e5m2x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
@@ -397,11 +396,10 @@ nk_define_cross_normalized_symmetric_(euclidean, e3m2, skylake, e3m2, f32, /*nor
                                       nk_partial_store_b32x4_skylake_, 1)
 #endif
 
-#if NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 ||       \
-    NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E2M1 || (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3) || \
-    (NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E2M3 && NUMKONG_DTYPE_UE8M0) ||                    \
-    (NUMKONG_DTYPE_E3M2 && NUMKONG_DTYPE_UE8M0) || (NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0) ||                    \
-    (NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0) || NUMKONG_DTYPE_E3M2
+#if NUMKONG_DTYPE_F64 || NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 ||      \
+    NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E2M1 || NUMKONG_DTYPE_NVFP4 || NUMKONG_DTYPE_MXFP4 || \
+    NUMKONG_DTYPE_MXFP6E2M3 || NUMKONG_DTYPE_MXFP6E3M2 || NUMKONG_DTYPE_MXFP8E4M3 || NUMKONG_DTYPE_MXFP8E5M2 ||     \
+    NUMKONG_DTYPE_E3M2
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)

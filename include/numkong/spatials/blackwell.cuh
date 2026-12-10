@@ -151,23 +151,23 @@ nk_define_cross_tma_blackwell_(euclidean, u4, blackwell, u4x2, u4x2, f32, /*dept
 
 #pragma region Block Scaled Floats
 
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE4M3
+#if NUMKONG_DTYPE_NVFP4
 nk_define_cross_tma_blackwell_(angular, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_E2M1 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP4
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
 nk_define_cross_tma_blackwell_(angular, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-#if NUMKONG_DTYPE_E4M3 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E4M3
                                /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
 nk_define_cross_tma_blackwell_(angular, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 nk_define_cross_tma_blackwell_(euclidean, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-#if NUMKONG_DTYPE_E5M2 && NUMKONG_DTYPE_UE8M0
+#if NUMKONG_DTYPE_MXFP8E5M2
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
 #endif
 nk_define_cross_tma_blackwell_(angular, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
