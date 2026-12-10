@@ -109,6 +109,7 @@ The tables below follow the [benchmark methodology](../../../bench/README.md#met
 The input size is controlled by `NUMWARS_DIMS_HEIGHT`, `NUMWARS_DIMS_WIDTH`, and `NUMWARS_DIMS_DEPTH` environment variables, all set to the same value for batched distance computations over square matrices.
 Columns show throughput for 256³, 1024³, and 4096³ configurations.
 The throughput is measured in GSO/s as Giga Scalar Operations per Second, with $\text{ops} = 2 \cdot M \cdot N \cdot K$ complexity for computing $M \times N$ pairwise distances over $K$-dimensional vectors.
+On the Apple M5, the `nvfp4` rows ran for 2 to 20 seconds each rather than 20.
 
 ### Intel Xeon 6 with B300
 
@@ -1114,6 +1115,35 @@ Rows ran on one `1g.34gb` MIG slice of a B300 with 18 SMs.
 | `nk_angulars_symmetric_e2m3_sme`         |      387 gso/s, 0.01 ulp |      940 gso/s, 0.01 ulp |    1,406 gso/s, 0.01 ulp |
 | `nk_euclideans_packed_e2m3_sme`          |         470 gso/s, 0 ulp |       1,011 gso/s, 0 ulp |       1,269 gso/s, 0 ulp |
 | `nk_euclideans_symmetric_e2m3_sme`       |         345 gso/s, 0 ulp |         851 gso/s, 0 ulp |       1,393 gso/s, 0 ulp |
+| __nvfp4__                                | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
+| `nk_angulars_packed_nvfp4_serial`        |   0.459 gso/s, 0.033 ulp |   0.463 gso/s, 0.014 ulp |                        ⋯ |
+| `nk_angulars_symmetric_nvfp4_serial`     |   0.338 gso/s, 0.033 ulp |   0.340 gso/s, 0.015 ulp |                        ⋯ |
+| `nk_euclideans_packed_nvfp4_serial`      |    0.452 gso/s, 0.34 ulp |    0.459 gso/s, 0.31 ulp |                        ⋯ |
+| `nk_euclideans_symmetric_nvfp4_serial`   |    0.426 gso/s, 0.36 ulp |     0.434 gso/s, 0.3 ulp |                        ⋯ |
+| `nk_angulars_packed_nvfp4_neon`          |     116 gso/s, 0.029 ulp |     132 gso/s, 0.013 ulp |    130 gso/s, 0.0068 ulp |
+| `nk_angulars_symmetric_nvfp4_neon`       |     104 gso/s, 0.022 ulp |     118 gso/s, 0.017 ulp |    112 gso/s, 0.0078 ulp |
+| `nk_euclideans_packed_nvfp4_neon`        |         104 gso/s, 0 ulp |         128 gso/s, 0 ulp |         129 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_neon`     |        94.4 gso/s, 0 ulp |         114 gso/s, 0 ulp |         112 gso/s, 0 ulp |
+| `nk_angulars_packed_nvfp4_neonsdot`      |     216 gso/s, 0.029 ulp |     278 gso/s, 0.013 ulp |    271 gso/s, 0.0068 ulp |
+| `nk_angulars_symmetric_nvfp4_neonsdot`   |     182 gso/s, 0.022 ulp |     228 gso/s, 0.017 ulp |    212 gso/s, 0.0078 ulp |
+| `nk_euclideans_packed_nvfp4_neonsdot`    |         173 gso/s, 0 ulp |         261 gso/s, 0 ulp |         266 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_neonsdot` |         151 gso/s, 0 ulp |         218 gso/s, 0 ulp |         208 gso/s, 0 ulp |
+| `nk_angulars_packed_nvfp4_sme`           |     471 gso/s, 0.032 ulp |   1,328 gso/s, 0.018 ulp |  1,631 gso/s, 0.0081 ulp |
+| `nk_angulars_symmetric_nvfp4_sme`        |     160 gso/s, 0.037 ulp |      584 gso/s, 0.02 ulp |     754 gso/s, 0.011 ulp |
+| `nk_euclideans_packed_nvfp4_sme`         |         334 gso/s, 0 ulp |         998 gso/s, 0 ulp |       1,482 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_sme`      |         163 gso/s, 0 ulp |         523 gso/s, 0 ulp |         717 gso/s, 0 ulp |
+| `nk_angulars_packed_nvfp4_metal`         |     434 gso/s, 0.025 ulp |   1,442 gso/s, 0.011 ulp |  1,771 gso/s, 0.0061 ulp |
+| `nk_angulars_symmetric_nvfp4_metal`      |     202 gso/s, 0.021 ulp |   1,081 gso/s, 0.012 ulp |  1,612 gso/s, 0.0083 ulp |
+| `nk_euclideans_packed_nvfp4_metal`       |         439 gso/s, 0 ulp |       1,455 gso/s, 0 ulp |       1,780 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_metal`    |         204 gso/s, 0 ulp |       1,145 gso/s, 0 ulp |       1,621 gso/s, 0 ulp |
+| `nk_angulars_packed_nvfp4_apple9`        |     543 gso/s, 0.025 ulp |   1,776 gso/s, 0.011 ulp |  2,417 gso/s, 0.0061 ulp |
+| `nk_angulars_symmetric_nvfp4_apple9`     |     255 gso/s, 0.021 ulp |   1,439 gso/s, 0.012 ulp |  2,284 gso/s, 0.0083 ulp |
+| `nk_euclideans_packed_nvfp4_apple9`      |         574 gso/s, 0 ulp |       1,784 gso/s, 0 ulp |       2,420 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_apple9`   |         276 gso/s, 0 ulp |       1,456 gso/s, 0 ulp |       2,284 gso/s, 0 ulp |
+| `nk_angulars_packed_nvfp4_apple10`       |     740 gso/s, 0.025 ulp |   5,113 gso/s, 0.011 ulp |  7,199 gso/s, 0.0061 ulp |
+| `nk_angulars_symmetric_nvfp4_apple10`    |     303 gso/s, 0.021 ulp |   2,929 gso/s, 0.012 ulp |  4,992 gso/s, 0.0083 ulp |
+| `nk_euclideans_packed_nvfp4_apple10`     |         765 gso/s, 0 ulp |       5,139 gso/s, 0 ulp |       7,222 gso/s, 0 ulp |
+| `nk_euclideans_symmetric_nvfp4_apple10`  |         310 gso/s, 0 ulp |       2,934 gso/s, 0 ulp |       5,008 gso/s, 0 ulp |
 | __i8__                                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_angulars_packed_i8_serial`           |        18.3 gso/s, 0 ulp |        20.0 gso/s, 0 ulp |        20.2 gso/s, 0 ulp |
 | `nk_angulars_symmetric_i8_serial`        |        13.5 gso/s, 0 ulp |        13.9 gso/s, 0 ulp |        14.8 gso/s, 0 ulp |

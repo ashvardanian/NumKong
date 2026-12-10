@@ -230,9 +230,23 @@ NUMKONG_INLINE void nk_cross_scale_results_serial_(nk_f32_t *results, nk_size_t 
         for (nk_size_t index = 0; index != count; ++index) results[index] *= factor;
 }
 
-/** Rebased MX scales lie in 2^(31 − spread) … 2³¹; a row and a column may span 156 binades
- *  together while every block product, E5M2's 2⁻³² granules included, stays a normal F32. */
+/** Rebased MX scales lie in 2^(31 − spread) … 2³¹, one byte each as <tt>code − base</tt> in [2,
+ *  158]; lines spreading past 156 binades keep raw scale bytes and take the exact path. */
 enum { nk_cross_scaled_headroom_k = 31, nk_cross_scaled_spread_k = 156 };
+
+/** The modes of a packed line: scale bytes rebased by its base, or raw for lines past the
+ *  encoding window, whose every cell takes the exact path. */
+enum { nk_cross_line_rebased_k = 0, nk_cross_line_raw_k = 1 };
+
+/** The metadata of one packed line of a block-scaled pack, 8 bytes beside its scales: its squared
+ *  norm relative to four to the power of @c base, the rebasing exponent its scale bytes carry, zero
+ *  for raw lines, and the spread of its finite scales. */
+typedef struct nk_cross_line_t {
+    nk_f32_t norm;
+    nk_i16_t base;
+    nk_u8_t spread;
+    nk_u8_t mode;
+} nk_cross_line_t;
 
 /** The rebasing exponent of @p blocks UE8M0 scales: their largest finite exponent less the
  *  headroom; @p spread receives their spread. Zero for rows of only 0 and 0xFF codes; NVFP4 rows
@@ -251,12 +265,26 @@ NUMKONG_INLINE nk_i32_t nk_cross_scaled_base_serial_(nk_u8_t const *scales, nk_s
     return high - 127 - nk_cross_scaled_headroom_k;
 }
 
-/** Whether rows and columns spreading @p row_spread and @p column_spread binades leave the rebased
- *  window: their products past the sum, and @p normalized norms past twice the larger, as a norm
- *  squares one side's scales. */
-NUMKONG_INLINE int nk_cross_scaled_exceeds_serial_(nk_i32_t row_spread, nk_i32_t column_spread, int normalized) {
+/** The widest row-plus-column spread a block-flush kernel keeps for block-scaled @p format:
+ *  188 − 2f binades for elements of smallest step 2^−f (FP4 186, E2M3 182, E3M2 180, E4M3 170,
+ *  E5M2 156), so every block product stays a normal F32 under the headroom. */
+NUMKONG_INLINE nk_i32_t nk_cross_scaled_window_serial_(nk_block_scaled_format_t format) NUMKONG_STREAMABLE_ {
+    nk_dtype_t const element = format.element_dtype;
+    nk_i32_t const step = element == nk_e2m1_k   ? 1
+                          : element == nk_e2m3_k ? 3
+                          : element == nk_e3m2_k ? 4
+                          : element == nk_e4m3_k ? 9
+                                                 : 16;
+    return 188 - 2 * step;
+}
+
+/** Whether rows and columns spreading @p row_spread and @p column_spread binades leave a kernel's
+ *  @p window: their products past it, @p normalized norms past it at twice the larger, as a norm
+ *  squares one side's scales, or either line past the encoding window with raw scale bytes. */
+NUMKONG_INLINE int nk_cross_scaled_exceeds_serial_(nk_i32_t row_spread, nk_i32_t column_spread, int normalized,
+                                                   nk_i32_t window) {
     nk_i32_t const larger = row_spread > column_spread ? row_spread : column_spread;
-    return (normalized ? 2 * larger : row_spread + column_spread) > nk_cross_scaled_spread_k;
+    return (normalized ? 2 * larger : row_spread + column_spread) > window || larger > nk_cross_scaled_spread_k;
 }
 
 /** One UE8M0 scale relative to @p base: 2^(code − 127 − base), 0x00 to zero, 0xFF to a NaN. Codes
@@ -396,6 +424,91 @@ NUMKONG_INLINE void nk_cross_pack_scales_ue8m0_f32_serial_(nk_u8_t const *source
     }
 }
 
+/** Reads the metadata of @p count packed lines into their @p spreads, @p bases, @p exponents and
+ *  @p norms, the last two with the tensor @p factor's half power and mantissa applied, and returns
+ *  the largest spread. */
+NUMKONG_INLINE nk_i32_t nk_cross_lines_read_serial_(nk_cross_line_t const *lines, nk_size_t count,
+                                                    nk_cross_tensor_factor_t factor, nk_i32_t *spreads, nk_i32_t *bases,
+                                                    nk_i32_t *exponents, nk_f32_t *norms) {
+    nk_i32_t spread_max = 0;
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_cross_line_t const line = lines[index];
+        spreads[index] = line.spread, bases[index] = line.base;
+        exponents[index] = line.base + factor.exponent / 2, norms[index] = line.norm * factor.mantissa;
+        spread_max = line.spread > spread_max ? line.spread : spread_max;
+    }
+    return spread_max;
+}
+
+/** Scans the UE8M0 scales of @p count lines, @p stride bytes apart and @p blocks long, into their
+ *  @p bases, zero for raw lines past the encoding window or unless @p rebased, their @p spreads,
+ *  and @p exponents with the tensor @p factor's half power; returns the largest spread. */
+NUMKONG_INLINE nk_i32_t nk_cross_lines_scan_serial_(nk_u8_t const *scales, nk_size_t stride, nk_size_t blocks,
+                                                    int rebased, nk_size_t count, nk_cross_tensor_factor_t factor,
+                                                    nk_i32_t *bases, nk_i32_t *spreads, nk_i32_t *exponents) {
+    nk_i32_t spread_max = 0;
+    for (nk_size_t index = 0; index != count; ++index) {
+        nk_i32_t spread = 0;
+        nk_i32_t const base = rebased ? nk_cross_scaled_base_serial_(scales + index * stride, blocks, &spread) : 0;
+        bases[index] = spread > nk_cross_scaled_spread_k ? 0 : base, spreads[index] = spread;
+        exponents[index] = bases[index] + factor.exponent / 2;
+        spread_max = spread > spread_max ? spread : spread_max;
+    }
+    return spread_max;
+}
+
+/** Decodes @p count one-byte scales at @p codes, a multiple of 16, into the F32 slots ending at
+ *  @p end, last block first, as @c nk_f32_staged_scale_ reads them; UE8M0 codes are rebased by
+ *  @p base first, 0x00 and 0xFF kept. */
+NUMKONG_INLINE void nk_cross_scales_to_f32_serial_(nk_block_scaled_format_t format, nk_u8_t const *codes,
+                                                   nk_size_t count, nk_i32_t base, nk_u8_t *end) {
+    nk_f32_t *scales = (nk_f32_t *)end;
+    for (nk_size_t block = 0; block != count; ++block) {
+        nk_u8_t const code = codes[block];
+        nk_u8_t const rebased = code == 0 || code == 0xFF ? code : (nk_u8_t)(code - base);
+        if (format.scale_dtype == nk_ue4m3_k) nk_ue4m3_to_f32_serial_(&code, scales - 1 - block);
+        else nk_ue8m0_to_f32_serial_(&rebased, scales - 1 - block);
+    }
+}
+
+/** Prepares @p count squared norms once per line for scaled kernels with @c prepare_norms, whose
+ *  finishers read prepared lines, such as @c nk_angular_f32x4_from_prepared_serial_: each becomes
+ *  its inverse square root, a zero norm infinity, and a NaN stays a NaN. */
+NUMKONG_INLINE void nk_cross_norms_prepare_serial_(nk_f32_t *norms, nk_size_t count) {
+    for (nk_size_t index = 0; index != count; ++index)
+        norms[index] = norms[index] == 0 ? NUMKONG_F32_INF : nk_rsqrt_f32_serial_(norms[index]);
+}
+
+/** Stages @p rows one-byte scale rows of @p blocks blocks, @p source_stride apart, as the scaled
+ *  kernels' stage helper does, copying their F32 scales from blocks @p first on of @p table rows,
+ *  @p table_blocks long, instead of decoding them; @p first is a multiple of 4, so either decoder's
+ *  layout copies whole. */
+NUMKONG_INLINE nk_u8_t const *nk_cross_stage_scales_tabled_serial_(nk_u8_t const *source, nk_size_t source_stride,
+                                                                   nk_size_t blocks, nk_size_t rows,
+                                                                   nk_f32_t const *table, nk_size_t table_blocks,
+                                                                   nk_size_t first, nk_u8_t *staged,
+                                                                   nk_size_t *staged_stride) {
+    nk_size_t const stride = nk_size_round_up_to_multiple_(blocks * 5, 4);
+    *staged_stride = stride;
+    for (nk_size_t row = 0; row != rows; ++row) {
+        nk_u8_t *bytes = staged + row * stride + blocks * 4;
+        nk_f32_t const *row_end = table + (row + 1) * table_blocks;
+        nk_copy_bytes_(bytes - blocks * 4, row_end - first - blocks, blocks * 4);
+        nk_copy_bytes_(bytes, source + row * source_stride, blocks);
+    }
+    return staged + blocks * 4;
+}
+
+/** Writes @p blocks UE8M0 scales rebased to the line @p base, one byte each: zero stays 0, 0xFF
+ *  stays 0xFF, and raw lines pass base 0. The rest of the @p stride-byte row stays zero. */
+NUMKONG_INLINE void nk_cross_pack_scales_ue8m0_rebased_serial_(nk_u8_t const *source, nk_size_t blocks,
+                                                               nk_u8_t *destination, nk_size_t stride, nk_i32_t base) {
+    for (nk_size_t block = 0; block != stride; ++block) {
+        nk_u8_t const code = block < blocks ? source[block] : 0;
+        destination[block] = code == 0 || code == 0xFF ? code : (nk_u8_t)(code - base);
+    }
+}
+
 /**
  *  @brief Generates the exact path of one block-scaled dtype over one layout of B.
  *
@@ -415,6 +528,9 @@ NUMKONG_INLINE void nk_cross_pack_scales_ue8m0_f32_serial_(nk_u8_t const *source
     NUMKONG_INLINE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_##input_type_name##_##isa_suffix##_(                 \
         nk_u8_t const *a_row, nk_u8_t const *a_scales, nk_u8_t const *b_row, nk_u8_t const *b_scales, nk_size_t depth, \
         nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) NUMKONG_STREAMABLE_ {                              \
+        nk_dtype_t const element_dtype = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).element_dtype;      \
+        /* E2M1, E2M3 and E3M2 block sums hold under 2²⁴ of their products' granule */                                 \
+        int const compensated = element_dtype == nk_e4m3_k || element_dtype == nk_e5m2_k;                              \
         nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
         for (nk_size_t block = 0; block * (block_size) < depth; ++block) {                                             \
             /* TwoSum keeps what each sum of exact products sheds, so cancelling blocks give zero */                   \
@@ -424,7 +540,7 @@ NUMKONG_INLINE void nk_cross_pack_scales_ue8m0_f32_serial_(nk_u8_t const *source
                 nk_f32_t const products[3] = {a_value * b_value, a_value * a_value, b_value * b_value};                \
                 for (nk_size_t term = 0; term != 3; ++term) {                                                          \
                     nk_f32_t const sum = sums[term] + products[term], split = sum - sums[term];                        \
-                    errors[term] += (sums[term] - (sum - split)) + (products[term] - split);                           \
+                    if (compensated) errors[term] += (sums[term] - (sum - split)) + (products[term] - split);          \
                     sums[term] = sum;                                                                                  \
                 }                                                                                                      \
             }                                                                                                          \
@@ -463,82 +579,160 @@ nk_define_cross_scaled_exact_(mxfp8e4m3, serial, nk_e4m3_load_f32_serial_, nk_e4
 nk_define_cross_scaled_exact_(mxfp8e5m2, serial, nk_e5m2_load_f32_serial_, nk_e5m2_load_f32_serial_,
                               nk_ue8m0_split_serial_, /*block_size=*/32)
 
-/** Generates the serial packed and symmetric block-scaled entries of @p api_name, every
- *  output from the wide sums of @c nk_cross_scaled_exact_wide_<type>_serial_ through
- *  @p wide_metric_fn, shaped like @c nk_dot_from_wide_f32_serial_; packs keep raw codes and raw
- *  scale rows in @c nk_define_cross_pack_ layout, and symmetric outputs fill each row from its
- *  diagonal to the last column. */
-#define nk_define_cross_scaled_serial_(api_name, input_type_name, wide_metric_fn)                                      \
-    NUMKONG_API nk_status_t nk_##api_name##_packed_workspace_##input_type_name##_serial(                               \
-        nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {           \
-        nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);                                  \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
-        return nk_success_k;                                                                                           \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##api_name##_symmetric_workspace_##input_type_name##_serial(                            \
-        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
-        nk_stream_t stream) {                                                                                          \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
-        return nk_success_k;                                                                                           \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##api_name##_packed_##input_type_name##_serial(                                         \
-        nk_##input_type_name##_cref_t const *a, void const *b_packed, nk_f32_t *c, nk_size_t rows, nk_size_t columns,  \
-        nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,           \
-        nk_stream_t stream) {                                                                                          \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
-        nk_assert_(stream == NUMKONG_NULL);                                                                            \
-        nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;             \
-        nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_##input_type_name##_k, a, a_stride);         \
-        nk_u8_t const *b_values = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);                 \
-        nk_u8_t const *b_scales = nk_cross_packed_scales_serial_(b_packed, 1, 0);                                      \
-        nk_f32_t const a_tensor_scale = nk_cross_tensor_scale_serial_(a_unpacked.tensor_scale);                        \
-        nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(a_tensor_scale, header->tensor_scale);  \
-        nk_cross_tensor_factor_t const a_factor = nk_cross_tensor_factor_serial_(a_tensor_scale, a_tensor_scale);      \
-        nk_cross_tensor_factor_t const b_factor = nk_cross_tensor_factor_serial_(header->tensor_scale,                 \
-                                                                                 header->tensor_scale);                \
-        for (nk_size_t row = 0; row < rows; ++row) {                                                                   \
-            nk_u8_t const *a_row = (nk_u8_t const *)a_unpacked.elements + row * a_stride;                              \
-            nk_u8_t const *a_scales = a_unpacked.scales + row * a_unpacked.scales_stride;                              \
-            nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);                                           \
-            for (nk_size_t column = 0; column < columns; ++column) {                                                   \
-                nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                  \
-                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_##input_type_name##_serial_(                \
-                    a_row, a_scales, b_values + column * header->depth_padded_values,                                  \
-                    b_scales + column * header->scales_stride, depth, &a_sumsq, &b_sumsq);                             \
-                c_row[column] = wide_metric_fn(nk_cross_wide_times_serial_(dot, factor),                               \
-                                               nk_cross_wide_times_serial_(a_sumsq, a_factor),                         \
-                                               nk_cross_wide_times_serial_(b_sumsq, b_factor));                        \
-            }                                                                                                          \
-        }                                                                                                              \
-        return nk_success_k;                                                                                           \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_##api_name##_symmetric_##input_type_name##_serial(                                      \
-        nk_##input_type_name##_cref_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,       \
-        nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end, void *workspace,          \
-        nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
-        nk_assert_(stream == NUMKONG_NULL);                                                                            \
-        nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors, stride);       \
-        nk_f32_t const tensor_scale = nk_cross_tensor_scale_serial_(unpacked.tensor_scale);                            \
-        nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(tensor_scale, tensor_scale);            \
-        rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
-        for (nk_size_t row = rows_begin; row < rows_end; ++row) {                                                      \
-            nk_u8_t const *row_codes = (nk_u8_t const *)unpacked.elements + row * stride;                              \
-            nk_u8_t const *row_scales = unpacked.scales + row * unpacked.scales_stride;                                \
-            nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);                            \
-            for (nk_size_t column = row; column < vector_count; ++column) {                                            \
-                nk_cross_wide_sum_t row_sumsq, column_sumsq;                                                           \
-                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_##input_type_name##_serial_(                \
-                    row_codes, row_scales, (nk_u8_t const *)unpacked.elements + column * stride,                       \
-                    unpacked.scales + column * unpacked.scales_stride, depth, &row_sumsq, &column_sumsq);              \
-                result_row[column] = wide_metric_fn(nk_cross_wide_times_serial_(dot, factor),                          \
-                                                    nk_cross_wide_times_serial_(row_sumsq, factor),                    \
-                                                    nk_cross_wide_times_serial_(column_sumsq, factor));                \
-            }                                                                                                          \
-        }                                                                                                              \
-        return nk_success_k;                                                                                           \
+/*  Serial block-scaled packs and panels keep raw codes and one scale byte per block: UE4M3 raw,
+ *  UE8M0 rebased to the line. Loaders decode one 16-value step into exact F32 once, which a 4×4
+ *  tile reuses across 4 partners. */
+
+/** 16 decoded values of one step, and their block's scale. */
+typedef struct nk_dot_scaled_f32x16_operand_serial_t {
+    nk_b512_vec_t values;
+    nk_f32_t scale;
+} nk_dot_scaled_f32x16_operand_serial_t;
+
+/** Exact step partials times exact scale products, summed in F32 relative to the bases. */
+typedef struct nk_dot_scaled_f32_state_serial_t {
+    nk_f32_t sum;
+} nk_dot_scaled_f32_state_serial_t;
+
+/** Starts a sum at @p seed, the raw partial an earlier depth chunk stored. */
+NUMKONG_INLINE void nk_dot_scaled_f32_init_serial_(nk_dot_scaled_f32_state_serial_t *state, nk_f32_t seed) {
+    state->sum = seed;
+}
+
+NUMKONG_INLINE void nk_dot_scaled_f32_reduce_serial_(                                                 //
+    nk_dot_scaled_f32_state_serial_t const *state_a, nk_dot_scaled_f32_state_serial_t const *state_b, //
+    nk_dot_scaled_f32_state_serial_t const *state_c, nk_dot_scaled_f32_state_serial_t const *state_d, //
+    nk_b128_vec_t *result) {
+    result->f32s[0] = state_a->sum, result->f32s[1] = state_b->sum;
+    result->f32s[2] = state_c->sum, result->f32s[3] = state_d->sum;
+}
+
+/*  Loaders of one 16-value step of a pack or panel, @p offset in dims: codes decoded once into
+ *  exact F32, and the block's scale as the kernels staged it. */
+
+NUMKONG_INLINE void nk_load_scaled_nvfp4x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                    nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e2m1_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 16);
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp4x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                    nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e2m1_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 32);
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp6e2m3x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                        nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e2m3_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 32);
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp6e3m2x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                        nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e3m2_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 32);
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp8e4m3x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                        nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e4m3_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 32);
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp8e5m2x16_serial_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                        nk_dot_scaled_f32x16_operand_serial_t *operand) {
+    for (nk_size_t index = 0; index != 16; ++index)
+        operand->values.f32s[index] = nk_e5m2_load_f32_serial_((nk_u8_t const *)values, offset + index);
+    operand->scale = nk_f32_staged_scale_(scales, offset / 32);
+}
+
+/** Exact products summed in F32: exactly for E2M1, E2M3 and E3M2, whose block sums stay under 2²⁴
+ *  of their products' step; each scale product is exact too, so one rounding per step. NaNs and
+ *  infinities propagate, and a zero scale turns them into NaN. */
+NUMKONG_INLINE void nk_dot_scaled_f32x16_update_serial_(nk_dot_scaled_f32_state_serial_t *state,
+                                                        nk_dot_scaled_f32x16_operand_serial_t a,
+                                                        nk_dot_scaled_f32x16_operand_serial_t b) {
+    nk_f32_t const *a_values = a.values.f32s, *b_values = b.values.f32s;
+    nk_f32_t sum0 = a_values[0] * b_values[0], sum1 = a_values[1] * b_values[1];
+    nk_f32_t sum2 = a_values[2] * b_values[2], sum3 = a_values[3] * b_values[3];
+    sum0 += a_values[4] * b_values[4], sum1 += a_values[5] * b_values[5];
+    sum2 += a_values[6] * b_values[6], sum3 += a_values[7] * b_values[7];
+    sum0 += a_values[8] * b_values[8], sum1 += a_values[9] * b_values[9];
+    sum2 += a_values[10] * b_values[10], sum3 += a_values[11] * b_values[11];
+    sum0 += a_values[12] * b_values[12], sum1 += a_values[13] * b_values[13];
+    sum2 += a_values[14] * b_values[14], sum3 += a_values[15] * b_values[15];
+    state->sum += ((sum0 + sum1) + (sum2 + sum3)) * (a.scale * b.scale);
+}
+
+/*  Finishers of four relative sums, shaped like @c nk_dot_f32x4_from_relative_neon_: lane i's dot
+ *  is values[i] · mantissa · 2^(row_exponent + column_exponents[i]), and its squared norms are
+ *  row_norm · 4^row_exponent and column_norms[i] · 4^column_exponents[i]. */
+
+NUMKONG_INLINE void nk_dot_f32x4_from_relative_serial_(nk_b128_vec_t *values, nk_f32_t mantissa, nk_i32_t row_exponent,
+                                                       nk_i32_t const *column_exponents, nk_f32_t row_norm,
+                                                       nk_f32_t const *column_norms) {
+    nk_unused_(row_norm), nk_unused_(column_norms);
+    for (nk_size_t lane = 0; lane != 4; ++lane)
+        values->f32s[lane] = nk_scale_f32_serial_(values->f32s[lane] * mantissa, row_exponent + column_exponents[lane]);
+}
+
+/** Angular distances from relative dots and prepared lines, the inverse square roots of their
+ *  squared norms, whose exponents cancel: 0 for two zero vectors, 1 for a zero dot, else one fused
+ *  step per cell, clamped at zero; NaNs propagate. */
+NUMKONG_INLINE void nk_angular_f32x4_from_prepared_serial_(nk_b128_vec_t *values, nk_f32_t mantissa,
+                                                           nk_i32_t row_exponent, nk_i32_t const *column_exponents,
+                                                           nk_f32_t row_inverse, nk_f32_t const *column_inverses) {
+    nk_unused_(row_exponent), nk_unused_(column_exponents);
+    nk_f32_t const row_factor = mantissa * row_inverse;
+    nk_f32_t const empty = row_inverse == NUMKONG_F32_INF ? 0 : 1;
+    for (nk_size_t lane = 0; lane != 4; ++lane) {
+        nk_f32_t const dot = values->f32s[lane];
+        nk_f32_t const angular = 1 - dot * row_factor * column_inverses[lane];
+        nk_f32_t const zero_dot = column_inverses[lane] == NUMKONG_F32_INF ? empty : 1;
+        values->f32s[lane] = dot == 0 ? zero_dot : angular < 0 ? 0 : angular;
     }
+}
+
+/** A squared norm as a mantissa in [1, 4) times four to the power of @p halves; zeros, NaNs and
+ *  infinities stay themselves at zero halves. */
+NUMKONG_INLINE nk_f32_t nk_f32_split_square_serial_(nk_f32_t square, nk_i32_t *halves) {
+    nk_i32_t exponent;
+    nk_f32_t const mantissa = nk_split_f32_serial_(square, &exponent);
+    *halves = exponent >> 1;
+    return exponent & 1 ? mantissa * 2 : mantissa;
+}
+
+/** Euclidean distances from dots over the leading squared norm's even power of two, clamped at
+ *  zero, with the root scaled back by half that power, as @c nk_euclidean_f32x4_from_relative_neon_
+ *  finishes them; a vector against itself gives zero, and NaNs propagate. */
+NUMKONG_INLINE void nk_euclidean_f32x4_from_relative_serial_(nk_b128_vec_t *values, nk_f32_t mantissa,
+                                                             nk_i32_t row_exponent, nk_i32_t const *column_exponents,
+                                                             nk_f32_t row_norm, nk_f32_t const *column_norms) {
+    nk_i32_t row_halves;
+    nk_f32_t const row_mantissa = nk_f32_split_square_serial_(row_norm, &row_halves);
+    nk_i32_t const row_power = row_norm == 0 ? -(1 << 20) : 2 * (row_exponent + row_halves);
+    for (nk_size_t lane = 0; lane != 4; ++lane) {
+        nk_i32_t column_halves;
+        nk_f32_t const column_mantissa = nk_f32_split_square_serial_(column_norms[lane], &column_halves);
+        nk_i32_t const column_power = column_norms[lane] == 0 ? -(1 << 20)
+                                                              : 2 * (column_exponents[lane] + column_halves);
+        nk_i32_t const top = row_power > column_power ? row_power : column_power;
+        nk_i32_t const mean_shift = ((row_power + column_power) >> 1) - top;
+        nk_f32_t const row_term = nk_scale_f32_serial_(row_mantissa, row_power - top);
+        nk_f32_t const column_term = nk_scale_f32_serial_(column_mantissa, column_power - top);
+        nk_f32_t const dot_term = nk_scale_f32_serial_(values->f32s[lane] * (2 * mantissa),
+                                                       mean_shift - row_halves - column_halves);
+        nk_f32_t squares = row_term + column_term - dot_term;
+        squares = squares != squares ? squares : squares > 0 ? squares : 0;
+        values->f32s[lane] = nk_scale_f32_serial_(nk_sqrt_f32_serial_(squares), top >> 1);
+    }
+}
 
 /*  Norm helpers that @c nk_define_cross_pack_ uses to append per-column norms to packed buffers.
  *  Each computes the norm, sum-of-squares or popcount, of a row whose values sit @p stride bytes
@@ -706,7 +900,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         *bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                        \
                  column_count * depth_values_padded * sizeof(nk_##packed_value_type##_t) +                        \
                  column_count * nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) * (scale_bytes) + \
-                 column_count * sizeof(nk_##norm_value_type##_t);                                                 \
+                 column_count * (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size             \
+                                     ? sizeof(nk_cross_line_t)                                                    \
+                                     : sizeof(nk_##norm_value_type##_t));                                         \
         return nk_success_k;                                                                                      \
     }
 
@@ -732,11 +928,10 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
 
 /** Stores in @p norm the squared norm of row @p row_index of @p operand: through @p compute_norm_fn
  *  for plain dtypes, and for block-scaled ones through it block by block, each block times its
- *  squared scale, in a wide F32 sum rounded once relative to four to the power of the row's
- *  @c nk_cross_scaled_base_serial_ and without the tensor scale, as rebased kernels pair it with
- *  their relative dots. */
+ *  squared scale, in a wide F32 sum rounded once relative to four to the power of the row's @p base
+ *  and without the tensor scale, as rebased kernels pair it with their relative dots. */
 #define nk_cross_row_norm_(norm, norm_value_type, compute_norm_fn, input_type_name, row, depth, dimensions_per_value,  \
-                           operand, row_index)                                                                         \
+                           operand, row_index, base)                                                                   \
     do {                                                                                                               \
         nk_block_scaled_format_t const norm_format = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k);        \
         nk_cross_wide_sum_t norm_sum = {0, 0};                                                                         \
@@ -752,14 +947,8 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 sizeof(*(row)));                                                                                       \
             nk_cross_wide_add_serial_(&norm_sum, norm_block_sumsq * norm_mantissa * norm_mantissa, 2 * norm_exponent); \
         }                                                                                                              \
-        if (norm_format.block_size) {                                                                                  \
-            nk_i32_t norm_base = 0, norm_spread;                                                                       \
-            if (norm_format.scale_dtype == nk_ue8m0_k)                                                                 \
-                norm_base = nk_cross_scaled_base_serial_(                                                              \
-                    (operand).scales + (row_index) * (operand).scales_stride,                                          \
-                    nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, (depth)), &norm_spread);                   \
-            norm = (nk_##norm_value_type##_t)nk_scale_f32_serial_(norm_sum.sum, norm_sum.exponent - 2 * norm_base);    \
-        }                                                                                                              \
+        if (norm_format.block_size)                                                                                    \
+            norm = (nk_##norm_value_type##_t)nk_scale_f32_serial_(norm_sum.sum, norm_sum.exponent - 2 * (base));       \
         else norm = compute_norm_fn(row, depth, sizeof(*(row)));                                                       \
     } while (0)
 
@@ -858,14 +1047,25 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 (nk_##input_value_type##_t const *)((char const *)b_unpacked.elements + column_index * b_stride);      \
             nk_u8_t const *source_scales = blocks ? b_unpacked.scales + column_index * b_unpacked.scales_stride        \
                                                   : b_unpacked.scales;                                                 \
-            nk_i32_t base = 0, spread;                                                                                 \
+            nk_i32_t base = 0, spread = 0;                                                                             \
             if (format.scale_dtype == nk_ue8m0_k) base = nk_cross_scaled_base_serial_(source_scales, blocks, &spread); \
+            if (spread > nk_cross_scaled_spread_k) base = 0;                                                           \
             nk_##api_name##_pack_rows_##input_type_name##_##isa_suffix##_(                                             \
                 b_unpacked, b_stride, column_index, column_index + 1, 0, depth, &base,                                 \
                 packed + column_index * depth_values_padded, depth_values_padded,                                      \
                 scales + column_index * scales_stride, scales_stride);                                                 \
-            nk_cross_row_norm_(norms[column_index], norm_value_type, compute_norm_fn, input_type_name, source_row,     \
-                               depth, dimensions_per_value, b_unpacked, column_index);                                 \
+            if (blocks) {                                                                                              \
+                nk_cross_line_t line;                                                                                  \
+                nk_cross_row_norm_(line.norm, f32, compute_norm_fn, input_type_name, source_row, depth,                \
+                                   dimensions_per_value, b_unpacked, column_index, base);                              \
+                line.base = (nk_i16_t)base, line.spread = (nk_u8_t)spread;                                             \
+                line.mode = spread > nk_cross_scaled_spread_k ? nk_cross_line_raw_k : nk_cross_line_rebased_k;         \
+                nk_cross_line_t *lines = (nk_cross_line_t *)norms;                                                     \
+                lines[column_index] = line;                                                                            \
+            }                                                                                                          \
+            else                                                                                                       \
+                nk_cross_row_norm_(norms[column_index], norm_value_type, compute_norm_fn, input_type_name, source_row, \
+                                   depth, dimensions_per_value, b_unpacked, column_index, 0);                          \
         }                                                                                                              \
         return nk_success_k;                                                                                           \
     }
@@ -3072,21 +3272,67 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  @param[in] exact_fn The @c nk_define_cross_scaled_exact_ wide dot of the dtype over the
  *      element layout of the pack.
  *  @param[in] wide_metric_fn Metric from wide sums, shaped like @c nk_dot_from_wide_f32_serial_.
+ *  @param[in] scales_to_f32_fn The decoder of staged one-byte scales, in the layout @p load_fn
+ *      reads, shaped like @c nk_cross_scales_to_f32_serial_.
  *  @param[in] normalized 1 when @p metric_fn reads norms, which square one side's scales: a row
  *      or a column then takes the exact path once its own spread passes half the window.
+ *  @param[in] prepare_norms 1 when @p metric_fn reads prepared lines, the inverse square roots of
+ *      the norms that @c nk_cross_norms_prepare_serial_ leaves.
  *  @param[in] scale_bytes Bytes per block of a pack scale row, the same as the pack size takes.
  *  @param[in] register_rows Rows per register tile.
  *  @param[in] register_columns Columns per register tile, a multiple of 4.
  */
-#define nk_define_cross_scaled_packed_(api_name, input_type_name, isa_suffix, packed_value_type, operand_type,         \
-                                       state_type, init_fn, load_fn, update_fn, reduce_fn, metric_fn, exact_fn,        \
-                                       wide_metric_fn, normalized, depth_simd_dimensions, dimensions_per_value,        \
-                                       scale_bytes, register_rows, register_columns)                                   \
+#define nk_define_cross_scaled_packed_(                                                                                \
+    api_name, input_type_name, isa_suffix, packed_value_type, operand_type, state_type, init_fn, load_fn, update_fn,   \
+    reduce_fn, metric_fn, exact_fn, wide_metric_fn, scales_to_f32_fn, normalized, prepare_norms,                       \
+    depth_simd_dimensions, dimensions_per_value, scale_bytes, register_rows, register_columns)                         \
+    /* Stages rows scale rows of blocks blocks, a multiple of 16 and source_stride apart, into                         \
+     * staged, returning where loaders find them, staged_stride apart: each row keeps its scale                        \
+     * bytes there and their F32 decodes right before them. */                                                         \
+    NUMKONG_INLINE nk_u8_t const *nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(                    \
+        nk_u8_t const *source, nk_size_t source_stride, nk_size_t blocks, nk_size_t rows, nk_u8_t *staged,             \
+        nk_size_t *staged_stride) {                                                                                    \
+        nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k);             \
+        nk_size_t const stride = nk_size_round_up_to_multiple_(blocks * (4 + (scale_bytes)), 4);                       \
+        *staged_stride = stride;                                                                                       \
+        for (nk_size_t row = 0; row != rows; ++row) {                                                                  \
+            nk_u8_t *bytes = staged + row * stride + blocks * 4;                                                       \
+            scales_to_f32_fn(format, source + row * source_stride, blocks, 0, bytes);                                  \
+            nk_copy_bytes_(bytes, source + row * source_stride, blocks * (scale_bytes));                               \
+        }                                                                                                              \
+        return staged + blocks * 4;                                                                                    \
+    }                                                                                                                  \
+    /* Decodes the scales of count lines, stride bytes apart and blocks long, each rebased by its                      \
+     * line's base as packs rebase them, into table rows of table_blocks F32 slots, a multiple of                      \
+     * 16, each row's decodes ending at its end, zero past blocks. */                                                  \
+    NUMKONG_INLINE void nk_##api_name##_scaled_table_##input_type_name##_##isa_suffix##_(                              \
+        nk_u8_t const *scales, nk_size_t stride, nk_size_t blocks, nk_size_t count, nk_size_t table_blocks,            \
+        nk_f32_t *table) {                                                                                             \
+        nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k);             \
+        for (nk_size_t line = 0; line != count; ++line) {                                                              \
+            nk_u8_t const *codes = scales + line * stride;                                                             \
+            nk_i32_t spread = 0, base = 0;                                                                             \
+            if (format.scale_dtype == nk_ue8m0_k) base = nk_cross_scaled_base_serial_(codes, blocks, &spread);         \
+            if (spread > nk_cross_scaled_spread_k) base = 0;                                                           \
+            nk_u8_t *row_end = (nk_u8_t *)(table + (line + 1) * table_blocks);                                         \
+            for (nk_size_t block = 0; block != table_blocks; block += 16) {                                            \
+                nk_u8_t tail[16] = {0};                                                                                \
+                nk_size_t const left = block < blocks ? blocks - block : 0;                                            \
+                if (left < 16) nk_copy_bytes_(tail, codes + block, left);                                              \
+                scales_to_f32_fn(format, left < 16 ? tail : codes + block, 16, base, row_end - 4 * block);             \
+            }                                                                                                          \
+        }                                                                                                              \
+    }                                                                                                                  \
     /* Adds to norms[r] the products of panel rows r < rows with themselves over depth dims, the                       \
      * relative squared norms the tiles reproduce on a diagonal. */                                                    \
     NUMKONG_INLINE void nk_##api_name##_scaled_norms_##input_type_name##_##isa_suffix##_(                              \
         nk_##packed_value_type##_t const *values, nk_u8_t const *scales, nk_size_t values_stride,                      \
         nk_size_t scales_stride, nk_size_t rows, nk_size_t depth, nk_f32_t *norms) {                                   \
+        nk_align_(64) nk_u8_t staged[32 * (2048 / 16 * (4 + (scale_bytes)) + 4)];                                      \
+        nk_size_t staged_stride;                                                                                       \
+        scales = nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(                                     \
+            scales, scales_stride, scales_stride / (scale_bytes), rows, staged, &staged_stride);                       \
+        scales_stride = staged_stride;                                                                                 \
         for (nk_size_t row = 0; row < rows; row += 4) {                                                                \
             state_type states[4];                                                                                      \
             for (nk_size_t r = 0; r != 4; ++r) init_fn(&states[r], row + r < rows ? norms[row + r] : 0);               \
@@ -3157,22 +3403,51 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 }                                                                                                      \
             }                                                                                                          \
     }                                                                                                                  \
+    /* Overwrites the outputs of rows [row_first, row_first + rows) of A against packed columns                        \
+     * [column_first, column_first + columns) whose spreads leave the window with exact wide sums;                     \
+     * one-byte scale rows are rebased by their line's base, which the sums take back. */                              \
+    NUMKONG_INLINE void nk_##api_name##_scaled_exact_##input_type_name##_##isa_suffix##_(                              \
+        nk_cross_operand_t a, nk_size_t a_stride, nk_size_t row_first, nk_size_t rows, nk_i32_t const *row_spreads,    \
+        nk_##packed_value_type##_t const *b_values, nk_size_t b_values_stride, nk_u8_t const *b_scales,                \
+        nk_size_t b_scales_stride, nk_size_t column_first, nk_size_t columns, nk_i32_t const *column_spreads,          \
+        nk_i32_t const *column_bases, nk_size_t depth, nk_i32_t window, nk_cross_tensor_factor_t factor,               \
+        nk_cross_tensor_factor_t a_factor, nk_cross_tensor_factor_t b_factor, nk_f32_t *c, nk_size_t c_stride) {       \
+        for (nk_size_t row = 0; row != rows; ++row)                                                                    \
+            for (nk_size_t column = 0; column != columns; ++column) {                                                  \
+                if (!nk_cross_scaled_exceeds_serial_(row_spreads[row], column_spreads[column], normalized, window))    \
+                    continue;                                                                                          \
+                nk_size_t const a_row = row_first + row, b_column = column_first + column;                             \
+                nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                  \
+                nk_cross_wide_sum_t dot = exact_fn((nk_u8_t const *)a.elements + a_row * a_stride,                     \
+                                                   a.scales + a_row * a.scales_stride,                                 \
+                                                   (nk_u8_t const *)(b_values + b_column * b_values_stride),           \
+                                                   b_scales + b_column * b_scales_stride, depth, &a_sumsq, &b_sumsq);  \
+                nk_i32_t const b_shift = (scale_bytes) == 1 ? column_bases[column] : 0;                                \
+                dot.exponent += b_shift, b_sumsq.exponent += 2 * b_shift;                                              \
+                ((nk_f32_t *)((nk_byte_t *)c + a_row * c_stride))[b_column] = wide_metric_fn(                          \
+                    nk_cross_wide_times_serial_(dot, factor), nk_cross_wide_times_serial_(a_sumsq, a_factor),          \
+                    nk_cross_wide_times_serial_(b_sumsq, b_factor));                                                   \
+            }                                                                                                          \
+    }                                                                                                                  \
+    /* One-byte packs run fastest with every column's scales staged once per call */                                   \
     NUMKONG_API nk_status_t nk_##api_name##_packed_workspace_##input_type_name##_##isa_suffix(                         \
         nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {           \
-        nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);                                  \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_unused_(rows), nk_unused_(stream);                                                                          \
+        nk_size_t const blocks = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);                      \
+        workspace->fastest_bytes = (scale_bytes) == 1 ? columns * nk_size_round_up_to_multiple_(blocks * 5, 4) + 4     \
+                                                      : 0;                                                             \
+        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##api_name##_packed_##input_type_name##_##isa_suffix(                                   \
         nk_cross_##input_type_name##_operand_t const *a_operand, void const *b_packed, nk_f32_t *c, nk_size_t rows,    \
         nk_size_t columns, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace,                   \
         nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
         /* Panels of 32 rows take up to 64 KB of values, at most 2048 dims per depth chunk */                          \
         enum {                                                                                                         \
             chunk_k = 2048 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t) < 2048                        \
-                ? 2048 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t)                                   \
-                : 2048                                                                                                 \
+                          ? 2048 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t)                         \
+                          : 2048                                                                                       \
         };                                                                                                             \
         nk_assert_(stream == NUMKONG_NULL);                                                                            \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
@@ -3190,11 +3465,28 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_##packed_value_type##_t const *b_values =                                                                   \
             (nk_##packed_value_type##_t const *)((char const *)b_packed + sizeof(nk_cross_packed_buffer_header_t));    \
         nk_u8_t const *b_scales = nk_cross_packed_scales_serial_(b_packed, sizeof(nk_##packed_value_type##_t), 0);     \
-        nk_f32_t const *b_norms = (nk_f32_t const *)(b_scales + header->column_count * b_scales_stride);               \
+        nk_cross_line_t const *b_lines = (nk_cross_line_t const *)(b_scales + header->column_count * b_scales_stride); \
+        nk_i32_t const window = nk_cross_scaled_window_serial_(format);                                                \
+        /* One-byte packs stage 64 columns' scales per depth chunk, as A's panel stages its rows' */                   \
+        enum { column_block_k = (scale_bytes) == 1 ? 64 : 256 };                                                       \
+        int const staged_columns = (scale_bytes) == 1;                                                                 \
         nk_align_(64) nk_##packed_value_type##_t panel_values[32 * chunk_k / (dimensions_per_value)];                  \
         nk_align_(64) nk_u8_t panel_scales[32 * chunk_k / 16 * (scale_bytes)];                                         \
+        nk_align_(64) nk_u8_t panel_staged[32 * (chunk_k / 16 * (4 + (scale_bytes)) + 4)];                             \
+        nk_align_(64) nk_u8_t column_staged[(scale_bytes) == 1 ? column_block_k * (chunk_k / 16 * 5 + 4) : 4];         \
+        /* A workspace stages each column once, else every block restages per row panel and chunk */                   \
+        nk_size_t const whole_bytes = columns * nk_size_round_up_to_multiple_(b_scales_stride * 5, 4) + 4;             \
+        if (staged_columns && workspace_bytes && workspace_bytes < whole_bytes) return nk_unexpected_dimensions_k;     \
+        nk_u8_t *const whole_staged = (nk_u8_t *)workspace + (4 - (nk_size_t)workspace % 4) % 4;                       \
+        int const whole = staged_columns && workspace && workspace_bytes >= whole_bytes;                               \
+        nk_size_t whole_stride = b_scales_stride;                                                                      \
+        nk_u8_t const *const b_scales_whole = whole                                                                    \
+                                                  ? nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(  \
+                                                        b_scales, b_scales_stride, b_scales_stride, columns,           \
+                                                        whole_staged, &whole_stride)                                   \
+                                                  : b_scales;                                                          \
         nk_i32_t row_bases[32] = {0}, row_exponents[32] = {0}, row_spreads[32] = {0}, column_spreads[256] = {0};       \
-        nk_i32_t column_exponents[256 + (register_columns)] = {0};                                                     \
+        nk_i32_t column_bases[256] = {0}, column_exponents[256 + (register_columns)] = {0};                            \
         nk_f32_t row_norms[32] = {0}, column_norms[256 + (register_columns)] = {0};                                    \
         for (nk_size_t row_first = 0; row_first < rows; row_first += 32) {                                             \
             nk_size_t const block_rows = rows - row_first < 32 ? rows - row_first : 32;                                \
@@ -3203,6 +3495,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 if (rebased)                                                                                           \
                     row_bases[row] = nk_cross_scaled_base_serial_(a.scales + (row_first + row) * a.scales_stride,      \
                                                                   blocks, &row_spreads[row]);                          \
+                if (row_spreads[row] > nk_cross_scaled_spread_k) row_bases[row] = 0;                                   \
                 row_exponents[row] = row_bases[row] + a_factor.exponent / 2, row_norms[row] = 0;                       \
                 row_spread_max = row_spreads[row] > row_spread_max ? row_spreads[row] : row_spread_max;                \
             }                                                                                                          \
@@ -3215,53 +3508,52 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 nk_size_t const panel_scales_stride =                                                                  \
                     nk_cross_scales_stride_serial_(nk_##input_type_name##_k, chunk_depth) * (scale_bytes);             \
                 int const first = depth_first == 0, last = depth_first + chunk_depth >= depth;                         \
+                nk_size_t const chunk_blocks = panel_scales_stride / (scale_bytes);                                    \
+                nk_size_t panel_staged_stride, column_staged_stride = b_scales_stride;                                 \
                 nk_dots_pack_rows_##input_type_name##_##isa_suffix##_(                                                 \
                     a, a_stride, row_first, row_first + block_rows, depth_first, chunk_depth, row_bases, panel_values, \
                     panel_stride, panel_scales, panel_scales_stride);                                                  \
+                nk_u8_t const *panel_scales_staged = nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_( \
+                    panel_scales, panel_scales_stride, chunk_blocks, block_rows, panel_staged, &panel_staged_stride);  \
                 if (normalized)                                                                                        \
                     nk_##api_name##_scaled_norms_##input_type_name##_##isa_suffix##_(                                  \
                         panel_values, panel_scales, panel_stride, panel_scales_stride, block_rows, chunk_depth,        \
                         row_norms);                                                                                    \
                 for (nk_size_t row = 0; row != block_rows && (normalized) && last; ++row)                              \
                     row_norms[row] *= a_factor.mantissa;                                                               \
-                for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {                        \
-                    nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;       \
+                nk_cross_norms_prepare_serial_(row_norms, (prepare_norms) && last ? block_rows : 0);                   \
+                for (nk_size_t column_first = 0; column_first < columns; column_first += column_block_k) {             \
+                    nk_size_t const block_columns = columns - column_first < column_block_k ? columns - column_first   \
+                                                                                            : column_block_k;          \
+                    /* Staged columns start at the chunk, so tiles read them from offset 0 */                          \
+                    int const chunked = staged_columns && !whole;                                                      \
+                    nk_u8_t const *column_scales_staged =                                                              \
+                        chunked                                                                                        \
+                            ? nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(                        \
+                                  b_scales + column_first * b_scales_stride + depth_first / format.block_size,         \
+                                  b_scales_stride, chunk_blocks, block_columns, column_staged, &column_staged_stride)  \
+                            : b_scales_whole + column_first * whole_stride;                                            \
+                    nk_size_t const column_scales_stride = chunked ? column_staged_stride : whole_stride;              \
+                    nk_size_t const column_values_offset = chunked ? depth_first / (dimensions_per_value) : 0;         \
                     nk_i32_t column_spread_max = 0;                                                                    \
-                    for (nk_size_t column = 0; column != block_columns && last; ++column) {                            \
-                        nk_i32_t base = 0;                                                                             \
-                        if (rebased)                                                                                   \
-                            base = nk_cross_scaled_base_serial_(                                                       \
-                                b_scales + (column_first + column) * b_scales_stride + b_codes, blocks,                \
-                                &column_spreads[column]);                                                              \
-                        column_exponents[column] = base + b_factor.exponent / 2;                                       \
-                        if (normalized) column_norms[column] = b_norms[column_first + column] * b_factor.mantissa;     \
-                        column_spread_max = column_spreads[column] > column_spread_max ? column_spreads[column]        \
-                                                                                       : column_spread_max;            \
-                    }                                                                                                  \
+                    column_spread_max = nk_cross_lines_read_serial_(b_lines + column_first, last ? block_columns : 0,  \
+                                                                    b_factor, column_spreads, column_bases,            \
+                                                                    column_exponents, column_norms);                   \
+                    nk_cross_norms_prepare_serial_(column_norms, (prepare_norms) && last ? block_columns : 0);         \
                     nk_##api_name##_scaled_tiles_##input_type_name##_##isa_suffix##_(                                  \
-                        panel_values, panel_scales, panel_stride, panel_scales_stride, row_exponents, row_norms,       \
-                        row_first, block_rows, b_values + column_first * b_values_stride,                              \
-                        b_scales + column_first * b_scales_stride, b_values_stride, b_scales_stride, column_exponents, \
-                        column_norms, column_first, block_columns, depth_first, chunk_depth, first, last, 0,           \
-                        factor.mantissa, c, c_stride);                                                                 \
+                        panel_values, panel_scales_staged, panel_stride, panel_staged_stride, row_exponents,           \
+                        row_norms, row_first, block_rows,                                                              \
+                        b_values + column_first * b_values_stride + column_values_offset, column_scales_staged,        \
+                        b_values_stride, column_scales_stride, column_exponents, column_norms, column_first,           \
+                        block_columns, chunked ? 0 : depth_first, chunk_depth, first, last, 0, factor.mantissa, c,     \
+                        c_stride);                                                                                     \
                     int const exact = rebased && last &&                                                               \
-                                      nk_cross_scaled_exceeds_serial_(row_spread_max, column_spread_max, normalized);  \
-                    for (nk_size_t row = 0; row != block_rows && exact; ++row)                                         \
-                        for (nk_size_t column = 0; column != block_columns; ++column) {                                \
-                            if (!nk_cross_scaled_exceeds_serial_(row_spreads[row], column_spreads[column],             \
-                                                                 normalized))                                          \
-                                continue;                                                                              \
-                            nk_size_t const a_row = row_first + row, b_column = column_first + column;                 \
-                            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                      \
-                            nk_cross_wide_sum_t const dot = exact_fn(                                                  \
-                                (nk_u8_t const *)a.elements + a_row * a_stride, a.scales + a_row * a.scales_stride,    \
-                                (nk_u8_t const *)(b_values + b_column * b_values_stride),                              \
-                                b_scales + b_column * b_scales_stride + b_codes, depth, &a_sumsq, &b_sumsq);           \
-                            ((nk_f32_t *)((char *)c + a_row * c_stride))[b_column] = wide_metric_fn(                   \
-                                nk_cross_wide_times_serial_(dot, factor),                                              \
-                                nk_cross_wide_times_serial_(a_sumsq, a_factor),                                        \
-                                nk_cross_wide_times_serial_(b_sumsq, b_factor));                                       \
-                        }                                                                                              \
+                                      nk_cross_scaled_exceeds_serial_(row_spread_max, column_spread_max, normalized,   \
+                                                                      window);                                         \
+                    nk_##api_name##_scaled_exact_##input_type_name##_##isa_suffix##_(                                  \
+                        a, a_stride, row_first, exact ? block_rows : 0, row_spreads, b_values, b_values_stride,        \
+                        b_scales + b_codes, b_scales_stride, column_first, block_columns, column_spreads,              \
+                        column_bases, depth, window, factor, a_factor, b_factor, c, c_stride);                         \
                 }                                                                                                      \
                 depth_first += chunk;                                                                                  \
             } while (depth_first < depth);                                                                             \
@@ -3281,26 +3573,55 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  take the serial exact sums through @p wide_metric_fn, both operands being raw codes.
  */
 #define nk_define_cross_scaled_symmetric_(api_name, input_type_name, isa_suffix, packed_value_type, wide_metric_fn,    \
-                                          normalized, depth_simd_dimensions, dimensions_per_value, scale_bytes,        \
-                                          register_rows, register_columns)                                             \
+                                          normalized, prepare_norms, depth_simd_dimensions, dimensions_per_value,      \
+                                          scale_bytes, register_rows, register_columns)                                \
+    /* Overwrites the outputs from the diagonal on of rows [row_first, row_first + rows) against                       \
+     * columns [column_first, column_first + columns) whose spreads leave the window with exact                        \
+     * wide sums. */                                                                                                   \
+    NUMKONG_INLINE void nk_##api_name##_symmetric_exact_##input_type_name##_##isa_suffix##_(                           \
+        nk_cross_operand_t vectors, nk_size_t stride, nk_size_t row_first, nk_size_t rows,                             \
+        nk_i32_t const *row_spreads, nk_size_t column_first, nk_size_t columns, nk_i32_t const *column_spreads,        \
+        nk_size_t depth, nk_i32_t window, nk_cross_tensor_factor_t factor, nk_f32_t *result,                           \
+        nk_size_t result_stride) {                                                                                     \
+        for (nk_size_t row = 0; row != rows; ++row)                                                                    \
+            for (nk_size_t column = 0; column != columns; ++column) {                                                  \
+                nk_size_t const row_index = row_first + row, column_index = column_first + column;                     \
+                if (column_index < row_index ||                                                                        \
+                    !nk_cross_scaled_exceeds_serial_(row_spreads[row], column_spreads[column], normalized, window))    \
+                    continue;                                                                                          \
+                nk_cross_wide_sum_t row_sumsq, column_sumsq;                                                           \
+                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_##input_type_name##_serial_(                \
+                    (nk_u8_t const *)vectors.elements + row_index * stride,                                            \
+                    vectors.scales + row_index * vectors.scales_stride,                                                \
+                    (nk_u8_t const *)vectors.elements + column_index * stride,                                         \
+                    vectors.scales + column_index * vectors.scales_stride, depth, &row_sumsq, &column_sumsq);          \
+                ((nk_f32_t *)((nk_byte_t *)result + row_index * result_stride))[column_index] = wide_metric_fn(        \
+                    nk_cross_wide_times_serial_(dot, factor), nk_cross_wide_times_serial_(row_sumsq, factor),          \
+                    nk_cross_wide_times_serial_(column_sumsq, factor));                                                \
+            }                                                                                                          \
+    }                                                                                                                  \
+    /* One-byte scales run fastest with each column vector's scales decoded once */                                    \
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_workspace_##input_type_name##_##isa_suffix(                      \
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
+        nk_unused_(rows_end), nk_unused_(stream);                                                                      \
+        nk_size_t const table_vectors = vector_count - nk_min_of_two(rows_begin, vector_count);                        \
+        nk_size_t const blocks = depth / nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size;         \
+        nk_size_t const table_blocks = nk_size_round_up_to_multiple_(blocks, 16) + 16;                                 \
+        workspace->fastest_bytes = (scale_bytes) == 1 ? table_vectors * table_blocks * 4 + 4 : 0;                      \
+        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return nk_success_k;                                                                                           \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##api_name##_symmetric_##input_type_name##_##isa_suffix(                                \
         nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,        \
         nk_size_t stride, nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end,         \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                              \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
         /* Row and column panels of 32 vectors take up to 32 KB of values each, at most 1024 dims                      \
          * per chunk */                                                                                                \
         enum {                                                                                                         \
             chunk_k = 1024 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t) < 1024                        \
-                ? 1024 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t)                                   \
-                : 1024                                                                                                 \
+                          ? 1024 * (dimensions_per_value) / sizeof(nk_##packed_value_type##_t)                         \
+                          : 1024                                                                                       \
         };                                                                                                             \
         nk_assert_(stream == NUMKONG_NULL);                                                                            \
         nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
@@ -3309,12 +3630,25 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_f32_t const tensor_scale = nk_cross_tensor_scale_serial_(vectors.tensor_scale);                             \
         nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(tensor_scale, tensor_scale);            \
         int const rebased = format.scale_dtype == nk_ue8m0_k;                                                          \
+        nk_i32_t const window = nk_cross_scaled_window_serial_(format);                                                \
         nk_size_t const blocks = depth / format.block_size, chunk = chunk_k;                                           \
         rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
         nk_align_(64) nk_##packed_value_type##_t row_values[32 * chunk_k / (dimensions_per_value)];                    \
         nk_align_(64) nk_##packed_value_type##_t column_values[32 * chunk_k / (dimensions_per_value)];                 \
         nk_align_(64) nk_u8_t row_scales[32 * chunk_k / 16 * (scale_bytes)];                                           \
         nk_align_(64) nk_u8_t column_scales[32 * chunk_k / 16 * (scale_bytes)];                                        \
+        nk_align_(64) nk_u8_t row_staged[32 * (chunk_k / 16 * (4 + (scale_bytes)) + 4)];                               \
+        nk_align_(64) nk_u8_t column_staged[32 * (chunk_k / 16 * (4 + (scale_bytes)) + 4)];                            \
+        /* A workspace decodes each column vector's scales once, else every window restages */                         \
+        nk_size_t const table_vectors = vector_count - nk_min_of_two(rows_begin, vector_count);                        \
+        nk_size_t const table_blocks = nk_size_round_up_to_multiple_(blocks, 16) + 16;                                 \
+        nk_size_t const table_bytes = table_vectors * table_blocks * 4 + 4;                                            \
+        if ((scale_bytes) == 1 && workspace_bytes && workspace_bytes < table_bytes) return nk_unexpected_dimensions_k; \
+        int const tabled = (scale_bytes) == 1 && workspace && workspace_bytes >= table_bytes;                          \
+        nk_f32_t *const table = (nk_f32_t *)((nk_u8_t *)workspace + (4 - (nk_size_t)workspace % 4) % 4);               \
+        nk_##api_name##_scaled_table_##input_type_name##_##isa_suffix##_(                                              \
+            vectors.scales + rows_begin * vectors.scales_stride, vectors.scales_stride, blocks,                        \
+            tabled ? table_vectors : 0, table_blocks, table);                                                          \
         /* Diagonal windows read the row arrays four lanes at a time as columns */                                     \
         nk_i32_t row_bases[32] = {0}, row_exponents[32 + (register_columns)] = {0}, row_spreads[32] = {0};             \
         nk_i32_t column_bases[32] = {0}, column_exponents[32 + (register_columns)] = {0}, column_spreads[32] = {0};    \
@@ -3326,6 +3660,7 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 if (rebased)                                                                                           \
                     row_bases[row] = nk_cross_scaled_base_serial_(                                                     \
                         vectors.scales + (row_first + row) * vectors.scales_stride, blocks, &row_spreads[row]);        \
+                if (row_spreads[row] > nk_cross_scaled_spread_k) row_bases[row] = 0;                                   \
                 row_exponents[row] = row_bases[row] + factor.exponent / 2, row_norms[row] = 0;                         \
                 row_spread_max = row_spreads[row] > row_spread_max ? row_spreads[row] : row_spread_max;                \
             }                                                                                                          \
@@ -3338,29 +3673,29 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                 nk_size_t const panel_scales_stride =                                                                  \
                     nk_cross_scales_stride_serial_(nk_##input_type_name##_k, chunk_depth) * (scale_bytes);             \
                 int const first = depth_first == 0, last = depth_first + chunk_depth >= depth;                         \
+                nk_size_t const chunk_blocks = panel_scales_stride / (scale_bytes);                                    \
+                nk_size_t staged_stride;                                                                               \
                 nk_dots_pack_rows_##input_type_name##_##isa_suffix##_(                                                 \
                     vectors, stride, row_first, row_first + block_rows, depth_first, chunk_depth, row_bases,           \
                     row_values, panel_stride, row_scales, panel_scales_stride);                                        \
+                nk_u8_t const *row_scales_staged = nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(   \
+                    row_scales, panel_scales_stride, chunk_blocks, block_rows, row_staged, &staged_stride);            \
                 if (normalized)                                                                                        \
                     nk_##api_name##_scaled_norms_##input_type_name##_##isa_suffix##_(                                  \
                         row_values, row_scales, panel_stride, panel_scales_stride, block_rows, chunk_depth,            \
                         row_norms);                                                                                    \
                 for (nk_size_t row = 0; row != block_rows && (normalized) && last; ++row)                              \
                     row_norms[row] *= factor.mantissa;                                                                 \
+                nk_cross_norms_prepare_serial_(row_norms, (prepare_norms) && last ? block_rows : 0);                   \
                 for (nk_size_t column_first = row_first; column_first < vector_count; column_first += 32) {            \
                     nk_size_t const columns_left = vector_count - column_first;                                        \
                     nk_size_t const block_columns = columns_left < 32 ? columns_left : 32;                             \
                     int const shared = column_first == row_first && block_columns == block_rows;                       \
-                    nk_i32_t column_spread_max = shared ? row_spread_max : 0;                                          \
-                    for (nk_size_t column = 0; column != block_columns && !shared; ++column) {                         \
-                        if (rebased)                                                                                   \
-                            column_bases[column] = nk_cross_scaled_base_serial_(                                       \
-                                vectors.scales + (column_first + column) * vectors.scales_stride, blocks,              \
-                                &column_spreads[column]);                                                              \
-                        column_exponents[column] = column_bases[column] + factor.exponent / 2;                         \
-                        column_spread_max = column_spreads[column] > column_spread_max ? column_spreads[column]        \
-                                                                                       : column_spread_max;            \
-                    }                                                                                                  \
+                    nk_i32_t const column_spread_max =                                                                 \
+                        shared ? row_spread_max                                                                        \
+                               : nk_cross_lines_scan_serial_(vectors.scales + column_first * vectors.scales_stride,    \
+                                                             vectors.scales_stride, blocks, rebased, block_columns,    \
+                                                             factor, column_bases, column_spreads, column_exponents);  \
                     for (nk_size_t column = 0; column != block_columns && !shared && (normalized) && last; ++column)   \
                         column_norms[column] = 0;                                                                      \
                     /* Normalized windows pack every chunk at the last one, ending with it */                          \
@@ -3379,35 +3714,30 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
                                 column_values, column_scales, norm_stride, norm_scales_stride, block_columns,          \
                                 norm_depth, column_norms);                                                             \
                     }                                                                                                  \
+                    nk_u8_t const *column_scales_staged =                                                              \
+                        tabled ? nk_cross_stage_scales_tabled_serial_(                                                 \
+                                     column_scales, panel_scales_stride, chunk_blocks, block_columns,                  \
+                                     table + (column_first - rows_begin) * table_blocks, table_blocks,                 \
+                                     depth_first / format.block_size, column_staged, &staged_stride)                   \
+                               : nk_##api_name##_scaled_stage_##input_type_name##_##isa_suffix##_(                     \
+                                     column_scales, panel_scales_stride, chunk_blocks, block_columns, column_staged,   \
+                                     &staged_stride);                                                                  \
                     for (nk_size_t column = 0; column != block_columns && !shared && (normalized) && last; ++column)   \
                         column_norms[column] *= factor.mantissa;                                                       \
+                    nk_cross_norms_prepare_serial_(column_norms,                                                       \
+                                                   (prepare_norms) && last && !shared ? block_columns : 0);            \
                     nk_##api_name##_scaled_tiles_##input_type_name##_##isa_suffix##_(                                  \
-                        row_values, row_scales, panel_stride, panel_scales_stride, row_exponents, row_norms,           \
+                        row_values, row_scales_staged, panel_stride, staged_stride, row_exponents, row_norms,          \
                         row_first, block_rows, shared ? row_values : column_values,                                    \
-                        shared ? row_scales : column_scales, panel_stride, panel_scales_stride,                        \
+                        shared ? row_scales_staged : column_scales_staged, panel_stride, staged_stride,                \
                         shared ? row_exponents : column_exponents, shared ? row_norms : column_norms, column_first,    \
                         block_columns, 0, chunk_depth, first, last, 1, factor.mantissa, result, result_stride);        \
                     int const exact = rebased && last &&                                                               \
-                                      nk_cross_scaled_exceeds_serial_(row_spread_max, column_spread_max, normalized);  \
-                    for (nk_size_t row = 0; row != block_rows && exact; ++row)                                         \
-                        for (nk_size_t column = 0; column != block_columns; ++column) {                                \
-                            nk_size_t const row_index = row_first + row, column_index = column_first + column;         \
-                            nk_i32_t const column_spread = shared ? row_spreads[column] : column_spreads[column];      \
-                            if (column_index < row_index ||                                                            \
-                                !nk_cross_scaled_exceeds_serial_(row_spreads[row], column_spread, normalized))         \
-                                continue;                                                                              \
-                            nk_cross_wide_sum_t row_sumsq, column_sumsq;                                               \
-                            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_##input_type_name##_serial_(    \
-                                (nk_u8_t const *)vectors.elements + row_index * stride,                                \
-                                vectors.scales + row_index * vectors.scales_stride,                                    \
-                                (nk_u8_t const *)vectors.elements + column_index * stride,                             \
-                                vectors.scales + column_index * vectors.scales_stride, depth, &row_sumsq,              \
-                                &column_sumsq);                                                                        \
-                            ((nk_f32_t *)((char *)result + row_index * result_stride))[column_index] = wide_metric_fn( \
-                                nk_cross_wide_times_serial_(dot, factor),                                              \
-                                nk_cross_wide_times_serial_(row_sumsq, factor),                                        \
-                                nk_cross_wide_times_serial_(column_sumsq, factor));                                    \
-                        }                                                                                              \
+                                      nk_cross_scaled_exceeds_serial_(row_spread_max, column_spread_max, normalized,   \
+                                                                      window);                                         \
+                    nk_##api_name##_symmetric_exact_##input_type_name##_##isa_suffix##_(                               \
+                        vectors, stride, row_first, exact ? block_rows : 0, row_spreads, column_first, block_columns,  \
+                        shared ? row_spreads : column_spreads, depth, window, factor, result, result_stride);          \
                 }                                                                                                      \
                 depth_first += chunk;                                                                                  \
             } while (depth_first < depth);                                                                             \
@@ -3678,54 +4008,102 @@ nk_define_cross_packed_(dots, e5m2, serial, e5m2, e5m2, f32, nk_b128_vec_t, nk_d
                         /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
 #endif
 
+/*  Block-scaled serial products tile exact step partials times exact scale products in rebased F32
+ *  over raw packs and panels; cells past each format's window take the exact path. */
 #if NUMKONG_DTYPE_MXFP8E4M3
-/*  Block-scaled serial products take the exact path for every block: raw packs, block sums exact
- *  in F32, an F32 sum with an I32 exponent across blocks, and one rounding. */
-nk_define_cross_pack_size_(dots, mxfp8e4m3, serial, e4m3, e4m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, mxfp8e4m3, serial, e4m3, e4m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, serial)
 nk_define_cross_pack_(dots, mxfp8e4m3, serial, e4m3, e4m3, nk_b128_vec_t, nk_load_b128_serial_,
                       nk_partial_load_b8x16_serial_, nk_store_b128_serial_, nk_partial_store_b8x16_serial_,
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e4m3_serial_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
+                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, mxfp8e4m3, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, mxfp8e4m3, serial, e4m3, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_mxfp8e4m3x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_mxfp8e4m3_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, serial, e4m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_pack_size_(dots, mxfp6e2m3, serial, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, mxfp6e2m3, serial, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, serial)
 nk_define_cross_pack_(dots, mxfp6e2m3, serial, e2m3, e2m3, nk_b128_vec_t, nk_load_b128_serial_,
                       nk_partial_load_b8x16_serial_, nk_store_b128_serial_, nk_partial_store_b8x16_serial_,
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m3_serial_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
+                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, mxfp6e2m3, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, mxfp6e2m3, serial, e2m3, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_mxfp6e2m3x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_mxfp6e2m3_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, serial, e2m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_pack_size_(dots, mxfp6e3m2, serial, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, mxfp6e3m2, serial, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, serial)
 nk_define_cross_pack_(dots, mxfp6e3m2, serial, e3m2, e3m2, nk_b128_vec_t, nk_load_b128_serial_,
                       nk_partial_load_b8x16_serial_, nk_store_b128_serial_, nk_partial_store_b8x16_serial_,
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e3m2_serial_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
+                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, mxfp6e3m2, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, mxfp6e3m2, serial, e3m2, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_mxfp6e3m2x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_mxfp6e3m2_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, serial, e3m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_pack_size_(dots, mxfp8e5m2, serial, e5m2, e5m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, mxfp8e5m2, serial, e5m2, e5m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, serial)
 nk_define_cross_pack_(dots, mxfp8e5m2, serial, e5m2, e5m2, nk_b128_vec_t, nk_load_b128_serial_,
                       nk_partial_load_b8x16_serial_, nk_store_b128_serial_, nk_partial_store_b8x16_serial_,
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e5m2_serial_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
+                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, mxfp8e5m2, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, mxfp8e5m2, serial, e5m2, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_mxfp8e5m2x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_mxfp8e5m2_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/16,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, serial, e5m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_E2M3
@@ -3773,7 +4151,6 @@ nk_define_cross_packed_(dots, e2m1, serial, e2m1x2, e2m1x2, f32, nk_b64_vec_t, n
 #endif
 
 #if NUMKONG_DTYPE_NVFP4
-/* NVFP4 and MXFP4 GEMM: raw packs and the exact path, as the MX formats above */
 nk_define_cross_pack_size_(dots, nvfp4, serial, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, nvfp4, serial)
@@ -3782,19 +4159,40 @@ nk_define_cross_pack_(dots, nvfp4, serial, e2m1x2, e2m1x2, nk_b128_vec_t, nk_loa
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
                       /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, nvfp4, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, nvfp4, serial, e2m1x2, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_nvfp4x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_nvfp4_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_, /*normalized=*/0,
+                               /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2,
+                               /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, nvfp4, serial, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_pack_size_(dots, mxfp4, serial, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, mxfp4, serial, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp4, serial)
 nk_define_cross_pack_(dots, mxfp4, serial, e2m1x2, e2m1x2, nk_b128_vec_t, nk_load_b128_serial_,
                       nk_partial_load_b8x16_serial_, nk_store_b128_serial_, nk_partial_store_b8x16_serial_,
                       /*simd_width=*/16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_,
+                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_,
                       /*scale_bytes=*/1)
-nk_define_cross_scaled_serial_(dots, mxfp4, nk_dot_from_wide_f32_serial_)
+nk_define_cross_scaled_packed_(dots, mxfp4, serial, e2m1x2, nk_dot_scaled_f32x16_operand_serial_t,
+                               nk_dot_scaled_f32_state_serial_t, nk_dot_scaled_f32_init_serial_,
+                               nk_load_scaled_mxfp4x16_serial_, nk_dot_scaled_f32x16_update_serial_,
+                               nk_dot_scaled_f32_reduce_serial_, nk_dot_f32x4_from_relative_serial_,
+                               nk_cross_scaled_exact_wide_mxfp4_serial_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_, /*normalized=*/0,
+                               /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2,
+                               /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp4, serial, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_E3M2
@@ -4100,7 +4498,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                                                                                          row_index * a_stride);     \
             nk_##norm_value_type##_t query_norm;                                                                    \
             nk_cross_row_norm_(query_norm, norm_value_type, compute_norm_fn, input_type_name, a_row, depth,         \
-                               dimensions_per_value, a, row_index);                                                 \
+                               dimensions_per_value, a, row_index, 0);                                              \
             nk_##dot_result_type##_t *r_row_dots = (nk_##dot_result_type##_t *)((char *)c_matrix +                  \
                                                                                 row_index * c_stride);              \
             nk_##final_result_type##_t *r_row_out = (nk_##final_result_type##_t *)((char *)c_matrix +               \
@@ -4173,7 +4571,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
             nk_##norm_value_type##_t *row_diag = (nk_##norm_value_type##_t *)((nk_byte_t *)result +                    \
                                                                               row_index * result_stride);              \
             nk_cross_row_norm_(row_diag[row_index], norm_value_type, compute_norm_fn, input_type_name, row_vector,     \
-                               depth, dimensions_per_value, vectors, row_index);                                       \
+                               depth, dimensions_per_value, vectors, row_index, 0);                                    \
         }                                                                                                              \
                                                                                                                        \
         /* Column-first post-processing with 256-element norm cache */                                                 \
@@ -4187,7 +4585,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_serial(nk_f32_t const *c_gr
                 nk_##input_value_type##_t const *column_vector =                                                       \
                     (nk_##input_value_type##_t const *)((nk_byte_t const *)vectors.elements + col * stride);           \
                 nk_cross_row_norm_(column_norms[col - column_chunk_start], norm_value_type, compute_norm_fn,           \
-                                   input_type_name, column_vector, depth, dimensions_per_value, vectors, col);         \
+                                   input_type_name, column_vector, depth, dimensions_per_value, vectors, col, 0);      \
             }                                                                                                          \
             /* Only BF16 sums leave F32's range, so only its cells past the norm window recount */                     \
             int const chunk_in_range = nk_##input_type_name##_k != nk_bf16_k ||                                        \

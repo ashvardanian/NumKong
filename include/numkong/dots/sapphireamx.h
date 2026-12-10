@@ -2685,20 +2685,22 @@ NUMKONG_INLINE void nk_dots_scaled_prefetch_sapphireamx_(nk_dots_scaled_view_sap
 
 /*  AMX reads F32 subnormals as zero, so an MX row or column spreading past a dtype's limit, where
  *  its smallest element times its smallest rebased scale would be one, takes the exact path. A
- *  limit is 157 plus the binary exponent of the smallest element: 2⁻¹ for E2M1, 2⁻⁹ for E4M3,
- *  2⁻¹⁶ for E5M2. */
+ *  limit is 157 plus the binary exponent of the smallest element: 2⁻¹ for E2M1, 2⁻³ for E2M3, 2⁻⁴
+ *  for E3M2, 2⁻⁹ for E4M3, 2⁻¹⁶ for E5M2. */
 enum {
     nk_dots_spread_limit_mxfp4_sapphireamx_k = 156,
     nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k = 148,
     nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k = 141,
+    nk_dots_spread_limit_mxfp6e2m3_sapphireamx_k = 154,
+    nk_dots_spread_limit_mxfp6e3m2_sapphireamx_k = 153,
 };
 
 /** Whether a row and a column spreading @p row_spread and @p column_spread binades leave the
  *  rebased window, or either passes @p spread_limit. */
 NUMKONG_INLINE int nk_dots_scaled_exceeds_sapphireamx_(nk_i32_t row_spread, nk_i32_t column_spread, int normalized,
                                                        nk_i32_t spread_limit) {
-    return nk_cross_scaled_exceeds_serial_(row_spread, column_spread, normalized) || row_spread > spread_limit ||
-           column_spread > spread_limit;
+    return nk_cross_scaled_exceeds_serial_(row_spread, column_spread, normalized, nk_cross_scaled_spread_k) ||
+           row_spread > spread_limit || column_spread > spread_limit;
 }
 
 /** Finishes @p count relative F32 sums at @p values, at any byte address, into dots, 16 at a time
@@ -3427,10 +3429,31 @@ NUMKONG_INLINE nk_status_t nk_gram_nvfp4_sapphireamx_(                          
 
 #pragma region MXFP4 Floats
 
-/** The rebasing exponent of row @p row over @p depth elements, its spread into @p spread. */
-NUMKONG_INLINE nk_i32_t nk_mxfp4_base_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride, nk_size_t row,
+/** The rebasing exponent of row @p row over @p depth elements, as @c nk_cross_scaled_base_serial_
+ *  gives it, and its spread into @p spread. */
+NUMKONG_INLINE nk_i32_t nk_ue8m0_base_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride, nk_size_t row,
                                                    nk_size_t depth, nk_i32_t *spread) {
-    return nk_cross_scaled_base_serial_(scales + row * scales_stride, depth / 32, spread);
+    nk_size_t const blocks = depth / 32;
+    __m512i low_u8x64 = _mm512_set1_epi8((char)0xFF), high_u8x64 = _mm512_setzero_si512();
+    for (nk_size_t block = 0; block < blocks; block += 64) {
+        __mmask64 const blocks_m64 = blocks - block < 64 ? _bzhi_u64(~0ull, (unsigned int)(blocks - block)) : ~0ull;
+        __m512i const codes_u8x64 = _mm512_maskz_loadu_epi8(blocks_m64, scales + row * scales_stride + block);
+        // Codes 0x00 and 0xFF wrap to 0x01 and 0x00, the only ones not above 0x01
+        __mmask64 const finite_m64 = _mm512_mask_cmpgt_epu8_mask(
+            blocks_m64, _mm512_add_epi8(codes_u8x64, _mm512_set1_epi8(1)), _mm512_set1_epi8(1));
+        low_u8x64 = _mm512_mask_min_epu8(low_u8x64, finite_m64, low_u8x64, codes_u8x64);
+        high_u8x64 = _mm512_mask_max_epu8(high_u8x64, finite_m64, high_u8x64, codes_u8x64);
+    }
+    __m256i const low_u8x32 = _mm256_min_epu8(_mm512_castsi512_si256(low_u8x64),
+                                              _mm512_extracti64x4_epi64(low_u8x64, 1));
+    __m256i const high_u8x32 = _mm256_max_epu8(_mm512_castsi512_si256(high_u8x64),
+                                               _mm512_extracti64x4_epi64(high_u8x64, 1));
+    nk_i32_t const low = (nk_i32_t)_mm512_reduce_min_epu32(
+        _mm512_cvtepu8_epi32(_mm_min_epu8(_mm256_castsi256_si128(low_u8x32), _mm256_extracti128_si256(low_u8x32, 1))));
+    nk_i32_t const high = (nk_i32_t)_mm512_reduce_max_epu32(_mm512_cvtepu8_epi32(
+        _mm_max_epu8(_mm256_castsi256_si128(high_u8x32), _mm256_extracti128_si256(high_u8x32, 1))));
+    *spread = low > high ? 0 : high - low;
+    return low > high ? 0 : high - 127 - nk_cross_scaled_headroom_k;
 }
 
 NUMKONG_INLINE __m512i nk_mxfp4_widen_bf16_sapphireamx_(nk_e2m1x2_t const *values, nk_size_t stride,
@@ -3458,12 +3481,12 @@ NUMKONG_INLINE nk_f32_t nk_mxfp4_sumsq_sapphireamx_(nk_e2m1x2_t const *values, n
 
 /** Fills @p bases with the rebasing exponents of @p count rows of @p scales from @p first_row, and
  *  zeros up to @p capacity. */
-NUMKONG_INLINE void nk_dots_bases_mxfp4_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride,
+NUMKONG_INLINE void nk_dots_bases_ue8m0_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride,
                                                      nk_size_t first_row, nk_size_t count, nk_size_t capacity,
                                                      nk_size_t depth, nk_i32_t *bases) {
     nk_i32_t spread;
     for (nk_size_t row = 0; row < capacity; row++)
-        bases[row] = row < count ? nk_mxfp4_base_sapphireamx_(scales, scales_stride, first_row + row, depth, &spread)
+        bases[row] = row < count ? nk_ue8m0_base_sapphireamx_(scales, scales_stride, first_row + row, depth, &spread)
                                  : 0;
 }
 
@@ -3622,7 +3645,7 @@ NUMKONG_INLINE int nk_dots_narrow_rows_mxfp4_sapphireamx_(nk_u8_t const *scales,
                                                           nk_size_t count, nk_size_t blocks) {
     for (nk_size_t row = 0; row < count; row++) {
         nk_i32_t spread;
-        nk_cross_scaled_base_serial_(scales + row * scales_stride, blocks, &spread);
+        nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, blocks * 32, &spread);
         if (spread > 3) return 0;
         for (nk_size_t block = 0; block < blocks; block += 64) {
             __mmask64 const blocks_m64 = blocks - block < 64 ? _bzhi_u64(~0ull, (unsigned int)(blocks - block)) : ~0ull;
@@ -3677,8 +3700,10 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_mxfp4_sapphireamx_(
     for (nk_size_t block = 0; block < depth / 32; block++) {
         nk_u8_t const *record = records + block / 2 * view->record_bytes;
         nk_u8_t codes[16];
-        for (nk_size_t byte = 0; byte < 16; byte++)
-            codes[byte] = record[(block % 2 * 8 + byte / 2) * 32 + lane * 2 + byte % 2];
+        // The lane's 16-bit words in 8 rows; row 15's 4-byte read ends at byte 513 of the record
+        _mm_storeu_si128((__m128i *)codes, _mm256_cvtepi32_epi16(_mm256_i32gather_epi32(
+                                               (int const *)(record + block % 2 * 8 * 32 + lane * 2),
+                                               _mm256_setr_epi32(0, 32, 64, 96, 128, 160, 192, 224), 1)));
         nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
         nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp4_serial_(
             a_row + block * 16, a_scales + block, codes, record + 512 + block % 2 * 16 + lane, 32, &block_a_sumsq,
@@ -3729,7 +3754,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp4_sapphireamx_(                   
         nk_size_t const row_tiles = nk_size_divide_round_up_(valid_rows, 16);
         nk_size_t const row_blocks = nk_size_divide_round_up_(row_tiles, 2);
         for (nk_size_t row = 0; row < valid_rows; row++) {
-            row_bases[row] = nk_mxfp4_base_sapphireamx_(a_scales, a_scales_stride, panel_start + row, depth,
+            row_bases[row] = nk_ue8m0_base_sapphireamx_(a_scales, a_scales_stride, panel_start + row, depth,
                                                         &row_spreads[row]);
             // The I8 lane shifts blocks by their code less the lowest, the largest less the spread
             if (narrow) row_bases[row] += 158 - row_spreads[row];
@@ -3847,11 +3872,11 @@ NUMKONG_INLINE nk_status_t nk_gram_mxfp4_sapphireamx_(                          
 
     for (nk_size_t row_tile = rows_begin; row_tile < rows_end; row_tile += 16) {
         nk_size_t const valid_rows = (row_tile + 16 <= rows_end) ? 16 : (rows_end - row_tile);
-        nk_dots_bases_mxfp4_sapphireamx_(scales, scales_stride, row_tile, valid_rows, 16, depth, row_bases);
+        nk_dots_bases_ue8m0_sapphireamx_(scales, scales_stride, row_tile, valid_rows, 16, depth, row_bases);
 
         for (nk_size_t column_tile = row_tile; column_tile < vector_count; column_tile += 16) {
             nk_size_t const valid_columns = (column_tile + 16 <= vector_count) ? 16 : (vector_count - column_tile);
-            nk_dots_bases_mxfp4_sapphireamx_(scales, scales_stride, column_tile, valid_columns, 16, depth,
+            nk_dots_bases_ue8m0_sapphireamx_(scales, scales_stride, column_tile, valid_columns, 16, depth,
                                              column_bases);
 
             nk_dots_bf16_init_sapphireamx_(&state);
@@ -3890,75 +3915,165 @@ NUMKONG_INLINE nk_status_t nk_gram_mxfp4_sapphireamx_(                          
 
 #pragma endregion MXFP4 Floats
 
-#pragma region MXFP8E4M3 Floats
+/*  MXFP6 and MXFP8 keep one code per byte and one UE8M0 scale per 32 codes, so they share one
+ *  record layout, one GEMM and one Gram schedule: each format passes its 256-entry BF16 table of
+ *  codes, and only the exact refinement past the window stays per format. */
+#pragma region MX Byte Floats
 
-/** The rebasing exponent of row @p row over @p depth elements, its spread into @p spread. */
-NUMKONG_INLINE nk_i32_t nk_mxfp8e4m3_base_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride, nk_size_t row,
-                                                       nk_size_t depth, nk_i32_t *spread) {
-    return nk_cross_scaled_base_serial_(scales + row * scales_stride, depth / 32, spread);
+/** BF16 values of the 256 E4M3 codes, NaNs quiet. */
+static nk_u16_t const nk_e4m3_bf16_lut_sapphireamx_[256] = {
+    0x0000, 0x3B00, 0x3B80, 0x3BC0, 0x3C00, 0x3C20, 0x3C40, 0x3C60, 0x3C80, 0x3C90, 0x3CA0, 0x3CB0, 0x3CC0, 0x3CD0,
+    0x3CE0, 0x3CF0, 0x3D00, 0x3D10, 0x3D20, 0x3D30, 0x3D40, 0x3D50, 0x3D60, 0x3D70, 0x3D80, 0x3D90, 0x3DA0, 0x3DB0,
+    0x3DC0, 0x3DD0, 0x3DE0, 0x3DF0, 0x3E00, 0x3E10, 0x3E20, 0x3E30, 0x3E40, 0x3E50, 0x3E60, 0x3E70, 0x3E80, 0x3E90,
+    0x3EA0, 0x3EB0, 0x3EC0, 0x3ED0, 0x3EE0, 0x3EF0, 0x3F00, 0x3F10, 0x3F20, 0x3F30, 0x3F40, 0x3F50, 0x3F60, 0x3F70,
+    0x3F80, 0x3F90, 0x3FA0, 0x3FB0, 0x3FC0, 0x3FD0, 0x3FE0, 0x3FF0, 0x4000, 0x4010, 0x4020, 0x4030, 0x4040, 0x4050,
+    0x4060, 0x4070, 0x4080, 0x4090, 0x40A0, 0x40B0, 0x40C0, 0x40D0, 0x40E0, 0x40F0, 0x4100, 0x4110, 0x4120, 0x4130,
+    0x4140, 0x4150, 0x4160, 0x4170, 0x4180, 0x4190, 0x41A0, 0x41B0, 0x41C0, 0x41D0, 0x41E0, 0x41F0, 0x4200, 0x4210,
+    0x4220, 0x4230, 0x4240, 0x4250, 0x4260, 0x4270, 0x4280, 0x4290, 0x42A0, 0x42B0, 0x42C0, 0x42D0, 0x42E0, 0x42F0,
+    0x4300, 0x4310, 0x4320, 0x4330, 0x4340, 0x4350, 0x4360, 0x4370, 0x4380, 0x4390, 0x43A0, 0x43B0, 0x43C0, 0x43D0,
+    0x43E0, 0x7FC0, 0x8000, 0xBB00, 0xBB80, 0xBBC0, 0xBC00, 0xBC20, 0xBC40, 0xBC60, 0xBC80, 0xBC90, 0xBCA0, 0xBCB0,
+    0xBCC0, 0xBCD0, 0xBCE0, 0xBCF0, 0xBD00, 0xBD10, 0xBD20, 0xBD30, 0xBD40, 0xBD50, 0xBD60, 0xBD70, 0xBD80, 0xBD90,
+    0xBDA0, 0xBDB0, 0xBDC0, 0xBDD0, 0xBDE0, 0xBDF0, 0xBE00, 0xBE10, 0xBE20, 0xBE30, 0xBE40, 0xBE50, 0xBE60, 0xBE70,
+    0xBE80, 0xBE90, 0xBEA0, 0xBEB0, 0xBEC0, 0xBED0, 0xBEE0, 0xBEF0, 0xBF00, 0xBF10, 0xBF20, 0xBF30, 0xBF40, 0xBF50,
+    0xBF60, 0xBF70, 0xBF80, 0xBF90, 0xBFA0, 0xBFB0, 0xBFC0, 0xBFD0, 0xBFE0, 0xBFF0, 0xC000, 0xC010, 0xC020, 0xC030,
+    0xC040, 0xC050, 0xC060, 0xC070, 0xC080, 0xC090, 0xC0A0, 0xC0B0, 0xC0C0, 0xC0D0, 0xC0E0, 0xC0F0, 0xC100, 0xC110,
+    0xC120, 0xC130, 0xC140, 0xC150, 0xC160, 0xC170, 0xC180, 0xC190, 0xC1A0, 0xC1B0, 0xC1C0, 0xC1D0, 0xC1E0, 0xC1F0,
+    0xC200, 0xC210, 0xC220, 0xC230, 0xC240, 0xC250, 0xC260, 0xC270, 0xC280, 0xC290, 0xC2A0, 0xC2B0, 0xC2C0, 0xC2D0,
+    0xC2E0, 0xC2F0, 0xC300, 0xC310, 0xC320, 0xC330, 0xC340, 0xC350, 0xC360, 0xC370, 0xC380, 0xC390, 0xC3A0, 0xC3B0,
+    0xC3C0, 0xC3D0, 0xC3E0, 0x7FC0};
+
+/** BF16 values of the 256 E5M2 codes, NaNs quiet. */
+static nk_u16_t const nk_e5m2_bf16_lut_sapphireamx_[256] = {
+    0x0000, 0x3780, 0x3800, 0x3840, 0x3880, 0x38A0, 0x38C0, 0x38E0, 0x3900, 0x3920, 0x3940, 0x3960, 0x3980, 0x39A0,
+    0x39C0, 0x39E0, 0x3A00, 0x3A20, 0x3A40, 0x3A60, 0x3A80, 0x3AA0, 0x3AC0, 0x3AE0, 0x3B00, 0x3B20, 0x3B40, 0x3B60,
+    0x3B80, 0x3BA0, 0x3BC0, 0x3BE0, 0x3C00, 0x3C20, 0x3C40, 0x3C60, 0x3C80, 0x3CA0, 0x3CC0, 0x3CE0, 0x3D00, 0x3D20,
+    0x3D40, 0x3D60, 0x3D80, 0x3DA0, 0x3DC0, 0x3DE0, 0x3E00, 0x3E20, 0x3E40, 0x3E60, 0x3E80, 0x3EA0, 0x3EC0, 0x3EE0,
+    0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3FA0, 0x3FC0, 0x3FE0, 0x4000, 0x4020, 0x4040, 0x4060, 0x4080, 0x40A0,
+    0x40C0, 0x40E0, 0x4100, 0x4120, 0x4140, 0x4160, 0x4180, 0x41A0, 0x41C0, 0x41E0, 0x4200, 0x4220, 0x4240, 0x4260,
+    0x4280, 0x42A0, 0x42C0, 0x42E0, 0x4300, 0x4320, 0x4340, 0x4360, 0x4380, 0x43A0, 0x43C0, 0x43E0, 0x4400, 0x4420,
+    0x4440, 0x4460, 0x4480, 0x44A0, 0x44C0, 0x44E0, 0x4500, 0x4520, 0x4540, 0x4560, 0x4580, 0x45A0, 0x45C0, 0x45E0,
+    0x4600, 0x4620, 0x4640, 0x4660, 0x4680, 0x46A0, 0x46C0, 0x46E0, 0x4700, 0x4720, 0x4740, 0x4760, 0x7F80, 0x7FC0,
+    0x7FC0, 0x7FC0, 0x8000, 0xB780, 0xB800, 0xB840, 0xB880, 0xB8A0, 0xB8C0, 0xB8E0, 0xB900, 0xB920, 0xB940, 0xB960,
+    0xB980, 0xB9A0, 0xB9C0, 0xB9E0, 0xBA00, 0xBA20, 0xBA40, 0xBA60, 0xBA80, 0xBAA0, 0xBAC0, 0xBAE0, 0xBB00, 0xBB20,
+    0xBB40, 0xBB60, 0xBB80, 0xBBA0, 0xBBC0, 0xBBE0, 0xBC00, 0xBC20, 0xBC40, 0xBC60, 0xBC80, 0xBCA0, 0xBCC0, 0xBCE0,
+    0xBD00, 0xBD20, 0xBD40, 0xBD60, 0xBD80, 0xBDA0, 0xBDC0, 0xBDE0, 0xBE00, 0xBE20, 0xBE40, 0xBE60, 0xBE80, 0xBEA0,
+    0xBEC0, 0xBEE0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBFA0, 0xBFC0, 0xBFE0, 0xC000, 0xC020, 0xC040, 0xC060,
+    0xC080, 0xC0A0, 0xC0C0, 0xC0E0, 0xC100, 0xC120, 0xC140, 0xC160, 0xC180, 0xC1A0, 0xC1C0, 0xC1E0, 0xC200, 0xC220,
+    0xC240, 0xC260, 0xC280, 0xC2A0, 0xC2C0, 0xC2E0, 0xC300, 0xC320, 0xC340, 0xC360, 0xC380, 0xC3A0, 0xC3C0, 0xC3E0,
+    0xC400, 0xC420, 0xC440, 0xC460, 0xC480, 0xC4A0, 0xC4C0, 0xC4E0, 0xC500, 0xC520, 0xC540, 0xC560, 0xC580, 0xC5A0,
+    0xC5C0, 0xC5E0, 0xC600, 0xC620, 0xC640, 0xC660, 0xC680, 0xC6A0, 0xC6C0, 0xC6E0, 0xC700, 0xC720, 0xC740, 0xC760,
+    0xFF80, 0x7FC0, 0x7FC0, 0x7FC0};
+
+/** BF16 values of the 256 E2M3 codes, the top two bits ignored. */
+static nk_u16_t const nk_e2m3_bf16_lut_sapphireamx_[256] = {
+    0x0000, 0x3E00, 0x3E80, 0x3EC0, 0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3F90, 0x3FA0, 0x3FB0, 0x3FC0, 0x3FD0,
+    0x3FE0, 0x3FF0, 0x4000, 0x4010, 0x4020, 0x4030, 0x4040, 0x4050, 0x4060, 0x4070, 0x4080, 0x4090, 0x40A0, 0x40B0,
+    0x40C0, 0x40D0, 0x40E0, 0x40F0, 0x8000, 0xBE00, 0xBE80, 0xBEC0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBF90,
+    0xBFA0, 0xBFB0, 0xBFC0, 0xBFD0, 0xBFE0, 0xBFF0, 0xC000, 0xC010, 0xC020, 0xC030, 0xC040, 0xC050, 0xC060, 0xC070,
+    0xC080, 0xC090, 0xC0A0, 0xC0B0, 0xC0C0, 0xC0D0, 0xC0E0, 0xC0F0, 0x0000, 0x3E00, 0x3E80, 0x3EC0, 0x3F00, 0x3F20,
+    0x3F40, 0x3F60, 0x3F80, 0x3F90, 0x3FA0, 0x3FB0, 0x3FC0, 0x3FD0, 0x3FE0, 0x3FF0, 0x4000, 0x4010, 0x4020, 0x4030,
+    0x4040, 0x4050, 0x4060, 0x4070, 0x4080, 0x4090, 0x40A0, 0x40B0, 0x40C0, 0x40D0, 0x40E0, 0x40F0, 0x8000, 0xBE00,
+    0xBE80, 0xBEC0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBF90, 0xBFA0, 0xBFB0, 0xBFC0, 0xBFD0, 0xBFE0, 0xBFF0,
+    0xC000, 0xC010, 0xC020, 0xC030, 0xC040, 0xC050, 0xC060, 0xC070, 0xC080, 0xC090, 0xC0A0, 0xC0B0, 0xC0C0, 0xC0D0,
+    0xC0E0, 0xC0F0, 0x0000, 0x3E00, 0x3E80, 0x3EC0, 0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3F90, 0x3FA0, 0x3FB0,
+    0x3FC0, 0x3FD0, 0x3FE0, 0x3FF0, 0x4000, 0x4010, 0x4020, 0x4030, 0x4040, 0x4050, 0x4060, 0x4070, 0x4080, 0x4090,
+    0x40A0, 0x40B0, 0x40C0, 0x40D0, 0x40E0, 0x40F0, 0x8000, 0xBE00, 0xBE80, 0xBEC0, 0xBF00, 0xBF20, 0xBF40, 0xBF60,
+    0xBF80, 0xBF90, 0xBFA0, 0xBFB0, 0xBFC0, 0xBFD0, 0xBFE0, 0xBFF0, 0xC000, 0xC010, 0xC020, 0xC030, 0xC040, 0xC050,
+    0xC060, 0xC070, 0xC080, 0xC090, 0xC0A0, 0xC0B0, 0xC0C0, 0xC0D0, 0xC0E0, 0xC0F0, 0x0000, 0x3E00, 0x3E80, 0x3EC0,
+    0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3F90, 0x3FA0, 0x3FB0, 0x3FC0, 0x3FD0, 0x3FE0, 0x3FF0, 0x4000, 0x4010,
+    0x4020, 0x4030, 0x4040, 0x4050, 0x4060, 0x4070, 0x4080, 0x4090, 0x40A0, 0x40B0, 0x40C0, 0x40D0, 0x40E0, 0x40F0,
+    0x8000, 0xBE00, 0xBE80, 0xBEC0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBF90, 0xBFA0, 0xBFB0, 0xBFC0, 0xBFD0,
+    0xBFE0, 0xBFF0, 0xC000, 0xC010, 0xC020, 0xC030, 0xC040, 0xC050, 0xC060, 0xC070, 0xC080, 0xC090, 0xC0A0, 0xC0B0,
+    0xC0C0, 0xC0D0, 0xC0E0, 0xC0F0};
+
+/** BF16 values of the 256 E3M2 codes, the top two bits ignored. */
+static nk_u16_t const nk_e3m2_bf16_lut_sapphireamx_[256] = {
+    0x0000, 0x3D80, 0x3E00, 0x3E40, 0x3E80, 0x3EA0, 0x3EC0, 0x3EE0, 0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3FA0,
+    0x3FC0, 0x3FE0, 0x4000, 0x4020, 0x4040, 0x4060, 0x4080, 0x40A0, 0x40C0, 0x40E0, 0x4100, 0x4120, 0x4140, 0x4160,
+    0x4180, 0x41A0, 0x41C0, 0x41E0, 0x8000, 0xBD80, 0xBE00, 0xBE40, 0xBE80, 0xBEA0, 0xBEC0, 0xBEE0, 0xBF00, 0xBF20,
+    0xBF40, 0xBF60, 0xBF80, 0xBFA0, 0xBFC0, 0xBFE0, 0xC000, 0xC020, 0xC040, 0xC060, 0xC080, 0xC0A0, 0xC0C0, 0xC0E0,
+    0xC100, 0xC120, 0xC140, 0xC160, 0xC180, 0xC1A0, 0xC1C0, 0xC1E0, 0x0000, 0x3D80, 0x3E00, 0x3E40, 0x3E80, 0x3EA0,
+    0x3EC0, 0x3EE0, 0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3FA0, 0x3FC0, 0x3FE0, 0x4000, 0x4020, 0x4040, 0x4060,
+    0x4080, 0x40A0, 0x40C0, 0x40E0, 0x4100, 0x4120, 0x4140, 0x4160, 0x4180, 0x41A0, 0x41C0, 0x41E0, 0x8000, 0xBD80,
+    0xBE00, 0xBE40, 0xBE80, 0xBEA0, 0xBEC0, 0xBEE0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBFA0, 0xBFC0, 0xBFE0,
+    0xC000, 0xC020, 0xC040, 0xC060, 0xC080, 0xC0A0, 0xC0C0, 0xC0E0, 0xC100, 0xC120, 0xC140, 0xC160, 0xC180, 0xC1A0,
+    0xC1C0, 0xC1E0, 0x0000, 0x3D80, 0x3E00, 0x3E40, 0x3E80, 0x3EA0, 0x3EC0, 0x3EE0, 0x3F00, 0x3F20, 0x3F40, 0x3F60,
+    0x3F80, 0x3FA0, 0x3FC0, 0x3FE0, 0x4000, 0x4020, 0x4040, 0x4060, 0x4080, 0x40A0, 0x40C0, 0x40E0, 0x4100, 0x4120,
+    0x4140, 0x4160, 0x4180, 0x41A0, 0x41C0, 0x41E0, 0x8000, 0xBD80, 0xBE00, 0xBE40, 0xBE80, 0xBEA0, 0xBEC0, 0xBEE0,
+    0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBFA0, 0xBFC0, 0xBFE0, 0xC000, 0xC020, 0xC040, 0xC060, 0xC080, 0xC0A0,
+    0xC0C0, 0xC0E0, 0xC100, 0xC120, 0xC140, 0xC160, 0xC180, 0xC1A0, 0xC1C0, 0xC1E0, 0x0000, 0x3D80, 0x3E00, 0x3E40,
+    0x3E80, 0x3EA0, 0x3EC0, 0x3EE0, 0x3F00, 0x3F20, 0x3F40, 0x3F60, 0x3F80, 0x3FA0, 0x3FC0, 0x3FE0, 0x4000, 0x4020,
+    0x4040, 0x4060, 0x4080, 0x40A0, 0x40C0, 0x40E0, 0x4100, 0x4120, 0x4140, 0x4160, 0x4180, 0x41A0, 0x41C0, 0x41E0,
+    0x8000, 0xBD80, 0xBE00, 0xBE40, 0xBE80, 0xBEA0, 0xBEC0, 0xBEE0, 0xBF00, 0xBF20, 0xBF40, 0xBF60, 0xBF80, 0xBFA0,
+    0xBFC0, 0xBFE0, 0xC000, 0xC020, 0xC040, 0xC060, 0xC080, 0xC0A0, 0xC0C0, 0xC0E0, 0xC100, 0xC120, 0xC140, 0xC160,
+    0xC180, 0xC1A0, 0xC1C0, 0xC1E0};
+
+/** 32 codes as the BF16 values @p lut, 256 entries, gives them. */
+NUMKONG_INLINE __m512i nk_table_u8x32_to_bf16x32_sapphireamx_(nk_u16_t const *lut, __m256i codes_u8x32) {
+    __m512i const codes_u16x32 = _mm512_cvtepu8_epi16(codes_u8x32);
+    __m512i const first_bf16x32 = _mm512_permutex2var_epi16(_mm512_loadu_si512(lut), codes_u16x32,
+                                                            _mm512_loadu_si512(lut + 32));
+    __m512i const second_bf16x32 = _mm512_permutex2var_epi16(_mm512_loadu_si512(lut + 64), codes_u16x32,
+                                                             _mm512_loadu_si512(lut + 96));
+    __m512i const third_bf16x32 = _mm512_permutex2var_epi16(_mm512_loadu_si512(lut + 128), codes_u16x32,
+                                                            _mm512_loadu_si512(lut + 160));
+    __m512i const fourth_bf16x32 = _mm512_permutex2var_epi16(_mm512_loadu_si512(lut + 192), codes_u16x32,
+                                                             _mm512_loadu_si512(lut + 224));
+    __mmask32 const sixth_m32 = _mm512_test_epi16_mask(codes_u16x32, _mm512_set1_epi16(0x40));
+    __mmask32 const seventh_m32 = _mm512_test_epi16_mask(codes_u16x32, _mm512_set1_epi16(0x80));
+    return _mm512_mask_mov_epi16(_mm512_mask_mov_epi16(first_bf16x32, sixth_m32, second_bf16x32), seventh_m32,
+                                 _mm512_mask_mov_epi16(third_bf16x32, sixth_m32, fourth_bf16x32));
 }
 
-NUMKONG_INLINE __m512i nk_mxfp8e4m3_widen_bf16_sapphireamx_(nk_e4m3_t const *values, nk_size_t stride,
-                                                            nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                            nk_i32_t base, nk_size_t row, nk_size_t first,
-                                                            nk_size_t valid) {
-    __m256i const bytes_u8x32 = _mm256_maskz_loadu_epi8(nk_dots_bf16_valid_mask_sapphireamx_(valid),
-                                                        values + row * stride + first);
+NUMKONG_INLINE __m512i nk_ue8m0_widen_bf16_sapphireamx_(nk_u16_t const *lut, nk_u8_t const *values, nk_size_t stride,
+                                                        nk_u8_t const *scales, nk_size_t scales_stride, nk_i32_t base,
+                                                        nk_size_t row, nk_size_t first, nk_size_t valid) {
+    __m512i const values_bf16x32 = nk_table_u8x32_to_bf16x32_sapphireamx_(
+        lut, _mm256_maskz_loadu_epi8(nk_dots_bf16_valid_mask_sapphireamx_(valid), values + row * stride + first));
     nk_f32_t const scale = nk_relative_ue8m0_to_f32_serial_(scales[row * scales_stride + first / 32], base);
     return nk_scaled_halves_to_bf16x32_sapphireamx_(
-        nk_e4m3x16_to_f32x16_skylake_(_mm256_castsi256_si128(bytes_u8x32)),
-        nk_e4m3x16_to_f32x16_skylake_(_mm256_extracti128_si256(bytes_u8x32, 1)), scale, scale);
+        _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm512_castsi512_si256(values_bf16x32)), 16)),
+        _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm512_extracti64x4_epi64(values_bf16x32, 1)), 16)),
+        scale, scale);
 }
 
 /** Squared norm of row @p row over @p depth elements of the BF16 values the GEMM multiplies,
  *  rebased by @p base, summed in F32. */
-NUMKONG_INLINE nk_f32_t nk_mxfp8e4m3_sumsq_sapphireamx_(nk_e4m3_t const *values, nk_size_t stride,
-                                                        nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                        nk_i32_t base, nk_size_t row, nk_size_t depth) {
+NUMKONG_INLINE nk_f32_t nk_ue8m0_sumsq_sapphireamx_(nk_u16_t const *lut, nk_u8_t const *values, nk_size_t stride,
+                                                    nk_u8_t const *scales, nk_size_t scales_stride, nk_i32_t base,
+                                                    nk_size_t row, nk_size_t depth) {
     __m512 sum_f32x16 = _mm512_setzero_ps();
     for (nk_size_t first = 0; first < depth; first += 32)
         sum_f32x16 = nk_bf16x32_sumsq_step_sapphireamx_(
-            sum_f32x16, nk_mxfp8e4m3_widen_bf16_sapphireamx_(values, stride, scales, scales_stride, base, row, first,
-                                                             depth - first < 32 ? depth - first : 32));
+            sum_f32x16, nk_ue8m0_widen_bf16_sapphireamx_(lut, values, stride, scales, scales_stride, base, row, first,
+                                                         depth - first < 32 ? depth - first : 32));
     return _mm512_reduce_add_ps(sum_f32x16);
-}
-
-/** Fills @p bases with the rebasing exponents of @p count rows of @p scales from @p first_row, and
- *  zeros up to @p capacity. */
-NUMKONG_INLINE void nk_dots_bases_mxfp8e4m3_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                         nk_size_t first_row, nk_size_t count, nk_size_t capacity,
-                                                         nk_size_t depth, nk_i32_t *bases) {
-    nk_i32_t spread;
-    for (nk_size_t row = 0; row < capacity; row++)
-        bases[row] = row < count
-                         ? nk_mxfp8e4m3_base_sapphireamx_(scales, scales_stride, first_row + row, depth, &spread)
-                         : 0;
 }
 
 /** Loads rows @p first_row to <tt>first_row + 16</tt> of @p values and @p scales, row r rebased by
  *  @p bases[r], into a BF16 A tile, zeros past @p valid_rows rows and @p valid_columns elements
  *  from @p depth_offset. A tile past the depth stays zero without reading scales past the row. */
-NUMKONG_INLINE void nk_dots_load_a_mxfp8e4m3_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
-                                                          nk_e4m3_t const *values, nk_size_t stride,
-                                                          nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                          nk_i32_t const *bases, nk_size_t first_row,
-                                                          nk_size_t depth_offset, nk_size_t valid_rows,
-                                                          nk_size_t valid_columns) {
+NUMKONG_INLINE void nk_dots_load_a_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
+                                                      nk_u8_t const *values, nk_size_t stride, nk_u8_t const *scales,
+                                                      nk_size_t scales_stride, nk_i32_t const *bases,
+                                                      nk_size_t first_row, nk_size_t depth_offset, nk_size_t valid_rows,
+                                                      nk_size_t valid_columns) {
     if (!valid_columns) valid_rows = 0;
     for (nk_size_t row = 0; row < 16; row++)
-        _mm512_store_si512((__m512i *)a_tile->data[row],
-                           row < valid_rows
-                               ? nk_mxfp8e4m3_widen_bf16_sapphireamx_(values, stride, scales, scales_stride, bases[row],
-                                                                      first_row + row, depth_offset, valid_columns)
-                               : _mm512_setzero_si512());
+        _mm512_store_si512(
+            (__m512i *)a_tile->data[row],
+            row < valid_rows ? nk_ue8m0_widen_bf16_sapphireamx_(lut, values, stride, scales, scales_stride, bases[row],
+                                                                first_row + row, depth_offset, valid_columns)
+                             : _mm512_setzero_si512());
     nk_compiler_barrier_sapphireamx_();
 }
 
-/** 32 E4M3 codes as BF16, each times two to the power in its lane of @p exponents_i16x32 shifted
- *  into the exponent field, zero off @p live_i16x32, keeping zeros, infinities and NaNs. */
-NUMKONG_INLINE __m512i nk_e4m3x32_scaled_to_bf16x32_sapphireamx_(__m256i codes_u8x32, __m512i exponents_i16x32,
-                                                                 __m512i live_i16x32) {
-    __m512i const values_bf16x32 = nk_e4m3x32_to_bf16x32_icelake_(codes_u8x32);
+/** 32 codes as the BF16 values @p lut gives them, each times two to the power in its lane of
+ *  @p exponents_i16x32 shifted into the exponent field, zero off @p live_i16x32, keeping zeros,
+ *  infinities and NaNs. */
+NUMKONG_INLINE __m512i nk_ue8m0_scaled_to_bf16x32_sapphireamx_(nk_u16_t const *lut, __m256i codes_u8x32,
+                                                               __m512i exponents_i16x32, __m512i live_i16x32) {
+    __m512i const values_bf16x32 = nk_table_u8x32_to_bf16x32_sapphireamx_(lut, codes_u8x32);
     __mmask32 const live_m32 = _mm512_test_epi16_mask(live_i16x32, live_i16x32);
     __mmask32 const finite_m32 = _mm512_test_epi16_mask(values_bf16x32, _mm512_set1_epi16(0x7FFF)) &
                                  _mm512_cmpneq_epi16_mask(_mm512_and_si512(values_bf16x32, _mm512_set1_epi16(0x7F80)),
@@ -3967,31 +4082,29 @@ NUMKONG_INLINE __m512i nk_e4m3x32_scaled_to_bf16x32_sapphireamx_(__m256i codes_u
                                  values_bf16x32, exponents_i16x32);
 }
 
-/** Widens one MXFP8E4M3 record, 32 depths, into a BF16 B tile, each column rebased by its
- *  @p bases. */
-NUMKONG_INLINE void nk_dots_widen_mxfp8e4m3_sapphireamx_(nk_dots_bf16_b32x16_sapphireamx_t *b_tile,
-                                                         nk_u8_t const *record, nk_i32_t const *bases) {
+/** Widens one MX record, 32 depths, into a BF16 B tile, each column rebased by its @p bases. */
+NUMKONG_INLINE void nk_dots_widen_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_dots_bf16_b32x16_sapphireamx_t *b_tile,
+                                                     nk_u8_t const *record, nk_i32_t const *bases) {
     __m512i exponents_i16x32, live_i16x32, nan_i16x32;
     int const any_nan = nk_dots_ue8m0_lanes_sapphireamx_(record + 512, bases, &exponents_i16x32, &live_i16x32,
                                                          &nan_i16x32);
     for (nk_size_t row = 0; row < 16; row++)
-        _mm512_store_si512(b_tile->data[row], nk_e4m3x32_scaled_to_bf16x32_sapphireamx_(
-                                                  _mm256_loadu_si256((__m256i const *)(record + row * 32)),
+        _mm512_store_si512(b_tile->data[row], nk_ue8m0_scaled_to_bf16x32_sapphireamx_(
+                                                  lut, _mm256_loadu_si256((__m256i const *)(record + row * 32)),
                                                   exponents_i16x32, live_i16x32));
     if (any_nan)
         for (nk_size_t row = 0; row < 16; row++)
             _mm512_store_si512(b_tile->data[row], _mm512_or_si512(_mm512_load_si512(b_tile->data[row]), nan_i16x32));
 }
 
-/** Widens depth tile @p depth_tile of MXFP8E4M3 rows @p first_row to <tt>first_row + 16</tt> into a
- *  BF16 A tile, row r rebased by @p bases[r], with zeros past @p valid_rows rows and past
+/** Widens depth tile @p depth_tile of MX rows @p first_row to <tt>first_row + 16</tt> into a BF16
+ *  A tile, row r rebased by @p bases[r], with zeros past @p valid_rows rows and past
  *  @p valid_depth elements. */
-NUMKONG_INLINE void nk_dots_widen_a_mxfp8e4m3_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
-                                                           nk_u8_t const *values, nk_size_t stride,
-                                                           nk_u8_t const *scales, nk_size_t scales_stride,
-                                                           nk_i32_t const *bases, nk_size_t first_row,
-                                                           nk_size_t depth_tile, nk_size_t valid_rows,
-                                                           nk_size_t valid_depth) {
+NUMKONG_INLINE void nk_dots_widen_a_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
+                                                       nk_u8_t const *values, nk_size_t stride, nk_u8_t const *scales,
+                                                       nk_size_t scales_stride, nk_i32_t const *bases,
+                                                       nk_size_t first_row, nk_size_t depth_tile, nk_size_t valid_rows,
+                                                       nk_size_t valid_depth) {
     __mmask32 const bytes_m32 = valid_depth < 32 ? (__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned int)valid_depth)
                                                  : (__mmask32)0xFFFFFFFFu;
     for (nk_size_t row = 0; row < 16; row++) {
@@ -4000,8 +4113,8 @@ NUMKONG_INLINE void nk_dots_widen_a_mxfp8e4m3_sapphireamx_(nk_dots_bf16_a16x32_s
             continue;
         }
         nk_u8_t const code = scales[(first_row + row) * scales_stride + depth_tile];
-        __m512i const widened_bf16x32 = nk_e4m3x32_scaled_to_bf16x32_sapphireamx_(
-            _mm256_maskz_loadu_epi8(bytes_m32, values + (first_row + row) * stride + depth_tile * 32),
+        __m512i const widened_bf16x32 = nk_ue8m0_scaled_to_bf16x32_sapphireamx_(
+            lut, _mm256_maskz_loadu_epi8(bytes_m32, values + (first_row + row) * stride + depth_tile * 32),
             _mm512_set1_epi16((short)((code - 127 - bases[row]) << 7)),
             _mm512_set1_epi16(code == 0 || code == 255 ? 0 : 0x7FFF));
         _mm512_store_si512(a_tile->data[row], code == 255 ? _mm512_set1_epi16(0x7FC0) : widened_bf16x32);
@@ -4009,47 +4122,214 @@ NUMKONG_INLINE void nk_dots_widen_a_mxfp8e4m3_sapphireamx_(nk_dots_bf16_a16x32_s
     nk_compiler_barrier_sapphireamx_();
 }
 
-NUMKONG_INLINE nk_dots_scaled_view_sapphireamx_t nk_dots_scaled_view_mxfp8e4m3_sapphireamx_(void const *b_packed,
-                                                                                            nk_size_t column_count,
-                                                                                            nk_size_t depth) {
+/** Widens the @p chunk_tiles depth tiles from @p chunk_start of @p row_tiles row tiles of a panel
+ *  starting at @p panel_start into @p a_tiles. */
+NUMKONG_INLINE void nk_dots_widen_a_chunk_ue8m0_sapphireamx_(
+    nk_u16_t const *lut, nk_dots_bf16_a16x32_sapphireamx_t (*a_tiles)[nk_dots_scaled_chunk_tiles_sapphireamx_k],
+    nk_u8_t const *a, nk_size_t a_stride, nk_u8_t const *a_scales, nk_size_t a_scales_stride, nk_i32_t const *row_bases,
+    nk_size_t panel_start, nk_size_t valid_rows, nk_size_t row_tiles, nk_size_t chunk_start, nk_size_t chunk_tiles,
+    nk_size_t depth) {
+    for (nk_size_t row_tile = 0; row_tile < row_tiles; row_tile++)
+        for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++)
+            nk_dots_widen_a_ue8m0_sapphireamx_(lut, &a_tiles[row_tile][depth_tile], a, a_stride, a_scales,
+                                               a_scales_stride, row_bases + row_tile * 16, panel_start + row_tile * 16,
+                                               chunk_start + depth_tile, nk_min_of_two(valid_rows - row_tile * 16, 16),
+                                               nk_min_of_two(depth - (chunk_start + depth_tile) * 32, 32));
+}
+
+NUMKONG_INLINE nk_dots_scaled_view_sapphireamx_t nk_dots_scaled_view_ue8m0_sapphireamx_(void const *b_packed,
+                                                                                        nk_size_t column_count,
+                                                                                        nk_size_t depth) {
     return nk_dots_scaled_view_sapphireamx_(b_packed, column_count, depth, 32, 528);
 }
 
-/** Exact dot of A row codes and scales with column @p column of an MXFP8E4M3 pack, with both
- *  squared norms, block by block as @c nk_cross_scaled_exact_wide_mxfp8e4m3_serial_ sums a row. */
-NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_mxfp8e4m3_sapphireamx_(
-    nk_dots_scaled_view_sapphireamx_t const *view, nk_size_t column, nk_u8_t const *a_row, nk_u8_t const *a_scales,
-    nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
-    nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};
-    nk_u8_t const *records = view->records + column / 16 * view->depth_records * view->record_bytes;
+/** Gathers the 32 codes of column @p column in block @p block of an MX pack into @p codes and
+ *  returns the address of the column's scale byte there. */
+NUMKONG_INLINE nk_u8_t const *nk_dots_scaled_column_block_sapphireamx_(nk_dots_scaled_view_sapphireamx_t const *view,
+                                                                       nk_size_t column, nk_size_t block,
+                                                                       nk_u8_t *codes) {
+    nk_u8_t const *record = view->records + (column / 16 * view->depth_records + block) * view->record_bytes;
     nk_size_t const lane = column % 16;
-    for (nk_size_t block = 0; block < depth / 32; block++) {
-        nk_u8_t const *record = records + block * view->record_bytes;
-        nk_u8_t codes[32];
-        for (nk_size_t index = 0; index < 32; index++) codes[index] = record[index / 2 * 32 + lane * 2 + index % 2];
-        nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
-        nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(
-            a_row + block * 32, a_scales + block, codes, record + 512 + lane, 32, &block_a_sumsq, &block_b_sumsq);
-        nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
-        nk_cross_wide_add_serial_(&a_squares, block_a_sumsq.sum, block_a_sumsq.exponent);
-        nk_cross_wide_add_serial_(&b_squares, block_b_sumsq.sum, block_b_sumsq.exponent);
-    }
-    *a_sumsq = a_squares, *b_sumsq = b_squares;
-    return dot;
+    // The lane's 16-bit words in 16 rows; row 15's 4-byte read ends at byte 513 of the record
+    _mm256_storeu_si256(
+        (__m256i *)codes,
+        _mm512_cvtepi32_epi16(_mm512_i32gather_epi32(
+            _mm512_setr_epi32(0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 480),
+            (int const *)(record + lane * 2), 1)));
+    return record + 512 + lane;
 }
 
-/** GEMM of @p a rows widened to BF16 against the columns packed by
- *  @c nk_dots_pack_mxfp8e4m3_sapphireamx, into F32 @p c: rows and columns rebased, before
- *  any tensor scale. */
-NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp8e4m3_sapphireamx_(                      //
-    nk_e4m3_t const *a, nk_ue8m0_t const *a_scales, void const *b_packed, nk_f32_t *c, //
-    nk_size_t rows, nk_size_t columns_count, nk_size_t depth, nk_size_t a_stride, nk_size_t a_scales_stride,
+/** The smallest column spread that leaves the window with a row spreading @p row_spread, as
+ *  @c nk_dots_scaled_exceeds_sapphireamx_ judges, which only grows with the column's spread. */
+NUMKONG_INLINE nk_i32_t nk_dots_scaled_threshold_sapphireamx_(nk_i32_t row_spread, int normalized,
+                                                              nk_i32_t spread_limit) {
+    nk_i32_t threshold = 0;
+    for (nk_i32_t step = 128; step; step /= 2)
+        if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, threshold + step - 1, normalized, spread_limit))
+            threshold += step;
+    return threshold;
+}
+
+/** The cells an exact refinement recomputes, row by row: those whose row and column leave the
+ *  window, columns spreading as a pack's @p spreads say, or in a Gram as their @p scales do. */
+typedef struct nk_dots_scaled_cells_sapphireamx_t {
+    nk_u8_t const *scales;
+    nk_i32_t const *spreads;
+    nk_size_t scales_stride, depth, row, rows_end, column, columns_end;
+    nk_i32_t column_spread_max, threshold, spread_limit;
+    int normalized;
+} nk_dots_scaled_cells_sapphireamx_t;
+
+/** The cells of @p rows A rows against pack @p b whose lines leave the window. */
+NUMKONG_INLINE nk_dots_scaled_cells_sapphireamx_t nk_dots_scaled_cells_packed_sapphireamx_(
+    nk_dots_scaled_view_sapphireamx_t const *b, nk_kernel_kind_t metric, nk_u8_t const *scales, nk_size_t scales_stride,
+    nk_size_t rows, nk_size_t columns, nk_size_t depth, nk_i32_t spread_limit) {
+    nk_dots_scaled_cells_sapphireamx_t cells;
+    cells.scales = scales, cells.spreads = b->spreads, cells.scales_stride = scales_stride, cells.depth = depth;
+    cells.row = (nk_size_t)-1, cells.rows_end = rows, cells.column = columns, cells.columns_end = columns;
+    cells.column_spread_max = nk_dots_scaled_spread_max_sapphireamx_(b->spreads, b->padded);
+    cells.threshold = 0, cells.spread_limit = spread_limit, cells.normalized = metric != nk_kernel_dot_k;
+    return cells;
+}
+
+/** The upper-triangle cells of Gram rows @p rows_begin up to @p rows_end whose lines leave the
+ *  window, past the diagonal for normalized metrics. */
+NUMKONG_INLINE nk_dots_scaled_cells_sapphireamx_t nk_dots_scaled_cells_symmetric_sapphireamx_(
+    nk_kernel_kind_t metric, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t vector_count, nk_size_t depth,
+    nk_size_t rows_begin, nk_size_t rows_end, nk_i32_t spread_limit) {
+    nk_dots_scaled_cells_sapphireamx_t cells;
+    cells.scales = scales, cells.spreads = NUMKONG_NULL, cells.scales_stride = scales_stride, cells.depth = depth;
+    cells.row = rows_begin - 1, cells.rows_end = nk_min_of_two(rows_end, vector_count);
+    cells.column = vector_count, cells.columns_end = vector_count, cells.column_spread_max = 0;
+    for (nk_size_t column = rows_begin; column < vector_count; column++) {
+        nk_i32_t spread;
+        nk_ue8m0_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
+        cells.column_spread_max = spread > cells.column_spread_max ? spread : cells.column_spread_max;
+    }
+    cells.threshold = 0, cells.spread_limit = spread_limit, cells.normalized = metric != nk_kernel_dot_k;
+    return cells;
+}
+
+/** The first column from @p column whose spread reaches the threshold of @p cells, or the end. */
+NUMKONG_INLINE nk_size_t nk_dots_scaled_next_exceeding_sapphireamx_(nk_dots_scaled_cells_sapphireamx_t const *cells,
+                                                                    nk_size_t column) {
+    for (; !cells->spreads && column < cells->columns_end; column++) {
+        nk_i32_t spread;
+        nk_ue8m0_base_sapphireamx_(cells->scales, cells->scales_stride, column, cells->depth, &spread);
+        if (spread >= cells->threshold) return column;
+    }
+    for (; cells->spreads && column < cells->columns_end; column += 16) {
+        __mmask16 const columns_m16 = (__mmask16)_bzhi_u32(
+            0xFFFF, (unsigned int)nk_min_of_two(cells->columns_end - column, 16));
+        __mmask16 const exceeding_m16 = _mm512_mask_cmpgt_epi32_mask(
+            columns_m16, _mm512_maskz_loadu_epi32(columns_m16, cells->spreads + column),
+            _mm512_set1_epi32(cells->threshold - 1));
+        if (exceeding_m16) return column + _tzcnt_u32(exceeding_m16);
+    }
+    return cells->columns_end;
+}
+
+/** Advances @p cells to their next one; false when none is left. */
+NUMKONG_INLINE int nk_dots_scaled_next_cell_sapphireamx_(nk_dots_scaled_cells_sapphireamx_t *cells) {
+    for (;;) {
+        cells->column = nk_dots_scaled_next_exceeding_sapphireamx_(cells, cells->column + 1);
+        if (cells->column < cells->columns_end) return 1;
+        if (++cells->row >= cells->rows_end) return 0;
+        nk_i32_t row_spread;
+        nk_ue8m0_base_sapphireamx_(cells->scales, cells->scales_stride, cells->row, cells->depth, &row_spread);
+        cells->threshold = nk_dots_scaled_threshold_sapphireamx_(row_spread, cells->normalized, cells->spread_limit);
+        // Rows within the window skip the scan, which starts one past the column named here
+        cells->column = cells->column_spread_max < cells->threshold ? cells->columns_end
+                        : cells->spreads                            ? (nk_size_t)-1
+                                                                    : cells->row + cells->normalized - 1;
+    }
+}
+
+/** A wide dot with its squared norms finished as @p metric does: dots, angulars or euclideans. */
+NUMKONG_INLINE nk_f32_t nk_cross_finish_wide_sapphireamx_(nk_kernel_kind_t metric, nk_cross_wide_sum_t dot,
+                                                          nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {
+    if (metric == nk_kernel_angular_k) return nk_angular_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
+    if (metric == nk_kernel_euclidean_k) return nk_euclidean_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
+    return nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
+}
+
+/** Spreads and rebasing exponents of columns @p first to @p end into @p spreads and @p exponents
+ *  from their first slot, returning the largest spread. */
+NUMKONG_INLINE nk_i32_t nk_ue8m0_chunk_spreads_sapphireamx_(nk_u8_t const *scales, nk_size_t scales_stride,
+                                                            nk_size_t first, nk_size_t end, nk_size_t depth,
+                                                            nk_i32_t *spreads, nk_i32_t *exponents) {
+    nk_i32_t spread_max = 0;
+    for (nk_size_t column = first; column < end; column++) {
+        exponents[column - first] = nk_ue8m0_base_sapphireamx_(scales, scales_stride, column, depth,
+                                                               &spreads[column - first]);
+        spread_max = spreads[column - first] > spread_max ? spreads[column - first] : spread_max;
+    }
+    return spread_max;
+}
+
+/** Widens the records of the next column pair while the current pair multiplies, one depth chunk
+ *  of one row block: the jobs spread evenly over the products, all before the first one. */
+NUMKONG_INLINE void nk_dots_widen_pair_ue8m0_sapphireamx_(
+    nk_u16_t const *lut, nk_dots_scaled_view_sapphireamx_t const *view,
+    nk_dots_bf16_b32x16_sapphireamx_t (*widened)[nk_dots_scaled_chunk_tiles_sapphireamx_k], nk_size_t widen_tile,
+    nk_size_t widen_sides, nk_size_t chunk_start, nk_size_t jobs, nk_size_t steps, nk_size_t step, nk_size_t *job) {
+    for (; *job < jobs && (!steps || *job * steps < step * jobs); ++*job) {
+        nk_size_t const side = *job % widen_sides, job_tile = *job / widen_sides;
+        nk_u8_t const *record = view->records + ((widen_tile + side) * view->depth_records + chunk_start + job_tile) *
+                                                    view->record_bytes;
+        nk_dots_scaled_prefetch_sapphireamx_(view, record);
+        nk_dots_widen_ue8m0_sapphireamx_(lut, &widened[side][job_tile], record,
+                                         view->exponents + (widen_tile + side) * 16);
+        nk_compiler_barrier_sapphireamx_();
+    }
+}
+
+/** One pass of an MX GEMM depth chunk: pass 0 widens the first column pair, pass p multiplies
+ *  pair p − 1 into the C blocks of every row block and widens pair p meanwhile. */
+NUMKONG_INLINE void nk_gemm_pass_ue8m0_sapphireamx_(
+    nk_u16_t const *lut, nk_dots_scaled_view_sapphireamx_t const *view,
+    nk_dots_bf16_a16x32_sapphireamx_t (*a_tiles)[nk_dots_scaled_chunk_tiles_sapphireamx_k],
+    nk_dots_bf16_b32x16_sapphireamx_t (*b_tiles)[2][nk_dots_scaled_chunk_tiles_sapphireamx_k],
+    nk_dots_bf16_state2x2_sapphireamx_t *staging, nk_f32_t *c, nk_size_t c_stride, nk_size_t columns_count,
+    nk_size_t panel_start, nk_size_t valid_rows, nk_size_t row_blocks, nk_size_t chunk_start, nk_size_t chunk_tiles,
+    nk_size_t pass) {
+    nk_size_t const column_tiles = view->padded / 16;
+    nk_size_t const pair = pass ? pass - 1 : 0, widen_tile = pass ? pair * 2 + 2 : 0;
+    nk_size_t const widen_sides = widen_tile >= column_tiles ? 0 : widen_tile + 1 < column_tiles ? 2 : 1;
+    nk_size_t const jobs = widen_sides * chunk_tiles, steps = pass ? row_blocks * chunk_tiles : 0;
+    nk_dots_bf16_b32x16_sapphireamx_t(*current)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pair & 1];
+    nk_dots_bf16_b32x16_sapphireamx_t(
+        *widened)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pass ? (pair + 1) & 1 : 0];
+    nk_size_t const block_columns = pass ? nk_min_of_two(columns_count - pair * 32, 32) : 0;
+    nk_size_t job = 0, step = 0;
+    for (nk_size_t row_block = 0; row_block < (pass ? row_blocks : 1); row_block++) {
+        nk_dots_scaled_block_sapphireamx_t const block = nk_dots_scaled_block_sapphireamx_(
+            c, c_stride, panel_start + row_block * 32, nk_min_of_two(valid_rows - row_block * 32, 32), pair * 32,
+            block_columns);
+        if (pass) nk_dots_scaled_begin_sapphireamx_(&block, chunk_start == 0, staging);
+        for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++) {
+            if (pass)
+                nk_dots_scaled_multiply_sapphireamx_(&block, &a_tiles[row_block * 2][depth_tile],
+                                                     &a_tiles[row_block * 2 + 1][depth_tile], &current[0][depth_tile],
+                                                     &current[1][depth_tile]);
+            nk_dots_widen_pair_ue8m0_sapphireamx_(lut, view, widened, widen_tile, widen_sides, chunk_start, jobs, steps,
+                                                  ++step, &job);
+        }
+        if (pass) nk_dots_scaled_end_sapphireamx_(&block, staging);
+    }
+}
+
+/** GEMM of MX @p a rows widened to BF16 against the columns an MX pack holds, into F32 @p c: rows
+ *  and columns rebased, before any tensor scale. */
+NUMKONG_INLINE nk_status_t nk_gemm_packed_ue8m0_sapphireamx_(                                                //
+    nk_u16_t const *lut, nk_u8_t const *a, nk_u8_t const *a_scales, void const *b_packed, nk_f32_t *c,       //
+    nk_size_t rows, nk_size_t columns_count, nk_size_t depth, nk_size_t a_stride, nk_size_t a_scales_stride, //
     nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
-    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_mxfp8e4m3_sapphireamx_(b_packed, header->columns,
-                                                                                              depth);
-    nk_size_t const column_tiles = view.padded / 16, pairs = nk_size_divide_round_up_(column_tiles, 2);
+    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_ue8m0_sapphireamx_(b_packed, header->columns,
+                                                                                          depth);
+    nk_size_t const pairs = nk_size_divide_round_up_(view.padded / 16, 2);
     // An empty depth gives zero sums, which the epilogues still finish
     if (view.depth_records == 0) {
         nk_dots_zero_results_b32_sapphireamx_(c, rows, columns_count, c_stride);
@@ -4066,66 +4346,53 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp8e4m3_sapphireamx_(               
     for (nk_size_t panel_start = 0; panel_start < rows; panel_start += panel_rows) {
         nk_size_t const valid_rows = nk_min_of_two(rows - panel_start, panel_rows);
         nk_size_t const row_tiles = nk_size_divide_round_up_(valid_rows, 16);
-        nk_size_t const row_blocks = nk_size_divide_round_up_(row_tiles, 2);
-        nk_dots_bases_mxfp8e4m3_sapphireamx_(a_scales, a_scales_stride, panel_start, valid_rows, panel_rows, depth,
-                                             row_bases);
+        nk_dots_bases_ue8m0_sapphireamx_(a_scales, a_scales_stride, panel_start, valid_rows, panel_rows, depth,
+                                         row_bases);
         for (nk_size_t chunk_start = 0; chunk_start < view.depth_records;
              chunk_start += nk_dots_scaled_chunk_tiles_sapphireamx_k) {
             nk_size_t const chunk_tiles = nk_min_of_two(view.depth_records - chunk_start,
                                                         nk_dots_scaled_chunk_tiles_sapphireamx_k);
-            for (nk_size_t row_tile = 0; row_tile < row_tiles; row_tile++)
-                for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++)
-                    nk_dots_widen_a_mxfp8e4m3_sapphireamx_(
-                        &a_tiles[row_tile][depth_tile], (nk_u8_t const *)a, a_stride, (nk_u8_t const *)a_scales,
-                        a_scales_stride, row_bases + row_tile * 16, panel_start + row_tile * 16,
-                        chunk_start + depth_tile, nk_min_of_two(valid_rows - row_tile * 16, 16),
-                        nk_min_of_two(depth - (chunk_start + depth_tile) * 32, 32));
-            // Pass 0 widens the first pair; pass p multiplies pair p − 1 and widens pair p
-            for (nk_size_t pass = 0; pass <= pairs; pass++) {
-                nk_size_t const pair = pass ? pass - 1 : 0, widen_tile = pass ? pair * 2 + 2 : 0;
-                nk_size_t const widen_sides = widen_tile >= column_tiles ? 0 : widen_tile + 1 < column_tiles ? 2 : 1;
-                nk_size_t const jobs = widen_sides * chunk_tiles, steps = pass ? row_blocks * chunk_tiles : 0;
-                nk_dots_bf16_b32x16_sapphireamx_t(
-                    *current)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pair & 1];
-                nk_dots_bf16_b32x16_sapphireamx_t(
-                    *widened)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pass ? (pair + 1) & 1 : 0];
-                nk_size_t const block_columns = pass ? nk_min_of_two(columns_count - pair * 32, 32) : 0;
-                nk_size_t job = 0, step = 0;
-                for (nk_size_t row_block = 0; row_block < (pass ? row_blocks : 1); row_block++) {
-                    nk_dots_scaled_block_sapphireamx_t const block = nk_dots_scaled_block_sapphireamx_(
-                        c, c_stride, panel_start + row_block * 32, nk_min_of_two(valid_rows - row_block * 32, 32),
-                        pair * 32, block_columns);
-                    if (pass) nk_dots_scaled_begin_sapphireamx_(&block, chunk_start == 0, &staging);
-                    for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++) {
-                        if (pass)
-                            nk_dots_scaled_multiply_sapphireamx_(&block, &a_tiles[row_block * 2][depth_tile],
-                                                                 &a_tiles[row_block * 2 + 1][depth_tile],
-                                                                 &current[0][depth_tile], &current[1][depth_tile]);
-                        // Jobs spread evenly over the products, all before the first one
-                        for (step++; job < jobs && (!steps || job * steps < step * jobs); job++) {
-                            nk_size_t const side = job % widen_sides, job_tile = job / widen_sides;
-                            nk_u8_t const *record = view.records + ((widen_tile + side) * view.depth_records +
-                                                                    chunk_start + job_tile) *
-                                                                       view.record_bytes;
-                            nk_dots_scaled_prefetch_sapphireamx_(&view, record);
-                            nk_dots_widen_mxfp8e4m3_sapphireamx_(&widened[side][job_tile], record,
-                                                                 view.exponents + (widen_tile + side) * 16);
-                            nk_compiler_barrier_sapphireamx_();
-                        }
-                    }
-                    if (pass) nk_dots_scaled_end_sapphireamx_(&block, &staging);
-                }
-            }
+            nk_dots_widen_a_chunk_ue8m0_sapphireamx_(lut, a_tiles, a, a_stride, a_scales, a_scales_stride, row_bases,
+                                                     panel_start, valid_rows, row_tiles, chunk_start, chunk_tiles,
+                                                     depth);
+            for (nk_size_t pass = 0; pass <= pairs; pass++)
+                nk_gemm_pass_ue8m0_sapphireamx_(lut, &view, a_tiles, b_tiles, &staging, c, c_stride, columns_count,
+                                                panel_start, valid_rows, nk_size_divide_round_up_(row_tiles, 2),
+                                                chunk_start, chunk_tiles, pass);
         }
     }
     _tile_release();
     return nk_success_k;
 }
 
-/** Gram upper triangle of @p vectors widened to BF16, on AMX tiles, covering rows from
+/** Loads the 3 depth tiles of group @p depth_group of a Gram tile pair into @p a_tiles and their
+ *  transposed counterparts into @p b_tiles, reusing the rows on the diagonal. */
+NUMKONG_INLINE void nk_gram_load_group_ue8m0_sapphireamx_(
+    nk_u16_t const *lut, nk_u8_t const *vectors, nk_u8_t const *scales, nk_size_t depth, nk_size_t stride,
+    nk_size_t scales_stride, nk_i32_t const *row_bases, nk_i32_t const *column_bases, nk_size_t row_tile,
+    nk_size_t valid_rows, nk_size_t column_tile, nk_size_t valid_columns, nk_size_t depth_group,
+    nk_dots_bf16_a16x32_sapphireamx_t *a_tiles, nk_dots_bf16_a16x32_sapphireamx_t *b_src_tiles,
+    nk_dots_bf16_b32x16_sapphireamx_t *b_tiles) {
+    for (int tile_index = 0; tile_index < 3; tile_index++) {
+        nk_size_t const depth_start = depth_group * 96 + tile_index * 32;
+        nk_size_t const valid_depth = (depth_start + 32 <= depth) ? 32
+                                                                  : (depth > depth_start ? depth - depth_start : 0);
+        nk_dots_load_a_ue8m0_sapphireamx_(lut, &a_tiles[tile_index], vectors, stride, scales, scales_stride, row_bases,
+                                          row_tile, depth_start, valid_rows, valid_depth);
+        if (row_tile == column_tile && valid_rows == valid_columns) {
+            nk_dots_pack_bf16_transposed_sapphireamx_(&a_tiles[tile_index], &b_tiles[tile_index]);
+            continue;
+        }
+        nk_dots_load_a_ue8m0_sapphireamx_(lut, &b_src_tiles[tile_index], vectors, stride, scales, scales_stride,
+                                          column_bases, column_tile, depth_start, valid_columns, valid_depth);
+        nk_dots_pack_bf16_transposed_sapphireamx_(&b_src_tiles[tile_index], &b_tiles[tile_index]);
+    }
+}
+
+/** Gram upper triangle of MX @p vectors widened to BF16, on AMX tiles, covering rows from
  *  @p rows_begin up to @p rows_end: vectors rebased, before any tensor scale. */
-NUMKONG_INLINE nk_status_t nk_gram_mxfp8e4m3_sapphireamx_(                                       //
-    nk_e4m3_t const *vectors, nk_ue8m0_t const *scales, nk_size_t vector_count, nk_size_t depth, //
+NUMKONG_INLINE nk_status_t nk_gram_ue8m0_sapphireamx_(                                                           //
+    nk_u16_t const *lut, nk_u8_t const *vectors, nk_u8_t const *scales, nk_size_t vector_count, nk_size_t depth, //
     nk_size_t stride, nk_size_t scales_stride, nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin,
     nk_size_t rows_end) {
     rows_end = nk_min_of_two(rows_end, vector_count);
@@ -4143,39 +4410,20 @@ NUMKONG_INLINE nk_status_t nk_gram_mxfp8e4m3_sapphireamx_(                      
 
     for (nk_size_t row_tile = rows_begin; row_tile < rows_end; row_tile += 16) {
         nk_size_t const valid_rows = (row_tile + 16 <= rows_end) ? 16 : (rows_end - row_tile);
-        nk_dots_bases_mxfp8e4m3_sapphireamx_(scales, scales_stride, row_tile, valid_rows, 16, depth, row_bases);
+        nk_dots_bases_ue8m0_sapphireamx_(scales, scales_stride, row_tile, valid_rows, 16, depth, row_bases);
 
         for (nk_size_t column_tile = row_tile; column_tile < vector_count; column_tile += 16) {
             nk_size_t const valid_columns = (column_tile + 16 <= vector_count) ? 16 : (vector_count - column_tile);
-            nk_dots_bases_mxfp8e4m3_sapphireamx_(scales, scales_stride, column_tile, valid_columns, 16, depth,
-                                                 column_bases);
-
+            nk_dots_bases_ue8m0_sapphireamx_(scales, scales_stride, column_tile, valid_columns, 16, depth,
+                                             column_bases);
             nk_dots_bf16_init_sapphireamx_(&state);
-
             for (nk_size_t depth_group = 0; depth_group < depth_tile_groups; depth_group++) {
-                for (int tile_index = 0; tile_index < 3; tile_index++) {
-                    nk_size_t const depth_start = depth_group * 96 + tile_index * 32;
-                    nk_size_t const valid_depth = (depth_start + 32 <= depth)
-                                                      ? 32
-                                                      : (depth > depth_start ? depth - depth_start : 0);
-
-                    nk_dots_load_a_mxfp8e4m3_sapphireamx_(&a_tiles[tile_index], vectors, stride, scales, scales_stride,
-                                                          row_bases, row_tile, depth_start, valid_rows, valid_depth);
-                    if (row_tile == column_tile && valid_rows == valid_columns) {
-                        nk_dots_pack_bf16_transposed_sapphireamx_(&a_tiles[tile_index], &b_tiles[tile_index]);
-                    }
-                    else {
-                        nk_dots_load_a_mxfp8e4m3_sapphireamx_(&b_src_tiles[tile_index], vectors, stride, scales,
-                                                              scales_stride, column_bases, column_tile, depth_start,
-                                                              valid_columns, valid_depth);
-                        nk_dots_pack_bf16_transposed_sapphireamx_(&b_src_tiles[tile_index], &b_tiles[tile_index]);
-                    }
-                }
-
+                nk_gram_load_group_ue8m0_sapphireamx_(lut, vectors, scales, depth, stride, scales_stride, row_bases,
+                                                      column_bases, row_tile, valid_rows, column_tile, valid_columns,
+                                                      depth_group, a_tiles, b_src_tiles, b_tiles);
                 nk_dots_bf16_update_sapphireamx_( //
                     &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
-
             nk_dots_symmetric_store_sapphireamx_(                                                       //
                 state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
                 result_stride, valid_rows, valid_columns, column_tile - row_tile);
@@ -4184,303 +4432,201 @@ NUMKONG_INLINE nk_status_t nk_gram_mxfp8e4m3_sapphireamx_(                      
     return nk_success_k;
 }
 
-#pragma endregion MXFP8E4M3 Floats
-
-#pragma region MXFP8E5M2 Floats
-
-/** The rebasing exponent of row @p row over @p depth elements, its spread into @p spread. */
-NUMKONG_INLINE nk_i32_t nk_mxfp8e5m2_base_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride, nk_size_t row,
-                                                       nk_size_t depth, nk_i32_t *spread) {
-    return nk_cross_scaled_base_serial_(scales + row * scales_stride, depth / 32, spread);
-}
-
-NUMKONG_INLINE __m512i nk_mxfp8e5m2_widen_bf16_sapphireamx_(nk_e5m2_t const *values, nk_size_t stride,
-                                                            nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                            nk_i32_t base, nk_size_t row, nk_size_t first,
-                                                            nk_size_t valid) {
-    __m256i const bytes_u8x32 = _mm256_maskz_loadu_epi8(nk_dots_bf16_valid_mask_sapphireamx_(valid),
-                                                        values + row * stride + first);
-    nk_f32_t const scale = nk_relative_ue8m0_to_f32_serial_(scales[row * scales_stride + first / 32], base);
-    return nk_scaled_halves_to_bf16x32_sapphireamx_(
-        nk_e5m2x16_to_f32x16_skylake_(_mm256_castsi256_si128(bytes_u8x32)),
-        nk_e5m2x16_to_f32x16_skylake_(_mm256_extracti128_si256(bytes_u8x32, 1)), scale, scale);
-}
-
-/** Squared norm of row @p row over @p depth elements of the BF16 values the GEMM multiplies,
- *  rebased by @p base, summed in F32. */
-NUMKONG_INLINE nk_f32_t nk_mxfp8e5m2_sumsq_sapphireamx_(nk_e5m2_t const *values, nk_size_t stride,
-                                                        nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                        nk_i32_t base, nk_size_t row, nk_size_t depth) {
-    __m512 sum_f32x16 = _mm512_setzero_ps();
-    for (nk_size_t first = 0; first < depth; first += 32)
-        sum_f32x16 = nk_bf16x32_sumsq_step_sapphireamx_(
-            sum_f32x16, nk_mxfp8e5m2_widen_bf16_sapphireamx_(values, stride, scales, scales_stride, base, row, first,
-                                                             depth - first < 32 ? depth - first : 32));
-    return _mm512_reduce_add_ps(sum_f32x16);
-}
-
-/** Fills @p bases with the rebasing exponents of @p count rows of @p scales from @p first_row, and
- *  zeros up to @p capacity. */
-NUMKONG_INLINE void nk_dots_bases_mxfp8e5m2_sapphireamx_(nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                         nk_size_t first_row, nk_size_t count, nk_size_t capacity,
-                                                         nk_size_t depth, nk_i32_t *bases) {
-    nk_i32_t spread;
-    for (nk_size_t row = 0; row < capacity; row++)
-        bases[row] = row < count
-                         ? nk_mxfp8e5m2_base_sapphireamx_(scales, scales_stride, first_row + row, depth, &spread)
-                         : 0;
-}
-
-/** Loads rows @p first_row to <tt>first_row + 16</tt> of @p values and @p scales, row r rebased by
- *  @p bases[r], into a BF16 A tile, zeros past @p valid_rows rows and @p valid_columns elements
- *  from @p depth_offset. A tile past the depth stays zero without reading scales past the row. */
-NUMKONG_INLINE void nk_dots_load_a_mxfp8e5m2_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
-                                                          nk_e5m2_t const *values, nk_size_t stride,
-                                                          nk_ue8m0_t const *scales, nk_size_t scales_stride,
-                                                          nk_i32_t const *bases, nk_size_t first_row,
-                                                          nk_size_t depth_offset, nk_size_t valid_rows,
-                                                          nk_size_t valid_columns) {
-    if (!valid_columns) valid_rows = 0;
-    for (nk_size_t row = 0; row < 16; row++)
-        _mm512_store_si512((__m512i *)a_tile->data[row],
-                           row < valid_rows
-                               ? nk_mxfp8e5m2_widen_bf16_sapphireamx_(values, stride, scales, scales_stride, bases[row],
-                                                                      first_row + row, depth_offset, valid_columns)
-                               : _mm512_setzero_si512());
-    nk_compiler_barrier_sapphireamx_();
-}
-
-/** 32 E5M2 codes as BF16, each times two to the power in its lane of @p exponents_i16x32 shifted
- *  into the exponent field, zero off @p live_i16x32, keeping zeros, infinities and NaNs. */
-NUMKONG_INLINE __m512i nk_e5m2x32_scaled_to_bf16x32_sapphireamx_(__m256i codes_u8x32, __m512i exponents_i16x32,
-                                                                 __m512i live_i16x32) {
-    __m512i const values_bf16x32 = nk_e5m2x32_to_bf16x32_icelake_(codes_u8x32);
-    __mmask32 const live_m32 = _mm512_test_epi16_mask(live_i16x32, live_i16x32);
-    __mmask32 const finite_m32 = _mm512_test_epi16_mask(values_bf16x32, _mm512_set1_epi16(0x7FFF)) &
-                                 _mm512_cmpneq_epi16_mask(_mm512_and_si512(values_bf16x32, _mm512_set1_epi16(0x7F80)),
-                                                          _mm512_set1_epi16(0x7F80));
-    return _mm512_mask_add_epi16(_mm512_maskz_mov_epi16(live_m32, values_bf16x32), finite_m32 & live_m32,
-                                 values_bf16x32, exponents_i16x32);
-}
-
-/** Widens one MXFP8E5M2 record, 32 depths, into a BF16 B tile, each column rebased by its
- *  @p bases. */
-NUMKONG_INLINE void nk_dots_widen_mxfp8e5m2_sapphireamx_(nk_dots_bf16_b32x16_sapphireamx_t *b_tile,
-                                                         nk_u8_t const *record, nk_i32_t const *bases) {
-    __m512i exponents_i16x32, live_i16x32, nan_i16x32;
-    int const any_nan = nk_dots_ue8m0_lanes_sapphireamx_(record + 512, bases, &exponents_i16x32, &live_i16x32,
-                                                         &nan_i16x32);
-    for (nk_size_t row = 0; row < 16; row++)
-        _mm512_store_si512(b_tile->data[row], nk_e5m2x32_scaled_to_bf16x32_sapphireamx_(
-                                                  _mm256_loadu_si256((__m256i const *)(record + row * 32)),
-                                                  exponents_i16x32, live_i16x32));
-    if (any_nan)
-        for (nk_size_t row = 0; row < 16; row++)
-            _mm512_store_si512(b_tile->data[row], _mm512_or_si512(_mm512_load_si512(b_tile->data[row]), nan_i16x32));
-}
-
-/** Widens depth tile @p depth_tile of MXFP8E5M2 rows @p first_row to <tt>first_row + 16</tt> into a
- *  BF16 A tile, row r rebased by @p bases[r], with zeros past @p valid_rows rows and past
- *  @p valid_depth elements. */
-NUMKONG_INLINE void nk_dots_widen_a_mxfp8e5m2_sapphireamx_(nk_dots_bf16_a16x32_sapphireamx_t *a_tile,
-                                                           nk_u8_t const *values, nk_size_t stride,
-                                                           nk_u8_t const *scales, nk_size_t scales_stride,
-                                                           nk_i32_t const *bases, nk_size_t first_row,
-                                                           nk_size_t depth_tile, nk_size_t valid_rows,
-                                                           nk_size_t valid_depth) {
-    __mmask32 const bytes_m32 = valid_depth < 32 ? (__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned int)valid_depth)
-                                                 : (__mmask32)0xFFFFFFFFu;
-    for (nk_size_t row = 0; row < 16; row++) {
-        if (row >= valid_rows || !valid_depth) {
-            _mm512_store_si512(a_tile->data[row], _mm512_setzero_si512());
-            continue;
+/** Recomputes exactly, as @p metric finishes them, the cells of @p rows A rows against a pack of
+ *  their format whose lines leave the window. */
+NUMKONG_INLINE void nk_cross_refine_packed_mxfp8e4m3_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                  nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                  void const *b_packed, nk_f32_t *c, nk_size_t rows,
+                                                                  nk_size_t columns, nk_size_t depth,
+                                                                  nk_size_t a_stride, nk_size_t c_stride) {
+    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(
+        b_packed, ((nk_dots_amx_packed_header_t const *)b_packed)->columns, depth);
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
+        &b, metric, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t dot = {0, 0}, a_sumsq = {0, 0}, b_sumsq = {0, 0};
+        for (nk_size_t block = 0; block < depth / 32; block++) {
+            nk_u8_t codes[32];
+            nk_u8_t const *b_scale = nk_dots_scaled_column_block_sapphireamx_(&b, cells.column, block, codes);
+            nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
+            nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(
+                values + cells.row * a_stride + block * 32, scales + cells.row * scales_stride + block, codes, b_scale,
+                32, &block_a_sumsq, &block_b_sumsq);
+            nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
+            nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
+            nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
-        nk_u8_t const code = scales[(first_row + row) * scales_stride + depth_tile];
-        __m512i const widened_bf16x32 = nk_e5m2x32_scaled_to_bf16x32_sapphireamx_(
-            _mm256_maskz_loadu_epi8(bytes_m32, values + (first_row + row) * stride + depth_tile * 32),
-            _mm512_set1_epi16((short)((code - 127 - bases[row]) << 7)),
-            _mm512_set1_epi16(code == 0 || code == 255 ? 0 : 0x7FFF));
-        _mm512_store_si512(a_tile->data[row], code == 255 ? _mm512_set1_epi16(0x7FC0) : widened_bf16x32);
+        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
-    nk_compiler_barrier_sapphireamx_();
 }
 
-NUMKONG_INLINE nk_dots_scaled_view_sapphireamx_t nk_dots_scaled_view_mxfp8e5m2_sapphireamx_(void const *b_packed,
-                                                                                            nk_size_t column_count,
-                                                                                            nk_size_t depth) {
-    return nk_dots_scaled_view_sapphireamx_(b_packed, column_count, depth, 32, 528);
+/** Recomputes exactly, as @p metric finishes them, the upper-triangle cells of a Gram block whose
+ *  lines leave the window, past the diagonal for normalized metrics. */
+NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                     nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                     nk_size_t vector_count, nk_size_t depth,
+                                                                     nk_size_t stride, nk_f32_t *result,
+                                                                     nk_size_t result_stride, nk_size_t rows_begin,
+                                                                     nk_size_t rows_end) {
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_symmetric_sapphireamx_(
+        metric, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
+        nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t row_sumsq, column_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(
+            values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
+            scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
+    }
 }
 
-/** Exact dot of A row codes and scales with column @p column of an MXFP8E5M2 pack, with both
- *  squared norms, block by block as @c nk_cross_scaled_exact_wide_mxfp8e5m2_serial_ sums a row. */
-NUMKONG_INLINE nk_cross_wide_sum_t nk_dots_scaled_exact_mxfp8e5m2_sapphireamx_(
-    nk_dots_scaled_view_sapphireamx_t const *view, nk_size_t column, nk_u8_t const *a_row, nk_u8_t const *a_scales,
-    nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
-    nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};
-    nk_u8_t const *records = view->records + column / 16 * view->depth_records * view->record_bytes;
-    nk_size_t const lane = column % 16;
-    for (nk_size_t block = 0; block < depth / 32; block++) {
-        nk_u8_t const *record = records + block * view->record_bytes;
-        nk_u8_t codes[32];
-        for (nk_size_t index = 0; index < 32; index++) codes[index] = record[index / 2 * 32 + lane * 2 + index % 2];
-        nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
-        nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(
-            a_row + block * 32, a_scales + block, codes, record + 512 + lane, 32, &block_a_sumsq, &block_b_sumsq);
-        nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
-        nk_cross_wide_add_serial_(&a_squares, block_a_sumsq.sum, block_a_sumsq.exponent);
-        nk_cross_wide_add_serial_(&b_squares, block_b_sumsq.sum, block_b_sumsq.exponent);
-    }
-    *a_sumsq = a_squares, *b_sumsq = b_squares;
-    return dot;
-}
-
-/** GEMM of @p a rows widened to BF16 against the columns packed by
- *  @c nk_dots_pack_mxfp8e5m2_sapphireamx, into F32 @p c: rows and columns rebased, before
- *  any tensor scale. */
-NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp8e5m2_sapphireamx_(                      //
-    nk_e5m2_t const *a, nk_ue8m0_t const *a_scales, void const *b_packed, nk_f32_t *c, //
-    nk_size_t rows, nk_size_t columns_count, nk_size_t depth, nk_size_t a_stride, nk_size_t a_scales_stride,
-    nk_size_t c_stride) {
-    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
-    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_mxfp8e5m2_sapphireamx_(b_packed, header->columns,
-                                                                                              depth);
-    nk_size_t const column_tiles = view.padded / 16, pairs = nk_size_divide_round_up_(column_tiles, 2);
-    // An empty depth gives zero sums, which the epilogues still finish
-    if (view.depth_records == 0) {
-        nk_dots_zero_results_b32_sapphireamx_(c, rows, columns_count, c_stride);
-        return nk_success_k;
-    }
-    nk_dots_bf16_a16x32_sapphireamx_t a_tiles[nk_dots_scaled_panel_tiles_sapphireamx_k]
-                                             [nk_dots_scaled_chunk_tiles_sapphireamx_k];
-    nk_dots_bf16_b32x16_sapphireamx_t b_tiles[2][2][nk_dots_scaled_chunk_tiles_sapphireamx_k];
-    nk_dots_bf16_state2x2_sapphireamx_t staging;
-    nk_size_t const panel_rows = nk_dots_scaled_panel_tiles_sapphireamx_k * 16;
-    nk_i32_t row_bases[nk_dots_scaled_panel_tiles_sapphireamx_k * 16];
-
-    nk_amx_tile_configure_sapphireamx_();
-    for (nk_size_t panel_start = 0; panel_start < rows; panel_start += panel_rows) {
-        nk_size_t const valid_rows = nk_min_of_two(rows - panel_start, panel_rows);
-        nk_size_t const row_tiles = nk_size_divide_round_up_(valid_rows, 16);
-        nk_size_t const row_blocks = nk_size_divide_round_up_(row_tiles, 2);
-        nk_dots_bases_mxfp8e5m2_sapphireamx_(a_scales, a_scales_stride, panel_start, valid_rows, panel_rows, depth,
-                                             row_bases);
-        for (nk_size_t chunk_start = 0; chunk_start < view.depth_records;
-             chunk_start += nk_dots_scaled_chunk_tiles_sapphireamx_k) {
-            nk_size_t const chunk_tiles = nk_min_of_two(view.depth_records - chunk_start,
-                                                        nk_dots_scaled_chunk_tiles_sapphireamx_k);
-            for (nk_size_t row_tile = 0; row_tile < row_tiles; row_tile++)
-                for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++)
-                    nk_dots_widen_a_mxfp8e5m2_sapphireamx_(
-                        &a_tiles[row_tile][depth_tile], (nk_u8_t const *)a, a_stride, (nk_u8_t const *)a_scales,
-                        a_scales_stride, row_bases + row_tile * 16, panel_start + row_tile * 16,
-                        chunk_start + depth_tile, nk_min_of_two(valid_rows - row_tile * 16, 16),
-                        nk_min_of_two(depth - (chunk_start + depth_tile) * 32, 32));
-            // Pass 0 widens the first pair; pass p multiplies pair p − 1 and widens pair p
-            for (nk_size_t pass = 0; pass <= pairs; pass++) {
-                nk_size_t const pair = pass ? pass - 1 : 0, widen_tile = pass ? pair * 2 + 2 : 0;
-                nk_size_t const widen_sides = widen_tile >= column_tiles ? 0 : widen_tile + 1 < column_tiles ? 2 : 1;
-                nk_size_t const jobs = widen_sides * chunk_tiles, steps = pass ? row_blocks * chunk_tiles : 0;
-                nk_dots_bf16_b32x16_sapphireamx_t(
-                    *current)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pair & 1];
-                nk_dots_bf16_b32x16_sapphireamx_t(
-                    *widened)[nk_dots_scaled_chunk_tiles_sapphireamx_k] = b_tiles[pass ? (pair + 1) & 1 : 0];
-                nk_size_t const block_columns = pass ? nk_min_of_two(columns_count - pair * 32, 32) : 0;
-                nk_size_t job = 0, step = 0;
-                for (nk_size_t row_block = 0; row_block < (pass ? row_blocks : 1); row_block++) {
-                    nk_dots_scaled_block_sapphireamx_t const block = nk_dots_scaled_block_sapphireamx_(
-                        c, c_stride, panel_start + row_block * 32, nk_min_of_two(valid_rows - row_block * 32, 32),
-                        pair * 32, block_columns);
-                    if (pass) nk_dots_scaled_begin_sapphireamx_(&block, chunk_start == 0, &staging);
-                    for (nk_size_t depth_tile = 0; depth_tile < chunk_tiles; depth_tile++) {
-                        if (pass)
-                            nk_dots_scaled_multiply_sapphireamx_(&block, &a_tiles[row_block * 2][depth_tile],
-                                                                 &a_tiles[row_block * 2 + 1][depth_tile],
-                                                                 &current[0][depth_tile], &current[1][depth_tile]);
-                        // Jobs spread evenly over the products, all before the first one
-                        for (step++; job < jobs && (!steps || job * steps < step * jobs); job++) {
-                            nk_size_t const side = job % widen_sides, job_tile = job / widen_sides;
-                            nk_u8_t const *record = view.records + ((widen_tile + side) * view.depth_records +
-                                                                    chunk_start + job_tile) *
-                                                                       view.record_bytes;
-                            nk_dots_scaled_prefetch_sapphireamx_(&view, record);
-                            nk_dots_widen_mxfp8e5m2_sapphireamx_(&widened[side][job_tile], record,
-                                                                 view.exponents + (widen_tile + side) * 16);
-                            nk_compiler_barrier_sapphireamx_();
-                        }
-                    }
-                    if (pass) nk_dots_scaled_end_sapphireamx_(&block, &staging);
-                }
-            }
+/** @copydoc nk_cross_refine_packed_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_packed_mxfp8e5m2_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                  nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                  void const *b_packed, nk_f32_t *c, nk_size_t rows,
+                                                                  nk_size_t columns, nk_size_t depth,
+                                                                  nk_size_t a_stride, nk_size_t c_stride) {
+    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(
+        b_packed, ((nk_dots_amx_packed_header_t const *)b_packed)->columns, depth);
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
+        &b, metric, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t dot = {0, 0}, a_sumsq = {0, 0}, b_sumsq = {0, 0};
+        for (nk_size_t block = 0; block < depth / 32; block++) {
+            nk_u8_t codes[32];
+            nk_u8_t const *b_scale = nk_dots_scaled_column_block_sapphireamx_(&b, cells.column, block, codes);
+            nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
+            nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(
+                values + cells.row * a_stride + block * 32, scales + cells.row * scales_stride + block, codes, b_scale,
+                32, &block_a_sumsq, &block_b_sumsq);
+            nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
+            nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
+            nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
+        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
-    _tile_release();
-    return nk_success_k;
 }
 
-/** Gram upper triangle of @p vectors widened to BF16, on AMX tiles, covering rows from
- *  @p rows_begin up to @p rows_end: vectors rebased, before any tensor scale. */
-NUMKONG_INLINE nk_status_t nk_gram_mxfp8e5m2_sapphireamx_(                                       //
-    nk_e5m2_t const *vectors, nk_ue8m0_t const *scales, nk_size_t vector_count, nk_size_t depth, //
-    nk_size_t stride, nk_size_t scales_stride, nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin,
-    nk_size_t rows_end) {
-    rows_end = nk_min_of_two(rows_end, vector_count);
+/** @copydoc nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp8e5m2_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                     nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                     nk_size_t vector_count, nk_size_t depth,
+                                                                     nk_size_t stride, nk_f32_t *result,
+                                                                     nk_size_t result_stride, nk_size_t rows_begin,
+                                                                     nk_size_t rows_end) {
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_symmetric_sapphireamx_(
+        metric, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
+        nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t row_sumsq, column_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(
+            values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
+            scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
+    }
+}
 
-    // Depth is walked in groups of 3 tiles × 32 elements
-    nk_size_t const depth_tile_groups = nk_size_divide_round_up_(nk_size_divide_round_up_(depth, 32), 3);
-
-    nk_dots_bf16_a16x32_sapphireamx_t a_tiles[3];
-    nk_dots_bf16_a16x32_sapphireamx_t b_src_tiles[3];
-    nk_dots_bf16_b32x16_sapphireamx_t b_tiles[3];
-    nk_dots_bf16_state_sapphireamx_t state;
-    nk_i32_t row_bases[16], column_bases[16];
-
-    nk_amx_tile_configure_sapphireamx_();
-
-    for (nk_size_t row_tile = rows_begin; row_tile < rows_end; row_tile += 16) {
-        nk_size_t const valid_rows = (row_tile + 16 <= rows_end) ? 16 : (rows_end - row_tile);
-        nk_dots_bases_mxfp8e5m2_sapphireamx_(scales, scales_stride, row_tile, valid_rows, 16, depth, row_bases);
-
-        for (nk_size_t column_tile = row_tile; column_tile < vector_count; column_tile += 16) {
-            nk_size_t const valid_columns = (column_tile + 16 <= vector_count) ? 16 : (vector_count - column_tile);
-            nk_dots_bases_mxfp8e5m2_sapphireamx_(scales, scales_stride, column_tile, valid_columns, 16, depth,
-                                                 column_bases);
-
-            nk_dots_bf16_init_sapphireamx_(&state);
-
-            for (nk_size_t depth_group = 0; depth_group < depth_tile_groups; depth_group++) {
-                for (int tile_index = 0; tile_index < 3; tile_index++) {
-                    nk_size_t const depth_start = depth_group * 96 + tile_index * 32;
-                    nk_size_t const valid_depth = (depth_start + 32 <= depth)
-                                                      ? 32
-                                                      : (depth > depth_start ? depth - depth_start : 0);
-
-                    nk_dots_load_a_mxfp8e5m2_sapphireamx_(&a_tiles[tile_index], vectors, stride, scales, scales_stride,
-                                                          row_bases, row_tile, depth_start, valid_rows, valid_depth);
-                    if (row_tile == column_tile && valid_rows == valid_columns) {
-                        nk_dots_pack_bf16_transposed_sapphireamx_(&a_tiles[tile_index], &b_tiles[tile_index]);
-                    }
-                    else {
-                        nk_dots_load_a_mxfp8e5m2_sapphireamx_(&b_src_tiles[tile_index], vectors, stride, scales,
-                                                              scales_stride, column_bases, column_tile, depth_start,
-                                                              valid_columns, valid_depth);
-                        nk_dots_pack_bf16_transposed_sapphireamx_(&b_src_tiles[tile_index], &b_tiles[tile_index]);
-                    }
-                }
-
-                nk_dots_bf16_update_sapphireamx_( //
-                    &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
-            }
-
-            nk_dots_symmetric_store_sapphireamx_(                                                       //
-                state.data, (nk_f32_t *)((nk_byte_t *)result + row_tile * result_stride) + column_tile, //
-                result_stride, valid_rows, valid_columns, column_tile - row_tile);
+/** @copydoc nk_cross_refine_packed_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_packed_mxfp6e2m3_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                  nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                  void const *b_packed, nk_f32_t *c, nk_size_t rows,
+                                                                  nk_size_t columns, nk_size_t depth,
+                                                                  nk_size_t a_stride, nk_size_t c_stride) {
+    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(
+        b_packed, ((nk_dots_amx_packed_header_t const *)b_packed)->columns, depth);
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
+        &b, metric, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp6e2m3_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t dot = {0, 0}, a_sumsq = {0, 0}, b_sumsq = {0, 0};
+        for (nk_size_t block = 0; block < depth / 32; block++) {
+            nk_u8_t codes[32];
+            nk_u8_t const *b_scale = nk_dots_scaled_column_block_sapphireamx_(&b, cells.column, block, codes);
+            nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
+            nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp6e2m3_serial_(
+                values + cells.row * a_stride + block * 32, scales + cells.row * scales_stride + block, codes, b_scale,
+                32, &block_a_sumsq, &block_b_sumsq);
+            nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
+            nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
+            nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
         }
+        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
     }
-    return nk_success_k;
 }
 
-#pragma endregion MXFP8E5M2 Floats
+/** @copydoc nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp6e2m3_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                     nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                     nk_size_t vector_count, nk_size_t depth,
+                                                                     nk_size_t stride, nk_f32_t *result,
+                                                                     nk_size_t result_stride, nk_size_t rows_begin,
+                                                                     nk_size_t rows_end) {
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_symmetric_sapphireamx_(
+        metric, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
+        nk_dots_spread_limit_mxfp6e2m3_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t row_sumsq, column_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_serial_(
+            values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
+            scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_refine_packed_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_packed_mxfp6e3m2_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                  nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                  void const *b_packed, nk_f32_t *c, nk_size_t rows,
+                                                                  nk_size_t columns, nk_size_t depth,
+                                                                  nk_size_t a_stride, nk_size_t c_stride) {
+    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(
+        b_packed, ((nk_dots_amx_packed_header_t const *)b_packed)->columns, depth);
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
+        &b, metric, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp6e3m2_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t dot = {0, 0}, a_sumsq = {0, 0}, b_sumsq = {0, 0};
+        for (nk_size_t block = 0; block < depth / 32; block++) {
+            nk_u8_t codes[32];
+            nk_u8_t const *b_scale = nk_dots_scaled_column_block_sapphireamx_(&b, cells.column, block, codes);
+            nk_cross_wide_sum_t block_a_sumsq, block_b_sumsq;
+            nk_cross_wide_sum_t const block_dot = nk_cross_scaled_exact_wide_mxfp6e3m2_serial_(
+                values + cells.row * a_stride + block * 32, scales + cells.row * scales_stride + block, codes, b_scale,
+                32, &block_a_sumsq, &block_b_sumsq);
+            nk_cross_wide_add_serial_(&dot, block_dot.sum, block_dot.exponent);
+            nk_cross_wide_add_serial_(&a_sumsq, block_a_sumsq.sum, block_a_sumsq.exponent);
+            nk_cross_wide_add_serial_(&b_sumsq, block_b_sumsq.sum, block_b_sumsq.exponent);
+        }
+        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, a_sumsq, b_sumsq);
+    }
+}
+
+/** @copydoc nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_ */
+NUMKONG_INLINE void nk_cross_refine_symmetric_mxfp6e3m2_sapphireamx_(nk_kernel_kind_t metric, nk_u8_t const *values,
+                                                                     nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                     nk_size_t vector_count, nk_size_t depth,
+                                                                     nk_size_t stride, nk_f32_t *result,
+                                                                     nk_size_t result_stride, nk_size_t rows_begin,
+                                                                     nk_size_t rows_end) {
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_symmetric_sapphireamx_(
+        metric, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
+        nk_dots_spread_limit_mxfp6e3m2_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t row_sumsq, column_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_serial_(
+            values + cells.row * stride, scales + cells.row * scales_stride, values + cells.column * stride,
+            scales + cells.column * scales_stride, depth, &row_sumsq, &column_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride + cells.column * sizeof(nk_f32_t)) =
+            nk_cross_finish_wide_sapphireamx_(metric, dot, row_sumsq, column_sumsq);
+    }
+}
+
+#pragma endregion MX Byte Floats
 
 #pragma region E2M3 Floats
 
@@ -6465,7 +6611,7 @@ NUMKONG_API nk_status_t nk_dots_pack_mxfp4_sapphireamx(nk_mxfp4_cref_t const *b,
     }
     for (nk_size_t column = columns_begin; column < columns_end; column++) {
         nk_i32_t spread;
-        nk_i32_t const base = nk_mxfp4_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
+        nk_i32_t const base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
         view.norms[column] = nk_mxfp4_sumsq_sapphireamx_(values, b_stride, scales, scales_stride, base, column, depth);
         view.exponents[column] = base, view.spreads[column] = spread;
     }
@@ -6498,27 +6644,20 @@ NUMKONG_API nk_status_t nk_dots_packed_mxfp4_sapphireamx(nk_mxfp4_cref_t const *
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_mxfp4_sapphireamx_(b_packed, header->columns,
                                                                                        depth);
-    nk_i32_t const column_spread_max = nk_dots_scaled_spread_max_sapphireamx_(b.spreads, b.padded);
-
     for (nk_size_t row = 0; row < rows; row++) {
         nk_i32_t row_spread;
-        nk_i32_t const row_base = nk_mxfp4_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-        nk_byte_t *c_row = (nk_byte_t *)c + row * c_stride;
-        nk_dots_scaled_finish_row_dot_sapphireamx_(c_row, columns, 1, row_base, b.exponents);
-        if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                 nk_dots_spread_limit_mxfp4_sapphireamx_k))
-            continue;
-        for (nk_size_t column = 0; column < columns; column++) {
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, b.spreads[column], 0,
-                                                     nk_dots_spread_limit_mxfp4_sapphireamx_k))
-                continue;
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp4_sapphireamx_(
-                &b, column, (nk_u8_t const *)values + row * a_stride, (nk_u8_t const *)scales + row * scales_stride,
-                depth, &a_sumsq, &b_sumsq);
-            nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
-            nk_copy_bytes_(c_row + column * sizeof(finished), &finished, sizeof(finished));
-        }
+        nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
+        nk_dots_scaled_finish_row_dot_sapphireamx_((nk_byte_t *)c + row * c_stride, columns, 1, row_base, b.exponents);
+    }
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
+        &b, nk_kernel_dot_k, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp4_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t a_sumsq, b_sumsq;
+        nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp4_sapphireamx_(
+            &b, cells.column, (nk_u8_t const *)values + cells.row * a_stride,
+            (nk_u8_t const *)scales + cells.row * scales_stride, depth, &a_sumsq, &b_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)c + cells.row * c_stride +
+                      cells.column * sizeof(nk_f32_t)) = nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
     }
     return nk_success_k;
 }
@@ -6548,41 +6687,119 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp4_sapphireamx(nk_mxfp4_cref_t cons
     nk_status_t const status = nk_gram_mxfp4_sapphireamx_(values, scales, vector_count, depth, stride, scales_stride,
                                                           result, result_stride, rows_begin, rows_end);
     if (status != nk_success_k) return status;
-    nk_i32_t column_exponents[256] = {0};
-    nk_i32_t column_spreads[256] = {0};
+    nk_i32_t column_exponents[256], column_spreads[256];
     for (nk_size_t chunk_start = rows_begin; chunk_start < vector_count && rows_begin < rows_end; chunk_start += 256) {
         nk_size_t const chunk_end = nk_min_of_two(chunk_start + 256, vector_count);
-        nk_i32_t column_spread_max = 0;
-        for (nk_size_t column = chunk_start; column < chunk_end; column++) {
-            nk_i32_t spread;
-            nk_i32_t const base = nk_mxfp4_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
-            column_exponents[column - chunk_start] = base;
-            column_spreads[column - chunk_start] = spread;
-            column_spread_max = spread > column_spread_max ? spread : column_spread_max;
-        }
+        nk_ue8m0_chunk_spreads_sapphireamx_(scales, scales_stride, chunk_start, chunk_end, depth, column_spreads,
+                                            column_exponents);
         for (nk_size_t row = rows_begin; row < rows_end; row++) {
-            nk_size_t const column_first = chunk_start > row + 0 ? chunk_start : row + 0;
+            nk_size_t const column_first = chunk_start > row ? chunk_start : row;
             if (column_first >= chunk_end) continue;
-            nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
             nk_i32_t row_spread;
-            nk_i32_t const row_base = nk_mxfp4_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-            nk_dots_scaled_finish_row_dot_sapphireamx_(result_row + column_first, chunk_end - column_first, 1, row_base,
-                                                       column_exponents + (column_first - chunk_start));
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                     nk_dots_spread_limit_mxfp4_sapphireamx_k))
-                continue;
-            for (nk_size_t column = column_first; column < chunk_end; column++) {
-                if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spreads[column - chunk_start], 0,
-                                                         nk_dots_spread_limit_mxfp4_sapphireamx_k))
-                    continue;
-                nk_cross_wide_sum_t row_sumsq, column_sumsq;
-                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_serial_(
-                    (nk_u8_t const *)values + row * stride, (nk_u8_t const *)scales + row * scales_stride,
-                    (nk_u8_t const *)values + column * stride, (nk_u8_t const *)scales + column * scales_stride, depth,
-                    &row_sumsq, &column_sumsq);
-                nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
-                nk_copy_bytes_((nk_byte_t *)result_row + column * sizeof(finished), &finished, sizeof(finished));
-            }
+            nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
+            nk_dots_scaled_finish_row_dot_sapphireamx_(
+                (nk_f32_t *)((nk_byte_t *)result + row * result_stride) + column_first, chunk_end - column_first, 1,
+                row_base, column_exponents + (column_first - chunk_start));
+        }
+    }
+    nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_symmetric_sapphireamx_(
+        nk_kernel_dot_k, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
+        nk_dots_spread_limit_mxfp4_sapphireamx_k);
+    while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
+        nk_cross_wide_sum_t row_sumsq, column_sumsq;
+        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_serial_(
+            (nk_u8_t const *)values + cells.row * stride, (nk_u8_t const *)scales + cells.row * scales_stride,
+            (nk_u8_t const *)values + cells.column * stride, (nk_u8_t const *)scales + cells.column * scales_stride,
+            depth, &row_sumsq, &column_sumsq);
+        *(nk_f32_t *)((nk_byte_t *)result + cells.row * result_stride +
+                      cells.column * sizeof(nk_f32_t)) = nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
+    }
+    return nk_success_k;
+}
+
+/** Packs columns @p columns_begin to @p columns_end of MX @p values and @p scales into 528-byte
+ *  records of 16 columns by 32 codes, decoded through @p lut, with each column's norm, rebasing
+ *  exponent and spread. */
+NUMKONG_INLINE void nk_dots_pack_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_u8_t const *values, nk_u8_t const *scales,
+                                                    nk_size_t scales_stride, nk_size_t column_count, nk_size_t depth,
+                                                    nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                    nk_size_t columns_end) {
+    nk_dots_scaled_header_sapphireamx_(b_packed, 1, column_count, depth, columns_begin);
+    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_ue8m0_sapphireamx_(b_packed, column_count,
+                                                                                          depth);
+    for (nk_size_t column_tile = nk_size_divide_round_up_(columns_begin, 16);
+         column_tile < nk_size_divide_round_up_(columns_end, 16); column_tile++) {
+        nk_size_t const first_column = column_tile * 16, tile_columns = nk_min_of_two(column_count - first_column, 16);
+        nk_u8_t *records = view.records + column_tile * view.depth_records * view.record_bytes;
+        // Each column's 32 codes of a record are 16 words, which transpose into B-tile rows
+        for (nk_size_t record = 0; record < view.depth_records; record++) {
+            __m512i rows_u16x32[8];
+            nk_dots_load_b8x16x32_sapphireamx_(rows_u16x32, values + first_column * b_stride + record * 32, b_stride,
+                                               tile_columns, nk_min_of_two(depth - record * 32, 32));
+            nk_dots_transpose_b16x16x16_sapphireamx_(rows_u16x32);
+            for (nk_size_t pair = 0; pair < 8; pair++)
+                _mm512_storeu_si512(records + record * view.record_bytes + pair * 64, rows_u16x32[pair]);
+        }
+        nk_dots_scaled_pack_scales_sapphireamx_(records, view.record_bytes, 512, 1, view.depth_records,
+                                                scales + first_column * scales_stride, scales_stride, tile_columns,
+                                                depth / 32);
+    }
+    for (nk_size_t column = columns_begin; column < columns_end; column++) {
+        nk_i32_t spread;
+        nk_i32_t const base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
+        view.norms[column] = nk_ue8m0_sumsq_sapphireamx_(lut, values, b_stride, scales, scales_stride, base, column,
+                                                         depth);
+        view.exponents[column] = base, view.spreads[column] = spread;
+    }
+    if (columns_end == column_count) nk_dots_scaled_pad_sapphireamx_(&view, column_count);
+}
+
+/** Dots of MX @p values rows, decoded through @p lut, against an MX pack into F32 @p c, before
+ *  the exact refinement of cells past the window. */
+NUMKONG_INLINE nk_status_t nk_dots_packed_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_u8_t const *values,
+                                                             nk_u8_t const *scales, nk_size_t scales_stride,
+                                                             void const *b_packed, nk_f32_t *c, nk_size_t rows,
+                                                             nk_size_t columns, nk_size_t depth, nk_size_t a_stride,
+                                                             nk_size_t c_stride) {
+    nk_status_t const status = nk_gemm_packed_ue8m0_sapphireamx_(lut, values, scales, b_packed, c, rows, columns, depth,
+                                                                 a_stride, scales_stride, c_stride);
+    if (status != nk_success_k) return status;
+    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
+    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_ue8m0_sapphireamx_(b_packed, header->columns,
+                                                                                       depth);
+    for (nk_size_t row = 0; row < rows; row++) {
+        nk_i32_t row_spread;
+        nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
+        nk_dots_scaled_finish_row_dot_sapphireamx_((nk_byte_t *)c + row * c_stride, columns, 1, row_base, b.exponents);
+    }
+    return nk_success_k;
+}
+
+/** Gram dots of MX @p values, decoded through @p lut, into F32 @p result, rows from @p rows_begin
+ *  up to @p rows_end, before the exact refinement of cells past the window. */
+NUMKONG_INLINE nk_status_t nk_dots_symmetric_ue8m0_sapphireamx_(nk_u16_t const *lut, nk_u8_t const *values,
+                                                                nk_u8_t const *scales, nk_size_t scales_stride,
+                                                                nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t stride, nk_f32_t *result,
+                                                                nk_size_t result_stride, nk_size_t rows_begin,
+                                                                nk_size_t rows_end) {
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_status_t const status = nk_gram_ue8m0_sapphireamx_(lut, values, scales, vector_count, depth, stride,
+                                                          scales_stride, result, result_stride, rows_begin, rows_end);
+    if (status != nk_success_k) return status;
+    nk_i32_t column_exponents[256], column_spreads[256];
+    for (nk_size_t chunk_start = rows_begin; chunk_start < vector_count && rows_begin < rows_end; chunk_start += 256) {
+        nk_size_t const chunk_end = nk_min_of_two(chunk_start + 256, vector_count);
+        nk_ue8m0_chunk_spreads_sapphireamx_(scales, scales_stride, chunk_start, chunk_end, depth, column_spreads,
+                                            column_exponents);
+        for (nk_size_t row = rows_begin; row < rows_end; row++) {
+            nk_size_t const column_first = chunk_start > row ? chunk_start : row;
+            if (column_first >= chunk_end) continue;
+            nk_i32_t row_spread;
+            nk_i32_t const row_base = nk_ue8m0_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
+            nk_dots_scaled_finish_row_dot_sapphireamx_(
+                (nk_f32_t *)((nk_byte_t *)result + row * result_stride) + column_first, chunk_end - column_first, 1,
+                row_base, column_exponents + (column_first - chunk_start));
         }
     }
     return nk_success_k;
@@ -6612,38 +6829,9 @@ NUMKONG_API nk_status_t nk_dots_pack_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_cref_t c
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_operand_t const b_unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, b, b_stride);
-    nk_e4m3_t const *values = (nk_e4m3_t const *)b_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)b_unpacked.scales;
-    nk_size_t const scales_stride = b_unpacked.scales_stride;
-    nk_dots_scaled_header_sapphireamx_(b_packed, 1, column_count, depth, columns_begin);
-    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_mxfp8e4m3_sapphireamx_(b_packed, column_count,
-                                                                                              depth);
-    for (nk_size_t column_tile = nk_size_divide_round_up_(columns_begin, 16);
-         column_tile < nk_size_divide_round_up_(columns_end, 16); column_tile++) {
-        nk_size_t const first_column = column_tile * 16, tile_columns = nk_min_of_two(column_count - first_column, 16);
-        nk_u8_t *records = view.records + column_tile * view.depth_records * view.record_bytes;
-        // Each column's 32 codes of a record are 16 words, which transpose into B-tile rows
-        for (nk_size_t record = 0; record < view.depth_records; record++) {
-            __m512i rows_u16x32[8];
-            nk_dots_load_b8x16x32_sapphireamx_(rows_u16x32,
-                                               (nk_u8_t const *)values + first_column * b_stride + record * 32,
-                                               b_stride, tile_columns, nk_min_of_two(depth - record * 32, 32));
-            nk_dots_transpose_b16x16x16_sapphireamx_(rows_u16x32);
-            for (nk_size_t pair = 0; pair < 8; pair++)
-                _mm512_storeu_si512(records + record * view.record_bytes + pair * 64, rows_u16x32[pair]);
-        }
-        nk_dots_scaled_pack_scales_sapphireamx_(records, view.record_bytes, 512, 1, view.depth_records,
-                                                (nk_u8_t const *)scales + first_column * scales_stride, scales_stride,
-                                                tile_columns, depth / 32);
-    }
-    for (nk_size_t column = columns_begin; column < columns_end; column++) {
-        nk_i32_t spread;
-        nk_i32_t const base = nk_mxfp8e4m3_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
-        view.norms[column] = nk_mxfp8e4m3_sumsq_sapphireamx_(values, b_stride, scales, scales_stride, base, column,
-                                                             depth);
-        view.exponents[column] = base, view.spreads[column] = spread;
-    }
-    if (columns_end == column_count) nk_dots_scaled_pad_sapphireamx_(&view, column_count);
+    nk_dots_pack_ue8m0_sapphireamx_(nk_e4m3_bf16_lut_sapphireamx_, (nk_u8_t const *)b_unpacked.elements,
+                                    (nk_u8_t const *)b_unpacked.scales, b_unpacked.scales_stride, column_count, depth,
+                                    b_stride, b_packed, columns_begin, columns_end);
     return nk_success_k;
 }
 
@@ -6665,37 +6853,13 @@ NUMKONG_API nk_status_t nk_dots_packed_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_cref_t
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
-    nk_e4m3_t const *values = (nk_e4m3_t const *)a_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)a_unpacked.scales;
-    nk_size_t const scales_stride = a_unpacked.scales_stride;
-    nk_status_t const status = nk_gemm_packed_mxfp8e4m3_sapphireamx_(values, scales, b_packed, c, rows, columns, depth,
-                                                                     a_stride, scales_stride, c_stride);
+    nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
+    nk_status_t const status = nk_dots_packed_ue8m0_sapphireamx_(nk_e4m3_bf16_lut_sapphireamx_, values, scales,
+                                                                 a_unpacked.scales_stride, b_packed, c, rows, columns,
+                                                                 depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
-    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_mxfp8e4m3_sapphireamx_(b_packed, header->columns,
-                                                                                           depth);
-    nk_i32_t const column_spread_max = nk_dots_scaled_spread_max_sapphireamx_(b.spreads, b.padded);
-
-    for (nk_size_t row = 0; row < rows; row++) {
-        nk_i32_t row_spread;
-        nk_i32_t const row_base = nk_mxfp8e4m3_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-        nk_byte_t *c_row = (nk_byte_t *)c + row * c_stride;
-        nk_dots_scaled_finish_row_dot_sapphireamx_(c_row, columns, 1, row_base, b.exponents);
-        if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                 nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k))
-            continue;
-        for (nk_size_t column = 0; column < columns; column++) {
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, b.spreads[column], 0,
-                                                     nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k))
-                continue;
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp8e4m3_sapphireamx_(
-                &b, column, (nk_u8_t const *)values + row * a_stride, (nk_u8_t const *)scales + row * scales_stride,
-                depth, &a_sumsq, &b_sumsq);
-            nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
-            nk_copy_bytes_(c_row + column * sizeof(finished), &finished, sizeof(finished));
-        }
-    }
+    nk_cross_refine_packed_mxfp8e4m3_sapphireamx_(nk_kernel_dot_k, values, scales, a_unpacked.scales_stride, b_packed,
+                                                  c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -6718,51 +6882,15 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_cre
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
-    rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const vectors_unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
-    nk_e4m3_t const *values = (nk_e4m3_t const *)vectors_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)vectors_unpacked.scales;
-    nk_size_t const scales_stride = vectors_unpacked.scales_stride;
-    nk_status_t const status = nk_gram_mxfp8e4m3_sapphireamx_(
-        values, scales, vector_count, depth, stride, scales_stride, result, result_stride, rows_begin, rows_end);
+    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
+    nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
+    nk_status_t const status = nk_dots_symmetric_ue8m0_sapphireamx_(nk_e4m3_bf16_lut_sapphireamx_, values, scales,
+                                                                    unpacked.scales_stride, vector_count, depth, stride,
+                                                                    result, result_stride, rows_begin, rows_end);
     if (status != nk_success_k) return status;
-    nk_i32_t column_exponents[256] = {0};
-    nk_i32_t column_spreads[256] = {0};
-    for (nk_size_t chunk_start = rows_begin; chunk_start < vector_count && rows_begin < rows_end; chunk_start += 256) {
-        nk_size_t const chunk_end = nk_min_of_two(chunk_start + 256, vector_count);
-        nk_i32_t column_spread_max = 0;
-        for (nk_size_t column = chunk_start; column < chunk_end; column++) {
-            nk_i32_t spread;
-            nk_i32_t const base = nk_mxfp8e4m3_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
-            column_exponents[column - chunk_start] = base;
-            column_spreads[column - chunk_start] = spread;
-            column_spread_max = spread > column_spread_max ? spread : column_spread_max;
-        }
-        for (nk_size_t row = rows_begin; row < rows_end; row++) {
-            nk_size_t const column_first = chunk_start > row + 0 ? chunk_start : row + 0;
-            if (column_first >= chunk_end) continue;
-            nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
-            nk_i32_t row_spread;
-            nk_i32_t const row_base = nk_mxfp8e4m3_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-            nk_dots_scaled_finish_row_dot_sapphireamx_(result_row + column_first, chunk_end - column_first, 1, row_base,
-                                                       column_exponents + (column_first - chunk_start));
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                     nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k))
-                continue;
-            for (nk_size_t column = column_first; column < chunk_end; column++) {
-                if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spreads[column - chunk_start], 0,
-                                                         nk_dots_spread_limit_mxfp8e4m3_sapphireamx_k))
-                    continue;
-                nk_cross_wide_sum_t row_sumsq, column_sumsq;
-                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(
-                    (nk_u8_t const *)values + row * stride, (nk_u8_t const *)scales + row * scales_stride,
-                    (nk_u8_t const *)values + column * stride, (nk_u8_t const *)scales + column * scales_stride, depth,
-                    &row_sumsq, &column_sumsq);
-                nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
-                nk_copy_bytes_((nk_byte_t *)result_row + column * sizeof(finished), &finished, sizeof(finished));
-            }
-        }
-    }
+    nk_cross_refine_symmetric_mxfp8e4m3_sapphireamx_(nk_kernel_dot_k, values, scales, unpacked.scales_stride,
+                                                     vector_count, depth, stride, result, result_stride, rows_begin,
+                                                     rows_end);
     return nk_success_k;
 }
 
@@ -6790,38 +6918,9 @@ NUMKONG_API nk_status_t nk_dots_pack_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_cref_t c
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_operand_t const b_unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, b, b_stride);
-    nk_e5m2_t const *values = (nk_e5m2_t const *)b_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)b_unpacked.scales;
-    nk_size_t const scales_stride = b_unpacked.scales_stride;
-    nk_dots_scaled_header_sapphireamx_(b_packed, 1, column_count, depth, columns_begin);
-    nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_mxfp8e5m2_sapphireamx_(b_packed, column_count,
-                                                                                              depth);
-    for (nk_size_t column_tile = nk_size_divide_round_up_(columns_begin, 16);
-         column_tile < nk_size_divide_round_up_(columns_end, 16); column_tile++) {
-        nk_size_t const first_column = column_tile * 16, tile_columns = nk_min_of_two(column_count - first_column, 16);
-        nk_u8_t *records = view.records + column_tile * view.depth_records * view.record_bytes;
-        // Each column's 32 codes of a record are 16 words, which transpose into B-tile rows
-        for (nk_size_t record = 0; record < view.depth_records; record++) {
-            __m512i rows_u16x32[8];
-            nk_dots_load_b8x16x32_sapphireamx_(rows_u16x32,
-                                               (nk_u8_t const *)values + first_column * b_stride + record * 32,
-                                               b_stride, tile_columns, nk_min_of_two(depth - record * 32, 32));
-            nk_dots_transpose_b16x16x16_sapphireamx_(rows_u16x32);
-            for (nk_size_t pair = 0; pair < 8; pair++)
-                _mm512_storeu_si512(records + record * view.record_bytes + pair * 64, rows_u16x32[pair]);
-        }
-        nk_dots_scaled_pack_scales_sapphireamx_(records, view.record_bytes, 512, 1, view.depth_records,
-                                                (nk_u8_t const *)scales + first_column * scales_stride, scales_stride,
-                                                tile_columns, depth / 32);
-    }
-    for (nk_size_t column = columns_begin; column < columns_end; column++) {
-        nk_i32_t spread;
-        nk_i32_t const base = nk_mxfp8e5m2_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
-        view.norms[column] = nk_mxfp8e5m2_sumsq_sapphireamx_(values, b_stride, scales, scales_stride, base, column,
-                                                             depth);
-        view.exponents[column] = base, view.spreads[column] = spread;
-    }
-    if (columns_end == column_count) nk_dots_scaled_pad_sapphireamx_(&view, column_count);
+    nk_dots_pack_ue8m0_sapphireamx_(nk_e5m2_bf16_lut_sapphireamx_, (nk_u8_t const *)b_unpacked.elements,
+                                    (nk_u8_t const *)b_unpacked.scales, b_unpacked.scales_stride, column_count, depth,
+                                    b_stride, b_packed, columns_begin, columns_end);
     return nk_success_k;
 }
 
@@ -6843,37 +6942,13 @@ NUMKONG_API nk_status_t nk_dots_packed_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_cref_t
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
-    nk_e5m2_t const *values = (nk_e5m2_t const *)a_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)a_unpacked.scales;
-    nk_size_t const scales_stride = a_unpacked.scales_stride;
-    nk_status_t const status = nk_gemm_packed_mxfp8e5m2_sapphireamx_(values, scales, b_packed, c, rows, columns, depth,
-                                                                     a_stride, scales_stride, c_stride);
+    nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
+    nk_status_t const status = nk_dots_packed_ue8m0_sapphireamx_(nk_e5m2_bf16_lut_sapphireamx_, values, scales,
+                                                                 a_unpacked.scales_stride, b_packed, c, rows, columns,
+                                                                 depth, a_stride, c_stride);
     if (status != nk_success_k) return status;
-    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
-    nk_dots_scaled_view_sapphireamx_t const b = nk_dots_scaled_view_mxfp8e5m2_sapphireamx_(b_packed, header->columns,
-                                                                                           depth);
-    nk_i32_t const column_spread_max = nk_dots_scaled_spread_max_sapphireamx_(b.spreads, b.padded);
-
-    for (nk_size_t row = 0; row < rows; row++) {
-        nk_i32_t row_spread;
-        nk_i32_t const row_base = nk_mxfp8e5m2_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-        nk_byte_t *c_row = (nk_byte_t *)c + row * c_stride;
-        nk_dots_scaled_finish_row_dot_sapphireamx_(c_row, columns, 1, row_base, b.exponents);
-        if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                 nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k))
-            continue;
-        for (nk_size_t column = 0; column < columns; column++) {
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, b.spreads[column], 0,
-                                                     nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k))
-                continue;
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp8e5m2_sapphireamx_(
-                &b, column, (nk_u8_t const *)values + row * a_stride, (nk_u8_t const *)scales + row * scales_stride,
-                depth, &a_sumsq, &b_sumsq);
-            nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, a_sumsq, b_sumsq);
-            nk_copy_bytes_(c_row + column * sizeof(finished), &finished, sizeof(finished));
-        }
-    }
+    nk_cross_refine_packed_mxfp8e5m2_sapphireamx_(nk_kernel_dot_k, values, scales, a_unpacked.scales_stride, b_packed,
+                                                  c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
 
@@ -6896,51 +6971,193 @@ NUMKONG_API nk_status_t nk_dots_symmetric_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_cre
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
-    rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const vectors_unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
-    nk_e5m2_t const *values = (nk_e5m2_t const *)vectors_unpacked.elements;
-    nk_ue8m0_t const *scales = (nk_ue8m0_t const *)vectors_unpacked.scales;
-    nk_size_t const scales_stride = vectors_unpacked.scales_stride;
-    nk_status_t const status = nk_gram_mxfp8e5m2_sapphireamx_(
-        values, scales, vector_count, depth, stride, scales_stride, result, result_stride, rows_begin, rows_end);
+    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
+    nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
+    nk_status_t const status = nk_dots_symmetric_ue8m0_sapphireamx_(nk_e5m2_bf16_lut_sapphireamx_, values, scales,
+                                                                    unpacked.scales_stride, vector_count, depth, stride,
+                                                                    result, result_stride, rows_begin, rows_end);
     if (status != nk_success_k) return status;
-    nk_i32_t column_exponents[256] = {0};
-    nk_i32_t column_spreads[256] = {0};
-    for (nk_size_t chunk_start = rows_begin; chunk_start < vector_count && rows_begin < rows_end; chunk_start += 256) {
-        nk_size_t const chunk_end = nk_min_of_two(chunk_start + 256, vector_count);
-        nk_i32_t column_spread_max = 0;
-        for (nk_size_t column = chunk_start; column < chunk_end; column++) {
-            nk_i32_t spread;
-            nk_i32_t const base = nk_mxfp8e5m2_base_sapphireamx_(scales, scales_stride, column, depth, &spread);
-            column_exponents[column - chunk_start] = base;
-            column_spreads[column - chunk_start] = spread;
-            column_spread_max = spread > column_spread_max ? spread : column_spread_max;
-        }
-        for (nk_size_t row = rows_begin; row < rows_end; row++) {
-            nk_size_t const column_first = chunk_start > row + 0 ? chunk_start : row + 0;
-            if (column_first >= chunk_end) continue;
-            nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + row * result_stride);
-            nk_i32_t row_spread;
-            nk_i32_t const row_base = nk_mxfp8e5m2_base_sapphireamx_(scales, scales_stride, row, depth, &row_spread);
-            nk_dots_scaled_finish_row_dot_sapphireamx_(result_row + column_first, chunk_end - column_first, 1, row_base,
-                                                       column_exponents + (column_first - chunk_start));
-            if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spread_max, 0,
-                                                     nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k))
-                continue;
-            for (nk_size_t column = column_first; column < chunk_end; column++) {
-                if (!nk_dots_scaled_exceeds_sapphireamx_(row_spread, column_spreads[column - chunk_start], 0,
-                                                         nk_dots_spread_limit_mxfp8e5m2_sapphireamx_k))
-                    continue;
-                nk_cross_wide_sum_t row_sumsq, column_sumsq;
-                nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(
-                    (nk_u8_t const *)values + row * stride, (nk_u8_t const *)scales + row * scales_stride,
-                    (nk_u8_t const *)values + column * stride, (nk_u8_t const *)scales + column * scales_stride, depth,
-                    &row_sumsq, &column_sumsq);
-                nk_f32_t const finished = nk_dot_from_wide_f32_serial_(dot, row_sumsq, column_sumsq);
-                nk_copy_bytes_((nk_byte_t *)result_row + column * sizeof(finished), &finished, sizeof(finished));
-            }
-        }
-    }
+    nk_cross_refine_symmetric_mxfp8e5m2_sapphireamx_(nk_kernel_dot_k, values, scales, unpacked.scales_stride,
+                                                     vector_count, depth, stride, result, result_stride, rows_begin,
+                                                     rows_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e2m3_sapphireamx(nk_size_t column_count, nk_size_t depth,
+                                                                nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    *bytes = nk_dots_scaled_bytes_sapphireamx_(column_count, depth, 32, 528);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_shape_mxfp6e2m3_sapphireamx(void const *b_packed, nk_size_t *columns,
+                                                                   nk_size_t *depth, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
+    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    *columns = header->columns, *depth = header->depth;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_cref_t const *b, nk_size_t column_count,
+                                                           nk_size_t depth, nk_size_t b_stride, void *b_packed,
+                                                           nk_size_t columns_begin, nk_size_t columns_end,
+                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const b_unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, b, b_stride);
+    nk_dots_pack_ue8m0_sapphireamx_(nk_e2m3_bf16_lut_sapphireamx_, (nk_u8_t const *)b_unpacked.elements,
+                                    (nk_u8_t const *)b_unpacked.scales, b_unpacked.scales_stride, column_count, depth,
+                                    b_stride, b_packed, columns_begin, columns_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_mxfp6e2m3_sapphireamx(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_cref_t const *a, void const *b_packed,
+                                                             nk_f32_t *c, nk_size_t rows, nk_size_t columns,
+                                                             nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
+    nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
+    nk_status_t const status = nk_dots_packed_ue8m0_sapphireamx_(nk_e2m3_bf16_lut_sapphireamx_, values, scales,
+                                                                 a_unpacked.scales_stride, b_packed, c, rows, columns,
+                                                                 depth, a_stride, c_stride);
+    if (status != nk_success_k) return status;
+    nk_cross_refine_packed_mxfp6e2m3_sapphireamx_(nk_kernel_dot_k, values, scales, a_unpacked.scales_stride, b_packed,
+                                                  c, rows, columns, depth, a_stride, c_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_mxfp6e2m3_sapphireamx(nk_size_t vector_count, nk_size_t depth,
+                                                                          nk_size_t rows_begin, nk_size_t rows_end,
+                                                                          nk_workspace_t *workspace,
+                                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_cref_t const *vectors,
+                                                                nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t stride, nk_f32_t *result,
+                                                                nk_size_t result_stride, nk_size_t rows_begin,
+                                                                nk_size_t rows_end, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, vectors, stride);
+    nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
+    nk_status_t const status = nk_dots_symmetric_ue8m0_sapphireamx_(nk_e2m3_bf16_lut_sapphireamx_, values, scales,
+                                                                    unpacked.scales_stride, vector_count, depth, stride,
+                                                                    result, result_stride, rows_begin, rows_end);
+    if (status != nk_success_k) return status;
+    nk_cross_refine_symmetric_mxfp6e2m3_sapphireamx_(nk_kernel_dot_k, values, scales, unpacked.scales_stride,
+                                                     vector_count, depth, stride, result, result_stride, rows_begin,
+                                                     rows_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_mxfp6e3m2_sapphireamx(nk_size_t column_count, nk_size_t depth,
+                                                                nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    *bytes = nk_dots_scaled_bytes_sapphireamx_(column_count, depth, 32, 528);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_shape_mxfp6e3m2_sapphireamx(void const *b_packed, nk_size_t *columns,
+                                                                   nk_size_t *depth, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
+    if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    *columns = header->columns, *depth = header->depth;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cref_t const *b, nk_size_t column_count,
+                                                           nk_size_t depth, nk_size_t b_stride, void *b_packed,
+                                                           nk_size_t columns_begin, nk_size_t columns_end,
+                                                           nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const b_unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, b, b_stride);
+    nk_dots_pack_ue8m0_sapphireamx_(nk_e3m2_bf16_lut_sapphireamx_, (nk_u8_t const *)b_unpacked.elements,
+                                    (nk_u8_t const *)b_unpacked.scales, b_unpacked.scales_stride, column_count, depth,
+                                    b_stride, b_packed, columns_begin, columns_end);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_mxfp6e3m2_sapphireamx(nk_size_t rows, nk_size_t columns,
+                                                                       nk_size_t depth, nk_workspace_t *workspace,
+                                                                       nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cref_t const *a, void const *b_packed,
+                                                             nk_f32_t *c, nk_size_t rows, nk_size_t columns,
+                                                             nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride,
+                                                             void *workspace, nk_size_t workspace_bytes,
+                                                             nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
+    nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
+    nk_status_t const status = nk_dots_packed_ue8m0_sapphireamx_(nk_e3m2_bf16_lut_sapphireamx_, values, scales,
+                                                                 a_unpacked.scales_stride, b_packed, c, rows, columns,
+                                                                 depth, a_stride, c_stride);
+    if (status != nk_success_k) return status;
+    nk_cross_refine_packed_mxfp6e3m2_sapphireamx_(nk_kernel_dot_k, values, scales, a_unpacked.scales_stride, b_packed,
+                                                  c, rows, columns, depth, a_stride, c_stride);
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_mxfp6e3m2_sapphireamx(nk_size_t vector_count, nk_size_t depth,
+                                                                          nk_size_t rows_begin, nk_size_t rows_end,
+                                                                          nk_workspace_t *workspace,
+                                                                          nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cref_t const *vectors,
+                                                                nk_size_t vector_count, nk_size_t depth,
+                                                                nk_size_t stride, nk_f32_t *result,
+                                                                nk_size_t result_stride, nk_size_t rows_begin,
+                                                                nk_size_t rows_end, void *workspace,
+                                                                nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, vectors, stride);
+    nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
+    nk_status_t const status = nk_dots_symmetric_ue8m0_sapphireamx_(nk_e3m2_bf16_lut_sapphireamx_, values, scales,
+                                                                    unpacked.scales_stride, vector_count, depth, stride,
+                                                                    result, result_stride, rows_begin, rows_end);
+    if (status != nk_success_k) return status;
+    nk_cross_refine_symmetric_mxfp6e3m2_sapphireamx_(nk_kernel_dot_k, values, scales, unpacked.scales_stride,
+                                                     vector_count, depth, stride, result, result_stride, rows_begin,
+                                                     rows_end);
     return nk_success_k;
 }
 

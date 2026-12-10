@@ -22,7 +22,8 @@ extern "C" {
 
 #if NUMKONG_TARGET_POWERMMA // Kernels only: an empty pragma region would fail under -Werror
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_U8
+#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || \
+    NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_E2M1
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("cpu=pwr10"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -146,7 +147,123 @@ nk_define_cross_normalized_symmetric_(euclidean, u8, powermma, u8, u32, /*norm_v
                                       nk_partial_store_b32x4_powervsx_, 1)
 #endif
 
-#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_U8
+#if NUMKONG_DTYPE_E2M1
+nk_define_cross_normalized_packed_(angular, e2m1, powermma, e2m1x2, e2m1x2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e2m1_powermma,
+                                   nk_angular_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e2m1_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 2)
+nk_define_cross_normalized_packed_(euclidean, e2m1, powermma, e2m1x2, e2m1x2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e2m1_powermma,
+                                   nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e2m1_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 2)
+nk_define_cross_normalized_symmetric_(angular, e2m1, powermma, e2m1x2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e2m1_powermma, nk_angular_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e2m1_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 2)
+nk_define_cross_normalized_symmetric_(euclidean, e2m1, powermma, e2m1x2, f32, /*norm_value_type=*/f32, f32,
+                                      nk_b128_vec_t, nk_dots_symmetric_e2m1_powermma,
+                                      nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e2m1_powermma_,
+                                      nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 2)
+#endif
+
+#if NUMKONG_DTYPE_E2M3
+nk_define_cross_normalized_packed_(angular, e2m3, powermma, e2m3, e2m3, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e2m3_powermma,
+                                   nk_angular_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e2m3_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_packed_(euclidean, e2m3, powermma, e2m3, e2m3, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e2m3_powermma,
+                                   nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e2m3_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(angular, e2m3, powermma, e2m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e2m3_powermma, nk_angular_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e2m3_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(euclidean, e2m3, powermma, e2m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e2m3_powermma, nk_euclidean_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e2m3_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+#endif
+
+#if NUMKONG_DTYPE_E3M2
+nk_define_cross_normalized_packed_(angular, e3m2, powermma, e3m2, e3m2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e3m2_powermma,
+                                   nk_angular_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e3m2_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_packed_(euclidean, e3m2, powermma, e3m2, e3m2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e3m2_powermma,
+                                   nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e3m2_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(angular, e3m2, powermma, e3m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e3m2_powermma, nk_angular_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e3m2_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(euclidean, e3m2, powermma, e3m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e3m2_powermma, nk_euclidean_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e3m2_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+#endif
+
+#if NUMKONG_DTYPE_E4M3
+nk_define_cross_normalized_packed_(angular, e4m3, powermma, e4m3, e4m3, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e4m3_powermma,
+                                   nk_angular_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e4m3_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_packed_(euclidean, e4m3, powermma, e4m3, e4m3, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e4m3_powermma,
+                                   nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e4m3_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(angular, e4m3, powermma, e4m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e4m3_powermma, nk_angular_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e4m3_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(euclidean, e4m3, powermma, e4m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e4m3_powermma, nk_euclidean_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e4m3_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+#endif
+
+#if NUMKONG_DTYPE_E5M2
+nk_define_cross_normalized_packed_(angular, e5m2, powermma, e5m2, e5m2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e5m2_powermma,
+                                   nk_angular_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e5m2_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_packed_(euclidean, e5m2, powermma, e5m2, e5m2, f32, /*norm_value_type=*/f32, f32,
+                                   nk_b128_vec_t, nk_dots_packed_e5m2_powermma,
+                                   nk_euclidean_through_f32_from_dot_powervsx_, nk_dots_reduce_sumsq_e5m2_powermma_,
+                                   nk_load_b128_powervsx_, nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                   nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(angular, e5m2, powermma, e5m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e5m2_powermma, nk_angular_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e5m2_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+nk_define_cross_normalized_symmetric_(euclidean, e5m2, powermma, e5m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
+                                      nk_dots_symmetric_e5m2_powermma, nk_euclidean_through_f32_from_dot_powervsx_,
+                                      nk_dots_reduce_sumsq_e5m2_powermma_, nk_load_b128_powervsx_,
+                                      nk_partial_load_b32x4_powervsx_, nk_store_b128_powervsx_,
+                                      nk_partial_store_b32x4_powervsx_, 1)
+#endif
+
+#if NUMKONG_DTYPE_F32 || NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2 || \
+    NUMKONG_DTYPE_E2M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_E2M1
 #if defined(__clang__)
 #pragma clang attribute pop
 #elif defined(__GNUC__)

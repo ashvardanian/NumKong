@@ -1002,6 +1002,73 @@ NUMKONG_INLINE void nk_dots_packed_gradients_f16_skylake_(nk_f32_t const *c_grad
 
 #pragma endregion Transposed Packs and Gradients
 
+#pragma region Block Scaled Floats
+
+/** One 128-element step of an NVFP4 pack or panel in the Haswell layout, @p offset in dims, into
+ *  the kit's operand: each register joins the even or the odd halves of two 64-element steps. */
+NUMKONG_INLINE void nk_load_scaled_nvfp4x128_skylake_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                      nk_dot_nvfp4x128_operand_skylake_t *destination) {
+    nk_i8_t const *source = (nk_i8_t const *)values + offset;
+    __m512i const leading_i8x64 = _mm512_loadu_si512(source), trailing_i8x64 = _mm512_loadu_si512(source + 64);
+    destination->low_i8x64 = _mm512_shuffle_i64x2(leading_i8x64, trailing_i8x64, 0x44);
+    destination->high_i8x64 = _mm512_shuffle_i64x2(leading_i8x64, trailing_i8x64, 0xEE);
+    // Staged scales sit right before the scale bytes, last block first
+    __m256 const staged_f32x8 = _mm256_loadu_ps((nk_f32_t const *)(scales - sizeof(nk_f32_t) * (offset / 16 + 8)));
+    destination->scales_f32x8 = _mm256_mul_ps(
+        _mm256_permutevar8x32_ps(staged_f32x8, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0)), _mm256_set1_ps(0x1p-8f));
+}
+
+/** Starts a sum at @p seed, the partial an earlier depth chunk stored, held at 2⁻¹⁴ as the kit
+ *  holds its sums. */
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_init_skylake_(nk_dot_nvfp4x128_state_skylake_t *state, nk_f32_t seed) {
+    state->sum_f32x16 = _mm512_zextps128_ps512(_mm_set_ss(seed * 0x1p-14f));
+}
+
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_update_skylake_(nk_dot_nvfp4x128_state_skylake_t *state,
+                                                            nk_dot_nvfp4x128_operand_skylake_t a,
+                                                            nk_dot_nvfp4x128_operand_skylake_t b) {
+    nk_dot_nvfp4x128_update_skylake(state, a, b, 0, 128);
+}
+
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_reduce_skylake_(                                          //
+    nk_dot_nvfp4x128_state_skylake_t const *state_a, nk_dot_nvfp4x128_state_skylake_t const *state_b, //
+    nk_dot_nvfp4x128_state_skylake_t const *state_c, nk_dot_nvfp4x128_state_skylake_t const *state_d, //
+    nk_b128_vec_t *result) {
+    nk_dot_nvfp4x128_finalize_skylake(state_a, state_b, state_c, state_d, 0, result);
+}
+
+/** One 128-element step of an MXFP4 pack or panel in the Haswell layout, @p offset in dims, into
+ *  the NVFP4 kit's operand: each block's rebased scale, halved for the doubled codes, fills the
+ *  two slots of its 16-element halves. */
+NUMKONG_INLINE void nk_load_scaled_mxfp4x128_skylake_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                      nk_dot_nvfp4x128_operand_skylake_t *destination) {
+    nk_i8_t const *source = (nk_i8_t const *)values + offset;
+    __m512i const leading_i8x64 = _mm512_loadu_si512(source), trailing_i8x64 = _mm512_loadu_si512(source + 64);
+    // Staged scales sit right before the scale bytes, last block first
+    __m128 const staged_f32x4 = _mm_loadu_ps((nk_f32_t const *)(scales - sizeof(nk_f32_t) * (offset / 32 + 4)));
+    destination->low_i8x64 = _mm512_shuffle_i64x2(leading_i8x64, trailing_i8x64, 0x44);
+    destination->high_i8x64 = _mm512_shuffle_i64x2(leading_i8x64, trailing_i8x64, 0xEE);
+    destination->scales_f32x8 = _mm256_mul_ps(
+        _mm256_permutevar8x32_ps(_mm256_castps128_ps256(staged_f32x4), _mm256_setr_epi32(3, 3, 2, 2, 1, 1, 0, 0)),
+        _mm256_set1_ps(0.5f));
+}
+
+/** Starts an MXFP4 sum at @p seed, the partial an earlier depth chunk stored. */
+NUMKONG_INLINE void nk_dot_scaled_mxfp4x128_init_skylake_(nk_dot_nvfp4x128_state_skylake_t *state, nk_f32_t seed) {
+    state->sum_f32x16 = _mm512_zextps128_ps512(_mm_set_ss(seed));
+}
+
+/** Four MXFP4 sums with their lanes added; halved scales already took the doubled codes back. */
+NUMKONG_INLINE void nk_dot_scaled_mxfp4x128_reduce_skylake_(                                          //
+    nk_dot_nvfp4x128_state_skylake_t const *state_a, nk_dot_nvfp4x128_state_skylake_t const *state_b, //
+    nk_dot_nvfp4x128_state_skylake_t const *state_c, nk_dot_nvfp4x128_state_skylake_t const *state_d, //
+    nk_b128_vec_t *result) {
+    result->xmm_ps = _mm_setr_ps(_mm512_reduce_add_ps(state_a->sum_f32x16), _mm512_reduce_add_ps(state_b->sum_f32x16),
+                                 _mm512_reduce_add_ps(state_c->sum_f32x16), _mm512_reduce_add_ps(state_d->sum_f32x16));
+}
+
+#pragma endregion Block Scaled Floats
+
 #if NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_FAMILY_DOTS
@@ -1202,172 +1269,179 @@ nk_define_cross_packed_(dots, e2m1, skylake, e2m1x2, e2m1x2, f32, nk_b512_vec_t,
 #endif
 #endif // NUMKONG_FAMILY_DOTS
 
-/*  Block-scaled packs keep raw codes and scale rows of F32 scales, rebased per column, followed by
- *  the raw codes. Operands fold the scales into F32 values as they load, needing no flush. */
-
-NUMKONG_INLINE void nk_pack_nvfp4_scales_skylake_(nk_u8_t const *source, nk_size_t blocks, nk_u8_t *destination,
-                                                  nk_size_t stride, nk_i32_t base) {
-    nk_unused_(base);
-    nk_cross_pack_scales_ue4m3_f32_serial_(source, blocks, destination, stride, 1.0f, 1);
-}
-
-NUMKONG_INLINE void nk_pack_ue8m0_scales_skylake_(nk_u8_t const *source, nk_size_t blocks, nk_u8_t *destination,
-                                                  nk_size_t stride, nk_i32_t base) {
-    nk_cross_pack_scales_ue8m0_f32_serial_(source, blocks, destination, stride, base, 1.0f, 1);
-}
-
 #if NUMKONG_FAMILY_DOTS
+/*  NVFP4 GEMM on the streaming kit over Haswell's packs: VPMADDUBSW and VPMADDWD block partials,
+ *  one F32 flush per 128-element step, two rows per register tile */
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_pack_size_(dots, nvfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/2, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, nvfp4, skylake, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
+                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, nvfp4, skylake)
-nk_define_cross_pack_(dots, nvfp4, skylake, e2m1x2, e2m1x2, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, nk_pack_nvfp4_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, nvfp4, skylake, e2m1x2, nk_dot_f32x32_operand_skylake_t,
-                               nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_nvfp4x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
-                               nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_nvfp4_serial_, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, nvfp4, skylake, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+nk_define_cross_pack_(dots, nvfp4, skylake, e2m1x2, u16, nk_b512_vec_t, nk_load_e2m1x64_to_i8x64_haswell_,
+                      nk_partial_load_e2m1x64_to_i8x64_haswell_, nk_store_b512_haswell_,
+                      nk_partial_store_i8x64_haswell_,
+                      /*simd_width=*/32, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_skylake_,
+                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_,
+                      /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, nvfp4, skylake, u16, nk_dot_nvfp4x128_operand_skylake_t,
+                               nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
+                               nk_load_scaled_nvfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_skylake_,
+                               nk_dot_scaled_nvfp4x128_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
+                               nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, nvfp4, skylake, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  MXFP4 GEMM on the NVFP4 kit over Haswell's packs, each block scale in two kit slots */
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_pack_size_(dots, mxfp4, skylake, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/2, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, mxfp4, skylake, e2m1x2, u16, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp4, skylake)
-nk_define_cross_pack_(dots, mxfp4, skylake, e2m1x2, e2m1x2, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, nk_pack_ue8m0_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, mxfp4, skylake, e2m1x2, nk_dot_f32x32_operand_skylake_t,
-                               nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_mxfp4x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
-                               nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_mxfp4_serial_, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, mxfp4, skylake, e2m1x2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+nk_define_cross_pack_(dots, mxfp4, skylake, e2m1x2, u16, nk_b512_vec_t, nk_load_e2m1x64_to_i8x64_haswell_,
+                      nk_partial_load_e2m1x64_to_i8x64_haswell_, nk_store_b512_haswell_,
+                      nk_partial_store_i8x64_haswell_,
+                      /*simd_width=*/32, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_skylake_,
+                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp4, skylake, u16, nk_dot_nvfp4x128_operand_skylake_t,
+                               nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
+                               nk_load_scaled_mxfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_skylake_,
+                               nk_dot_scaled_mxfp4x128_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
+                               nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp4, skylake, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  MXFP6 E2M3 GEMM: values times eight in signed bytes, VPMADDUBSW and VPMADDWD block partials */
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_pack_size_(dots, mxfp6e2m3, skylake, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, mxfp6e2m3, skylake, e2m3, i8, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, skylake)
-nk_define_cross_pack_(dots, mxfp6e2m3, skylake, e2m3, e2m3, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m3_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_pack_ue8m0_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, mxfp6e2m3, skylake, e2m3, nk_dot_f32x32_operand_skylake_t,
+nk_define_cross_pack_(dots, mxfp6e2m3, skylake, e2m3, i8, nk_b512_vec_t, nk_load_e2m3x64_to_i8x64_skylake_,
+                      nk_partial_load_e2m3x64_to_i8x64_skylake_, nk_store_b512_skylake_,
+                      nk_partial_store_b8x64_skylake_, /*simd_width=*/64, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e2m3_skylake_,
+                      /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp6e2m3, skylake, i8, nk_dot_scaled_e2m3x64_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_mxfp6e2m3x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
+                               nk_load_scaled_mxfp6e2m3x64_skylake_, nk_dot_scaled_e2m3x64_update_skylake_,
                                nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_mxfp6e2m3_serial_, nk_dot_from_wide_f32_serial_,
-                               /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, skylake, e2m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+                               nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/64,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, skylake, i8, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  MXFP6 E3M2 GEMM: values times sixteen in signed halfwords, VPMADDWD block partials */
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_pack_size_(dots, mxfp6e3m2, skylake, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, mxfp6e3m2, skylake, e3m2, i16, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, skylake)
-nk_define_cross_pack_(dots, mxfp6e3m2, skylake, e3m2, e3m2, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e3m2_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_pack_ue8m0_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, mxfp6e3m2, skylake, e3m2, nk_dot_f32x32_operand_skylake_t,
+nk_define_cross_pack_(dots, mxfp6e3m2, skylake, e3m2, i16, nk_b512_vec_t, nk_load_e3m2x32_to_i16x32_skylake_,
+                      nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_store_b512_skylake_,
+                      nk_partial_store_b16x32_skylake_, /*simd_width=*/32, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e3m2_skylake_,
+                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp6e3m2, skylake, i16, nk_dot_scaled_e3m2x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_mxfp6e3m2x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
+                               nk_load_scaled_mxfp6e3m2x32_skylake_, nk_dot_scaled_e3m2x32_update_skylake_,
                                nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_mxfp6e3m2_serial_, nk_dot_from_wide_f32_serial_,
-                               /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, skylake, e3m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+                               nk_cross_scaled_exact_wide_mxfp6e3m2_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, skylake, i16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  MXFP8 E4M3 GEMM: values held as F16, F32 FMA within a block, one flush per block */
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_pack_size_(dots, mxfp8e4m3, skylake, e4m3, e4m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, mxfp8e4m3, skylake, e4m3, f16, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, skylake)
-nk_define_cross_pack_(dots, mxfp8e4m3, skylake, e4m3, e4m3, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e4m3_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_pack_ue8m0_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, mxfp8e4m3, skylake, e4m3, nk_dot_f32x32_operand_skylake_t,
+nk_define_cross_pack_(dots, mxfp8e4m3, skylake, e4m3, f16, nk_b256_vec_t, nk_load_e4m3x16_to_f16x16_skylake_,
+                      nk_partial_load_e4m3x16_to_f16x16_skylake_, nk_store_b256_haswell_,
+                      nk_partial_store_b16x16_skylake_, /*simd_width=*/16, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e4m3_skylake_,
+                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp8e4m3, skylake, f16, nk_dot_scaled_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_mxfp8e4m3x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
+                               nk_load_scaled_f16x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
                                nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_mxfp8e4m3_serial_, nk_dot_from_wide_f32_serial_,
-                               /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, skylake, e4m3, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+                               nk_cross_scaled_exact_wide_mxfp8e4m3_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, skylake, f16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  MXFP8 E5M2 GEMM: values held as F16, F32 FMA within a block, one flush per block */
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_pack_size_(dots, mxfp8e5m2, skylake, e5m2, e5m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/5)
+nk_define_cross_pack_size_(dots, mxfp8e5m2, skylake, e5m2, f16, /*norm_value_type=*/f32,
+                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, skylake)
-nk_define_cross_pack_(dots, mxfp8e5m2, skylake, e5m2, e5m2, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e5m2_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_pack_ue8m0_scales_skylake_,
-                      /*scale_bytes=*/5)
-nk_define_cross_scaled_packed_(dots, mxfp8e5m2, skylake, e5m2, nk_dot_f32x32_operand_skylake_t,
+nk_define_cross_pack_(dots, mxfp8e5m2, skylake, e5m2, f16, nk_b256_vec_t, nk_load_e5m2x16_to_f16x16_skylake_,
+                      nk_partial_load_e5m2x16_to_f16x16_skylake_, nk_store_b256_haswell_,
+                      nk_partial_store_b16x16_skylake_, /*simd_width=*/16, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e5m2_skylake_,
+                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp8e5m2, skylake, f16, nk_dot_scaled_f32x32_operand_skylake_t,
                                nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
-                               nk_load_scaled_mxfp8e5m2x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
+                               nk_load_scaled_f16x32_skylake_, nk_dot_scaled_f32x32_update_skylake_,
                                nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
-                               nk_cross_scaled_exact_wide_mxfp8e5m2_serial_, nk_dot_from_wide_f32_serial_,
-                               /*normalized=*/0,
-                               /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                               /*register_rows=*/2, /*register_columns=*/4)
-nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, skylake, e5m2, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/5,
-                                  /*register_rows=*/2, /*register_columns=*/4)
+                               nk_cross_scaled_exact_wide_mxfp8e5m2_haswell_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/2,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, skylake, f16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
 
+/*  E3M2 GEMM via VPMADDWD: depth_simd_dimensions = 32. Packing stores B as the signed halfwords
+ *  every A load decodes into, so B loads are plain. */
 #if NUMKONG_DTYPE_E3M2
-/*  E3M2 GEMM via the integer LUT path: depth_simd_dimensions = 32, as 32 e3m2s decode into the 32
- *  signed halfwords of an AVX-512 register. */
-nk_define_cross_pack_size_(dots, e3m2, skylake, e3m2, e3m2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+nk_define_cross_pack_size_(dots, e3m2, skylake, e3m2, i16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, e3m2, skylake)
-nk_define_cross_pack_(dots, e3m2, skylake, e3m2, e3m2, nk_b512_vec_t, nk_load_b512_skylake_,
-                      nk_partial_load_b8x64_skylake_, nk_store_b512_skylake_, nk_partial_store_b8x64_skylake_,
-                      /*simd_width=*/64, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e3m2_skylake_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_,
-                      /*scale_bytes=*/1)
+nk_define_cross_pack_(dots, e3m2, skylake, e3m2, i16, nk_b512_vec_t, nk_load_e3m2x32_to_i16x32_skylake_,
+                      nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_store_b512_skylake_,
+                      nk_partial_store_b16x32_skylake_, /*simd_width=*/32, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e3m2_skylake_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_bytes_serial_, /*scale_bytes=*/1)
 nk_define_cross_symmetric_(dots, e3m2, skylake, e3m2, f32, nk_b512_vec_t, nk_dot_e3m2x32_state_skylake_t, nk_b128_vec_t,
                            nk_dot_e3m2x32_init_skylake, nk_load_e3m2x32_to_i16x32_skylake_,
                            nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_dot_e3m2x32_update_skylake,
                            nk_dot_e3m2x32_finalize_skylake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
-nk_define_cross_packed_(dots, e3m2, skylake, e3m2, e3m2, f32, nk_b512_vec_t, nk_dot_e3m2x32_state_skylake_t,
+nk_define_cross_packed_(dots, e3m2, skylake, e3m2, i16, f32, nk_b512_vec_t, nk_dot_e3m2x32_state_skylake_t,
                         nk_b128_vec_t, nk_dot_e3m2x32_init_skylake, nk_load_e3m2x32_to_i16x32_skylake_,
-                        nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_load_e3m2x32_to_i16x32_skylake_,
-                        nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_dot_e3m2x32_update_skylake,
-                        nk_dot_e3m2x32_finalize_skylake, nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
+                        nk_partial_load_e3m2x32_to_i16x32_skylake_, nk_load_b512_skylake_,
+                        nk_partial_load_b16x32_skylake_, nk_dot_e3m2x32_update_skylake, nk_dot_e3m2x32_finalize_skylake,
+                        nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_,
                         /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
 #endif
 

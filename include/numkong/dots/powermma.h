@@ -48,6 +48,7 @@
 
 #include "numkong/types.h"
 #include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`, `nk_dots_reduce_sumsq_bf16_serial_`
+#include "numkong/dot/powervsx.h" // `nk_e4m3x4_to_f32x4_powervsx_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -1000,6 +1001,875 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u8_powermma(nk_u8_t const *vectors, nk
 }
 
 #pragma endregion U8 Integers
+
+/*  Narrow floats run on the I8 and BF16 tiles: B packs once into the tile operand, I8 for E2M1
+ *  values doubled and E2M3 values times 8, biased by 128 like I8, and BF16 for E3M2, E4M3 and E5M2,
+ *  which holds each of their values exactly. A converts per depth chunk into a stack panel that
+ *  every column panel reuses, so each code converts once per call. */
+#pragma region Narrow Floats
+
+enum { nk_dots_staged_bytes_powermma_k = 2048 };
+
+/** Converts @p count values of @p row from value @p first, a multiple of 16, into tile operands at
+ *  @p target. */
+NUMKONG_INLINE void nk_dots_stage_e2m3_powermma_(nk_u8_t const *row, nk_size_t first, nk_size_t count,
+                                                 nk_u8_t *target) {
+    for (nk_size_t index = 0; index < count; index += 16) {
+        nk_size_t const chunk = nk_min_of_two(count - index, (nk_size_t)16);
+        nk_vu8x16_t const codes_u8x16 = vec_xl_len((nk_u8_t *)row + first + index, chunk);
+        vec_xst_len((nk_vu8x16_t)nk_e2m3x16_to_i8x16_powervsx_(codes_u8x16), target + index, chunk);
+    }
+}
+
+NUMKONG_INLINE void nk_dots_stage_e2m1_powermma_(nk_u8_t const *row, nk_size_t first, nk_size_t count,
+                                                 nk_u8_t *target) {
+    for (nk_size_t index = 0; index < count; index += 16) {
+        nk_size_t const chunk = nk_min_of_two(count - index, (nk_size_t)16);
+        nk_vu8x16_t const codes_u8x16 = vec_xl_len((nk_u8_t *)row + (first + index) / 2,
+                                                   nk_size_divide_round_up_(chunk, 2));
+        vec_xst_len((nk_vu8x16_t)nk_e2m1x16_to_i8x16_powervsx_(codes_u8x16), target + index, chunk);
+    }
+}
+
+/** Stores the first @p count of eight F32 values that BF16 holds exactly, as BF16 operands. */
+NUMKONG_INLINE void nk_dots_stage_bf16x8_powermma_(nk_vf32x4_t first_f32x4, nk_vf32x4_t second_f32x4, nk_u8_t *target,
+                                                   nk_size_t count) {
+    nk_vu64x2_t const first_u64x2 = (nk_vu64x2_t)nk_f32x4_to_bf16_pack_powervsx_(first_f32x4);
+    nk_vu64x2_t const second_u64x2 = (nk_vu64x2_t)nk_f32x4_to_bf16_pack_powervsx_(second_f32x4);
+    vec_xst_len((nk_vu8x16_t)vec_mergeh(first_u64x2, second_u64x2), target, 2 * count);
+}
+
+NUMKONG_INLINE void nk_dots_stage_e3m2_powermma_(nk_u8_t const *row, nk_size_t first, nk_size_t count,
+                                                 nk_u8_t *target) {
+    nk_vu32x4_t words_u32x4[4];
+    for (nk_size_t index = 0; index < count; index += 8) {
+        nk_size_t const chunk = nk_min_of_two(count - index, (nk_size_t)8);
+        nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)row + first + index, chunk), words_u32x4);
+        nk_dots_stage_bf16x8_powermma_(nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                       nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[1]), target + 2 * index, chunk);
+    }
+}
+
+NUMKONG_INLINE void nk_dots_stage_e4m3_powermma_(nk_u8_t const *row, nk_size_t first, nk_size_t count,
+                                                 nk_u8_t *target) {
+    nk_vu32x4_t words_u32x4[4];
+    for (nk_size_t index = 0; index < count; index += 8) {
+        nk_size_t const chunk = nk_min_of_two(count - index, (nk_size_t)8);
+        nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)row + first + index, chunk), words_u32x4);
+        nk_dots_stage_bf16x8_powermma_(nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                       nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[1]), target + 2 * index, chunk);
+    }
+}
+
+NUMKONG_INLINE void nk_dots_stage_e5m2_powermma_(nk_u8_t const *row, nk_size_t first, nk_size_t count,
+                                                 nk_u8_t *target) {
+    nk_vu32x4_t words_u32x4[4];
+    for (nk_size_t index = 0; index < count; index += 8) {
+        nk_size_t const chunk = nk_min_of_two(count - index, (nk_size_t)8);
+        nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)row + first + index, chunk), words_u32x4);
+        nk_dots_stage_bf16x8_powermma_(nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                       nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[1]), target + 2 * index, chunk);
+    }
+}
+
+/** Sum of squares of @p count staged operands, I8 operands times @p scale. */
+NUMKONG_INLINE nk_f32_t nk_dots_staged_sumsq_powermma_(nk_u8_t const *staged, nk_size_t count, nk_size_t operand_bytes,
+                                                       nk_f32_t scale) {
+    if (operand_bytes == 1) {
+        nk_vu32x4_t sums_u32x4 = vec_splats((nk_u32_t)0);
+        for (nk_size_t index = 0; index < count; index += 16) {
+            nk_vi8x16_t const values_i8x16 = (nk_vi8x16_t)vec_xl_len((nk_u8_t *)staged + index,
+                                                                     nk_min_of_two(count - index, (nk_size_t)16));
+            nk_vu8x16_t const magnitudes_u8x16 = (nk_vu8x16_t)vec_abs(values_i8x16);
+            sums_u32x4 = vec_msum(magnitudes_u8x16, magnitudes_u8x16, sums_u32x4);
+        }
+        nk_u32_t const sum = sums_u32x4[0] + sums_u32x4[1] + sums_u32x4[2] + sums_u32x4[3];
+        return (nk_f32_t)sum * scale * scale;
+    }
+    nk_vu16x8_t const zeros_u16x8 = vec_splats((nk_u16_t)0);
+    nk_vf32x4_t sums_f32x4 = vec_splats(0.0f);
+    for (nk_size_t index = 0; index < count; index += 8) {
+        nk_vu16x8_t const values_u16x8 = (nk_vu16x8_t)vec_xl_len((nk_u8_t *)staged + 2 * index,
+                                                                 2 * nk_min_of_two(count - index, (nk_size_t)8));
+        nk_vf32x4_t const first_f32x4 = (nk_vf32x4_t)vec_mergeh(zeros_u16x8, values_u16x8);
+        nk_vf32x4_t const second_f32x4 = (nk_vf32x4_t)vec_mergel(zeros_u16x8, values_u16x8);
+        sums_f32x4 = vec_madd(first_f32x4, first_f32x4, sums_f32x4);
+        sums_f32x4 = vec_madd(second_f32x4, second_f32x4, sums_f32x4);
+    }
+    return sums_f32x4[0] + sums_f32x4[1] + sums_f32x4[2] + sums_f32x4[3];
+}
+
+/** Writes the header of a narrow pack of @p column_count columns, from the window starting at
+ *  @p columns_begin, and returns its panel bytes for @p operand_bytes operands. */
+NUMKONG_INLINE nk_size_t nk_dots_pack_staged_header_powermma_(void *b_packed, nk_size_t column_count, nk_size_t depth,
+                                                              nk_size_t columns_begin, nk_size_t operand_bytes) {
+    nk_size_t const panel_bytes = nk_dots_panel_bytes_powermma_(depth, operand_bytes, operand_bytes);
+    nk_size_t const norms_offset = sizeof(nk_cross_packed_buffer_header_t) +
+                                   nk_size_divide_round_up_(column_count, 8) * panel_bytes;
+    if (columns_begin == 0)
+        nk_dots_pack_header_powermma_(b_packed, column_count, depth, panel_bytes / 8 / operand_bytes, norms_offset);
+    return panel_bytes;
+}
+
+/** Packs one depth chunk of @p panel_columns staged columns into @p panel_output, I8 operands
+ *  biased by 128, and adds their sums of squares to @p sums. */
+NUMKONG_INLINE void nk_dots_pack_chunk_powermma_(nk_u8_t const *staged, nk_size_t panel_columns, nk_size_t chunk,
+                                                 nk_size_t operand_bytes, nk_f32_t scale, nk_u8_t *panel_output,
+                                                 nk_size_t panel_bytes, nk_f32_t *sums) {
+    nk_u8_t const flip = operand_bytes == 1 ? 0x80 : 0;
+    for (nk_size_t column = 0; column != panel_columns; ++column)
+        sums[column] += nk_dots_staged_sumsq_powermma_(staged + column * nk_dots_staged_bytes_powermma_k, chunk,
+                                                       operand_bytes, scale);
+    nk_dots_pack_panels_b32_powermma_(staged, panel_columns, chunk * operand_bytes, nk_dots_staged_bytes_powermma_k,
+                                      panel_output, panel_bytes, 0, panel_columns, vec_splats(flip));
+}
+
+/** Turns the I32 sums of an I8 tile into F32 times @p scale, a power of two. */
+NUMKONG_INLINE void nk_dots_scale_i32_tile_powermma_(nk_b256_vec_t *tile_vec, nk_f32_t scale) {
+    nk_vf32x4_t const scale_f32x4 = vec_splats(scale);
+    for (unsigned row = 0; row != 8; ++row) {
+        tile_vec[row].vf32x4s[0] = vec_mul(vec_ctf(tile_vec[row].vi32x4s[0], 0), scale_f32x4);
+        tile_vec[row].vf32x4s[1] = vec_mul(vec_ctf(tile_vec[row].vi32x4s[1], 0), scale_f32x4);
+    }
+}
+
+/** Adds the @p row_bytes of F32 values at @p c_row to @p tile_row and stores the sums back. */
+NUMKONG_INLINE void nk_dots_accumulate_row_powermma_(nk_u8_t *c_row, nk_b256_vec_t *tile_row, nk_size_t row_bytes) {
+    nk_b256_vec_t sums_vec;
+    sums_vec.vu8x16s[0] = vec_xl_len(c_row, nk_min_of_two(row_bytes, (nk_size_t)16));
+    sums_vec.vu8x16s[1] = vec_xl_len(c_row + 16, row_bytes > 16 ? row_bytes - 16 : 0);
+    tile_row->vf32x4s[0] = vec_add(tile_row->vf32x4s[0], sums_vec.vf32x4s[0]);
+    tile_row->vf32x4s[1] = vec_add(tile_row->vf32x4s[1], sums_vec.vf32x4s[1]);
+    nk_dots_copy_row_b8_powermma_(c_row, tile_row->u8s, row_bytes);
+}
+
+/** Multiplies one depth chunk of 8 staged A rows, values from @p first on, against every column
+ *  panel of @p b_packed into F32 rows @p row onwards of @p c, storing the first chunk and adding
+ *  the rest: @p operand_bytes 1 on the I8 tile of values over @p scale, 2 on the BF16 tile. */
+NUMKONG_INLINE void nk_dots_packed_chunk_powermma_(nk_u8_t const *const *staged_rows, void const *b_packed, nk_f32_t *c,
+                                                   nk_size_t c_stride, nk_size_t row, nk_size_t rows, nk_size_t columns,
+                                                   nk_size_t first, nk_size_t chunk, nk_size_t operand_bytes,
+                                                   nk_f32_t scale) {
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * operand_bytes;
+    nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t) +
+                            first * operand_bytes * 8;
+    nk_size_t const tile_rows = nk_min_of_two(rows - row, (nk_size_t)8);
+    nk_b256_vec_t tile_vec[8];
+    for (nk_size_t column = 0; column < columns; column += 8) {
+        if (operand_bytes == 2)
+            nk_dots_packed_tile_bf16_powermma_(staged_rows, panels + column / 8 * panel_bytes, 2 * chunk, tile_vec);
+        else {
+            nk_dots_packed_tile_i8_powermma_(staged_rows, panels + column / 8 * panel_bytes, chunk, tile_vec);
+            nk_dots_scale_i32_tile_powermma_(tile_vec, scale * scale);
+        }
+        nk_size_t const row_bytes = nk_min_of_two(columns - column, (nk_size_t)8) * sizeof(nk_f32_t);
+        for (nk_size_t tile_row = 0; tile_row != tile_rows; ++tile_row) {
+            nk_u8_t *c_row = (nk_u8_t *)c + (row + tile_row) * c_stride + column * sizeof(nk_f32_t);
+            if (first) nk_dots_accumulate_row_powermma_(c_row, &tile_vec[tile_row], row_bytes);
+            else nk_dots_copy_row_b8_powermma_(c_row, tile_vec[tile_row].u8s, row_bytes);
+        }
+    }
+}
+
+/** Multiplies one depth chunk of 8 staged rows against 8 staged columns into @p sums_vec, storing
+ *  the first chunk and adding the rest, operands as in @c nk_dots_packed_chunk_powermma_. */
+NUMKONG_INLINE void nk_dots_symmetric_chunk_powermma_(nk_u8_t const *const *staged_rows,
+                                                      nk_u8_t const *const *staged_columns, nk_size_t first,
+                                                      nk_size_t chunk, nk_size_t operand_bytes, nk_f32_t scale,
+                                                      nk_b256_vec_t *sums_vec) {
+    nk_b256_vec_t tile_vec[8];
+    if (operand_bytes == 2) nk_dots_symmetric_tile_bf16_powermma_(staged_rows, staged_columns, 2 * chunk, tile_vec);
+    else {
+        nk_dots_symmetric_tile_i8_powermma_(staged_rows, staged_columns, chunk, tile_vec);
+        nk_dots_scale_i32_tile_powermma_(tile_vec, scale * scale);
+    }
+    for (unsigned row = 0; row != 8; ++row) {
+        sums_vec[row].vf32x4s[0] = first ? vec_add(sums_vec[row].vf32x4s[0], tile_vec[row].vf32x4s[0])
+                                         : tile_vec[row].vf32x4s[0];
+        sums_vec[row].vf32x4s[1] = first ? vec_add(sums_vec[row].vf32x4s[1], tile_vec[row].vf32x4s[1])
+                                         : tile_vec[row].vf32x4s[1];
+    }
+}
+
+/** Stages one depth chunk of the 8 @p rows into @p staged, pointing @p staged_rows at them. */
+NUMKONG_INLINE void nk_dots_stage_rows_e2m1_powermma_(nk_u8_t const *const *rows, nk_size_t first, nk_size_t count,
+                                                      nk_u8_t *staged, nk_u8_t const **staged_rows) {
+    for (nk_size_t row = 0; row != 8; ++row) {
+        nk_dots_stage_e2m1_powermma_(rows[row], first, count, staged + row * nk_dots_staged_bytes_powermma_k);
+        staged_rows[row] = staged + row * nk_dots_staged_bytes_powermma_k;
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m1_powermma_(nk_e2m1x2_t const *values, nk_size_t count,
+                                                            nk_size_t stride) {
+    nk_unused_(stride);
+    nk_u8_t staged[nk_dots_staged_bytes_powermma_k];
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_f32_t sum = 0;
+    for (nk_size_t first = 0; first < count; first += chunk_values) {
+        nk_size_t const chunk = nk_min_of_two(count - first, chunk_values);
+        nk_dots_stage_e2m1_powermma_((nk_u8_t const *)values, first, chunk, staged);
+        sum += nk_dots_staged_sumsq_powermma_(staged, chunk, 1, 0.5f);
+    }
+    return sum;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m1_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    *bytes = nk_dots_pack_bytes_powermma_(columns, depth, 1, 1, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+#if NUMKONG_DTYPE_E2M1
+nk_define_cross_packed_shape_(dots, e2m1, powermma)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_e2m1_powermma(nk_e2m1x2_t const *b, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 1);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *column_rows[8], *staged_rows[8];
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const panel_columns = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_dots_clamped_rows_powermma_(b, b_stride, panel * 8, columns, 8, column_rows);
+        nk_b256_vec_t sums_vec;
+        sums_vec.vf32x4s[0] = sums_vec.vf32x4s[1] = vec_splats(0.0f);
+        for (nk_size_t first = 0; first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e2m1_powermma_(column_rows, first, chunk, staged, staged_rows);
+            nk_dots_pack_chunk_powermma_(staged, panel_columns, chunk, 1, 0.5f,
+                                         panels + panel * panel_bytes + first * 1 * 8, panel_bytes, sums_vec.f32s);
+        }
+        nk_partial_store_b32x8_powervsx_(&sums_vec, norms + panel * 8, panel_columns);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e2m1_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_e2m1_powermma(nk_e2m1x2_t const *a, void const *b_packed, nk_f32_t *c,
+                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *a_rows[8], *staged_rows[8];
+    for (nk_size_t row = 0; row < rows; row += 8) {
+        nk_dots_clamped_rows_powermma_(a, a_stride, row, rows, 8, a_rows);
+        // An empty depth still runs one chunk, so the output holds zeros
+        for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e2m1_powermma_(a_rows, first, chunk, staged, staged_rows);
+            nk_dots_packed_chunk_powermma_(staged_rows, b_packed, c, c_stride, row, rows, columns, first, chunk, 1,
+                                           0.5f);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e2m1_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_e2m1_powermma(nk_e2m1x2_t const *vectors, nk_size_t vector_count,
+                                                        nk_size_t depth, nk_size_t stride, nk_f32_t *result,
+                                                        nk_size_t result_stride, nk_size_t rows_begin,
+                                                        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged_rows_bytes[8 * nk_dots_staged_bytes_powermma_k],
+        staged_columns_bytes[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *row_vectors[8], *column_vectors[8], *staged_rows[8], *staged_columns[8];
+    nk_b256_vec_t sums_vec[8];
+    for (nk_size_t row = rows_begin; row < rows_end; row += 8) {
+        nk_dots_clamped_rows_powermma_(vectors, stride, row, rows_end, 8, row_vectors);
+        for (nk_size_t column = row; column < vector_count; column += 8) {
+            nk_dots_clamped_rows_powermma_(vectors, stride, column, vector_count, 8, column_vectors);
+            for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+                nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+                nk_dots_stage_rows_e2m1_powermma_(row_vectors, first, chunk, staged_rows_bytes, staged_rows);
+                nk_dots_stage_rows_e2m1_powermma_(column_vectors, first, chunk, staged_columns_bytes, staged_columns);
+                nk_dots_symmetric_chunk_powermma_(staged_rows, staged_columns, first, chunk, 1, 0.5f, sums_vec);
+            }
+            for (nk_size_t tile_row = 0; tile_row != nk_min_of_two(rows_end - row, (nk_size_t)8); ++tile_row)
+                nk_dots_store_upper_row_powermma_(sums_vec[tile_row].u8s, row + tile_row, column, vector_count,
+                                                  sizeof(nk_f32_t), result, result_stride);
+        }
+    }
+    return nk_success_k;
+}
+
+/** Stages one depth chunk of the 8 @p rows into @p staged, pointing @p staged_rows at them. */
+NUMKONG_INLINE void nk_dots_stage_rows_e2m3_powermma_(nk_u8_t const *const *rows, nk_size_t first, nk_size_t count,
+                                                      nk_u8_t *staged, nk_u8_t const **staged_rows) {
+    for (nk_size_t row = 0; row != 8; ++row) {
+        nk_dots_stage_e2m3_powermma_(rows[row], first, count, staged + row * nk_dots_staged_bytes_powermma_k);
+        staged_rows[row] = staged + row * nk_dots_staged_bytes_powermma_k;
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m3_powermma_(nk_e2m3_t const *values, nk_size_t count,
+                                                            nk_size_t stride) {
+    nk_unused_(stride);
+    nk_u8_t staged[nk_dots_staged_bytes_powermma_k];
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_f32_t sum = 0;
+    for (nk_size_t first = 0; first < count; first += chunk_values) {
+        nk_size_t const chunk = nk_min_of_two(count - first, chunk_values);
+        nk_dots_stage_e2m3_powermma_((nk_u8_t const *)values, first, chunk, staged);
+        sum += nk_dots_staged_sumsq_powermma_(staged, chunk, 1, 0.125f);
+    }
+    return sum;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_e2m3_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    *bytes = nk_dots_pack_bytes_powermma_(columns, depth, 1, 1, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+#if NUMKONG_DTYPE_E2M3
+nk_define_cross_packed_shape_(dots, e2m3, powermma)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_e2m3_powermma(nk_e2m3_t const *b, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 1);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *column_rows[8], *staged_rows[8];
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const panel_columns = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_dots_clamped_rows_powermma_(b, b_stride, panel * 8, columns, 8, column_rows);
+        nk_b256_vec_t sums_vec;
+        sums_vec.vf32x4s[0] = sums_vec.vf32x4s[1] = vec_splats(0.0f);
+        for (nk_size_t first = 0; first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e2m3_powermma_(column_rows, first, chunk, staged, staged_rows);
+            nk_dots_pack_chunk_powermma_(staged, panel_columns, chunk, 1, 0.125f,
+                                         panels + panel * panel_bytes + first * 1 * 8, panel_bytes, sums_vec.f32s);
+        }
+        nk_partial_store_b32x8_powervsx_(&sums_vec, norms + panel * 8, panel_columns);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e2m3_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_e2m3_powermma(nk_e2m3_t const *a, void const *b_packed, nk_f32_t *c,
+                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *a_rows[8], *staged_rows[8];
+    for (nk_size_t row = 0; row < rows; row += 8) {
+        nk_dots_clamped_rows_powermma_(a, a_stride, row, rows, 8, a_rows);
+        // An empty depth still runs one chunk, so the output holds zeros
+        for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e2m3_powermma_(a_rows, first, chunk, staged, staged_rows);
+            nk_dots_packed_chunk_powermma_(staged_rows, b_packed, c, c_stride, row, rows, columns, first, chunk, 1,
+                                           0.125f);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e2m3_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_e2m3_powermma(nk_e2m3_t const *vectors, nk_size_t vector_count,
+                                                        nk_size_t depth, nk_size_t stride, nk_f32_t *result,
+                                                        nk_size_t result_stride, nk_size_t rows_begin,
+                                                        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
+    nk_u8_t staged_rows_bytes[8 * nk_dots_staged_bytes_powermma_k],
+        staged_columns_bytes[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *row_vectors[8], *column_vectors[8], *staged_rows[8], *staged_columns[8];
+    nk_b256_vec_t sums_vec[8];
+    for (nk_size_t row = rows_begin; row < rows_end; row += 8) {
+        nk_dots_clamped_rows_powermma_(vectors, stride, row, rows_end, 8, row_vectors);
+        for (nk_size_t column = row; column < vector_count; column += 8) {
+            nk_dots_clamped_rows_powermma_(vectors, stride, column, vector_count, 8, column_vectors);
+            for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+                nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+                nk_dots_stage_rows_e2m3_powermma_(row_vectors, first, chunk, staged_rows_bytes, staged_rows);
+                nk_dots_stage_rows_e2m3_powermma_(column_vectors, first, chunk, staged_columns_bytes, staged_columns);
+                nk_dots_symmetric_chunk_powermma_(staged_rows, staged_columns, first, chunk, 1, 0.125f, sums_vec);
+            }
+            for (nk_size_t tile_row = 0; tile_row != nk_min_of_two(rows_end - row, (nk_size_t)8); ++tile_row)
+                nk_dots_store_upper_row_powermma_(sums_vec[tile_row].u8s, row + tile_row, column, vector_count,
+                                                  sizeof(nk_f32_t), result, result_stride);
+        }
+    }
+    return nk_success_k;
+}
+
+/** Stages one depth chunk of the 8 @p rows into @p staged, pointing @p staged_rows at them. */
+NUMKONG_INLINE void nk_dots_stage_rows_e3m2_powermma_(nk_u8_t const *const *rows, nk_size_t first, nk_size_t count,
+                                                      nk_u8_t *staged, nk_u8_t const **staged_rows) {
+    for (nk_size_t row = 0; row != 8; ++row) {
+        nk_dots_stage_e3m2_powermma_(rows[row], first, count, staged + row * nk_dots_staged_bytes_powermma_k);
+        staged_rows[row] = staged + row * nk_dots_staged_bytes_powermma_k;
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e3m2_powermma_(nk_e3m2_t const *values, nk_size_t count,
+                                                            nk_size_t stride) {
+    nk_unused_(stride);
+    nk_u8_t staged[nk_dots_staged_bytes_powermma_k];
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_f32_t sum = 0;
+    for (nk_size_t first = 0; first < count; first += chunk_values) {
+        nk_size_t const chunk = nk_min_of_two(count - first, chunk_values);
+        nk_dots_stage_e3m2_powermma_((nk_u8_t const *)values, first, chunk, staged);
+        sum += nk_dots_staged_sumsq_powermma_(staged, chunk, 2, 1);
+    }
+    return sum;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_e3m2_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    *bytes = nk_dots_pack_bytes_powermma_(columns, depth, 2, 2, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+#if NUMKONG_DTYPE_E3M2
+nk_define_cross_packed_shape_(dots, e3m2, powermma)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_e3m2_powermma(nk_e3m2_t const *b, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *column_rows[8], *staged_rows[8];
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const panel_columns = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_dots_clamped_rows_powermma_(b, b_stride, panel * 8, columns, 8, column_rows);
+        nk_b256_vec_t sums_vec;
+        sums_vec.vf32x4s[0] = sums_vec.vf32x4s[1] = vec_splats(0.0f);
+        for (nk_size_t first = 0; first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e3m2_powermma_(column_rows, first, chunk, staged, staged_rows);
+            nk_dots_pack_chunk_powermma_(staged, panel_columns, chunk, 2, 1,
+                                         panels + panel * panel_bytes + first * 2 * 8, panel_bytes, sums_vec.f32s);
+        }
+        nk_partial_store_b32x8_powervsx_(&sums_vec, norms + panel * 8, panel_columns);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e3m2_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_e3m2_powermma(nk_e3m2_t const *a, void const *b_packed, nk_f32_t *c,
+                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *a_rows[8], *staged_rows[8];
+    for (nk_size_t row = 0; row < rows; row += 8) {
+        nk_dots_clamped_rows_powermma_(a, a_stride, row, rows, 8, a_rows);
+        // An empty depth still runs one chunk, so the output holds zeros
+        for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e3m2_powermma_(a_rows, first, chunk, staged, staged_rows);
+            nk_dots_packed_chunk_powermma_(staged_rows, b_packed, c, c_stride, row, rows, columns, first, chunk, 2, 1);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e3m2_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_e3m2_powermma(nk_e3m2_t const *vectors, nk_size_t vector_count,
+                                                        nk_size_t depth, nk_size_t stride, nk_f32_t *result,
+                                                        nk_size_t result_stride, nk_size_t rows_begin,
+                                                        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged_rows_bytes[8 * nk_dots_staged_bytes_powermma_k],
+        staged_columns_bytes[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *row_vectors[8], *column_vectors[8], *staged_rows[8], *staged_columns[8];
+    nk_b256_vec_t sums_vec[8];
+    for (nk_size_t row = rows_begin; row < rows_end; row += 8) {
+        nk_dots_clamped_rows_powermma_(vectors, stride, row, rows_end, 8, row_vectors);
+        for (nk_size_t column = row; column < vector_count; column += 8) {
+            nk_dots_clamped_rows_powermma_(vectors, stride, column, vector_count, 8, column_vectors);
+            for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+                nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+                nk_dots_stage_rows_e3m2_powermma_(row_vectors, first, chunk, staged_rows_bytes, staged_rows);
+                nk_dots_stage_rows_e3m2_powermma_(column_vectors, first, chunk, staged_columns_bytes, staged_columns);
+                nk_dots_symmetric_chunk_powermma_(staged_rows, staged_columns, first, chunk, 2, 1, sums_vec);
+            }
+            for (nk_size_t tile_row = 0; tile_row != nk_min_of_two(rows_end - row, (nk_size_t)8); ++tile_row)
+                nk_dots_store_upper_row_powermma_(sums_vec[tile_row].u8s, row + tile_row, column, vector_count,
+                                                  sizeof(nk_f32_t), result, result_stride);
+        }
+    }
+    return nk_success_k;
+}
+
+/** Stages one depth chunk of the 8 @p rows into @p staged, pointing @p staged_rows at them. */
+NUMKONG_INLINE void nk_dots_stage_rows_e4m3_powermma_(nk_u8_t const *const *rows, nk_size_t first, nk_size_t count,
+                                                      nk_u8_t *staged, nk_u8_t const **staged_rows) {
+    for (nk_size_t row = 0; row != 8; ++row) {
+        nk_dots_stage_e4m3_powermma_(rows[row], first, count, staged + row * nk_dots_staged_bytes_powermma_k);
+        staged_rows[row] = staged + row * nk_dots_staged_bytes_powermma_k;
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e4m3_powermma_(nk_e4m3_t const *values, nk_size_t count,
+                                                            nk_size_t stride) {
+    nk_unused_(stride);
+    nk_u8_t staged[nk_dots_staged_bytes_powermma_k];
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_f32_t sum = 0;
+    for (nk_size_t first = 0; first < count; first += chunk_values) {
+        nk_size_t const chunk = nk_min_of_two(count - first, chunk_values);
+        nk_dots_stage_e4m3_powermma_((nk_u8_t const *)values, first, chunk, staged);
+        sum += nk_dots_staged_sumsq_powermma_(staged, chunk, 2, 1);
+    }
+    return sum;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_e4m3_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    *bytes = nk_dots_pack_bytes_powermma_(columns, depth, 2, 2, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+#if NUMKONG_DTYPE_E4M3
+nk_define_cross_packed_shape_(dots, e4m3, powermma)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_e4m3_powermma(nk_e4m3_t const *b, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *column_rows[8], *staged_rows[8];
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const panel_columns = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_dots_clamped_rows_powermma_(b, b_stride, panel * 8, columns, 8, column_rows);
+        nk_b256_vec_t sums_vec;
+        sums_vec.vf32x4s[0] = sums_vec.vf32x4s[1] = vec_splats(0.0f);
+        for (nk_size_t first = 0; first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e4m3_powermma_(column_rows, first, chunk, staged, staged_rows);
+            nk_dots_pack_chunk_powermma_(staged, panel_columns, chunk, 2, 1,
+                                         panels + panel * panel_bytes + first * 2 * 8, panel_bytes, sums_vec.f32s);
+        }
+        nk_partial_store_b32x8_powervsx_(&sums_vec, norms + panel * 8, panel_columns);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e4m3_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_e4m3_powermma(nk_e4m3_t const *a, void const *b_packed, nk_f32_t *c,
+                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *a_rows[8], *staged_rows[8];
+    for (nk_size_t row = 0; row < rows; row += 8) {
+        nk_dots_clamped_rows_powermma_(a, a_stride, row, rows, 8, a_rows);
+        // An empty depth still runs one chunk, so the output holds zeros
+        for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e4m3_powermma_(a_rows, first, chunk, staged, staged_rows);
+            nk_dots_packed_chunk_powermma_(staged_rows, b_packed, c, c_stride, row, rows, columns, first, chunk, 2, 1);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e4m3_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_e4m3_powermma(nk_e4m3_t const *vectors, nk_size_t vector_count,
+                                                        nk_size_t depth, nk_size_t stride, nk_f32_t *result,
+                                                        nk_size_t result_stride, nk_size_t rows_begin,
+                                                        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged_rows_bytes[8 * nk_dots_staged_bytes_powermma_k],
+        staged_columns_bytes[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *row_vectors[8], *column_vectors[8], *staged_rows[8], *staged_columns[8];
+    nk_b256_vec_t sums_vec[8];
+    for (nk_size_t row = rows_begin; row < rows_end; row += 8) {
+        nk_dots_clamped_rows_powermma_(vectors, stride, row, rows_end, 8, row_vectors);
+        for (nk_size_t column = row; column < vector_count; column += 8) {
+            nk_dots_clamped_rows_powermma_(vectors, stride, column, vector_count, 8, column_vectors);
+            for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+                nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+                nk_dots_stage_rows_e4m3_powermma_(row_vectors, first, chunk, staged_rows_bytes, staged_rows);
+                nk_dots_stage_rows_e4m3_powermma_(column_vectors, first, chunk, staged_columns_bytes, staged_columns);
+                nk_dots_symmetric_chunk_powermma_(staged_rows, staged_columns, first, chunk, 2, 1, sums_vec);
+            }
+            for (nk_size_t tile_row = 0; tile_row != nk_min_of_two(rows_end - row, (nk_size_t)8); ++tile_row)
+                nk_dots_store_upper_row_powermma_(sums_vec[tile_row].u8s, row + tile_row, column, vector_count,
+                                                  sizeof(nk_f32_t), result, result_stride);
+        }
+    }
+    return nk_success_k;
+}
+
+/** Stages one depth chunk of the 8 @p rows into @p staged, pointing @p staged_rows at them. */
+NUMKONG_INLINE void nk_dots_stage_rows_e5m2_powermma_(nk_u8_t const *const *rows, nk_size_t first, nk_size_t count,
+                                                      nk_u8_t *staged, nk_u8_t const **staged_rows) {
+    for (nk_size_t row = 0; row != 8; ++row) {
+        nk_dots_stage_e5m2_powermma_(rows[row], first, count, staged + row * nk_dots_staged_bytes_powermma_k);
+        staged_rows[row] = staged + row * nk_dots_staged_bytes_powermma_k;
+    }
+}
+
+NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e5m2_powermma_(nk_e5m2_t const *values, nk_size_t count,
+                                                            nk_size_t stride) {
+    nk_unused_(stride);
+    nk_u8_t staged[nk_dots_staged_bytes_powermma_k];
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_f32_t sum = 0;
+    for (nk_size_t first = 0; first < count; first += chunk_values) {
+        nk_size_t const chunk = nk_min_of_two(count - first, chunk_values);
+        nk_dots_stage_e5m2_powermma_((nk_u8_t const *)values, first, chunk, staged);
+        sum += nk_dots_staged_sumsq_powermma_(staged, chunk, 2, 1);
+    }
+    return sum;
+}
+
+NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_powermma(nk_size_t columns, nk_size_t depth, nk_size_t *bytes) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    *bytes = nk_dots_pack_bytes_powermma_(columns, depth, 2, 2, sizeof(nk_f32_t));
+    return nk_success_k;
+}
+
+#if NUMKONG_DTYPE_E5M2
+nk_define_cross_packed_shape_(dots, e5m2, powermma)
+#endif
+
+NUMKONG_API nk_status_t nk_dots_pack_e5m2_powermma(nk_e5m2_t const *b, nk_size_t columns, nk_size_t depth,
+                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                   nk_size_t columns_end, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_size_t const panel_bytes = nk_dots_pack_staged_header_powermma_(b_packed, columns, depth, columns_begin, 2);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    nk_u8_t *panels = (nk_u8_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    nk_f32_t *norms = (nk_f32_t *)((nk_u8_t *)b_packed + header->norms_offset);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *column_rows[8], *staged_rows[8];
+    for (nk_size_t panel = nk_size_divide_round_up_(columns_begin, 8); panel < nk_size_divide_round_up_(columns_end, 8);
+         ++panel) {
+        nk_size_t const panel_columns = nk_min_of_two(columns - panel * 8, (nk_size_t)8);
+        nk_dots_clamped_rows_powermma_(b, b_stride, panel * 8, columns, 8, column_rows);
+        nk_b256_vec_t sums_vec;
+        sums_vec.vf32x4s[0] = sums_vec.vf32x4s[1] = vec_splats(0.0f);
+        for (nk_size_t first = 0; first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e5m2_powermma_(column_rows, first, chunk, staged, staged_rows);
+            nk_dots_pack_chunk_powermma_(staged, panel_columns, chunk, 2, 1,
+                                         panels + panel * panel_bytes + first * 2 * 8, panel_bytes, sums_vec.f32s);
+        }
+        nk_partial_store_b32x8_powervsx_(&sums_vec, norms + panel * 8, panel_columns);
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_workspace_e5m2_powermma(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                               nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_packed_e5m2_powermma(nk_e5m2_t const *a, void const *b_packed, nk_f32_t *c,
+                                                     nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                     nk_size_t a_stride, nk_size_t c_stride, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *a_rows[8], *staged_rows[8];
+    for (nk_size_t row = 0; row < rows; row += 8) {
+        nk_dots_clamped_rows_powermma_(a, a_stride, row, rows, 8, a_rows);
+        // An empty depth still runs one chunk, so the output holds zeros
+        for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+            nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+            nk_dots_stage_rows_e5m2_powermma_(a_rows, first, chunk, staged, staged_rows);
+            nk_dots_packed_chunk_powermma_(staged_rows, b_packed, c, c_stride, row, rows, columns, first, chunk, 2, 1);
+        }
+    }
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_workspace_e5m2_powermma(nk_size_t vector_count, nk_size_t depth,
+                                                                  nk_size_t rows_begin, nk_size_t rows_end,
+                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream);
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return nk_success_k;
+}
+
+NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_powermma(nk_e5m2_t const *vectors, nk_size_t vector_count,
+                                                        nk_size_t depth, nk_size_t stride, nk_f32_t *result,
+                                                        nk_size_t result_stride, nk_size_t rows_begin,
+                                                        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
+                                                        nk_stream_t stream) {
+    if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
+    nk_unused_(workspace), nk_unused_(workspace_bytes);
+    nk_assert_(stream == NUMKONG_NULL);
+    rows_end = nk_min_of_two(rows_end, vector_count);
+    nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
+    nk_u8_t staged_rows_bytes[8 * nk_dots_staged_bytes_powermma_k],
+        staged_columns_bytes[8 * nk_dots_staged_bytes_powermma_k];
+    nk_u8_t const *row_vectors[8], *column_vectors[8], *staged_rows[8], *staged_columns[8];
+    nk_b256_vec_t sums_vec[8];
+    for (nk_size_t row = rows_begin; row < rows_end; row += 8) {
+        nk_dots_clamped_rows_powermma_(vectors, stride, row, rows_end, 8, row_vectors);
+        for (nk_size_t column = row; column < vector_count; column += 8) {
+            nk_dots_clamped_rows_powermma_(vectors, stride, column, vector_count, 8, column_vectors);
+            for (nk_size_t first = 0; first == 0 || first < depth; first += chunk_values) {
+                nk_size_t const chunk = nk_min_of_two(depth - first, chunk_values);
+                nk_dots_stage_rows_e5m2_powermma_(row_vectors, first, chunk, staged_rows_bytes, staged_rows);
+                nk_dots_stage_rows_e5m2_powermma_(column_vectors, first, chunk, staged_columns_bytes, staged_columns);
+                nk_dots_symmetric_chunk_powermma_(staged_rows, staged_columns, first, chunk, 2, 1, sums_vec);
+            }
+            for (nk_size_t tile_row = 0; tile_row != nk_min_of_two(rows_end - row, (nk_size_t)8); ++tile_row)
+                nk_dots_store_upper_row_powermma_(sums_vec[tile_row].u8s, row + tile_row, column, vector_count,
+                                                  sizeof(nk_f32_t), result, result_stride);
+        }
+    }
+    return nk_success_k;
+}
+
+#pragma endregion Narrow Floats
 
 #pragma region F32 Floats
 

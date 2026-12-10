@@ -690,8 +690,8 @@ auto random_scales(backend_type_ &backend, split_mix_generator_t &generator, std
 
 /** Rewrites the first block of @p rows rows of @p codes, @p stride_values values apart, into equal
  *  halves, but the last @p cancelling_rows rows into opposite halves under a 2²⁹ scale, at the edge
- *  of a 32-binade row beside three-binade blocks. Its products with any equal-halved block then sum
- *  to exactly zero, however large they are. */
+ *  of a 32-binade row beside three-binade blocks, or under UE4M3's largest, 448. Its products with
+ *  any equal-halved block then sum to exactly zero, however large they are. */
 template <typename scalar_type_, typename codes_vector_type_, typename scales_type_>
 void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std::size_t rows,
                             std::size_t stride_values, std::size_t cancelling_rows) {
@@ -706,7 +706,11 @@ void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std
         for (std::size_t index = 0; index != half; ++index)
             block[half + index] = cancelling ? -block[index] : block[index];
         encode_values(block.data(), 2 * half, first);
-        if (cancelling) scales.blocks.operator[](row, 0) = ue8m0_t::from_raw(127 + 29);
+        if (cancelling) {
+            if constexpr (format.scale_dtype == nk_ue8m0_k)
+                scales.blocks.operator[](row, 0) = ue8m0_t::from_raw(127 + 29);
+            else scales.blocks.operator[](row, 0) = ue4m3_t::from_raw(0x7E);
+        }
     }
 }
 
@@ -1363,6 +1367,16 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
 
     error_stats_t stats(nk::is_integral_dtype<result_t>() ? comparison_family_t::exact_k
                                                           : comparison_family_t::bounded_k);
+    if constexpr (format.block_size != 0) {
+        // The 64-byte header, then per column its codes at up to 1 byte per sub-byte element and 2
+        // per byte element, one scale per block and the 8-byte line, at a depth needing no padding
+        constexpr std::size_t columns = 64, depth = 1536;
+        constexpr std::size_t code_bytes = scalar_type_::bits_per_dimension() < 8 ? 1 : 2;
+        std::size_t const scale_bytes = depth / scalar_type_::elements() * sizeof(typename scalar_type_::scale_t);
+        std::size_t const budget = 64 + columns * (depth * code_bytes + scale_bytes + 8);
+        stats.expect_true(pack_size_bytes(stats, packed_size_fn, columns, depth) <= budget,
+                          "the pack takes more than its budgeted bytes per value");
+    }
     if constexpr (scalar_type_::dtype() == nk_bf16_k) {
         // Eight columns, so the eight-column tiles run: a NaN, a +∞ and a −∞ in the depth tail,
         // then lanes summing to FLT_MAX, products that overflow before they cancel to 1, opposing

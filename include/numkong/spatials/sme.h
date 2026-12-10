@@ -3085,6 +3085,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_cross_
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -3094,11 +3095,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_cross_
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -3145,11 +3147,19 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_nvfp4_sme_streaming_(nk_cros
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_nvfp4_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 
@@ -3184,16 +3194,16 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_nvfp4_sme_streaming_(
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_nvfp4_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_unused_(rows), nk_unused_(stream);
+    nk_dots_packed_workspace_nvfp4_sme_(columns, depth, workspace);
     return nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_euclideans_packed_workspace_nvfp4_sme(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                  nk_workspace_t *workspace, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_unused_(rows), nk_unused_(columns), nk_unused_(depth), nk_unused_(stream);
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    nk_unused_(rows), nk_unused_(stream);
+    nk_dots_packed_workspace_nvfp4_sme_(columns, depth, workspace);
     return nk_success_k;
 }
 
@@ -3220,12 +3230,13 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_sme(nk_nvfp4_cref_t const *a, v
                                                      nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                      nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     if (nk_dots_check_sme_(b_packed) != nk_success_k) return nk_pack_mismatch_k;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
-    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride, workspace,
+                                        workspace_bytes);
     nk_angulars_packed_finalize_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -3253,12 +3264,13 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_sme(nk_nvfp4_cref_t const *a,
                                                        nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_unused_(workspace), nk_unused_(workspace_bytes);
     nk_assert_(stream == NUMKONG_NULL);
     if (nk_dots_check_sme_(b_packed) != nk_success_k) return nk_pack_mismatch_k;
     nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
-    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
+    nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride, workspace,
+                                        workspace_bytes);
     nk_euclideans_packed_finalize_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
     nk_stop_sme_streaming_();
     return nk_success_k;
@@ -3293,9 +3305,9 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp4_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                    depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -3305,11 +3317,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -3364,13 +3377,20 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_cros
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp4_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                    depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_mxfp4_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 
@@ -3522,9 +3542,9 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp6e2m3_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -3534,11 +3554,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -3591,13 +3612,20 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp6e2m3_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_mxfp6e2m3_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 
@@ -3753,9 +3781,9 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp6e3m2_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -3765,11 +3793,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -3822,13 +3851,20 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp6e3m2_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_mxfp6e3m2_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 
@@ -3984,9 +4020,9 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp8e4m3_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -3996,11 +4032,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -4053,13 +4090,20 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp8e4m3_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_mxfp8e4m3_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 
@@ -4215,9 +4259,9 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp8e5m2_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
+    nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
         nk_size_t const block_rows = rows - row_first < 64 ? rows - row_first : 64;
         for (nk_size_t row = 0; row < block_rows; ++row) {
@@ -4227,11 +4271,12 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cr
         nk_rsqrts_f32_sme_streaming_(row_norms, mantissa, row_rsqrts, block_rows);
         for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
             nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
-            nk_rsqrts_f32_sme_streaming_(b.norms + column_first, 1, column_rsqrts, block_columns);
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, 0, column_norms, NUMKONG_NULL);
+            nk_rsqrts_f32_sme_streaming_(column_norms, 1, column_rsqrts, block_columns);
             for (nk_size_t row = 0; row < block_rows; ++row)
                 nk_angulars_from_rsqrts_sme_streaming_(
                     (nk_f32_t *)((char *)c + (row_first + row) * c_stride) + column_first, 0, block_columns,
-                    row_norms[row], svdup_n_f32(row_rsqrts[row]), b.norms + column_first, column_rsqrts);
+                    row_norms[row], svdup_n_f32(row_rsqrts[row]), column_norms, column_rsqrts);
         }
     }
 }
@@ -4284,13 +4329,20 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_cross_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_mxfp8e5m2_sme_(a, a_stride, 0, rows, b.raw, b.raw_stride, 0, columns, b.bases, b.exponents, 0,
-                                        depth, c, c_stride);
+    nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_align_(64) nk_f32_t column_norms[256];
+    nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
         nk_i32_t exponent;
         nk_f32_t const norm = nk_dots_scaled_row_mxfp8e5m2_sme_(a, a_stride, row, depth, &exponent);
-        nk_euclideans_from_relative_sme_streaming_((nk_f32_t *)((char *)c + row * c_stride), 0, columns, mantissa, norm,
-                                                   exponent, b.norms, b.exponents);
+        nk_f32_t *c_row = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        for (nk_size_t column_first = 0; column_first < columns; column_first += 256) {
+            nk_size_t const block_columns = columns - column_first < 256 ? columns - column_first : 256;
+            nk_cross_lines_read_sme_streaming_(b.lines + column_first, block_columns, b.exponent, column_norms,
+                                               column_exponents);
+            nk_euclideans_from_relative_sme_streaming_(c_row + column_first, 0, block_columns, mantissa, norm, exponent,
+                                                       column_norms, column_exponents);
+        }
     }
 }
 

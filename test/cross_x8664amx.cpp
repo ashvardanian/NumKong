@@ -65,6 +65,14 @@ void run_cross_x8664amx_cases() {
         "nk_dots_packed_mxfp8e5m2_sapphireamx", test_dots_packed<mxfp8e5m2_t>, sapphireamx,
         nk_dots_pack_size_mxfp8e5m2_sapphireamx, nk_dots_pack_mxfp8e5m2_sapphireamx,
         with_workspace(nk_dots_packed_mxfp8e5m2_sapphireamx, nk_dots_packed_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case(
+        "nk_dots_packed_mxfp6e2m3_sapphireamx", test_dots_packed<mxfp6e2m3_t>, sapphireamx,
+        nk_dots_pack_size_mxfp6e2m3_sapphireamx, nk_dots_pack_mxfp6e2m3_sapphireamx,
+        with_workspace(nk_dots_packed_mxfp6e2m3_sapphireamx, nk_dots_packed_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case(
+        "nk_dots_packed_mxfp6e3m2_sapphireamx", test_dots_packed<mxfp6e3m2_t>, sapphireamx,
+        nk_dots_pack_size_mxfp6e3m2_sapphireamx, nk_dots_pack_mxfp6e3m2_sapphireamx,
+        with_workspace(nk_dots_packed_mxfp6e3m2_sapphireamx, nk_dots_packed_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case("nk_dots_pack_e2m1_sapphireamx", test_dots_pack_layout<e2m1x2_t, host_backend_t>, sapphireamx,
                     nk_dots_pack_size_e2m1_sapphireamx, nk_dots_packed_shape_e2m1_sapphireamx,
                     nk_dots_pack_e2m1_sapphireamx);
@@ -80,6 +88,12 @@ void run_cross_x8664amx_cases() {
     run_kernel_case("nk_dots_pack_mxfp8e5m2_sapphireamx", test_dots_pack_layout<mxfp8e5m2_t, host_backend_t>,
                     sapphireamx, nk_dots_pack_size_mxfp8e5m2_sapphireamx, nk_dots_packed_shape_mxfp8e5m2_sapphireamx,
                     nk_dots_pack_mxfp8e5m2_sapphireamx);
+    run_kernel_case("nk_dots_pack_mxfp6e2m3_sapphireamx", test_dots_pack_layout<mxfp6e2m3_t, host_backend_t>,
+                    sapphireamx, nk_dots_pack_size_mxfp6e2m3_sapphireamx, nk_dots_packed_shape_mxfp6e2m3_sapphireamx,
+                    nk_dots_pack_mxfp6e2m3_sapphireamx);
+    run_kernel_case("nk_dots_pack_mxfp6e3m2_sapphireamx", test_dots_pack_layout<mxfp6e3m2_t, host_backend_t>,
+                    sapphireamx, nk_dots_pack_size_mxfp6e3m2_sapphireamx, nk_dots_packed_shape_mxfp6e3m2_sapphireamx,
+                    nk_dots_pack_mxfp6e3m2_sapphireamx);
     run_kernel_case("nk_dots_packed_i8_sapphireamx", test_dots_packed<i8_t>, sapphireamx,
                     nk_dots_pack_size_i8_sapphireamx, nk_dots_pack_i8_sapphireamx,
                     with_workspace(nk_dots_packed_i8_sapphireamx, nk_dots_packed_workspace_i8_sapphireamx));
@@ -113,6 +127,12 @@ void run_cross_x8664amx_cases() {
     run_kernel_case(
         "nk_dots_symmetric_mxfp8e5m2_sapphireamx", test_dots_symmetric<mxfp8e5m2_t>, sapphireamx,
         with_workspace(nk_dots_symmetric_mxfp8e5m2_sapphireamx, nk_dots_symmetric_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case(
+        "nk_dots_symmetric_mxfp6e2m3_sapphireamx", test_dots_symmetric<mxfp6e2m3_t>, sapphireamx,
+        with_workspace(nk_dots_symmetric_mxfp6e2m3_sapphireamx, nk_dots_symmetric_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case(
+        "nk_dots_symmetric_mxfp6e3m2_sapphireamx", test_dots_symmetric<mxfp6e3m2_t>, sapphireamx,
+        with_workspace(nk_dots_symmetric_mxfp6e3m2_sapphireamx, nk_dots_symmetric_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case("nk_dots_symmetric_i8_sapphireamx", test_dots_symmetric<i8_t>, sapphireamx,
                     with_workspace(nk_dots_symmetric_i8_sapphireamx, nk_dots_symmetric_workspace_i8_sapphireamx));
     run_kernel_case("nk_dots_symmetric_u8_sapphireamx", test_dots_symmetric<u8_t>, sapphireamx,
@@ -173,6 +193,14 @@ void run_cross_x8664amx_cases() {
         "nk_angulars_packed_mxfp8e5m2_sapphireamx", test_angulars_packed<mxfp8e5m2_t>, sapphireamx,
         nk_dots_pack_size_mxfp8e5m2_sapphireamx, nk_dots_pack_mxfp8e5m2_sapphireamx,
         with_workspace(nk_angulars_packed_mxfp8e5m2_sapphireamx, nk_angulars_packed_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case(
+        "nk_angulars_packed_mxfp6e2m3_sapphireamx", test_angulars_packed<mxfp6e2m3_t>, sapphireamx,
+        nk_dots_pack_size_mxfp6e2m3_sapphireamx, nk_dots_pack_mxfp6e2m3_sapphireamx,
+        with_workspace(nk_angulars_packed_mxfp6e2m3_sapphireamx, nk_angulars_packed_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case(
+        "nk_angulars_packed_mxfp6e3m2_sapphireamx", test_angulars_packed<mxfp6e3m2_t>, sapphireamx,
+        nk_dots_pack_size_mxfp6e3m2_sapphireamx, nk_dots_pack_mxfp6e3m2_sapphireamx,
+        with_workspace(nk_angulars_packed_mxfp6e3m2_sapphireamx, nk_angulars_packed_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case("nk_angulars_packed_i8_sapphireamx", test_angulars_packed<i8_t>, sapphireamx,
                     nk_dots_pack_size_i8_sapphireamx, nk_dots_pack_i8_sapphireamx,
                     with_workspace(nk_angulars_packed_i8_sapphireamx, nk_angulars_packed_workspace_i8_sapphireamx));
@@ -210,6 +238,12 @@ void run_cross_x8664amx_cases() {
     run_kernel_case("nk_angulars_symmetric_mxfp8e5m2_sapphireamx", test_angulars_symmetric<mxfp8e5m2_t>, sapphireamx,
                     with_workspace(nk_angulars_symmetric_mxfp8e5m2_sapphireamx,
                                    nk_angulars_symmetric_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case("nk_angulars_symmetric_mxfp6e2m3_sapphireamx", test_angulars_symmetric<mxfp6e2m3_t>, sapphireamx,
+                    with_workspace(nk_angulars_symmetric_mxfp6e2m3_sapphireamx,
+                                   nk_angulars_symmetric_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case("nk_angulars_symmetric_mxfp6e3m2_sapphireamx", test_angulars_symmetric<mxfp6e3m2_t>, sapphireamx,
+                    with_workspace(nk_angulars_symmetric_mxfp6e3m2_sapphireamx,
+                                   nk_angulars_symmetric_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case(
         "nk_angulars_symmetric_i8_sapphireamx", test_angulars_symmetric<i8_t>, sapphireamx,
         with_workspace(nk_angulars_symmetric_i8_sapphireamx, nk_angulars_symmetric_workspace_i8_sapphireamx));
@@ -257,6 +291,14 @@ void run_cross_x8664amx_cases() {
                     nk_dots_pack_size_mxfp8e5m2_sapphireamx, nk_dots_pack_mxfp8e5m2_sapphireamx,
                     with_workspace(nk_euclideans_packed_mxfp8e5m2_sapphireamx,
                                    nk_euclideans_packed_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case("nk_euclideans_packed_mxfp6e2m3_sapphireamx", test_euclideans_packed<mxfp6e2m3_t>, sapphireamx,
+                    nk_dots_pack_size_mxfp6e2m3_sapphireamx, nk_dots_pack_mxfp6e2m3_sapphireamx,
+                    with_workspace(nk_euclideans_packed_mxfp6e2m3_sapphireamx,
+                                   nk_euclideans_packed_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case("nk_euclideans_packed_mxfp6e3m2_sapphireamx", test_euclideans_packed<mxfp6e3m2_t>, sapphireamx,
+                    nk_dots_pack_size_mxfp6e3m2_sapphireamx, nk_dots_pack_mxfp6e3m2_sapphireamx,
+                    with_workspace(nk_euclideans_packed_mxfp6e3m2_sapphireamx,
+                                   nk_euclideans_packed_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case("nk_euclideans_packed_i8_sapphireamx", test_euclideans_packed<i8_t>, sapphireamx,
                     nk_dots_pack_size_i8_sapphireamx, nk_dots_pack_i8_sapphireamx,
                     with_workspace(nk_euclideans_packed_i8_sapphireamx, nk_euclideans_packed_workspace_i8_sapphireamx));
@@ -296,6 +338,14 @@ void run_cross_x8664amx_cases() {
                     sapphireamx,
                     with_workspace(nk_euclideans_symmetric_mxfp8e5m2_sapphireamx,
                                    nk_euclideans_symmetric_workspace_mxfp8e5m2_sapphireamx));
+    run_kernel_case("nk_euclideans_symmetric_mxfp6e2m3_sapphireamx", test_euclideans_symmetric<mxfp6e2m3_t>,
+                    sapphireamx,
+                    with_workspace(nk_euclideans_symmetric_mxfp6e2m3_sapphireamx,
+                                   nk_euclideans_symmetric_workspace_mxfp6e2m3_sapphireamx));
+    run_kernel_case("nk_euclideans_symmetric_mxfp6e3m2_sapphireamx", test_euclideans_symmetric<mxfp6e3m2_t>,
+                    sapphireamx,
+                    with_workspace(nk_euclideans_symmetric_mxfp6e3m2_sapphireamx,
+                                   nk_euclideans_symmetric_workspace_mxfp6e3m2_sapphireamx));
     run_kernel_case(
         "nk_euclideans_symmetric_i8_sapphireamx", test_euclideans_symmetric<i8_t>, sapphireamx,
         with_workspace(nk_euclideans_symmetric_i8_sapphireamx, nk_euclideans_symmetric_workspace_i8_sapphireamx));
@@ -357,7 +407,8 @@ void run_cross_x8664amx_cases() {
 
 #if NUMKONG_TARGET_DIAMONDAMX
     auto const diamondamx = nk_cap_diamondamx_k;
-    run_kernel_case("nk_attention_packed_e4m3_diamondamx", test_attention_packed<e4m3_t>, diamondamx,
+    run_kernel_case("nk_attention_packed_e4m3_diamondamx",
+                    test_attention_packed<e4m3_t, host_backend_t, attention_weights_t::bits_4_k>, diamondamx,
                     nk_attention_pack_size_e4m3_diamondamx, nk_attention_pack_e4m3_diamondamx,
                     with_workspace(nk_attention_packed_e4m3_diamondamx, nk_attention_packed_workspace_e4m3_diamondamx));
     run_kernel_case("nk_attention_append_e4m3_diamondamx", test_attention_append<e4m3_t>, diamondamx,

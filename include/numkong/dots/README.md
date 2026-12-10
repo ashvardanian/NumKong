@@ -114,6 +114,7 @@ The tables below follow the [benchmark methodology](../../../bench/README.md#met
 The input size is controlled by `NUMWARS_DIMS_HEIGHT`, `NUMWARS_DIMS_WIDTH`, and `NUMWARS_DIMS_DEPTH` environment variables, all set to the same value for products of two square matrices.
 Columns show throughput for 256³, 1024³, and 4096³ matrix products.
 The throughput is measured in GSO/s as Giga Scalar Operations per Second, with ops = 2 · M · N · K arithmetic complexity for an M × K by K × N product.
+On the Apple M5, the `nvfp4` rows ran for 2 to 20 seconds each rather than 20.
 
 ### Intel Granite Rapids with RTX PRO 6000 Blackwell
 
@@ -742,6 +743,21 @@ Cells marked `✗` are dtypes cuBLASLt rejects, with `CUBLAS_STATUS_INVALID_VALU
 | `nk_dots_symmetric_e2m3_serial`    |        7.58 gso/s, 0 ulp |        8.21 gso/s, 0 ulp |        9.09 gso/s, 0 ulp |
 | `nk_dots_packed_e2m3_sme`          |       1,211 gso/s, 0 ulp |       1,404 gso/s, 0 ulp |       1,313 gso/s, 0 ulp |
 | `nk_dots_symmetric_e2m3_sme`       |         372 gso/s, 0 ulp |         410 gso/s, 0 ulp |         416 gso/s, 0 ulp |
+| __nvfp4__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
+| `nk_dots_packed_nvfp4_serial`      |       0.372 gso/s, 0 ulp |       0.372 gso/s, 0 ulp |                        ⋯ |
+| `nk_dots_symmetric_nvfp4_serial`   |       0.337 gso/s, 0 ulp |       0.337 gso/s, 0 ulp |                        ⋯ |
+| `nk_dots_packed_nvfp4_neon`        |         122 gso/s, 0 ulp |         134 gso/s, 0 ulp |         131 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_neon`     |         111 gso/s, 0 ulp |         122 gso/s, 0 ulp |         123 gso/s, 0 ulp |
+| `nk_dots_packed_nvfp4_neonsdot`    |         239 gso/s, 0 ulp |         286 gso/s, 0 ulp |         276 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_neonsdot` |         202 gso/s, 0 ulp |         241 gso/s, 0 ulp |         244 gso/s, 0 ulp |
+| `nk_dots_packed_nvfp4_sme`         |         983 gso/s, 0 ulp |       1,707 gso/s, 0 ulp |       1,733 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_sme`      |         357 gso/s, 0 ulp |         606 gso/s, 0 ulp |         752 gso/s, 0 ulp |
+| `nk_dots_packed_nvfp4_metal`       |         824 gso/s, 0 ulp |       2,281 gso/s, 0 ulp |       2,854 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_metal`    |         477 gso/s, 0 ulp |       1,842 gso/s, 0 ulp |       2,765 gso/s, 0 ulp |
+| `nk_dots_packed_nvfp4_apple9`      |         934 gso/s, 0 ulp |       4,933 gso/s, 0 ulp |       6,476 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_apple9`   |         578 gso/s, 0 ulp |       3,759 gso/s, 0 ulp |       6,259 gso/s, 0 ulp |
+| `nk_dots_packed_nvfp4_apple10`     |       1,351 gso/s, 0 ulp |       7,734 gso/s, 0 ulp |      11,190 gso/s, 0 ulp |
+| `nk_dots_symmetric_nvfp4_apple10`  |         683 gso/s, 0 ulp |       6,598 gso/s, 0 ulp |      10,690 gso/s, 0 ulp |
 | __i8__                             | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_dots_packed_i8_serial`         |               18.9 gso/s |               20.0 gso/s |               20.2 gso/s |
 | `nk_dots_symmetric_i8_serial`      |               12.6 gso/s |               13.9 gso/s |               14.8 gso/s |

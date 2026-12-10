@@ -135,6 +135,346 @@ NUMKONG_INLINE void nk_dots_transpose_rows_b32_powervsx_(nk_u32_t const *source,
     }
 }
 
+/*  NVFP4 packs and panels hold codes as doubled signed bytes, every 64 dimensions as 16 even
+ *  elements, their 16 odd ones, and the same for the next 16 code bytes, so plain loads fill the
+ *  streaming kit's 128-value operand, and one raw UE4M3 byte per block, which the loader decodes
+ *  in the order the kit's word merges leave block sums in. A panels share the layout. */
+#pragma region Block Scaled Floats
+
+/** 32 code bytes, 64 elements, as doubled signed bytes in the kit's register order. */
+NUMKONG_INLINE void nk_e2m1x64_to_i8x64_powervsx_(void const *codes, nk_b512_vec_t *destination) {
+    nk_vi8x16_t const lut_i8x16 = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    nk_vu8x16_t const nibble_mask_u8x16 = vec_splats((nk_u8_t)0x0F), four_u8x16 = vec_splats((nk_u8_t)4);
+    nk_vu8x16_t const first_u8x16 = vec_xl(0, (nk_u8_t *)codes), second_u8x16 = vec_xl(16, (nk_u8_t *)codes);
+    vec_xst(vec_perm(lut_i8x16, lut_i8x16, vec_and(first_u8x16, nibble_mask_u8x16)), 0, destination->i8s);
+    vec_xst(vec_perm(lut_i8x16, lut_i8x16, vec_sr(first_u8x16, four_u8x16)), 16, destination->i8s);
+    vec_xst(vec_perm(lut_i8x16, lut_i8x16, vec_and(second_u8x16, nibble_mask_u8x16)), 32, destination->i8s);
+    vec_xst(vec_perm(lut_i8x16, lut_i8x16, vec_sr(second_u8x16, four_u8x16)), 48, destination->i8s);
+}
+
+/** The first @p n code bytes of a 64-element step, zero-padded. */
+NUMKONG_INLINE void nk_partial_e2m1x64_to_i8x64_powervsx_(void const *codes, nk_b512_vec_t *destination, nk_size_t n) {
+    nk_b256_vec_t codes_vec;
+    codes_vec.vu8x16s[0] = vec_xl_len((nk_u8_t *)codes, n < 16 ? n : 16);
+    codes_vec.vu8x16s[1] = vec_xl_len((nk_u8_t *)codes + 16, n > 16 ? n - 16 : 0);
+    nk_e2m1x64_to_i8x64_powervsx_(&codes_vec, destination);
+}
+
+NUMKONG_INLINE void nk_store_i8x64_powervsx_(nk_b512_vec_t const *source, void *destination) {
+    nk_i8_t *bytes = (nk_i8_t *)destination;
+    vec_xst(vec_xl(0, (nk_i8_t *)source->i8s), 0, bytes), vec_xst(vec_xl(16, (nk_i8_t *)source->i8s), 16, bytes);
+    vec_xst(vec_xl(32, (nk_i8_t *)source->i8s), 32, bytes), vec_xst(vec_xl(48, (nk_i8_t *)source->i8s), 48, bytes);
+}
+
+/** The values of the first @p n code bytes: low and high nibbles of 16 codes sit 16 bytes apart. */
+NUMKONG_INLINE void nk_partial_store_i8x64_powervsx_(nk_b512_vec_t const *source, void *destination, nk_size_t n) {
+    nk_size_t const leading = n < 16 ? n : 16, trailing = n > 16 ? n - 16 : 0;
+    for (nk_size_t quarter = 0; quarter != 4; ++quarter) {
+        nk_b128_vec_t quarter_vec;
+        quarter_vec.vi8x16 = vec_xl(quarter * 16, (nk_i8_t *)source->i8s);
+        nk_partial_store_b8x16_powervsx_(&quarter_vec, (nk_i8_t *)destination + quarter * 16,
+                                         quarter < 2 ? leading : trailing);
+    }
+}
+
+/** Element @p index of an NVFP4 pack row in this layout, exactly, for the exact path. */
+NUMKONG_INLINE nk_f32_t nk_e2m1_lanes_load_f32_powervsx_(nk_u8_t const *row, nk_size_t index) {
+    nk_size_t const within = index % 64, code = within / 2;
+    nk_i8_t const *lanes = (nk_i8_t const *)row;
+    return 0.5f * lanes[index - within + code / 16 * 32 + (within & 1) * 16 + code % 16];
+}
+
+nk_define_cross_scaled_exact_(nvfp4, powervsx, nk_e2m1_load_f32_serial_, nk_e2m1_lanes_load_f32_powervsx_,
+                              nk_ue4m3_split_serial_, /*block_size=*/16)
+
+/** One 128-element step of a pack or panel, @p offset in dims, into the kit's operand. */
+NUMKONG_INLINE void nk_load_scaled_nvfp4x128_powervsx_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                       nk_dot_nvfp4x128_operand_powervsx_t *destination) {
+    nk_i8_t *source = (nk_i8_t *)values + offset;
+    destination->low_i8x16[0] = vec_xl(0, source), destination->high_i8x16[0] = vec_xl(16, source);
+    destination->low_i8x16[1] = vec_xl(32, source), destination->high_i8x16[1] = vec_xl(48, source);
+    destination->low_i8x16[2] = vec_xl(64, source), destination->high_i8x16[2] = vec_xl(80, source);
+    destination->low_i8x16[3] = vec_xl(96, source), destination->high_i8x16[3] = vec_xl(112, source);
+    // Staged scales precede the scale bytes, last block first; the kit merges blocks 0, 2, 1, 3
+    nk_f32_t *staged = (nk_f32_t *)(scales - sizeof(nk_f32_t) * (offset / 16 + 8));
+    nk_vu8x16_t const merged_order_u8x16 = {12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3};
+    nk_vf32x4_t const lift_f32x4 = vec_splats(0x1p-8f);
+    nk_vf32x4_t const later_f32x4 = vec_xl(0, staged), earlier_f32x4 = vec_xl(16, staged);
+    destination->scales_f32x4[0] = vec_mul(vec_perm(earlier_f32x4, earlier_f32x4, merged_order_u8x16), lift_f32x4);
+    destination->scales_f32x4[1] = vec_mul(vec_perm(later_f32x4, later_f32x4, merged_order_u8x16), lift_f32x4);
+}
+
+/** Starts a sum at @p seed, the partial an earlier depth chunk stored, held at 2⁻¹⁴ as the kit
+ *  holds its sums. */
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_init_powervsx_(nk_dot_nvfp4x128_state_powervsx_t *state, nk_f32_t seed) {
+    nk_vf32x4_t const seed_f32x4 = {seed * 0x1p-14f, 0, 0, 0};
+    state->sum_f32x4 = seed_f32x4;
+}
+
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_update_powervsx_(nk_dot_nvfp4x128_state_powervsx_t *state,
+                                                             nk_dot_nvfp4x128_operand_powervsx_t a,
+                                                             nk_dot_nvfp4x128_operand_powervsx_t b) {
+    nk_dot_nvfp4x128_update_powervsx(state, a, b, 0, 128);
+}
+
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_reduce_powervsx_(                                           //
+    nk_dot_nvfp4x128_state_powervsx_t const *state_a, nk_dot_nvfp4x128_state_powervsx_t const *state_b, //
+    nk_dot_nvfp4x128_state_powervsx_t const *state_c, nk_dot_nvfp4x128_state_powervsx_t const *state_d, //
+    nk_b128_vec_t *result) {
+    nk_dot_nvfp4x128_finalize_powervsx(state_a, state_b, state_c, state_d, 0, result);
+}
+
+/*  MX operands of one block of a pack or panel: E2M3 bytes times eight, E3M2 halfwords times
+ *  sixteen, or FP8 values held as F16, each with its block's staged scale in every lane; packs
+ *  decode through the F32 converters once, and updates sum each block exactly or in F32, then
+ *  flush it once. */
+
+/** 16 E2M3 codes as their values times eight in signed bytes, for packs and panels to store. */
+NUMKONG_INLINE void nk_load_e2m3x16_to_i8x16_powervsx_(void const *source, nk_b128_vec_t *destination) {
+    destination->vi8x16 = nk_e2m3x16_to_i8x16_powervsx_(vec_xl(0, (nk_u8_t *)source));
+}
+
+/** The first @p n of 16 E2M3 codes, zero-padded. */
+NUMKONG_INLINE void nk_partial_load_e2m3x16_to_i8x16_powervsx_(void const *source, nk_b128_vec_t *destination,
+                                                               nk_size_t n) {
+    destination->vi8x16 = nk_e2m3x16_to_i8x16_powervsx_(vec_xl_len((nk_u8_t *)source, n));
+}
+
+/** 16 E3M2 codes as their values times sixteen in signed halfwords, for packs and panels. */
+NUMKONG_INLINE void nk_load_e3m2x16_to_i16x16_powervsx_(void const *source, nk_b256_vec_t *destination) {
+    nk_vu32x4_t words_u32x4[4];
+    nk_vf32x4_t const sixteen_f32x4 = vec_splats(16.0f);
+    nk_u8x16_to_u32x4x4_powervsx_(vec_xl(0, (nk_u8_t *)source), words_u32x4);
+    nk_vi32x4_t const first_i32x4 = vec_cts(vec_mul(nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[0]), sixteen_f32x4), 0);
+    nk_vi32x4_t const second_i32x4 = vec_cts(vec_mul(nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[1]), sixteen_f32x4), 0);
+    nk_vi32x4_t const third_i32x4 = vec_cts(vec_mul(nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[2]), sixteen_f32x4), 0);
+    nk_vi32x4_t const fourth_i32x4 = vec_cts(vec_mul(nk_e3m2x4_to_f32x4_powervsx_(words_u32x4[3]), sixteen_f32x4), 0);
+    vec_xst(vec_pack(first_i32x4, second_i32x4), 0, destination->i16s);
+    vec_xst(vec_pack(third_i32x4, fourth_i32x4), 16, destination->i16s);
+}
+
+/** The first @p n of 16 E3M2 codes, zero-padded. */
+NUMKONG_INLINE void nk_partial_load_e3m2x16_to_i16x16_powervsx_(void const *source, nk_b256_vec_t *destination,
+                                                                nk_size_t n) {
+    nk_b128_vec_t codes_vec;
+    codes_vec.vu8x16 = vec_xl_len((nk_u8_t *)source, n);
+    nk_load_e3m2x16_to_i16x16_powervsx_(&codes_vec, destination);
+}
+
+/** 8 FP8 codes as F16, which holds every E4M3 and E5M2 value, for packs and panels to store. */
+NUMKONG_INLINE void nk_load_e4m3x8_to_f16x8_powervsx_(void const *source, nk_b128_vec_t *destination) {
+    nk_vu32x4_t words_u32x4[4];
+    nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)source, 8), words_u32x4);
+    destination->vu16x8 = vec_pack_to_short_fp32(nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                                 nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[1]));
+}
+
+NUMKONG_INLINE void nk_partial_load_e4m3x8_to_f16x8_powervsx_(void const *source, nk_b128_vec_t *destination,
+                                                              nk_size_t n) {
+    nk_vu32x4_t words_u32x4[4];
+    nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)source, n), words_u32x4);
+    destination->vu16x8 = vec_pack_to_short_fp32(nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                                 nk_e4m3x4_to_f32x4_powervsx_(words_u32x4[1]));
+}
+
+NUMKONG_INLINE void nk_load_e5m2x8_to_f16x8_powervsx_(void const *source, nk_b128_vec_t *destination) {
+    nk_vu32x4_t words_u32x4[4];
+    nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)source, 8), words_u32x4);
+    destination->vu16x8 = vec_pack_to_short_fp32(nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                                 nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[1]));
+}
+
+NUMKONG_INLINE void nk_partial_load_e5m2x8_to_f16x8_powervsx_(void const *source, nk_b128_vec_t *destination,
+                                                              nk_size_t n) {
+    nk_vu32x4_t words_u32x4[4];
+    nk_u8x16_to_u32x4x4_powervsx_(vec_xl_len((nk_u8_t *)source, n), words_u32x4);
+    destination->vu16x8 = vec_pack_to_short_fp32(nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[0]),
+                                                 nk_e5m2x4_to_f32x4_powervsx_(words_u32x4[1]));
+}
+
+/** One MX block of 32 E2M3 values times eight as signed bytes. */
+typedef struct nk_dot_scaled_i8x32_operand_powervsx_t {
+    nk_vi8x16_t values_i8x16[2];
+    nk_vf32x4_t scales_f32x4;
+} nk_dot_scaled_i8x32_operand_powervsx_t;
+
+/** One MX block of 32 E3M2 values times sixteen as signed halfwords. */
+typedef struct nk_dot_scaled_i16x32_operand_powervsx_t {
+    nk_vi16x8_t values_i16x8[4];
+    nk_vf32x4_t scales_f32x4;
+} nk_dot_scaled_i16x32_operand_powervsx_t;
+
+/** One MX block of 32 FP8 values widened from F16 to F32. */
+typedef struct nk_dot_scaled_f32x32_operand_powervsx_t {
+    nk_vf32x4_t values_f32x4[8];
+    nk_vf32x4_t scales_f32x4;
+} nk_dot_scaled_f32x32_operand_powervsx_t;
+
+/** Block partials times their scale products, in F32 lanes. */
+typedef struct nk_dot_scaled_f32_state_powervsx_t {
+    nk_vf32x4_t sum_f32x4;
+} nk_dot_scaled_f32_state_powervsx_t;
+
+NUMKONG_INLINE void nk_load_scaled_mxfp6e2m3x32_powervsx_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                          nk_dot_scaled_i8x32_operand_powervsx_t *destination) {
+    nk_i8_t *source = (nk_i8_t *)values + offset;
+    destination->values_i8x16[0] = vec_xl(0, source), destination->values_i8x16[1] = vec_xl(16, source);
+    destination->scales_f32x4 = vec_splats(nk_f32_staged_scale_(scales, offset / 32));
+}
+
+NUMKONG_INLINE void nk_load_scaled_mxfp6e3m2x32_powervsx_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                          nk_dot_scaled_i16x32_operand_powervsx_t *destination) {
+    nk_i16_t *source = (nk_i16_t *)values + offset;
+    destination->values_i16x8[0] = vec_xl(0, source), destination->values_i16x8[1] = vec_xl(16, source);
+    destination->values_i16x8[2] = vec_xl(32, source), destination->values_i16x8[3] = vec_xl(48, source);
+    destination->scales_f32x4 = vec_splats(nk_f32_staged_scale_(scales, offset / 32));
+}
+
+/** One MX block of an FP8 pack or panel held as F16, E4M3 and E5M2 alike. */
+NUMKONG_INLINE void nk_load_scaled_f16x32_powervsx_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                    nk_dot_scaled_f32x32_operand_powervsx_t *destination) {
+    nk_u16_t *source = (nk_u16_t *)values + offset;
+    nk_vu16x8_t const first_u16x8 = vec_xl(0, source), second_u16x8 = vec_xl(16, source);
+    nk_vu16x8_t const third_u16x8 = vec_xl(32, source), fourth_u16x8 = vec_xl(48, source);
+    destination->values_f32x4[0] = vec_extract_fp32_from_shorth(first_u16x8);
+    destination->values_f32x4[1] = vec_extract_fp32_from_shortl(first_u16x8);
+    destination->values_f32x4[2] = vec_extract_fp32_from_shorth(second_u16x8);
+    destination->values_f32x4[3] = vec_extract_fp32_from_shortl(second_u16x8);
+    destination->values_f32x4[4] = vec_extract_fp32_from_shorth(third_u16x8);
+    destination->values_f32x4[5] = vec_extract_fp32_from_shortl(third_u16x8);
+    destination->values_f32x4[6] = vec_extract_fp32_from_shorth(fourth_u16x8);
+    destination->values_f32x4[7] = vec_extract_fp32_from_shortl(fourth_u16x8);
+    destination->scales_f32x4 = vec_splats(nk_f32_staged_scale_(scales, offset / 32));
+}
+
+/** One 128-element step of an MXFP4 pack or panel, @p offset in dims, into the NVFP4 kit's operand:
+ *  each block's staged scale, halved for the doubled codes, fills the slots of its halves in the
+ *  kit's merged order 0, 2, 1, 3. */
+NUMKONG_INLINE void nk_load_scaled_mxfp4x128_powervsx_(void const *values, nk_u8_t const *scales, nk_size_t offset,
+                                                       nk_dot_nvfp4x128_operand_powervsx_t *destination) {
+    nk_i8_t *source = (nk_i8_t *)values + offset;
+    // Staged scales precede the scale bytes, last block first
+    nk_vf32x4_t const staged_f32x4 = vec_xl(0, (nk_f32_t *)(scales - sizeof(nk_f32_t) * (offset / 32 + 4)));
+    nk_vu8x16_t const leading_order_u8x16 = {12, 13, 14, 15, 8, 9, 10, 11, 12, 13, 14, 15, 8, 9, 10, 11};
+    nk_vu8x16_t const trailing_order_u8x16 = {4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3};
+    nk_vf32x4_t const half_f32x4 = vec_splats(0.5f);
+    destination->low_i8x16[0] = vec_xl(0, source), destination->high_i8x16[0] = vec_xl(16, source);
+    destination->low_i8x16[1] = vec_xl(32, source), destination->high_i8x16[1] = vec_xl(48, source);
+    destination->low_i8x16[2] = vec_xl(64, source), destination->high_i8x16[2] = vec_xl(80, source);
+    destination->low_i8x16[3] = vec_xl(96, source), destination->high_i8x16[3] = vec_xl(112, source);
+    destination->scales_f32x4[0] = vec_mul(vec_perm(staged_f32x4, staged_f32x4, leading_order_u8x16), half_f32x4);
+    destination->scales_f32x4[1] = vec_mul(vec_perm(staged_f32x4, staged_f32x4, trailing_order_u8x16), half_f32x4);
+}
+
+/** Starts an MXFP4 sum at @p seed, the partial an earlier depth chunk stored. */
+NUMKONG_INLINE void nk_dot_scaled_mxfp4x128_init_powervsx_(nk_dot_nvfp4x128_state_powervsx_t *state, nk_f32_t seed) {
+    nk_vf32x4_t const seed_f32x4 = {seed, 0, 0, 0};
+    state->sum_f32x4 = seed_f32x4;
+}
+
+/** Four MXFP4 sums with their lanes added; halved scales already took the doubled codes back. */
+NUMKONG_INLINE void nk_dot_scaled_mxfp4x128_reduce_powervsx_(                                           //
+    nk_dot_nvfp4x128_state_powervsx_t const *state_a, nk_dot_nvfp4x128_state_powervsx_t const *state_b, //
+    nk_dot_nvfp4x128_state_powervsx_t const *state_c, nk_dot_nvfp4x128_state_powervsx_t const *state_d, //
+    nk_b128_vec_t *result) {
+    result->f32s[0] = nk_hsum_f32x4_powervsx_(state_a->sum_f32x4);
+    result->f32s[1] = nk_hsum_f32x4_powervsx_(state_b->sum_f32x4);
+    result->f32s[2] = nk_hsum_f32x4_powervsx_(state_c->sum_f32x4);
+    result->f32s[3] = nk_hsum_f32x4_powervsx_(state_d->sum_f32x4);
+}
+
+/** Starts an F32 sum at @p seed, the raw partial an earlier depth chunk stored. */
+NUMKONG_INLINE void nk_dot_scaled_f32_init_powervsx_(nk_dot_scaled_f32_state_powervsx_t *state, nk_f32_t seed) {
+    nk_vf32x4_t const seed_f32x4 = {seed, 0, 0, 0};
+    state->sum_f32x4 = seed_f32x4;
+}
+
+/** Four F32 sums with their lanes added. */
+NUMKONG_INLINE void nk_dot_scaled_f32_reduce_powervsx_(                                                   //
+    nk_dot_scaled_f32_state_powervsx_t const *state_a, nk_dot_scaled_f32_state_powervsx_t const *state_b, //
+    nk_dot_scaled_f32_state_powervsx_t const *state_c, nk_dot_scaled_f32_state_powervsx_t const *state_d, //
+    nk_b128_vec_t *result) {
+    result->f32s[0] = nk_hsum_f32x4_powervsx_(state_a->sum_f32x4);
+    result->f32s[1] = nk_hsum_f32x4_powervsx_(state_b->sum_f32x4);
+    result->f32s[2] = nk_hsum_f32x4_powervsx_(state_c->sum_f32x4);
+    result->f32s[3] = nk_hsum_f32x4_powervsx_(state_d->sum_f32x4);
+}
+
+/** One E2M3 block: VMSUMMBM takes unsigned magnitudes on its right, so B's signs move onto A; the
+ *  64 the two lifts put in comes back out after the scale product. */
+NUMKONG_INLINE void nk_dot_scaled_i8x32_update_powervsx_(nk_dot_scaled_f32_state_powervsx_t *state,
+                                                         nk_dot_scaled_i8x32_operand_powervsx_t a,
+                                                         nk_dot_scaled_i8x32_operand_powervsx_t b) {
+    nk_vi8x16_t const zero_i8x16 = vec_splats((nk_i8_t)0);
+    nk_vi32x4_t const first_i32x4 = vec_msum(
+        vec_sel(a.values_i8x16[0], vec_neg(a.values_i8x16[0]), vec_cmplt(b.values_i8x16[0], zero_i8x16)),
+        (nk_vu8x16_t)vec_abs(b.values_i8x16[0]), vec_splats((nk_i32_t)0));
+    nk_vi32x4_t const sums_i32x4 = vec_msum(
+        vec_sel(a.values_i8x16[1], vec_neg(a.values_i8x16[1]), vec_cmplt(b.values_i8x16[1], zero_i8x16)),
+        (nk_vu8x16_t)vec_abs(b.values_i8x16[1]), first_i32x4);
+    nk_vf32x4_t const scales_f32x4 = vec_mul(vec_mul(a.scales_f32x4, b.scales_f32x4), vec_splats(0x1p-6f));
+    state->sum_f32x4 = vec_madd(vec_ctf(sums_i32x4, 0), scales_f32x4, state->sum_f32x4);
+}
+
+/** One E3M2 block: halfword pairs reach 401,408 and each lane's four pairs stay exact in F32; the
+ *  256 the two lifts put in comes back out after the scale product. */
+NUMKONG_INLINE void nk_dot_scaled_i16x32_update_powervsx_(nk_dot_scaled_f32_state_powervsx_t *state,
+                                                          nk_dot_scaled_i16x32_operand_powervsx_t a,
+                                                          nk_dot_scaled_i16x32_operand_powervsx_t b) {
+    nk_vi32x4_t sums_i32x4 = vec_msum(a.values_i16x8[0], b.values_i16x8[0], vec_splats((nk_i32_t)0));
+    sums_i32x4 = vec_msum(a.values_i16x8[1], b.values_i16x8[1], sums_i32x4);
+    sums_i32x4 = vec_msum(a.values_i16x8[2], b.values_i16x8[2], sums_i32x4);
+    sums_i32x4 = vec_msum(a.values_i16x8[3], b.values_i16x8[3], sums_i32x4);
+    nk_vf32x4_t const scales_f32x4 = vec_mul(vec_mul(a.scales_f32x4, b.scales_f32x4), vec_splats(0x1p-8f));
+    state->sum_f32x4 = vec_madd(vec_ctf(sums_i32x4, 0), scales_f32x4, state->sum_f32x4);
+}
+
+/** One FP8 block summed in F32 and flushed once with its scale product. */
+NUMKONG_INLINE void nk_dot_scaled_f32x32_update_powervsx_(nk_dot_scaled_f32_state_powervsx_t *state,
+                                                          nk_dot_scaled_f32x32_operand_powervsx_t a,
+                                                          nk_dot_scaled_f32x32_operand_powervsx_t b) {
+    nk_vf32x4_t first_f32x4 = vec_mul(a.values_f32x4[0], b.values_f32x4[0]);
+    nk_vf32x4_t second_f32x4 = vec_mul(a.values_f32x4[1], b.values_f32x4[1]);
+    first_f32x4 = vec_madd(a.values_f32x4[2], b.values_f32x4[2], first_f32x4);
+    second_f32x4 = vec_madd(a.values_f32x4[3], b.values_f32x4[3], second_f32x4);
+    first_f32x4 = vec_madd(a.values_f32x4[4], b.values_f32x4[4], first_f32x4);
+    second_f32x4 = vec_madd(a.values_f32x4[5], b.values_f32x4[5], second_f32x4);
+    first_f32x4 = vec_madd(a.values_f32x4[6], b.values_f32x4[6], first_f32x4);
+    second_f32x4 = vec_madd(a.values_f32x4[7], b.values_f32x4[7], second_f32x4);
+    state->sum_f32x4 = vec_madd(vec_add(first_f32x4, second_f32x4), vec_mul(a.scales_f32x4, b.scales_f32x4),
+                                state->sum_f32x4);
+}
+
+/*  Elements of MX pack rows, exactly, for the exact paths: E2M3 bytes times eight and E3M2
+ *  halfwords times sixteen in element order, and FP8 values held as F16. */
+
+NUMKONG_INLINE nk_f32_t nk_e2m3_lifted_load_f32_powervsx_(nk_u8_t const *row, nk_size_t index) {
+    nk_i8_t const *values = (nk_i8_t const *)row;
+    return 0.125f * values[index];
+}
+
+NUMKONG_INLINE nk_f32_t nk_e3m2_lifted_load_f32_powervsx_(nk_u8_t const *row, nk_size_t index) {
+    return 0.0625f * (nk_i16_t) * (nk_u16_unaligned_t const *)(row + index * sizeof(nk_i16_t));
+}
+
+NUMKONG_INLINE nk_f32_t nk_f16_load_f32_powervsx_(nk_u8_t const *row, nk_size_t index) {
+    nk_u16_t const bits = *(nk_u16_unaligned_t const *)(row + index * sizeof(nk_u16_t));
+    return vec_extract(vec_extract_fp32_from_shorth(vec_splats(bits)), 0);
+}
+
+nk_define_cross_scaled_exact_(mxfp4, powervsx, nk_e2m1_load_f32_serial_, nk_e2m1_lanes_load_f32_powervsx_,
+                              nk_ue8m0_split_serial_, /*block_size=*/32)
+nk_define_cross_scaled_exact_(mxfp6e2m3, powervsx, nk_e2m3_load_f32_serial_, nk_e2m3_lifted_load_f32_powervsx_,
+                              nk_ue8m0_split_serial_, /*block_size=*/32)
+nk_define_cross_scaled_exact_(mxfp6e3m2, powervsx, nk_e3m2_load_f32_serial_, nk_e3m2_lifted_load_f32_powervsx_,
+                              nk_ue8m0_split_serial_, /*block_size=*/32)
+nk_define_cross_scaled_exact_(mxfp8e4m3, powervsx, nk_e4m3_load_f32_serial_, nk_f16_load_f32_powervsx_,
+                              nk_ue8m0_split_serial_, /*block_size=*/32)
+nk_define_cross_scaled_exact_(mxfp8e5m2, powervsx, nk_e5m2_load_f32_serial_, nk_f16_load_f32_powervsx_,
+                              nk_ue8m0_split_serial_, /*block_size=*/32)
+
+#pragma endregion Block Scaled Floats
+
 #if NUMKONG_FAMILY_DOTS
 #if NUMKONG_DTYPE_F32
 /* F32 GEMM: depth_simd_dimensions=4 (4 f32s = 16 bytes = VSX register width, f64 accumulation) */
@@ -355,6 +695,148 @@ nk_define_cross_packed_(dots, f64, powervsx, f64, f64, f64, nk_b128_vec_t, nk_do
                         nk_load_b128_powervsx_, nk_partial_load_b64x2_powervsx_, nk_dot_f64x2_update_powervsx,
                         nk_dot_f64x2_finalize_powervsx, nk_store_b256_powervsx_, nk_partial_store_b64x4_powervsx_,
                         /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1)
+#endif
+
+/*  NVFP4 GEMM on the streaming kit: integer block partials, one F32 flush per 128-element step, and
+ *  one row per register tile */
+#if NUMKONG_DTYPE_NVFP4
+nk_define_cross_pack_size_(dots, nvfp4, powervsx, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
+                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, nvfp4, powervsx)
+nk_define_cross_pack_(dots, nvfp4, powervsx, e2m1x2, u16, nk_b512_vec_t, nk_e2m1x64_to_i8x64_powervsx_,
+                      nk_partial_e2m1x64_to_i8x64_powervsx_, nk_store_i8x64_powervsx_, nk_partial_store_i8x64_powervsx_,
+                      /*simd_width=*/32, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
+                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_,
+                      /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, nvfp4, powervsx, u16, nk_dot_nvfp4x128_operand_powervsx_t,
+                               nk_dot_nvfp4x128_state_powervsx_t, nk_dot_scaled_nvfp4x128_init_powervsx_,
+                               nk_load_scaled_nvfp4x128_powervsx_, nk_dot_scaled_nvfp4x128_update_powervsx_,
+                               nk_dot_scaled_nvfp4x128_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_nvfp4_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, nvfp4, powervsx, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+#endif
+
+/*  MX GEMMs: one rebased scale byte per block, staged per call, block partials exact in integers
+ *  or summed in F32, one flush per block, one row per register tile */
+#if NUMKONG_DTYPE_MXFP4
+nk_define_cross_pack_size_(dots, mxfp4, powervsx, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
+                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, mxfp4, powervsx)
+nk_define_cross_pack_(dots, mxfp4, powervsx, e2m1x2, u16, nk_b512_vec_t, nk_e2m1x64_to_i8x64_powervsx_,
+                      nk_partial_e2m1x64_to_i8x64_powervsx_, nk_store_i8x64_powervsx_, nk_partial_store_i8x64_powervsx_,
+                      /*simd_width=*/32, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
+                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp4, powervsx, u16, nk_dot_nvfp4x128_operand_powervsx_t,
+                               nk_dot_nvfp4x128_state_powervsx_t, nk_dot_scaled_mxfp4x128_init_powervsx_,
+                               nk_load_scaled_mxfp4x128_powervsx_, nk_dot_scaled_nvfp4x128_update_powervsx_,
+                               nk_dot_scaled_mxfp4x128_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_mxfp4_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
+                               /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp4, powervsx, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_cross_pack_size_(dots, mxfp6e2m3, powervsx, e2m3, i8, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, mxfp6e2m3, powervsx)
+nk_define_cross_pack_(dots, mxfp6e2m3, powervsx, e2m3, i8, nk_b128_vec_t, nk_load_e2m3x16_to_i8x16_powervsx_,
+                      nk_partial_load_e2m3x16_to_i8x16_powervsx_, nk_store_b128_powervsx_,
+                      nk_partial_store_b8x16_powervsx_, /*simd_width=*/16, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e2m3_serial_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp6e2m3, powervsx, i8, nk_dot_scaled_i8x32_operand_powervsx_t,
+                               nk_dot_scaled_f32_state_powervsx_t, nk_dot_scaled_f32_init_powervsx_,
+                               nk_load_scaled_mxfp6e2m3x32_powervsx_, nk_dot_scaled_i8x32_update_powervsx_,
+                               nk_dot_scaled_f32_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_mxfp6e2m3_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, powervsx, i8, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_cross_pack_size_(dots, mxfp6e3m2, powervsx, e3m2, i16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, mxfp6e3m2, powervsx)
+nk_define_cross_pack_(dots, mxfp6e3m2, powervsx, e3m2, i16, nk_b256_vec_t, nk_load_e3m2x16_to_i16x16_powervsx_,
+                      nk_partial_load_e3m2x16_to_i16x16_powervsx_, nk_store_b256_powervsx_,
+                      nk_partial_store_b16x16_powervsx_, /*simd_width=*/16, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e3m2_serial_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp6e3m2, powervsx, i16, nk_dot_scaled_i16x32_operand_powervsx_t,
+                               nk_dot_scaled_f32_state_powervsx_t, nk_dot_scaled_f32_init_powervsx_,
+                               nk_load_scaled_mxfp6e3m2x32_powervsx_, nk_dot_scaled_i16x32_update_powervsx_,
+                               nk_dot_scaled_f32_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_mxfp6e3m2_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp6e3m2, powervsx, i16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_cross_pack_size_(dots, mxfp8e4m3, powervsx, e4m3, f16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, mxfp8e4m3, powervsx)
+nk_define_cross_pack_(dots, mxfp8e4m3, powervsx, e4m3, f16, nk_b128_vec_t, nk_load_e4m3x8_to_f16x8_powervsx_,
+                      nk_partial_load_e4m3x8_to_f16x8_powervsx_, nk_store_b128_powervsx_,
+                      nk_partial_store_b16x8_powervsx_, /*simd_width=*/8, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e4m3_serial_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp8e4m3, powervsx, f16, nk_dot_scaled_f32x32_operand_powervsx_t,
+                               nk_dot_scaled_f32_state_powervsx_t, nk_dot_scaled_f32_init_powervsx_,
+                               nk_load_scaled_f16x32_powervsx_, nk_dot_scaled_f32x32_update_powervsx_,
+                               nk_dot_scaled_f32_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_mxfp8e4m3_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e4m3, powervsx, f16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+#endif
+
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_cross_pack_size_(dots, mxfp8e5m2, powervsx, e5m2, f16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
+                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
+nk_define_cross_packed_shape_(dots, mxfp8e5m2, powervsx)
+nk_define_cross_pack_(dots, mxfp8e5m2, powervsx, e5m2, f16, nk_b128_vec_t, nk_load_e5m2x8_to_f16x8_powervsx_,
+                      nk_partial_load_e5m2x8_to_f16x8_powervsx_, nk_store_b128_powervsx_,
+                      nk_partial_store_b16x8_powervsx_, /*simd_width=*/8, /*norm_value_type=*/f32,
+                      nk_dots_reduce_sumsq_e5m2_serial_, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                      nk_cross_pack_scales_ue8m0_rebased_serial_, /*scale_bytes=*/1)
+nk_define_cross_scaled_packed_(dots, mxfp8e5m2, powervsx, f16, nk_dot_scaled_f32x32_operand_powervsx_t,
+                               nk_dot_scaled_f32_state_powervsx_t, nk_dot_scaled_f32_init_powervsx_,
+                               nk_load_scaled_f16x32_powervsx_, nk_dot_scaled_f32x32_update_powervsx_,
+                               nk_dot_scaled_f32_reduce_powervsx_, nk_dot_f32x4_from_relative_powervsx_,
+                               nk_cross_scaled_exact_wide_mxfp8e5m2_powervsx_, nk_dot_from_wide_f32_serial_,
+                               nk_cross_scales_to_f32_serial_,
+                               /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
+                               /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+                               /*register_columns=*/4)
+nk_define_cross_scaled_symmetric_(dots, mxfp8e5m2, powervsx, f16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
+                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
 #endif
 #endif // NUMKONG_FAMILY_DOTS
 
