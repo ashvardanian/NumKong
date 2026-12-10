@@ -633,6 +633,34 @@ NUMKONG_API nk_size_t nk_block_scaled_scales_size(nk_size_t count, nk_block_scal
 NUMKONG_API void nk_f16_to_f32_neon(nk_f16_t const *src, nk_f32_t *dest);
 /** @copydoc nk_f32_to_f16_best */
 NUMKONG_API void nk_f32_to_f16_neon(nk_f32_t const *src, nk_f16_t *dest);
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_neon(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_neon(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_neon(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_neon(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_neon(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e2m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_neon(nk_f32_t const *src, nk_mxfp6e2m3_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_neon(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e3m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_neon(nk_f32_t const *src, nk_mxfp6e3m2_t *dest);
+/** @copydoc nk_mxfp8e4m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_neon(nk_mxfp8e4m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e4m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_neon(nk_f32_t const *src, nk_mxfp8e4m3_t *dest);
+/** @copydoc nk_mxfp8e5m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_neon(nk_mxfp8e5m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e5m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_neon(nk_f32_t const *src, nk_mxfp8e5m2_t *dest);
+/** @copydoc nk_mxint8_to_f32x32_best */
+NUMKONG_API void nk_mxint8_to_f32x32_neon(nk_mxint8_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxint8_best */
+NUMKONG_API void nk_f32x32_to_mxint8_neon(nk_f32_t const *src, nk_mxint8_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_neon(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                      nk_size_t count, nk_stream_t stream);
@@ -643,43 +671,136 @@ NUMKONG_API nk_status_t nk_cast_neon(void const *from, nk_dtype_t from_dtype, vo
 NUMKONG_API void nk_f16_to_f32_haswell(nk_f16_t const *src, nk_f32_t *dest);
 /** @copydoc nk_f32_to_f16_best */
 NUMKONG_API void nk_f32_to_f16_haswell(nk_f32_t const *src, nk_f16_t *dest);
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_haswell(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_haswell(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_haswell(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_haswell(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_haswell(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e2m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_haswell(nk_f32_t const *src, nk_mxfp6e2m3_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_haswell(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e3m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_haswell(nk_f32_t const *src, nk_mxfp6e3m2_t *dest);
+/** @copydoc nk_mxfp8e4m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_haswell(nk_mxfp8e4m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e4m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_haswell(nk_f32_t const *src, nk_mxfp8e4m3_t *dest);
+/** @copydoc nk_mxfp8e5m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_haswell(nk_mxfp8e5m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e5m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_haswell(nk_f32_t const *src, nk_mxfp8e5m2_t *dest);
+/** @copydoc nk_mxint8_to_f32x32_best */
+NUMKONG_API void nk_mxint8_to_f32x32_haswell(nk_mxint8_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxint8_best */
+NUMKONG_API void nk_f32x32_to_mxint8_haswell(nk_f32_t const *src, nk_mxint8_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_haswell(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                         nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
 #if NUMKONG_TARGET_SKYLAKE
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_skylake(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_skylake(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_skylake(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_skylake(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_skylake(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e2m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_skylake(nk_f32_t const *src, nk_mxfp6e2m3_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_skylake(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e3m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_skylake(nk_f32_t const *src, nk_mxfp6e3m2_t *dest);
+/** @copydoc nk_mxfp8e4m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_skylake(nk_mxfp8e4m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e4m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_skylake(nk_f32_t const *src, nk_mxfp8e4m3_t *dest);
+/** @copydoc nk_mxfp8e5m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_skylake(nk_mxfp8e5m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e5m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_skylake(nk_f32_t const *src, nk_mxfp8e5m2_t *dest);
+/** @copydoc nk_mxint8_to_f32x32_best */
+NUMKONG_API void nk_mxint8_to_f32x32_skylake(nk_mxint8_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxint8_best */
+NUMKONG_API void nk_f32x32_to_mxint8_skylake(nk_f32_t const *src, nk_mxint8_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_skylake(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                         nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_ICELAKE
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_icelake(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_icelake(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_icelake(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_icelake(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_icelake(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_icelake(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_icelake(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                         nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ICELAKE
 
 #if NUMKONG_TARGET_SAPPHIRE
-/** @copydoc nk_cast_best */
-NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
-                                         nk_size_t count, nk_stream_t stream);
 /** @copydoc nk_f16_to_f32_best */
 NUMKONG_API void nk_f16_to_f32_sapphire(nk_f16_t const *src, nk_f32_t *dest);
 /** @copydoc nk_f32_to_f16_best */
 NUMKONG_API void nk_f32_to_f16_sapphire(nk_f32_t const *src, nk_f16_t *dest);
+/** @copydoc nk_cast_best */
+NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
+                                         nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SAPPHIRE
 
 #if NUMKONG_TARGET_RVV
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_rvv(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_rvv(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_rvv(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_rvv(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_rvv(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e2m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_rvv(nk_f32_t const *src, nk_mxfp6e2m3_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_rvv(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e3m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_rvv(nk_f32_t const *src, nk_mxfp6e3m2_t *dest);
+/** @copydoc nk_mxfp8e4m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_rvv(nk_mxfp8e4m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e4m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_rvv(nk_f32_t const *src, nk_mxfp8e4m3_t *dest);
+/** @copydoc nk_mxfp8e5m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_rvv(nk_mxfp8e5m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e5m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_rvv(nk_f32_t const *src, nk_mxfp8e5m2_t *dest);
+/** @copydoc nk_mxint8_to_f32x32_best */
+NUMKONG_API void nk_mxint8_to_f32x32_rvv(nk_mxint8_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxint8_best */
+NUMKONG_API void nk_f32x32_to_mxint8_rvv(nk_f32_t const *src, nk_mxint8_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_rvv(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                     nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_POWERVSX
-/** @copydoc nk_cast_best */
-NUMKONG_API nk_status_t nk_cast_powervsx(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
-                                         nk_size_t count, nk_stream_t stream);
 
 /** @copydoc nk_f16_to_f32_best
  *
@@ -690,9 +811,40 @@ NUMKONG_API void nk_f16_to_f32_powervsx(nk_f16_t const *src, nk_f32_t *dest);
  *
  *  Converts through the POWER9 vector unit with @c xvcvsphp. */
 NUMKONG_API void nk_f32_to_f16_powervsx(nk_f32_t const *src, nk_f16_t *dest);
+/** @copydoc nk_cast_best */
+NUMKONG_API nk_status_t nk_cast_powervsx(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
+                                         nk_size_t count, nk_stream_t stream);
 #endif // NUMKONG_TARGET_POWERVSX
 
 #if NUMKONG_TARGET_V128RELAXED
+/** @copydoc nk_nvfp4_to_f32x16_best */
+NUMKONG_API void nk_nvfp4_to_f32x16_v128relaxed(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest);
+/** @copydoc nk_f32x16_to_nvfp4_best */
+NUMKONG_API void nk_f32x16_to_nvfp4_v128relaxed(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest);
+/** @copydoc nk_mxfp4_to_f32x32_best */
+NUMKONG_API void nk_mxfp4_to_f32x32_v128relaxed(nk_mxfp4_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp4_best */
+NUMKONG_API void nk_f32x32_to_mxfp4_v128relaxed(nk_f32_t const *src, nk_mxfp4_t *dest);
+/** @copydoc nk_mxfp6e2m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_v128relaxed(nk_mxfp6e2m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e2m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_v128relaxed(nk_f32_t const *src, nk_mxfp6e2m3_t *dest);
+/** @copydoc nk_mxfp6e3m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_v128relaxed(nk_mxfp6e3m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp6e3m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_v128relaxed(nk_f32_t const *src, nk_mxfp6e3m2_t *dest);
+/** @copydoc nk_mxfp8e4m3_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_v128relaxed(nk_mxfp8e4m3_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e4m3_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_v128relaxed(nk_f32_t const *src, nk_mxfp8e4m3_t *dest);
+/** @copydoc nk_mxfp8e5m2_to_f32x32_best */
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_v128relaxed(nk_mxfp8e5m2_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxfp8e5m2_best */
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_v128relaxed(nk_f32_t const *src, nk_mxfp8e5m2_t *dest);
+/** @copydoc nk_mxint8_to_f32x32_best */
+NUMKONG_API void nk_mxint8_to_f32x32_v128relaxed(nk_mxint8_t const *src, nk_f32_t *dest);
+/** @copydoc nk_f32x32_to_mxint8_best */
+NUMKONG_API void nk_f32x32_to_mxint8_v128relaxed(nk_f32_t const *src, nk_mxint8_t *dest);
 /** @copydoc nk_cast_best */
 NUMKONG_API nk_status_t nk_cast_v128relaxed(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                             nk_size_t count, nk_stream_t stream);

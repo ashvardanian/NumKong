@@ -703,6 +703,30 @@ NUMKONG_INLINE void nk_f32_to_mxfp4_codes_icelake_(nk_f32_t const *values, nk_si
 }
 
 #if NUMKONG_TARGET_ICELAKE
+NUMKONG_API void nk_nvfp4_to_f32x16_icelake(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest) {
+    nk_nvfp4_codes_to_f32_icelake_(src->elements_, &src->scale_, tensor_scale, 0, 16, dest);
+}
+
+NUMKONG_API void nk_f32x16_to_nvfp4_icelake(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest) {
+    nk_f32_to_nvfp4_codes_icelake_(src, 0, 16, dest->elements_, &dest->scale_, tensor_scale);
+}
+
+NUMKONG_API void nk_mxfp4_to_f32x32_icelake(nk_mxfp4_t const *src, nk_f32_t *dest) {
+    nk_mxfp4_codes_to_f32_icelake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp4_icelake(nk_f32_t const *src, nk_mxfp4_t *dest) {
+    nk_f32_to_mxfp4_codes_icelake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_icelake(nk_mxfp6e2m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e2m3_codes_to_f32_icelake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_icelake(nk_mxfp6e3m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e3m2_codes_to_f32_icelake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
 NUMKONG_API nk_status_t nk_cast_icelake(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                         nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);

@@ -1023,20 +1023,29 @@ NUMKONG_INLINE void nk_block_scale_f32_skylake_(nk_f32_t *values, nk_size_t coun
                           _mm512_mul_ps(_mm512_maskz_loadu_ps(high_m16, values + 16), scale_f32x16));
 }
 
-/** Writes @p count, at most 32, @p values times @p multiplier into @p saturated, clamped to
- *  @p limit in magnitude, and NaN stays NaN as the second operand of min and max. */
+/** The lanes of @p values holding an infinity of either sign. */
+NUMKONG_INLINE __mmask16 nk_infinite_f32x16_skylake_(__m512 values) {
+    __m512i const magnitude_u32x16 = _mm512_and_si512(_mm512_castps_si512(values), _mm512_set1_epi32(0x7FFFFFFF));
+    return _mm512_cmpeq_epi32_mask(magnitude_u32x16, _mm512_set1_epi32(0x7F800000));
+}
+
+/** Writes @p count, at most 32, @p values times @p multiplier into @p saturated, finite ones
+ *  clamped to @p limit in magnitude: NaN stays as the second operand of min and max, and the
+ *  infinities are masked off the clamp. */
 NUMKONG_INLINE void nk_block_saturate_f32_skylake_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
                                                    nk_f32_t limit, nk_f32_t *saturated) {
     __m512 const multiplier_f32x16 = _mm512_set1_ps(multiplier);
     __m512 const limit_f32x16 = _mm512_set1_ps(limit), negated_limit_f32x16 = _mm512_set1_ps(-limit);
     __mmask16 const low_m16 = count >= 16 ? 0xFFFF : (1u << count) - 1u;
     __m512 low_f32x16 = _mm512_mul_ps(_mm512_maskz_loadu_ps(low_m16, values), multiplier_f32x16);
-    low_f32x16 = _mm512_max_ps(negated_limit_f32x16, _mm512_min_ps(limit_f32x16, low_f32x16));
+    low_f32x16 = _mm512_mask_max_ps(low_f32x16, ~nk_infinite_f32x16_skylake_(low_f32x16), negated_limit_f32x16,
+                                    _mm512_min_ps(limit_f32x16, low_f32x16));
     _mm512_mask_storeu_ps(saturated, low_m16, low_f32x16);
     if (count <= 16) return;
     __mmask16 const high_m16 = (1u << (count - 16)) - 1u;
     __m512 high_f32x16 = _mm512_mul_ps(_mm512_maskz_loadu_ps(high_m16, values + 16), multiplier_f32x16);
-    high_f32x16 = _mm512_max_ps(negated_limit_f32x16, _mm512_min_ps(limit_f32x16, high_f32x16));
+    high_f32x16 = _mm512_mask_max_ps(high_f32x16, ~nk_infinite_f32x16_skylake_(high_f32x16), negated_limit_f32x16,
+                                     _mm512_min_ps(limit_f32x16, high_f32x16));
     _mm512_mask_storeu_ps(saturated + 16, high_m16, high_f32x16);
 }
 
@@ -1075,7 +1084,8 @@ NUMKONG_INLINE void nk_f32_to_nvfp4_blocks_skylake_(nk_f32_t const *values, nk_s
                                                     nk_u8_t *scales, nk_f32_t *saturated) {
     for (nk_size_t block = 0; block < count; block += 16) {
         nk_size_t const block_count = count - block < 16 ? count - block : 16;
-        nk_f32_t const target = nk_block_amax_f32_skylake_(values + block, block_count) / 6.0f / tensor_scale;
+        nk_f32_t const target = nk_block_amax_f32_skylake_(values + block, block_count) / 6.0f /
+                                (tensor_scale != 0.0f ? tensor_scale : 1.0f);
         nk_f32_t effective_scale;
         nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
         nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
@@ -1246,6 +1256,62 @@ NUMKONG_INLINE void nk_f32_to_mxfp4_codes_skylake_(nk_f32_t const *values, nk_si
 }
 
 #if NUMKONG_TARGET_SKYLAKE
+NUMKONG_API void nk_nvfp4_to_f32x16_skylake(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest) {
+    nk_nvfp4_codes_to_f32_skylake_(src->elements_, &src->scale_, tensor_scale, 0, 16, dest);
+}
+
+NUMKONG_API void nk_f32x16_to_nvfp4_skylake(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest) {
+    nk_f32_to_nvfp4_codes_skylake_(src, 0, 16, dest->elements_, &dest->scale_, tensor_scale);
+}
+
+NUMKONG_API void nk_mxfp4_to_f32x32_skylake(nk_mxfp4_t const *src, nk_f32_t *dest) {
+    nk_mxfp4_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp4_skylake(nk_f32_t const *src, nk_mxfp4_t *dest) {
+    nk_f32_to_mxfp4_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_skylake(nk_mxfp6e2m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e2m3_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_skylake(nk_f32_t const *src, nk_mxfp6e2m3_t *dest) {
+    nk_f32_to_mxfp6e2m3_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_skylake(nk_mxfp6e3m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e3m2_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_skylake(nk_f32_t const *src, nk_mxfp6e3m2_t *dest) {
+    nk_f32_to_mxfp6e3m2_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_skylake(nk_mxfp8e4m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e4m3_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_skylake(nk_f32_t const *src, nk_mxfp8e4m3_t *dest) {
+    nk_f32_to_mxfp8e4m3_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_skylake(nk_mxfp8e5m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e5m2_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_skylake(nk_f32_t const *src, nk_mxfp8e5m2_t *dest) {
+    nk_f32_to_mxfp8e5m2_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxint8_to_f32x32_skylake(nk_mxint8_t const *src, nk_f32_t *dest) {
+    nk_mxint8_codes_to_f32_skylake_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxint8_skylake(nk_f32_t const *src, nk_mxint8_t *dest) {
+    nk_f32_to_mxint8_codes_skylake_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
 NUMKONG_API nk_status_t nk_cast_skylake(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                         nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);

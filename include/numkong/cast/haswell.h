@@ -208,6 +208,33 @@ NUMKONG_INLINE void nk_partial_store_b16x16_haswell_(nk_b256_vec_t const *source
     nk_partial_store_b8x32_haswell_(source, destination, count * sizeof(nk_u16_t));
 }
 
+/** Loads @p count of at most 32 16-bit values into two YMM registers, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_b16x32_haswell_(void const *source, nk_b512_vec_t *destination, nk_size_t count) {
+    nk_u16_t const *values = (nk_u16_t const *)source;
+    nk_b256_vec_t low_vec, high_vec;
+    if (count <= 16) {
+        nk_partial_load_b16x16_haswell_(values, &low_vec, count);
+        high_vec.ymm = _mm256_setzero_si256();
+    }
+    else {
+        low_vec.ymm = _mm256_loadu_si256((__m256i const *)values);
+        nk_partial_load_b16x16_haswell_(values + 16, &high_vec, count - 16);
+    }
+    destination->ymms[0] = low_vec.ymm, destination->ymms[1] = high_vec.ymm;
+}
+
+/** Stores @p count of at most 32 16-bit values: the low YMM whole past 16, then the rest of one. */
+NUMKONG_INLINE void nk_partial_store_b16x32_haswell_(nk_b512_vec_t const *source, void *destination, nk_size_t count) {
+    nk_u16_t *values = (nk_u16_t *)destination;
+    nk_b256_vec_t half_vec;
+    half_vec.ymm = source->ymms[0];
+    if (count > 16) {
+        _mm256_storeu_si256((__m256i *)values, half_vec.ymm);
+        half_vec.ymm = source->ymms[1], values += 16, count -= 16;
+    }
+    nk_partial_store_b16x16_haswell_(&half_vec, values, count);
+}
+
 /** Loads @p count of at most 32 4-bit nibbles into a 128-bit vector, in whole bytes. */
 NUMKONG_INLINE void nk_partial_load_b4x32_haswell_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
     nk_partial_load_b8x16_haswell_(source, destination, count / NUMKONG_NIBBLES_PER_BYTE);
@@ -1089,18 +1116,23 @@ NUMKONG_INLINE void nk_block_scale_f32_haswell_(nk_f32_t *values, nk_size_t coun
     }
 }
 
-/** Writes @p count @p values times @p multiplier into @p saturated, clamped to @p limit in
- *  magnitude, and NaN stays NaN. */
+/** Writes @p count @p values times @p multiplier into @p saturated, finite ones clamped to
+ *  @p limit in magnitude, while NaN and infinities stay. */
 NUMKONG_INLINE void nk_block_saturate_f32_haswell_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
                                                    nk_f32_t limit, nk_f32_t *saturated) {
     __m256 const multiplier_f32x8 = _mm256_set1_ps(multiplier);
+    __m256 const limit_f32x8 = _mm256_set1_ps(limit), negated_limit_f32x8 = _mm256_set1_ps(-limit);
+    __m256i const abs_mask_u32x8 = _mm256_set1_epi32(0x7FFFFFFF), infinity_u32x8 = _mm256_set1_epi32(0x7F800000);
     for (nk_size_t index = 0; index < count; index += 8) {
         __m256i const mask_b32x8 = nk_lane_mask_f32x8_haswell_(count - index < 8 ? count - index : 8);
-        __m256 const values_f32x8 = _mm256_maskload_ps(values + index, mask_b32x8);
-        _mm256_maskstore_ps(saturated + index, mask_b32x8, _mm256_mul_ps(values_f32x8, multiplier_f32x8));
+        __m256 const scaled_f32x8 = _mm256_mul_ps(_mm256_maskload_ps(values + index, mask_b32x8), multiplier_f32x8);
+        // NaN stays as the second operand of min and max
+        __m256 const clamped_f32x8 = _mm256_max_ps(negated_limit_f32x8, _mm256_min_ps(limit_f32x8, scaled_f32x8));
+        __m256i const magnitude_u32x8 = _mm256_and_si256(_mm256_castps_si256(scaled_f32x8), abs_mask_u32x8);
+        __m256 const infinite_f32x8 = _mm256_castsi256_ps(_mm256_cmpeq_epi32(magnitude_u32x8, infinity_u32x8));
+        _mm256_maskstore_ps(saturated + index, mask_b32x8,
+                            _mm256_blendv_ps(clamped_f32x8, scaled_f32x8, infinite_f32x8));
     }
-    for (nk_size_t index = 0; index < count; ++index)
-        saturated[index] = saturated[index] > limit ? limit : (saturated[index] < -limit ? -limit : saturated[index]);
 }
 
 /** Multiplies @p count values of one MX block by its UE8M0 @p scale. */
@@ -1138,7 +1170,8 @@ NUMKONG_INLINE void nk_f32_to_nvfp4_blocks_haswell_(nk_f32_t const *values, nk_s
                                                     nk_u8_t *scales, nk_f32_t *saturated) {
     for (nk_size_t block = 0; block < count; block += 16) {
         nk_size_t const block_count = count - block < 16 ? count - block : 16;
-        nk_f32_t const target = nk_block_amax_f32_haswell_(values + block, block_count) / 6.0f / tensor_scale;
+        nk_f32_t const target = nk_block_amax_f32_haswell_(values + block, block_count) / 6.0f /
+                                (tensor_scale != 0.0f ? tensor_scale : 1.0f);
         nk_f32_t effective_scale;
         nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
         nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
@@ -1368,6 +1401,62 @@ NUMKONG_API void nk_f32_to_f16_haswell(nk_f32_t const *from, nk_f16_t *to) {
 
 NUMKONG_API void nk_f16_to_f32_haswell(nk_f16_t const *from, nk_f32_t *to) {
     *to = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(*(nk_u16_t const *)from)));
+}
+
+NUMKONG_API void nk_nvfp4_to_f32x16_haswell(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest) {
+    nk_nvfp4_codes_to_f32_haswell_(src->elements_, &src->scale_, tensor_scale, 0, 16, dest);
+}
+
+NUMKONG_API void nk_f32x16_to_nvfp4_haswell(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest) {
+    nk_f32_to_nvfp4_codes_haswell_(src, 0, 16, dest->elements_, &dest->scale_, tensor_scale);
+}
+
+NUMKONG_API void nk_mxfp4_to_f32x32_haswell(nk_mxfp4_t const *src, nk_f32_t *dest) {
+    nk_mxfp4_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp4_haswell(nk_f32_t const *src, nk_mxfp4_t *dest) {
+    nk_f32_to_mxfp4_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_haswell(nk_mxfp6e2m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e2m3_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_haswell(nk_f32_t const *src, nk_mxfp6e2m3_t *dest) {
+    nk_f32_to_mxfp6e2m3_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_haswell(nk_mxfp6e3m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e3m2_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_haswell(nk_f32_t const *src, nk_mxfp6e3m2_t *dest) {
+    nk_f32_to_mxfp6e3m2_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_haswell(nk_mxfp8e4m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e4m3_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_haswell(nk_f32_t const *src, nk_mxfp8e4m3_t *dest) {
+    nk_f32_to_mxfp8e4m3_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_haswell(nk_mxfp8e5m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e5m2_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_haswell(nk_f32_t const *src, nk_mxfp8e5m2_t *dest) {
+    nk_f32_to_mxfp8e5m2_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxint8_to_f32x32_haswell(nk_mxint8_t const *src, nk_f32_t *dest) {
+    nk_mxint8_codes_to_f32_haswell_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxint8_haswell(nk_f32_t const *src, nk_mxint8_t *dest) {
+    nk_f32_to_mxint8_codes_haswell_(src, 0, 32, dest->elements_, &dest->scale_);
 }
 
 NUMKONG_API nk_status_t nk_cast_haswell(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,

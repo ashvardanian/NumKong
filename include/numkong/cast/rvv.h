@@ -717,16 +717,474 @@ NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e5m2m1_rvv_(vfloat32m4_t f32_f32m4, nk_siz
     return __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
 }
 
+/**
+ *  @brief Convert f32 (m4) to e2m3 (m1) register-to-register.
+ *
+ *  E2M3FN format: S EE MMM, 1 sign bit, 2 exponent bits with bias 1, 3 mantissa bits, no infinity
+ *  or NaN. Uses RNE mantissa rounding and saturates at 7.5, infinities and NaN included, keeping
+ *  the sign as serial does.
+ */
+NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e2m3m1_rvv_(vfloat32m4_t f32_f32m4, nk_size_t vector_length) {
+    vuint32m4_t bits_u32m4 = __riscv_vreinterpret_v_f32m4_u32m4(f32_f32m4);
+    vuint32m4_t sign_u32m4 = __riscv_vsll_vx_u32m4(__riscv_vsrl_vx_u32m4(bits_u32m4, 31, vector_length), 5,
+                                                   vector_length);
+    vuint32m4_t f32_exponent_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(bits_u32m4, 23, vector_length), 0xFF,
+                                                           vector_length);
+
+    // Round mantissa from 23 to 3 bits using RNE, a carry leaving the 3 kept bits zero
+    vuint32m4_t significand_u32m4 = __riscv_vor_vx_u32m4(__riscv_vand_vx_u32m4(bits_u32m4, 0x007FFFFF, vector_length),
+                                                         0x00800000, vector_length);
+    vuint32m4_t lsb_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(significand_u32m4, 20, vector_length), 1,
+                                                  vector_length);
+    vuint32m4_t rounded_sig_u32m4 = __riscv_vadd_vv_u32m4(
+        significand_u32m4, __riscv_vadd_vx_u32m4(lsb_u32m4, 0x0007FFFF, vector_length), vector_length);
+    vuint32m4_t carry_u32m4 = __riscv_vsrl_vx_u32m4(rounded_sig_u32m4, 24, vector_length);
+    vuint32m4_t mantissa_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(rounded_sig_u32m4, 20, vector_length),
+                                                       0x07, vector_length);
+
+    // e2m3_exp = f32_exp + carry - 126, subnormal at or below 0, past 7.5 above 3
+    vint32m4_t e2m3_exponent_i32m4 = __riscv_vsub_vx_i32m4(
+        __riscv_vreinterpret_v_u32m4_i32m4(__riscv_vadd_vv_u32m4(f32_exponent_u32m4, carry_u32m4, vector_length)), 126,
+        vector_length);
+    vbool8_t is_subnormal_b8 = __riscv_vmsle_vx_i32m4_b8(e2m3_exponent_i32m4, 0, vector_length);
+    vbool8_t is_overflow_b8 = __riscv_vmsgt_vx_i32m4_b8(e2m3_exponent_i32m4, 3, vector_length);
+    vuint32m4_t normal_u32m4 = __riscv_vor_vv_u32m4(
+        __riscv_vsll_vx_u32m4(__riscv_vreinterpret_v_i32m4_u32m4(e2m3_exponent_i32m4), 3, vector_length),
+        mantissa_u32m4, vector_length);
+    normal_u32m4 = __riscv_vmerge_vxm_u32m4(normal_u32m4, 0x1F, is_overflow_b8, vector_length);
+
+    // Subnormal path: mantissa = round(|f32| * 8), a round up to 8 being the first normal
+    vfloat32m4_t abs_f32m4 = __riscv_vfabs_v_f32m4(f32_f32m4, vector_length);
+    vint32m4_t subnorm_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(__riscv_vfmul_vf_f32m4(abs_f32m4, 8.0f, vector_length),
+                                                            __RISCV_FRM_RNE, vector_length);
+    vuint32m4_t result_u32m4 = __riscv_vmerge_vvm_u32m4(normal_u32m4, __riscv_vreinterpret_v_i32m4_u32m4(subnorm_i32m4),
+                                                        is_subnormal_b8, vector_length);
+    result_u32m4 = __riscv_vor_vv_u32m4(result_u32m4, sign_u32m4, vector_length);
+
+    // Narrow u32m4 → u16m2 → u8m1
+    vuint16m2_t result_u16m2 = __riscv_vncvt_x_x_w_u16m2(result_u32m4, vector_length);
+    return __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
+}
+
+/**
+ *  @brief Convert f32 (m4) to e3m2 (m1) register-to-register.
+ *
+ *  E3M2FN format: S EEE MM, 1 sign bit, 3 exponent bits with bias 3, 2 mantissa bits, no infinity
+ *  or NaN. Uses RNE mantissa rounding and saturates at 28, infinities and NaN included, keeping
+ *  the sign as serial does.
+ */
+NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e3m2m1_rvv_(vfloat32m4_t f32_f32m4, nk_size_t vector_length) {
+    vuint32m4_t bits_u32m4 = __riscv_vreinterpret_v_f32m4_u32m4(f32_f32m4);
+    vuint32m4_t sign_u32m4 = __riscv_vsll_vx_u32m4(__riscv_vsrl_vx_u32m4(bits_u32m4, 31, vector_length), 5,
+                                                   vector_length);
+    vuint32m4_t f32_exponent_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(bits_u32m4, 23, vector_length), 0xFF,
+                                                           vector_length);
+
+    // Round mantissa from 23 to 2 bits using RNE, a carry leaving the 2 kept bits zero
+    vuint32m4_t significand_u32m4 = __riscv_vor_vx_u32m4(__riscv_vand_vx_u32m4(bits_u32m4, 0x007FFFFF, vector_length),
+                                                         0x00800000, vector_length);
+    vuint32m4_t lsb_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(significand_u32m4, 21, vector_length), 1,
+                                                  vector_length);
+    vuint32m4_t rounded_sig_u32m4 = __riscv_vadd_vv_u32m4(
+        significand_u32m4, __riscv_vadd_vx_u32m4(lsb_u32m4, 0x000FFFFF, vector_length), vector_length);
+    vuint32m4_t carry_u32m4 = __riscv_vsrl_vx_u32m4(rounded_sig_u32m4, 24, vector_length);
+    vuint32m4_t mantissa_u32m4 = __riscv_vand_vx_u32m4(__riscv_vsrl_vx_u32m4(rounded_sig_u32m4, 21, vector_length),
+                                                       0x03, vector_length);
+
+    // e3m2_exp = f32_exp + carry - 124, subnormal at or below 0, past 28 above 7
+    vint32m4_t e3m2_exponent_i32m4 = __riscv_vsub_vx_i32m4(
+        __riscv_vreinterpret_v_u32m4_i32m4(__riscv_vadd_vv_u32m4(f32_exponent_u32m4, carry_u32m4, vector_length)), 124,
+        vector_length);
+    vbool8_t is_subnormal_b8 = __riscv_vmsle_vx_i32m4_b8(e3m2_exponent_i32m4, 0, vector_length);
+    vbool8_t is_overflow_b8 = __riscv_vmsgt_vx_i32m4_b8(e3m2_exponent_i32m4, 7, vector_length);
+    vuint32m4_t normal_u32m4 = __riscv_vor_vv_u32m4(
+        __riscv_vsll_vx_u32m4(__riscv_vreinterpret_v_i32m4_u32m4(e3m2_exponent_i32m4), 2, vector_length),
+        mantissa_u32m4, vector_length);
+    normal_u32m4 = __riscv_vmerge_vxm_u32m4(normal_u32m4, 0x1F, is_overflow_b8, vector_length);
+
+    // Subnormal path: mantissa = round(|f32| * 16), a round up to 4 being the first normal
+    vfloat32m4_t abs_f32m4 = __riscv_vfabs_v_f32m4(f32_f32m4, vector_length);
+    vint32m4_t subnorm_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(__riscv_vfmul_vf_f32m4(abs_f32m4, 16.0f, vector_length),
+                                                            __RISCV_FRM_RNE, vector_length);
+    vuint32m4_t result_u32m4 = __riscv_vmerge_vvm_u32m4(normal_u32m4, __riscv_vreinterpret_v_i32m4_u32m4(subnorm_i32m4),
+                                                        is_subnormal_b8, vector_length);
+    result_u32m4 = __riscv_vor_vv_u32m4(result_u32m4, sign_u32m4, vector_length);
+
+    // Narrow u32m4 → u16m2 → u8m1
+    vuint16m2_t result_u16m2 = __riscv_vncvt_x_x_w_u16m2(result_u32m4, vector_length);
+    return __riscv_vncvt_x_x_w_u8m1(result_u16m2, vector_length);
+}
+
+/**
+ *  @brief Convert f32 (m4) to i8 (m1) register-to-register.
+ *
+ *  Rounds to nearest even and saturates to [-128, 127], NaN to 0, as serial does.
+ */
+NUMKONG_INLINE vint8m1_t nk_f32m4_to_i8m1_rvv_(vfloat32m4_t f32_f32m4, nk_size_t vector_length) {
+    vbool8_t is_nan_b8 = __riscv_vmfne_vv_f32m4_b8(f32_f32m4, f32_f32m4, vector_length);
+    vfloat32m4_t clamped_f32m4 = __riscv_vfmin_vf_f32m4(__riscv_vfmax_vf_f32m4(f32_f32m4, -128.0f, vector_length),
+                                                        127.0f, vector_length);
+    vint32m4_t result_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(clamped_f32m4, __RISCV_FRM_RNE, vector_length);
+    result_i32m4 = __riscv_vmerge_vxm_i32m4(result_i32m4, 0, is_nan_b8, vector_length);
+    return __riscv_vncvt_x_x_w_i8m1(__riscv_vncvt_x_x_w_i16m2(result_i32m4, vector_length), vector_length);
+}
+
+/** Converts E2M1 codes in the low nibble of each byte to F32 by gathering their doubled values from
+ *  a table, then restores the sign the table drops from negative zero. */
+NUMKONG_INLINE vfloat32m4_t nk_e2m1m1_to_f32m4_rvv_(vuint8m1_t e2m1_u8m1, nk_size_t vector_length) {
+    static nk_i8_t const doubled_lut[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    vint8m1_t const doubled_i8m1 = __riscv_vrgather_vv_i8m1(__riscv_vle8_v_i8m1(doubled_lut, 16), e2m1_u8m1,
+                                                            vector_length);
+    vfloat32m4_t const values_f32m4 = __riscv_vfmul_vf_f32m4(
+        __riscv_vfcvt_f_x_v_f32m4(__riscv_vsext_vf4_i32m4(doubled_i8m1, vector_length), vector_length), 0.5f,
+        vector_length);
+    vbool8_t const negative_b8 = __riscv_vmsgtu_vx_u8m1_b8(e2m1_u8m1, 7, vector_length);
+    return __riscv_vfsgnj_vf_f32m4_mu(negative_b8, values_f32m4, values_f32m4, -1.0f, vector_length);
+}
+
+/** Converts F32 to E2M1 codes in the low nibble of each byte, rounding to nearest even, saturating
+ *  at ±6, NaN to ±6 with its sign. */
+NUMKONG_INLINE vuint8m1_t nk_f32m4_to_e2m1m1_rvv_(vfloat32m4_t f32_f32m4, nk_size_t vector_length) {
+    vfloat32m4_t const magnitude_f32m4 = __riscv_vfabs_v_f32m4(f32_f32m4, vector_length);
+    vuint8m1_t codes_u8m1 = __riscv_vmv_v_x_u8m1(0, vector_length);
+    // Midpoints at 0.25, 1.25, 2.5 and 5 round down to an even code, at 0.75, 1.75 and 3.5 up
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfgt_vf_f32m4_b8(magnitude_f32m4, 0.25f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfge_vf_f32m4_b8(magnitude_f32m4, 0.75f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfgt_vf_f32m4_b8(magnitude_f32m4, 1.25f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfge_vf_f32m4_b8(magnitude_f32m4, 1.75f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfgt_vf_f32m4_b8(magnitude_f32m4, 2.5f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfge_vf_f32m4_b8(magnitude_f32m4, 3.5f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vadd_vx_u8m1_mu(__riscv_vmfgt_vf_f32m4_b8(magnitude_f32m4, 5.0f, vector_length), codes_u8m1,
+                                         codes_u8m1, 1, vector_length);
+    codes_u8m1 = __riscv_vmerge_vxm_u8m1(codes_u8m1, 7, __riscv_vmfne_vv_f32m4_b8(f32_f32m4, f32_f32m4, vector_length),
+                                         vector_length);
+    vbool8_t const negative_b8 = __riscv_vmsgtu_vx_u32m4_b8(__riscv_vreinterpret_v_f32m4_u32m4(f32_f32m4), 0x7FFFFFFF,
+                                                            vector_length);
+    return __riscv_vor_vx_u8m1_mu(negative_b8, codes_u8m1, codes_u8m1, 0x08, vector_length);
+}
+
 #pragma endregion Register to Register Helpers
 
 #pragma region Unified Cast Dispatcher
 
+/** The largest magnitude among @p block_count values, a NaN if any is one. */
+NUMKONG_INLINE nk_f32_t nk_block_amax_f32_rvv_(nk_f32_t const *block, nk_size_t block_count) {
+    // Magnitude bits order as their values, with every NaN above infinity
+    vuint32m1_t amax_u32m1 = __riscv_vmv_v_x_u32m1(0, 1);
+    for (nk_size_t vector_length; block_count > 0; block_count -= vector_length, block += vector_length) {
+        vector_length = __riscv_vsetvl_e32m8(block_count);
+        vuint32m8_t bits_u32m8 = __riscv_vle32_v_u32m8((nk_u32_t const *)block, vector_length);
+        amax_u32m1 = __riscv_vredmaxu_vs_u32m8_u32m1(__riscv_vand_vx_u32m8(bits_u32m8, 0x7FFFFFFF, vector_length),
+                                                     amax_u32m1, vector_length);
+    }
+    nk_fui32_t amax;
+    amax.u = __riscv_vmv_x_s_u32m1_u32(amax_u32m1);
+    return amax.f;
+}
+
+/** Picks the UE8M0 @p scale of one MX block of @p count values from their amax and @p element_max,
+ *  and returns the reciprocal of that scale, zero for a zero or NaN scale. */
+NUMKONG_INLINE nk_f32_t nk_f32_block_to_ue8m0_rvv_(nk_f32_t const *values, nk_size_t count, nk_f32_t element_max,
+                                                   nk_u8_t *scale) {
+    nk_f32_t effective_scale;
+    *scale = nk_f32_block_amax_to_ue8m0_serial_(nk_block_amax_f32_rvv_(values, count), element_max);
+    nk_ue8m0_to_f32_serial_(scale, &effective_scale);
+    return effective_scale > 0 ? 1.0f / effective_scale : 0.0f;
+}
+
+/** Multiplies @p values_f32m4 by @p multiplier and clamps finite lanes to @p limit in magnitude,
+ *  while NaN and infinities stay. */
+NUMKONG_INLINE vfloat32m4_t nk_f32m4_saturate_rvv_(vfloat32m4_t values_f32m4, nk_f32_t multiplier, nk_f32_t limit,
+                                                   nk_size_t vector_length) {
+    vfloat32m4_t const scaled_f32m4 = __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length);
+    vuint32m4_t const magnitude_u32m4 = __riscv_vand_vx_u32m4(__riscv_vreinterpret_v_f32m4_u32m4(scaled_f32m4),
+                                                              0x7FFFFFFF, vector_length);
+    vbool8_t const finite_b8 = __riscv_vmsltu_vx_u32m4_b8(magnitude_u32m4, 0x7F800000, vector_length);
+    vfloat32m4_t const lowered_f32m4 = __riscv_vfmin_vf_f32m4_mu(finite_b8, scaled_f32m4, scaled_f32m4, limit,
+                                                                 vector_length);
+    return __riscv_vfmax_vf_f32m4_mu(finite_b8, lowered_f32m4, lowered_f32m4, -limit, vector_length);
+}
+
+/** Decodes @p count E2M1 values, a whole number of @p pairs, into @p values times @p multiplier. */
+NUMKONG_INLINE void nk_e2m1x2_to_f32_scaled_rvv_(nk_e2m1x2_t const *pairs, nk_size_t count, nk_f32_t multiplier,
+                                                 nk_f32_t *values) {
+    nk_u8_t const *bytes = (nk_u8_t const *)pairs;
+    for (nk_size_t vector_length, remaining = count / 2; remaining > 0;
+         remaining -= vector_length, bytes += vector_length, values += 2 * vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(remaining);
+        vuint8m1_t const bytes_u8m1 = __riscv_vle8_v_u8m1(bytes, vector_length);
+        vfloat32m4_t const low_f32m4 = nk_e2m1m1_to_f32m4_rvv_(__riscv_vand_vx_u8m1(bytes_u8m1, 0x0F, vector_length),
+                                                               vector_length);
+        vfloat32m4_t const high_f32m4 = nk_e2m1m1_to_f32m4_rvv_(__riscv_vsrl_vx_u8m1(bytes_u8m1, 4, vector_length),
+                                                                vector_length);
+        __riscv_vsse32_v_f32m4(values, 8, __riscv_vfmul_vf_f32m4(low_f32m4, multiplier, vector_length), vector_length);
+        __riscv_vsse32_v_f32m4(values + 1, 8, __riscv_vfmul_vf_f32m4(high_f32m4, multiplier, vector_length),
+                               vector_length);
+    }
+}
+
+/** Encodes @p count @p values, a whole number of pairs, times @p multiplier as E2M1 @p pairs. */
+NUMKONG_INLINE void nk_f32_to_e2m1x2_scaled_rvv_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
+                                                 nk_e2m1x2_t *pairs) {
+    nk_u8_t *bytes = (nk_u8_t *)pairs;
+    for (nk_size_t vector_length, remaining = count / 2; remaining > 0;
+         remaining -= vector_length, bytes += vector_length, values += 2 * vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(remaining);
+        vfloat32m4_t const low_f32m4 = __riscv_vfmul_vf_f32m4(__riscv_vlse32_v_f32m4(values, 8, vector_length),
+                                                              multiplier, vector_length);
+        vfloat32m4_t const high_f32m4 = __riscv_vfmul_vf_f32m4(__riscv_vlse32_v_f32m4(values + 1, 8, vector_length),
+                                                               multiplier, vector_length);
+        vuint8m1_t const high_u8m1 = __riscv_vsll_vx_u8m1(nk_f32m4_to_e2m1m1_rvv_(high_f32m4, vector_length), 4,
+                                                          vector_length);
+        __riscv_vse8_v_u8m1(
+            bytes, __riscv_vor_vv_u8m1(nk_f32m4_to_e2m1m1_rvv_(low_f32m4, vector_length), high_u8m1, vector_length),
+            vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_nvfp4_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_f32_t tensor_scale,
+                                               nk_size_t start, nk_size_t valid, nk_f32_t *values) {
+    nk_e2m1x2_t const *pairs = (nk_e2m1x2_t const *)codes + start / 2;
+    scales += start / 16;
+    for (nk_size_t block = 0; block < valid; block += 16) {
+        nk_f32_t multiplier;
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &multiplier);
+        nk_e2m1x2_to_f32_scaled_rvv_(pairs + block / 2, valid - block < 16 ? valid - block : 16,
+                                     multiplier * tensor_scale, values + block);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_nvfp4_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                               nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_e2m1x2_t *pairs = (nk_e2m1x2_t *)codes + start / 2;
+    scales += start / 16;
+    for (nk_size_t block = 0; block < valid; block += 16) {
+        nk_size_t const block_count = valid - block < 16 ? valid - block : 16;
+        nk_f32_t const target = nk_block_amax_f32_rvv_(values + block, block_count) / 6.0f /
+                                (tensor_scale != 0.0f ? tensor_scale : 1.0f);
+        nk_f32_t effective_scale;
+        nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
+        nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
+        effective_scale *= tensor_scale;
+        nk_f32_to_e2m1x2_scaled_rvv_(values + block, block_count, effective_scale > 0 ? 1.0f / effective_scale : 0.0f,
+                                     pairs + block / 2);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp4_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                               nk_size_t valid, nk_f32_t *values) {
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    nk_e2m1x2_to_f32_scaled_rvv_((nk_e2m1x2_t const *)codes + start / 2, valid, multiplier, values);
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp4_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                               nk_u8_t *scales) {
+    nk_f32_to_e2m1x2_scaled_rvv_(values, valid, nk_f32_block_to_ue8m0_rvv_(values, valid, 6.0f, scales + start / 32),
+                                 (nk_e2m1x2_t *)codes + start / 2);
+}
+
+NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                   nk_size_t valid, nk_f32_t *values) {
+    nk_u8_t const *elements = (nk_u8_t const *)codes + start;
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, elements += vector_length, values += vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(valid);
+        vfloat32m4_t values_f32m4 = nk_e2m3m1_to_f32m4_rvv_(__riscv_vle8_v_u8m1(elements, vector_length),
+                                                            vector_length);
+        __riscv_vse32_v_f32m4(values, __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                   void *codes, nk_u8_t *scales) {
+    nk_u8_t *elements = (nk_u8_t *)codes + start;
+    nk_f32_t const multiplier = nk_f32_block_to_ue8m0_rvv_(values, valid, 7.5f, scales + start / 32);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, values += vector_length, elements += vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(valid);
+        vfloat32m4_t saturated_f32m4 = nk_f32m4_saturate_rvv_(__riscv_vle32_v_f32m4(values, vector_length), multiplier,
+                                                              7.5f, vector_length);
+        __riscv_vse8_v_u8m1(elements, nk_f32m4_to_e2m3m1_rvv_(saturated_f32m4, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                   nk_size_t valid, nk_f32_t *values) {
+    nk_u8_t const *elements = (nk_u8_t const *)codes + start;
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, elements += vector_length, values += vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(valid);
+        vfloat32m4_t values_f32m4 = nk_e3m2m1_to_f32m4_rvv_(__riscv_vle8_v_u8m1(elements, vector_length),
+                                                            vector_length);
+        __riscv_vse32_v_f32m4(values, __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                   void *codes, nk_u8_t *scales) {
+    nk_u8_t *elements = (nk_u8_t *)codes + start;
+    nk_f32_t const multiplier = nk_f32_block_to_ue8m0_rvv_(values, valid, 28.0f, scales + start / 32);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, values += vector_length, elements += vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(valid);
+        vfloat32m4_t saturated_f32m4 = nk_f32m4_saturate_rvv_(__riscv_vle32_v_f32m4(values, vector_length), multiplier,
+                                                              28.0f, vector_length);
+        __riscv_vse8_v_u8m1(elements, nk_f32m4_to_e3m2m1_rvv_(saturated_f32m4, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                   nk_size_t valid, nk_f32_t *values) {
+    nk_u8_t const *elements = (nk_u8_t const *)codes + start;
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, elements += vector_length, values += vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(valid);
+        vfloat32m4_t values_f32m4 = nk_e4m3m1_to_f32m4_rvv_(__riscv_vle8_v_u8m1(elements, vector_length),
+                                                            vector_length);
+        __riscv_vse32_v_f32m4(values, __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                   void *codes, nk_u8_t *scales) {
+    nk_u8_t *elements = (nk_u8_t *)codes + start;
+    nk_f32_t const multiplier = nk_f32_block_to_ue8m0_rvv_(values, valid, 448.0f, scales + start / 32);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, values += vector_length, elements += vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(valid);
+        vfloat32m4_t saturated_f32m4 = nk_f32m4_saturate_rvv_(__riscv_vle32_v_f32m4(values, vector_length), multiplier,
+                                                              448.0f, vector_length);
+        __riscv_vse8_v_u8m1(elements, nk_f32m4_to_e4m3m1_rvv_(saturated_f32m4, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                   nk_size_t valid, nk_f32_t *values) {
+    nk_u8_t const *elements = (nk_u8_t const *)codes + start;
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, elements += vector_length, values += vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(valid);
+        vfloat32m4_t values_f32m4 = nk_e5m2m1_to_f32m4_rvv_(__riscv_vle8_v_u8m1(elements, vector_length),
+                                                            vector_length);
+        __riscv_vse32_v_f32m4(values, __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
+                                                   void *codes, nk_u8_t *scales) {
+    nk_u8_t *elements = (nk_u8_t *)codes + start;
+    nk_f32_t const multiplier = nk_f32_block_to_ue8m0_rvv_(values, valid, 57344.0f, scales + start / 32);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, values += vector_length, elements += vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(valid);
+        vfloat32m4_t saturated_f32m4 = nk_f32m4_saturate_rvv_(__riscv_vle32_v_f32m4(values, vector_length), multiplier,
+                                                              57344.0f, vector_length);
+        __riscv_vse8_v_u8m1(elements, nk_f32m4_to_e5m2m1_rvv_(saturated_f32m4, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_mxint8_codes_to_f32_rvv_(void const *codes, nk_u8_t const *scales, nk_size_t start,
+                                                nk_size_t valid, nk_f32_t *values) {
+    nk_i8_t const *elements = (nk_i8_t const *)codes + start;
+    nk_f32_t multiplier;
+    nk_ue8m0_to_f32_serial_(scales + start / 32, &multiplier);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, elements += vector_length, values += vector_length) {
+        vector_length = __riscv_vsetvl_e8m1(valid);
+        vfloat32m4_t values_f32m4 = __riscv_vfcvt_f_x_v_f32m4(
+            __riscv_vsext_vf4_i32m4(__riscv_vle8_v_i8m1(elements, vector_length), vector_length), vector_length);
+        __riscv_vse32_v_f32m4(values, __riscv_vfmul_vf_f32m4(values_f32m4, multiplier, vector_length), vector_length);
+    }
+}
+
+NUMKONG_INLINE void nk_f32_to_mxint8_codes_rvv_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
+                                                nk_u8_t *scales) {
+    nk_i8_t *elements = (nk_i8_t *)codes + start;
+    nk_f32_t const multiplier = nk_f32_block_to_ue8m0_rvv_(values, valid, 127.0f, scales + start / 32);
+    for (nk_size_t vector_length; valid > 0;
+         valid -= vector_length, values += vector_length, elements += vector_length) {
+        vector_length = __riscv_vsetvl_e32m4(valid);
+        vfloat32m4_t saturated_f32m4 = nk_f32m4_saturate_rvv_(__riscv_vle32_v_f32m4(values, vector_length), multiplier,
+                                                              127.0f, vector_length);
+        __riscv_vse8_v_i8m1(elements, nk_f32m4_to_i8m1_rvv_(saturated_f32m4, vector_length), vector_length);
+    }
+}
+
 #if NUMKONG_TARGET_RVV
+NUMKONG_API void nk_nvfp4_to_f32x16_rvv(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest) {
+    nk_nvfp4_codes_to_f32_rvv_(src->elements_, &src->scale_, tensor_scale, 0, 16, dest);
+}
+
+NUMKONG_API void nk_f32x16_to_nvfp4_rvv(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest) {
+    nk_f32_to_nvfp4_codes_rvv_(src, 0, 16, dest->elements_, &dest->scale_, tensor_scale);
+}
+
+NUMKONG_API void nk_mxfp4_to_f32x32_rvv(nk_mxfp4_t const *src, nk_f32_t *dest) {
+    nk_mxfp4_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp4_rvv(nk_f32_t const *src, nk_mxfp4_t *dest) {
+    nk_f32_to_mxfp4_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_rvv(nk_mxfp6e2m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e2m3_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_rvv(nk_f32_t const *src, nk_mxfp6e2m3_t *dest) {
+    nk_f32_to_mxfp6e2m3_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_rvv(nk_mxfp6e3m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e3m2_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_rvv(nk_f32_t const *src, nk_mxfp6e3m2_t *dest) {
+    nk_f32_to_mxfp6e3m2_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_rvv(nk_mxfp8e4m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e4m3_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_rvv(nk_f32_t const *src, nk_mxfp8e4m3_t *dest) {
+    nk_f32_to_mxfp8e4m3_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_rvv(nk_mxfp8e5m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e5m2_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_rvv(nk_f32_t const *src, nk_mxfp8e5m2_t *dest) {
+    nk_f32_to_mxfp8e5m2_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxint8_to_f32x32_rvv(nk_mxint8_t const *src, nk_f32_t *dest) {
+    nk_mxint8_codes_to_f32_rvv_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxint8_rvv(nk_f32_t const *src, nk_mxint8_t *dest) {
+    nk_f32_to_mxint8_codes_rvv_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
 NUMKONG_API nk_status_t nk_cast_rvv(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                     nk_size_t count, nk_stream_t stream) {
     nk_assert_(stream == NUMKONG_NULL);
-    if (nk_dtype_is_block_scaled(from_dtype) || nk_dtype_is_block_scaled(to_dtype))
-        return nk_cast_serial(from, from_dtype, to, to_dtype, count, stream);
     // bf16 → f32
     if (from_dtype == nk_bf16_k && to_dtype == nk_f32_k) {
         nk_bf16_t const *source = (nk_bf16_t const *)from;
@@ -1003,7 +1461,74 @@ NUMKONG_API nk_status_t nk_cast_rvv(void const *from, nk_dtype_t from_dtype, voi
     }
 
     // Fallback to serial for unimplemented conversions
-    nk_cast_elementwise_serial_(from, from_dtype, count, to, to_dtype);
+    if (!nk_dtype_is_block_scaled(from_dtype) && !nk_dtype_is_block_scaled(to_dtype)) {
+        nk_cast_elementwise_serial_(from, from_dtype, count, to, to_dtype);
+        return nk_success_k;
+    }
+    nk_cast_operand_t const source = nk_cast_operand_serial_(from_dtype, from),
+                            target = nk_cast_operand_serial_(to_dtype, to);
+    nk_f32_t const from_tensor_scale = source.tensor_scale != NUMKONG_NULL ? *source.tensor_scale : 1.0f;
+    nk_f32_t to_tensor_scale = target.tensor_scale != NUMKONG_NULL ? *target.tensor_scale : 1.0f;
+    nk_f32_t values[32], tensor_amax = 0.0f;
+    // A zero NVFP4 tensor scale is derived first: the source amax over E2M1's 6 times UE4M3's 448
+    for (int measuring = to_tensor_scale == 0.0f; measuring >= 0; --measuring) {
+        for (nk_size_t start = 0; start < count; start += 32) {
+            nk_size_t const valid = count - start < 32 ? count - start : 32;
+            switch (from_dtype) {
+            case nk_nvfp4_k:
+                nk_nvfp4_codes_to_f32_rvv_(source.codes, source.scales, from_tensor_scale, start, valid, values);
+                break;
+            case nk_mxfp4_k: nk_mxfp4_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values); break;
+            case nk_mxfp6e2m3_k:
+                nk_mxfp6e2m3_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_mxfp6e3m2_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_mxfp8e4m3_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_mxfp8e5m2_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values);
+                break;
+            case nk_mxint8_k: nk_mxint8_codes_to_f32_rvv_(source.codes, source.scales, start, valid, values); break;
+            default:
+                nk_cast_elementwise_serial_(
+                    (nk_u8_t const *)from + start * nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE, from_dtype,
+                    valid, values, nk_f32_k);
+                break;
+            }
+            if (measuring) {
+                tensor_amax = nk_tensor_amax_f32_serial_(values, valid, tensor_amax);
+                continue;
+            }
+            switch (to_dtype) {
+            case nk_nvfp4_k:
+                nk_f32_to_nvfp4_codes_rvv_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
+            case nk_mxfp4_k: nk_f32_to_mxfp4_codes_rvv_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxfp6e2m3_k:
+                nk_f32_to_mxfp6e2m3_codes_rvv_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp6e3m2_k:
+                nk_f32_to_mxfp6e3m2_codes_rvv_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e4m3_k:
+                nk_f32_to_mxfp8e4m3_codes_rvv_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxfp8e5m2_k:
+                nk_f32_to_mxfp8e5m2_codes_rvv_(values, start, valid, target.codes, target.scales);
+                break;
+            case nk_mxint8_k: nk_f32_to_mxint8_codes_rvv_(values, start, valid, target.codes, target.scales); break;
+            default:
+                nk_cast_elementwise_serial_(values, nk_f32_k, valid,
+                                            (nk_u8_t *)to + start * nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE,
+                                            to_dtype);
+                break;
+            }
+        }
+        if (measuring) to_tensor_scale = *target.tensor_scale = tensor_amax > 0 ? tensor_amax / (6.0f * 448.0f) : 1.0f;
+    }
     return nk_success_k;
 }
 #endif // NUMKONG_TARGET_RVV

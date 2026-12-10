@@ -2682,12 +2682,15 @@ NUMKONG_INLINE void nk_block_scale_f32_serial_(nk_f32_t *values, nk_size_t count
 }
 
 /** Writes @p count @p values times @p multiplier into @p saturated, clamped to @p limit in
- *  magnitude so finite inputs never overflow to infinity, and NaN stays NaN. */
+ *  magnitude so finite inputs never overflow to infinity, while infinities and NaN pass through. */
 NUMKONG_INLINE void nk_block_saturate_f32_serial_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
                                                   nk_f32_t limit, nk_f32_t *saturated) {
     for (nk_size_t index = 0; index < count; ++index) {
-        nk_f32_t const value = values[index] * multiplier;
-        saturated[index] = value > limit ? limit : (value < -limit ? -limit : value);
+        nk_fui32_t value;
+        value.f = values[index] * multiplier;
+        // Bits, not a comparison, as header-only builds may enable fast math
+        nk_u32_t const infinite = (value.u & 0x7FFFFFFFu) == 0x7F800000u;
+        saturated[index] = infinite ? value.f : value.f > limit ? limit : (value.f < -limit ? -limit : value.f);
     }
 }
 

@@ -300,16 +300,6 @@ NUMKONG_INLINE void nk_e2m1x32_to_i8x16x2_neon_(uint8x16_t codes_u8x16, int8x16_
     *high_i8x16 = vqtbl1q_s8(lut_i8x16, vshrq_n_u8(codes_u8x16, 4));
 }
 
-/** E2M3 values times eight as signed bytes, sign included, through one 64-entry table. */
-NUMKONG_INLINE int8x16_t nk_e2m3x16_to_i8x16_neon_(uint8x16_t codes_u8x16) {
-    static nk_i8_t const lut_data[64] = {
-        0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,  15,  //
-        16,  18,  20,  22,  24,  26,  28,  30,  32,  36,  40,  44,  48,  52,  56,  60,  //
-        0,   -1,  -2,  -3,  -4,  -5,  -6,  -7,  -8,  -9,  -10, -11, -12, -13, -14, -15, //
-        -16, -18, -20, -22, -24, -26, -28, -30, -32, -36, -40, -44, -48, -52, -56, -60};
-    return vqtbl4q_s8(vld1q_s8_x4(lut_data), vandq_u8(codes_u8x16, vdupq_n_u8(0x3F)));
-}
-
 /** 32 E2M1 code bytes, 64 elements, as doubled bytes in lane order: word w of every register holds
  *  four elements of 16-element group w, which lies inside one NVFP4 or MXFP4 block. */
 NUMKONG_INLINE void nk_e2m1x64_to_i8x64_neon_(void const *codes, nk_b512_vec_t *dst) {

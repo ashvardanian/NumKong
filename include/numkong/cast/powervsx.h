@@ -196,6 +196,128 @@ NUMKONG_INLINE void nk_partial_store_b8x16_powervsx_(nk_b128_vec_t const *source
     vec_xst_len(source->vu8x16, (nk_u8_t *)destination, n);
 }
 
+/** Stores @p count of at most 32 bytes: the low half whole past 16, then the rest of a half. */
+NUMKONG_INLINE void nk_partial_store_b8x32_powervsx_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
+    nk_u8_t *bytes = (nk_u8_t *)destination;
+    nk_vu8x16_t half_u8x16 = source->vu8x16s[0];
+    if (count > 16) {
+        vec_xst(half_u8x16, 0, bytes);
+        half_u8x16 = source->vu8x16s[1], bytes += 16, count -= 16;
+    }
+    vec_xst_len(half_u8x16, bytes, count);
+}
+
+/** Stores @p count of at most 8 32-bit values. */
+NUMKONG_INLINE void nk_partial_store_b32x8_powervsx_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
+    nk_partial_store_b8x32_powervsx_(source, destination, count * sizeof(nk_u32_t));
+}
+
+/** Stores @p count of at most 16 16-bit values. */
+NUMKONG_INLINE void nk_partial_store_b16x16_powervsx_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
+    nk_partial_store_b8x32_powervsx_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** The first four bytes of @p bytes_u8x16 widened to words. */
+NUMKONG_INLINE nk_vu32x4_t nk_u8x4_to_u32x4_powervsx_(nk_vu8x16_t bytes_u8x16) {
+    nk_vu8x16_t const zero_u8x16 = vec_splats((nk_u8_t)0);
+    return (nk_vu32x4_t)vec_mergeh((nk_vu16x8_t)vec_mergeh(bytes_u8x16, zero_u8x16), (nk_vu16x8_t)zero_u8x16);
+}
+
+/** Sixteen bytes widened to four registers of words. */
+NUMKONG_INLINE void nk_u8x16_to_u32x4x4_powervsx_(nk_vu8x16_t bytes_u8x16, nk_vu32x4_t *destination_u32x4) {
+    nk_vu8x16_t const zero_u8x16 = vec_splats((nk_u8_t)0);
+    nk_vu16x8_t const zero_u16x8 = vec_splats((nk_u16_t)0);
+    nk_vu16x8_t const first_u16x8 = (nk_vu16x8_t)vec_mergeh(bytes_u8x16, zero_u8x16);
+    nk_vu16x8_t const second_u16x8 = (nk_vu16x8_t)vec_mergel(bytes_u8x16, zero_u8x16);
+    destination_u32x4[0] = (nk_vu32x4_t)vec_mergeh(first_u16x8, zero_u16x8);
+    destination_u32x4[1] = (nk_vu32x4_t)vec_mergel(first_u16x8, zero_u16x8);
+    destination_u32x4[2] = (nk_vu32x4_t)vec_mergeh(second_u16x8, zero_u16x8);
+    destination_u32x4[3] = (nk_vu32x4_t)vec_mergel(second_u16x8, zero_u16x8);
+}
+
+/** Doubled E2M1 values of 16 code bytes, low nibbles then high, widened to eight F32 registers. */
+NUMKONG_INLINE void nk_e2m1x32_to_f32x4x8_powervsx_(nk_vu8x16_t codes_u8x16, nk_vf32x4_t *destination_f32x4) {
+    nk_vi8x16_t const lut_i8x16 = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    nk_vi8x16_t const low_i8x16 = vec_perm(lut_i8x16, lut_i8x16, vec_and(codes_u8x16, vec_splats((nk_u8_t)0x0F)));
+    nk_vi8x16_t const high_i8x16 = vec_perm(lut_i8x16, lut_i8x16, vec_sr(codes_u8x16, vec_splats((nk_u8_t)4)));
+    nk_vi16x8_t const low_first_i16x8 = vec_unpackh(low_i8x16), low_second_i16x8 = vec_unpackl(low_i8x16);
+    nk_vi16x8_t const high_first_i16x8 = vec_unpackh(high_i8x16), high_second_i16x8 = vec_unpackl(high_i8x16);
+    destination_f32x4[0] = vec_ctf(vec_unpackh(low_first_i16x8), 0);
+    destination_f32x4[1] = vec_ctf(vec_unpackl(low_first_i16x8), 0);
+    destination_f32x4[2] = vec_ctf(vec_unpackh(low_second_i16x8), 0);
+    destination_f32x4[3] = vec_ctf(vec_unpackl(low_second_i16x8), 0);
+    destination_f32x4[4] = vec_ctf(vec_unpackh(high_first_i16x8), 0);
+    destination_f32x4[5] = vec_ctf(vec_unpackl(high_first_i16x8), 0);
+    destination_f32x4[6] = vec_ctf(vec_unpackh(high_second_i16x8), 0);
+    destination_f32x4[7] = vec_ctf(vec_unpackl(high_second_i16x8), 0);
+}
+
+/** The first 8 of 16 E2M1 code bytes, 16 values low nibble first, as signed bytes of their values
+ *  times 2. */
+NUMKONG_INLINE nk_vi8x16_t nk_e2m1x16_to_i8x16_powervsx_(nk_vu8x16_t codes_u8x16) {
+    nk_vi8x16_t const values_i8x16 = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
+    nk_vu8x16_t const nibbles_u8x16 = vec_mergeh(vec_and(codes_u8x16, vec_splats((nk_u8_t)0x0F)),
+                                                 vec_sr(codes_u8x16, vec_splats((nk_u8_t)4)));
+    return vec_perm(values_i8x16, values_i8x16, nibbles_u8x16);
+}
+
+/** 16 E2M3 codes as signed bytes of their values times 8. */
+NUMKONG_INLINE nk_vi8x16_t nk_e2m3x16_to_i8x16_powervsx_(nk_vu8x16_t codes_u8x16) {
+    nk_vu8x16_t const low_u8x16 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    nk_vu8x16_t const high_u8x16 = {16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 44, 48, 52, 56, 60};
+    nk_vi8x16_t const magnitudes_i8x16 = (nk_vi8x16_t)vec_perm(low_u8x16, high_u8x16, codes_u8x16);
+    nk_vu8x16_t const signs_u8x16 = vec_and(codes_u8x16, vec_splats((nk_u8_t)0x20));
+    return vec_sel(magnitudes_i8x16, vec_sub(vec_splats((nk_i8_t)0), magnitudes_i8x16),
+                   vec_cmpne(signs_u8x16, vec_splats((nk_u8_t)0)));
+}
+
+/** Four E2M3 codes in words to F32: the magnitude shifted under the F32 exponent and multiplied by
+ *  2^126 is exact for normals and subnormals alike, and the sign joins last. */
+NUMKONG_INLINE nk_vf32x4_t nk_e2m3x4_to_f32x4_powervsx_(nk_vu32x4_t codes_u32x4) {
+    nk_vu32x4_t const magnitudes_u32x4 = vec_and(codes_u32x4, vec_splats((nk_u32_t)0x1f));
+    nk_vu32x4_t const signs_u32x4 = vec_sl(vec_and(codes_u32x4, vec_splats((nk_u32_t)0x20)), vec_splats((nk_u32_t)26));
+    nk_vf32x4_t values_f32x4 = vec_mul((nk_vf32x4_t)vec_sl(magnitudes_u32x4, vec_splats((nk_u32_t)20)),
+                                       (nk_vf32x4_t)vec_splats((nk_u32_t)0x7E800000));
+    return (nk_vf32x4_t)vec_or((nk_vu32x4_t)values_f32x4, signs_u32x4);
+}
+
+/** Four E3M2 codes in words to F32: the magnitude shifted under the F32 exponent and multiplied by
+ *  2^124 is exact for normals and subnormals alike, and the sign joins last. */
+NUMKONG_INLINE nk_vf32x4_t nk_e3m2x4_to_f32x4_powervsx_(nk_vu32x4_t codes_u32x4) {
+    nk_vu32x4_t const magnitudes_u32x4 = vec_and(codes_u32x4, vec_splats((nk_u32_t)0x1f));
+    nk_vu32x4_t const signs_u32x4 = vec_sl(vec_and(codes_u32x4, vec_splats((nk_u32_t)0x20)), vec_splats((nk_u32_t)26));
+    nk_vf32x4_t values_f32x4 = vec_mul((nk_vf32x4_t)vec_sl(magnitudes_u32x4, vec_splats((nk_u32_t)21)),
+                                       (nk_vf32x4_t)vec_splats((nk_u32_t)0x7D800000));
+    return (nk_vf32x4_t)vec_or((nk_vu32x4_t)values_f32x4, signs_u32x4);
+}
+
+/** Four E4M3 codes in words to F32: the magnitude shifted under the F32 exponent and multiplied by
+ *  2^120 is exact for normals and subnormals alike, and the sign joins last. */
+NUMKONG_INLINE nk_vf32x4_t nk_e4m3x4_to_f32x4_powervsx_(nk_vu32x4_t codes_u32x4) {
+    nk_vu32x4_t const magnitudes_u32x4 = vec_and(codes_u32x4, vec_splats((nk_u32_t)0x7f));
+    nk_vu32x4_t const signs_u32x4 = vec_sl(vec_and(codes_u32x4, vec_splats((nk_u32_t)0x80)), vec_splats((nk_u32_t)24));
+    nk_vf32x4_t values_f32x4 = vec_mul((nk_vf32x4_t)vec_sl(magnitudes_u32x4, vec_splats((nk_u32_t)20)),
+                                       (nk_vf32x4_t)vec_splats((nk_u32_t)0x7B800000));
+    // The magnitude 0x7F is the only NaN
+    values_f32x4 = vec_sel(values_f32x4, (nk_vf32x4_t)vec_splats((nk_u32_t)0x7FC00000),
+                           vec_cmpeq(magnitudes_u32x4, vec_splats((nk_u32_t)0x7F)));
+    return (nk_vf32x4_t)vec_or((nk_vu32x4_t)values_f32x4, signs_u32x4);
+}
+
+/** Four E5M2 codes in words to F32: the magnitude shifted under the F32 exponent and multiplied by
+ *  2^112 is exact for normals and subnormals alike, and the sign joins last. */
+NUMKONG_INLINE nk_vf32x4_t nk_e5m2x4_to_f32x4_powervsx_(nk_vu32x4_t codes_u32x4) {
+    nk_vu32x4_t const magnitudes_u32x4 = vec_and(codes_u32x4, vec_splats((nk_u32_t)0x7f));
+    nk_vu32x4_t const signs_u32x4 = vec_sl(vec_and(codes_u32x4, vec_splats((nk_u32_t)0x80)), vec_splats((nk_u32_t)24));
+    nk_vf32x4_t values_f32x4 = vec_mul((nk_vf32x4_t)vec_sl(magnitudes_u32x4, vec_splats((nk_u32_t)21)),
+                                       (nk_vf32x4_t)vec_splats((nk_u32_t)0x77800000));
+    // Magnitudes past 0x7B have the all-ones exponent: 0x7C is infinity, the rest NaNs
+    values_f32x4 = vec_sel(values_f32x4,
+                           (nk_vf32x4_t)vec_or((nk_vu32x4_t)values_f32x4, vec_splats((nk_u32_t)0x7F800000)),
+                           vec_cmpgt(magnitudes_u32x4, vec_splats((nk_u32_t)0x7B)));
+    return (nk_vf32x4_t)vec_or((nk_vu32x4_t)values_f32x4, signs_u32x4);
+}
+
 /** Loads four f16 values and widens them to f32 lanes with @c xvcvhpsp. */
 NUMKONG_INLINE nk_vf32x4_t nk_load_f16x4_as_f32_powervsx_(nk_f16_t const *source) {
     return vec_extract_fp32_from_shorth((nk_vu16x8_t)vec_xl_len((nk_u16_t *)source, 8));

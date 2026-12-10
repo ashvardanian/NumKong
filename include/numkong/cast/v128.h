@@ -39,6 +39,63 @@ NUMKONG_INLINE void nk_store_b256_v128_(nk_b256_vec_t const *src, void *dst) {
     wasm_v128_store((char *)dst + 16, src->v128s[1]);
 }
 
+/** Loads @p count of at most 16 bytes, zeros past them: a first and a last lane load of equal
+ *  width, overlapping, the last shifted past the bytes the first already holds. */
+NUMKONG_INLINE void nk_partial_load_b8x16_v128_(void const *source, nk_b128_vec_t *destination, nk_size_t count) {
+    nk_byte_t const *bytes = (nk_byte_t const *)source;
+    v128_t const zero_u8x16 = wasm_i64x2_const(0, 0);
+    if (count == 16) destination->v128 = wasm_v128_load(bytes);
+    else if (count > 8)
+        destination->v128 = wasm_i64x2_shuffle(
+            wasm_v128_load64_zero(bytes), wasm_u64x2_shr(wasm_v128_load64_zero(bytes + count - 8), 8 * (16 - count)), 0,
+            2);
+    else if (count > 4)
+        destination->v128 = wasm_v128_or(wasm_v128_load32_zero(bytes),
+                                         wasm_i64x2_shl(wasm_v128_load32_zero(bytes + count - 4), 8 * (count - 4)));
+    else if (count > 1)
+        destination->v128 = wasm_v128_or(
+            wasm_v128_load16_lane(bytes, zero_u8x16, 0),
+            wasm_i64x2_shl(wasm_v128_load16_lane(bytes + count - 2, zero_u8x16, 0), 8 * (count - 2)));
+    else destination->v128 = count ? wasm_v128_load8_lane(bytes, zero_u8x16, 0) : zero_u8x16;
+}
+
+/** Stores @p count of at most 16 bytes, a lane store per bit of @p count, shifting each out. */
+NUMKONG_INLINE void nk_partial_store_b8x16_v128_(nk_b128_vec_t const *source, void *destination, nk_size_t count) {
+    nk_byte_t *bytes = (nk_byte_t *)destination;
+    v128_t value_u8x16 = source->v128;
+    if (count & 16) wasm_v128_store(bytes, value_u8x16);
+    if (count & 8) {
+        wasm_v128_store64_lane(bytes, value_u8x16, 0);
+        value_u8x16 = wasm_i64x2_shuffle(value_u8x16, value_u8x16, 1, 1), bytes += 8;
+    }
+    if (count & 4) {
+        wasm_v128_store32_lane(bytes, value_u8x16, 0);
+        value_u8x16 = wasm_u64x2_shr(value_u8x16, 32), bytes += 4;
+    }
+    if (count & 2) {
+        wasm_v128_store16_lane(bytes, value_u8x16, 0);
+        value_u8x16 = wasm_u64x2_shr(value_u8x16, 16), bytes += 2;
+    }
+    if (count & 1) wasm_v128_store8_lane(bytes, value_u8x16, 0);
+}
+
+/** Stores @p count of at most 8 16-bit values. */
+NUMKONG_INLINE void nk_partial_store_b16x8_v128_(nk_b128_vec_t const *source, void *destination, nk_size_t count) {
+    nk_partial_store_b8x16_v128_(source, destination, count * sizeof(nk_u16_t));
+}
+
+/** Stores @p count of at most 16 16-bit values: the low half whole past 8, then a partial half. */
+NUMKONG_INLINE void nk_partial_store_b16x16_v128_(nk_b256_vec_t const *source, void *destination, nk_size_t count) {
+    nk_u16_t *values = (nk_u16_t *)destination;
+    nk_b128_vec_t half_vec;
+    half_vec.v128 = source->v128s[0];
+    if (count > 8) {
+        wasm_v128_store(values, half_vec.v128);
+        half_vec.v128 = source->v128s[1], values += 8, count -= 8;
+    }
+    nk_partial_store_b16x8_v128_(&half_vec, values, count);
+}
+
 /** BF16 is the upper 16 bits of F32, so zero-extend to u32 and shift left by 16. */
 NUMKONG_INLINE nk_b128_vec_t nk_bf16x4_to_f32x4_v128_(nk_b64_vec_t bf16_vec) {
     v128_t bf16_i64x2 = wasm_i64x2_splat(bf16_vec.u64);

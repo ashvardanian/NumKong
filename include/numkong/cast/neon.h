@@ -525,6 +525,43 @@ NUMKONG_INLINE void nk_e4m3x16_to_f16x8x2_neon_(uint8x16_t input_u8x16, float16x
     *result_high_f16x8 = vreinterpretq_f16_u8(interleaved_u8x16x2.val[1]);
 }
 
+/** Widens 16 E4M3 codes to F16 of value × 2⁻⁸, exactly, subnormals included, NaN codes staying NaN.
+ *  Subnormal codes become F16 subnormals, which FMLAL reads as zero once FPCR.FZ16 is set, so FMLAL
+ *  kernels on these values need FZ16 clear, as NumKong's builds leave it. */
+NUMKONG_INLINE void nk_e4m3x16_to_f16x8x2_shifted_neon_(uint8x16_t codes_u8x16, float16x8_t *low_f16x8,
+                                                        float16x8_t *high_f16x8) {
+    uint8x16_t const magnitudes_u8x16 = vandq_u8(codes_u8x16, vdupq_n_u8(0x7F));
+    // The NaN magnitude 0x7F becomes 0xFF, which shifts into the F16 NaN 0x7F80
+    uint8x16_t const marked_u8x16 = vorrq_u8(magnitudes_u8x16, vceqq_u8(magnitudes_u8x16, vdupq_n_u8(0x7F)));
+    uint16x8_t const sign_u16x8 = vdupq_n_u16(0x8000);
+    *low_f16x8 = vreinterpretq_f16_u16(
+        vbslq_u16(sign_u16x8, vshll_n_u8(vget_low_u8(codes_u8x16), 8), vshll_n_u8(vget_low_u8(marked_u8x16), 7)));
+    *high_f16x8 = vreinterpretq_f16_u16(
+        vbslq_u16(sign_u16x8, vshll_high_n_u8(codes_u8x16, 8), vshll_high_n_u8(marked_u8x16, 7)));
+}
+
+/** Widens 8 UE4M3 scales to F16 of value × 2⁻⁸, exactly, subnormals included, 0x7F staying NaN. */
+NUMKONG_INLINE float16x8_t nk_ue4m3x8_to_f16x8_shifted_neon_(uint8x8_t scales_u8x8) {
+    uint8x8_t const codes_u8x8 = vand_u8(scales_u8x8, vdup_n_u8(0x7F));
+    // The NaN code 0x7F becomes 0xFF, which shifts into the F16 NaN 0x7F80
+    uint8x8_t const marked_u8x8 = vorr_u8(codes_u8x8, vceq_u8(codes_u8x8, vdup_n_u8(0x7F)));
+    return vreinterpretq_f16_u16(vshll_n_u8(marked_u8x8, 7));
+}
+
+/** Loads 16 E4M3 codes as F16 of value × 2⁻⁸ through @c nk_e4m3x16_to_f16x8x2_shifted_neon_. */
+NUMKONG_INLINE void nk_load_e4m3x16_to_f16x16_shifted_neon_(void const *src, nk_b256_vec_t *dst) {
+    float16x8_t low_f16x8, high_f16x8;
+    nk_e4m3x16_to_f16x8x2_shifted_neon_(vld1q_u8((nk_u8_t const *)src), &low_f16x8, &high_f16x8);
+    dst->u16x8s[0] = vreinterpretq_u16_f16(low_f16x8), dst->u16x8s[1] = vreinterpretq_u16_f16(high_f16x8);
+}
+
+/** Loads the first @p n of 16 E4M3 codes as F16 of value × 2⁻⁸, zeros past them. */
+NUMKONG_INLINE void nk_partial_load_e4m3x16_to_f16x16_shifted_neon_(void const *src, nk_b256_vec_t *dst, nk_size_t n) {
+    nk_b128_vec_t codes_vec;
+    nk_partial_load_b8x16_neon_(src, &codes_vec, n);
+    nk_load_e4m3x16_to_f16x16_shifted_neon_(&codes_vec, dst);
+}
+
 /** Convert 8x e5m2 → f16x8 via bit shift (NEON). E5M2 (bias=15) and F16 (bias=15) share the same
  *  exponent bias, so conversion is trivial. E5M2: S EEEEE MM → F16: S EEEEE MM 00000000. Zero,
  *  subnormals, normals and infinities pass through, and NaN codes become the canonical 0x7E. */
@@ -703,6 +740,33 @@ NUMKONG_INLINE void nk_e3m2x16_to_f16x8x2_neon_(uint8x16_t input_u8x16, float16x
 
     *result_low_f16x8 = vreinterpretq_f16_u8(interleaved_u8x16x2.val[0]);  // elements 0-7
     *result_high_f16x8 = vreinterpretq_f16_u8(interleaved_u8x16x2.val[1]); // elements 8-15
+}
+
+/** E2M3 values times eight as signed bytes, sign included, through one 64-entry table. */
+NUMKONG_INLINE int8x16_t nk_e2m3x16_to_i8x16_neon_(uint8x16_t codes_u8x16) {
+    static nk_i8_t const lut_data[64] = {
+        0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,  15,  //
+        16,  18,  20,  22,  24,  26,  28,  30,  32,  36,  40,  44,  48,  52,  56,  60,  //
+        0,   -1,  -2,  -3,  -4,  -5,  -6,  -7,  -8,  -9,  -10, -11, -12, -13, -14, -15, //
+        -16, -18, -20, -22, -24, -26, -28, -30, -32, -36, -40, -44, -48, -52, -56, -60};
+    return vqtbl4q_s8(vld1q_s8_x4(lut_data), vandq_u8(codes_u8x16, vdupq_n_u8(0x3F)));
+}
+
+/** E3M2 values times sixteen as signed halfwords, magnitudes up to 448: the low byte through a
+ *  table, the high byte through a compare. */
+NUMKONG_INLINE void nk_e3m2x16_to_i16x8x2_neon_(uint8x16_t codes_u8x16, int16x8_t *low_i16x8, int16x8_t *high_i16x8) {
+    static nk_u8_t const lut_data[32] = {0,  1,  2,  3,  4,  5,  6,  7,   8,   10,  12,  14,  16, 20, 24,  28,
+                                         32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 0,  64, 128, 192};
+    uint8x16_t magnitude_u8x16 = vandq_u8(codes_u8x16, vdupq_n_u8(0x1F));
+    uint8x16_t low_byte_u8x16 = vqtbl2q_u8(vld1q_u8_x2(lut_data), magnitude_u8x16);
+    uint8x16_t high_byte_u8x16 = vandq_u8(vcgeq_u8(magnitude_u8x16, vdupq_n_u8(28)), vdupq_n_u8(1));
+    uint8x16_t negate_u8x16 = vtstq_u8(codes_u8x16, vdupq_n_u8(0x20));
+    int16x8_t negate_low_i16x8 = vreinterpretq_s16_u8(vzip1q_u8(negate_u8x16, negate_u8x16));
+    int16x8_t negate_high_i16x8 = vreinterpretq_s16_u8(vzip2q_u8(negate_u8x16, negate_u8x16));
+    int16x8_t magnitude_low_i16x8 = vreinterpretq_s16_u8(vzip1q_u8(low_byte_u8x16, high_byte_u8x16));
+    int16x8_t magnitude_high_i16x8 = vreinterpretq_s16_u8(vzip2q_u8(low_byte_u8x16, high_byte_u8x16));
+    *low_i16x8 = vsubq_s16(veorq_s16(magnitude_low_i16x8, negate_low_i16x8), negate_low_i16x8);
+    *high_i16x8 = vsubq_s16(veorq_s16(magnitude_high_i16x8, negate_high_i16x8), negate_high_i16x8);
 }
 
 /** Convert @p f16x8 → 8x e4m3 with RNE rounding (NEON). F16: S EEEEE MMMMMMMMMM (bias=15) → E4M3: S
@@ -1512,17 +1576,22 @@ NUMKONG_INLINE void nk_block_scale_f32_neon_(nk_f32_t *values, nk_size_t count, 
     for (; index < count; ++index) values[index] *= scale;
 }
 
-/** Writes @p count @p values times @p multiplier into @p saturated, clamped to @p limit in
- *  magnitude, and NaN stays NaN. */
+/** Writes @p count @p values times @p multiplier into @p saturated, finite ones clamped to
+ *  @p limit in magnitude, while NaN and infinities stay. */
 NUMKONG_INLINE void nk_block_saturate_f32_neon_(nk_f32_t const *values, nk_size_t count, nk_f32_t multiplier,
                                                 nk_f32_t limit, nk_f32_t *saturated) {
     float32x4_t const multiplier_f32x4 = vdupq_n_f32(multiplier);
-    nk_size_t index = 0;
-    for (; index + 4 <= count; index += 4)
-        vst1q_f32(saturated + index, vmulq_f32(vld1q_f32(values + index), multiplier_f32x4));
-    for (; index < count; ++index) saturated[index] = values[index] * multiplier;
-    for (index = 0; index < count; ++index)
-        saturated[index] = saturated[index] > limit ? limit : (saturated[index] < -limit ? -limit : saturated[index]);
+    float32x4_t const limit_f32x4 = vdupq_n_f32(limit), negated_limit_f32x4 = vdupq_n_f32(-limit);
+    uint32x4_t const infinity_u32x4 = vdupq_n_u32(0x7F800000u);
+    for (nk_size_t index = 0; index < count; index += 4) {
+        nk_b128_vec_t values_vec;
+        nk_partial_load_b32x4_neon_(values + index, &values_vec, count - index);
+        float32x4_t const scaled_f32x4 = vmulq_f32(values_vec.f32x4, multiplier_f32x4);
+        float32x4_t const clamped_f32x4 = vmaxq_f32(negated_limit_f32x4, vminq_f32(limit_f32x4, scaled_f32x4));
+        uint32x4_t const infinite_u32x4 = vceqq_u32(vreinterpretq_u32_f32(vabsq_f32(scaled_f32x4)), infinity_u32x4);
+        values_vec.f32x4 = vbslq_f32(infinite_u32x4, scaled_f32x4, clamped_f32x4);
+        nk_partial_store_b32x4_neon_(&values_vec, saturated + index, count - index);
+    }
 }
 
 /** Multiplies @p count values of one MX block by its UE8M0 @p scale. */
@@ -1560,7 +1629,8 @@ NUMKONG_INLINE void nk_f32_to_nvfp4_blocks_neon_(nk_f32_t const *values, nk_size
                                                  nk_u8_t *scales, nk_f32_t *saturated) {
     for (nk_size_t block = 0; block < count; block += 16) {
         nk_size_t const block_count = count - block < 16 ? count - block : 16;
-        nk_f32_t const target = nk_block_amax_f32_neon_(values + block, block_count) / 6.0f / tensor_scale;
+        nk_f32_t const target = nk_block_amax_f32_neon_(values + block, block_count) / 6.0f /
+                                (tensor_scale != 0.0f ? tensor_scale : 1.0f);
         nk_f32_t effective_scale;
         nk_f32_to_ue4m3_serial_(&target, scales + block / 16);
         nk_ue4m3_to_f32_serial_(scales + block / 16, &effective_scale);
@@ -1817,6 +1887,62 @@ NUMKONG_API void nk_f32_to_f16_neon(nk_f32_t const *src, nk_f16_t *dest) {
     float32x4_t f32_f32x4 = vdupq_n_f32(*src);
     float16x4_t f16_f16x4 = vcvt_f16_f32(f32_f32x4);
     vst1_lane_u16((nk_u16_t *)dest, vreinterpret_u16_f16(f16_f16x4), 0);
+}
+
+NUMKONG_API void nk_nvfp4_to_f32x16_neon(nk_nvfp4_t const *src, nk_f32_t tensor_scale, nk_f32_t *dest) {
+    nk_nvfp4_codes_to_f32_neon_(src->elements_, &src->scale_, tensor_scale, 0, 16, dest);
+}
+
+NUMKONG_API void nk_f32x16_to_nvfp4_neon(nk_f32_t const *src, nk_f32_t tensor_scale, nk_nvfp4_t *dest) {
+    nk_f32_to_nvfp4_codes_neon_(src, 0, 16, dest->elements_, &dest->scale_, tensor_scale);
+}
+
+NUMKONG_API void nk_mxfp4_to_f32x32_neon(nk_mxfp4_t const *src, nk_f32_t *dest) {
+    nk_mxfp4_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp4_neon(nk_f32_t const *src, nk_mxfp4_t *dest) {
+    nk_f32_to_mxfp4_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e2m3_to_f32x32_neon(nk_mxfp6e2m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e2m3_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e2m3_neon(nk_f32_t const *src, nk_mxfp6e2m3_t *dest) {
+    nk_f32_to_mxfp6e2m3_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp6e3m2_to_f32x32_neon(nk_mxfp6e3m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp6e3m2_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp6e3m2_neon(nk_f32_t const *src, nk_mxfp6e3m2_t *dest) {
+    nk_f32_to_mxfp6e3m2_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e4m3_to_f32x32_neon(nk_mxfp8e4m3_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e4m3_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e4m3_neon(nk_f32_t const *src, nk_mxfp8e4m3_t *dest) {
+    nk_f32_to_mxfp8e4m3_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxfp8e5m2_to_f32x32_neon(nk_mxfp8e5m2_t const *src, nk_f32_t *dest) {
+    nk_mxfp8e5m2_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxfp8e5m2_neon(nk_f32_t const *src, nk_mxfp8e5m2_t *dest) {
+    nk_f32_to_mxfp8e5m2_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
+}
+
+NUMKONG_API void nk_mxint8_to_f32x32_neon(nk_mxint8_t const *src, nk_f32_t *dest) {
+    nk_mxint8_codes_to_f32_neon_(src->elements_, &src->scale_, 0, 32, dest);
+}
+
+NUMKONG_API void nk_f32x32_to_mxint8_neon(nk_f32_t const *src, nk_mxint8_t *dest) {
+    nk_f32_to_mxint8_codes_neon_(src, 0, 32, dest->elements_, &dest->scale_);
 }
 
 NUMKONG_API nk_status_t nk_cast_neon(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
