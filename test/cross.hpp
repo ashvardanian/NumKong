@@ -202,11 +202,15 @@ void decode_scaled_rows(codes_vector_type_ const &codes, scales_type_ const &sca
     if constexpr (format.block_size != 0) {
         nk_f64_t tensor_scale = 1;
         if constexpr (format.tensor_scale_dtype == nk_f32_k) tensor_scale = to_double(scales.tensor_scale[0]);
-        // operator[] by name, as nvcc's host code keeps only a templated subscript's first index
-        for (std::size_t row = 0; row != decoded.extent(0); ++row)
-            for (std::size_t column = 0; column != width; ++column)
-                decoded.operator[](row, column) *= tensor_scale *
-                                                   to_double(scales.blocks.operator[](row, column / format.block_size));
+        for (std::size_t row = 0; row != decoded.extent(0); ++row) {
+            nk_f64_t *const values = decoded.row(row).data();
+            typename scales_type_::scale_t const *const block_scales = scales.blocks.row(row).data();
+            for (std::size_t first = 0; first < width; first += format.block_size) {
+                double const scale = tensor_scale * to_double(block_scales[first / format.block_size]);
+                std::size_t const end = nk::min_of(width, first + std::size_t(format.block_size));
+                for (std::size_t column = first; column < end; ++column) values[column] *= scale;
+            }
+        }
     }
 }
 
@@ -609,7 +613,7 @@ struct cref_of_ {
 };
 
 template <typename scalar_type_>
-    requires requires { typename scalar_type_::cref_t; }
+    requires(nk::a_block_scaled_dtype<scalar_type_>)
 struct cref_of_<scalar_type_> {
     using type = typename scalar_type_::cref_t;
 };
@@ -674,7 +678,7 @@ auto random_scales(backend_type_ &backend, split_mix_generator_t &generator, std
         operand.blocks = std::move(scales);
         std::uniform_int_distribution<int> exponents(exponent_center - exponent_limit,
                                                      exponent_center + exponent_limit),
-            finite_scales(1, 126);
+            finite_scales(std::numeric_limits<scale_t>::denorm_min().raw_, scale_t::finite_max().raw_);
         for (std::size_t row = 0; row != rows; ++row)
             for (std::size_t block = 0; block != blocks; ++block) {
                 if constexpr (operand_t::format.scale_dtype == nk_ue4m3_k)
@@ -707,11 +711,7 @@ void fill_cancelling_blocks(codes_vector_type_ &codes, scales_type_ &scales, std
         for (std::size_t index = 0; index != half; ++index)
             block[half + index] = cancelling ? -block[index] : block[index];
         encode_values(block.data(), 2 * half, first);
-        if (cancelling) {
-            if constexpr (format.scale_dtype == nk_ue8m0_k)
-                scales.blocks.operator[](row, 0) = ue8m0_t::from_raw(127 + 29);
-            else scales.blocks.operator[](row, 0) = ue4m3_t::from_raw(0x7E);
-        }
+        if (cancelling) scales.blocks.operator[](row, 0) = narrow<typename scales_type_::scale_t>(0x1p29f);
     }
 }
 
@@ -1385,23 +1385,26 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         // infinities, an infinity times A's zero, and zeros; then an empty depth
         constexpr std::size_t columns = 8, depth = 9, b_stride = depth * sizeof(scalar_t);
         std::size_t const a_stride = backend.row_stride(b_stride);
-        double const infinity = std::numeric_limits<double>::infinity();
+        constexpr double infinity = std::numeric_limits<double>::infinity();
+        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+        constexpr double operands[columns][depth] = {
+            {0, 0, 0, 0, 0, 0, 0, 0, nan},
+            {0, 0, 0, 0, 0, 0, 0, 0, infinity},
+            {0, 0, 0, 0, 0, 0, 0, 0, -infinity},
+            {0x1p127, 0x1p127, -0x1p103, -0x1p103},
+            {0x1p127, 0x1p127, -0x1p127, -0x1p127, 1},
+            {infinity, infinity, -infinity, -infinity},
+            {0, 0, 0, 0, 0, 0, 0, infinity},
+            {},
+        };
         auto a = make_vector<scalar_t>(backend, a_stride / sizeof(scalar_t));
         auto b = make_vector<scalar_t>(backend, columns * depth);
         auto c = make_vector<result_t>(backend, columns);
         auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
         for (std::size_t index = 0; index < depth; ++index) a[index] = narrow<scalar_t>(index == 7 ? 0.0 : 1.0);
-        for (std::size_t index = 0; index < columns * depth; ++index) b[index] = narrow<scalar_t>(0.0);
-        auto const set = [&](std::size_t column, std::size_t first, double value, std::size_t count) {
-            for (std::size_t index = first; index < first + count; ++index)
-                b[column * depth + index] = narrow<scalar_t>(value);
-        };
-        set(0, depth - 1, std::numeric_limits<double>::quiet_NaN(), 1);
-        set(1, depth - 1, infinity, 1), set(2, depth - 1, -infinity, 1);
-        set(3, 0, 0x1p127, 2), set(3, 2, -0x1p103, 2);
-        set(4, 0, 0x1p127, 2), set(4, 2, -0x1p127, 2), set(4, 4, 1.0, 1);
-        set(5, 0, infinity, 2), set(5, 2, -infinity, 2);
-        set(6, 7, infinity, 1);
+        for (std::size_t column = 0; column < columns; ++column)
+            for (std::size_t index = 0; index < depth; ++index)
+                b[column * depth + index] = narrow<scalar_t>(operands[column][index]);
         backend.call(pack_fn, b.raw_values_data(), columns, depth, b_stride, packed.raw_values_data(), 0, columns);
         backend.call(kernel_of(dots_fn), a.raw_values_data(), packed.raw_values_data(), c.raw_values_data(), 1, columns,
                      depth, a_stride, columns * sizeof(result_t), nullptr, 0);
@@ -1410,9 +1413,9 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         stats.expect_true(to_double(c[1]) == infinity && to_double(c[2]) == -infinity,
                           "a BF16 infinity loses its sign in the packed dot");
         if constexpr (dots_sweep_holds_plain_packs_k) {
-            stats.expect_true(std::isfinite(to_double(c[3])) && to_double(c[3]) == (std::numeric_limits<float>::max)(),
+            stats.expect_true(to_double(c[3]) == (std::numeric_limits<float>::max)(),
                               "finite BF16 lanes summing to FLT_MAX overflow in the packed dot");
-            stats.expect_true(std::isfinite(to_double(c[4])) && to_double(c[4]) == 1,
+            stats.expect_true(to_double(c[4]) == 1,
                               "BF16 products that overflow before they cancel leave the packed dot non-finite");
         }
         stats.expect_true(std::isnan(to_double(c[5])) && std::isnan(to_double(c[6])),
@@ -1519,17 +1522,22 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, rows + columns, depth);
         // The tracked reference is no NumKong dtype, so it lives where the sweep below keeps it
         std::vector<reference_t> expected(rows * columns);
+        for (std::size_t row = 0; row < rows + columns; ++row) {
+            nk_f32_t *const row_values = values_view.row(row).data();
+            for (std::size_t index = 0; index < depth; ++index) {
+                std::size_t const block = index / block_size, offset = index % block_size;
+                row_values[index] = row >= rows ? (offset % 2 ? 6.0f : 3.0f)
+                                                : (offset % 2 == 0 && offset / 2 <= block ? 6.0f : 0.0f);
+            }
+        }
         for (std::size_t sentinel = 0; sentinel < (rows + columns) * blocks; ++sentinel) {
             std::size_t const owner = sentinel / blocks, sentinel_block = sentinel % blocks;
-            for (std::size_t row = 0; row < rows + columns; ++row)
-                for (std::size_t index = 0; index < depth; ++index) {
-                    std::size_t const block = index / block_size, offset = index % block_size;
-                    float const value = row >= rows ? (offset % 2 ? 6.0f : 3.0f)
-                                                    : (offset % 2 == 0 && offset / 2 <= block ? 6.0f : 0.0f);
-                    values_view.operator[](row, index) = row == owner && block == sentinel_block ? 4 * value : value;
-                }
+            std::span<nk_f32_t> const block_values(values_view.row(owner).data() + sentinel_block * block_size,
+                                                   block_size);
+            for (nk_f32_t &value : block_values) value *= 4;
             stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
                                              enabled_capabilities(), nullptr));
+            for (nk_f32_t &value : block_values) value *= 0.25f;
             typename scalar_type_::cref_t const sentinel_row = operands.row(owner);
             stats.expect_true(to_double(scale_t::from_raw(sentinel_row.scales[sentinel_block])) ==
                                   4 * to_double(scale_t::from_raw(sentinel_row.scales[(sentinel_block + 1) % blocks])),
@@ -1557,8 +1565,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
         nk::matrix<nk_f32_t> values;
         nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, block_size);
-        for (std::size_t index = 0; index < block_size; ++index)
-            values_view.operator[](0, index) = 6.0f, values_view.operator[](1, index) = 6.0f * 256;
+        std::fill_n(values_view.row(0).data(), block_size, 6.0f);
+        std::fill_n(values_view.row(1).data(), block_size, 6.0f * 256);
         stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
                                          enabled_capabilities(), nullptr));
         scales[0] = scale_t::zero();
@@ -1677,9 +1685,10 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                  b_scales = random_scales<scalar_type_>(backend, generator, columns, depth, b_stride,
                                                         wide ? 0x1.bp-70f : 0.75f, exponent_limit, -exponent_center);
             if constexpr (format.scale_dtype == nk_ue8m0_k)
-                if (wide && depth >= 2 * format.block_size)
-                    a_scales.blocks.operator[](0, 0) = ue8m0_t::from_raw(1),
-                                                  a_scales.blocks.operator[](0, 1) = ue8m0_t::from_raw(254);
+                if (wide && depth >= 2 * format.block_size) {
+                    a_scales.blocks.operator[](0, 0) = ue8m0_t::positive_min();
+                    a_scales.blocks.operator[](0, 1) = ue8m0_t::finite_max();
+                }
 
             backend.call(pack_fn, b_scales.operand(b.raw_values_data()), columns, depth, b_stride,
                          b_packed.raw_values_data(), 0, columns);
@@ -2434,9 +2443,7 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
         encode_values(values.data(), depth, codes.values_data() + row * stride_values);
     }
     auto scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f);
-    if constexpr (format.block_size != 0)
-        scales.blocks.operator[](3, 0) = operand_scales<scalar_type_, backend_type_>::scale_t::from_raw(
-            format.scale_dtype == nk_ue4m3_k ? 0x7F : 0xFF);
+    if constexpr (format.block_size != 0) scales.blocks.operator[](3, 0) = scalar_type_::scale_t::quiet_nan();
     auto results = make_vector<result_t>(backend, rows * rows);
     if (!stats.expect_status(launch(scales.operand(codes.raw_values_data()), rows, depth, stride,
                                     results.raw_values_data(), rows * sizeof(result_t))))
@@ -2827,8 +2834,10 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                 if (layout.depth >= 2 * format.block_size)
                     for (auto *blocks :
                          {query_scales.blocks.data(), key_scales.blocks.data(), value_scales.blocks.data(),
-                          query_scales.blocks.data() + (query_tokens - 1) * query_scales.scale_stride})
-                        blocks[0] = ue8m0_t::from_raw(127 - 90), blocks[1] = ue8m0_t::from_raw(127 + 3);
+                          query_scales.blocks.data() + (query_tokens - 1) * query_scales.scale_stride}) {
+                        blocks[0] = narrow<ue8m0_t>(0x1p-90f);
+                        blocks[1] = narrow<ue8m0_t>(0x1p3f);
+                    }
             // Crossed 2⁹⁷ and 2⁸ blocks overflow the fourth segment's multipliers, not its scores
             struct crossed_case_t {
                 operand_scales<scalar_type_, backend_type_> *scales;
@@ -2842,8 +2851,8 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                           crossed_case_t {&key_scales, segments.key_offsets.values_data(), 1}})
                         for (std::size_t row = crossed.offsets[3]; row != crossed.offsets[4]; row++) {
                             auto *blocks = crossed.scales->blocks.data() + row * crossed.scales->scale_stride;
-                            std::fill_n(blocks, crossed.scales->scale_stride, ue8m0_t::from_raw(127 + 8));
-                            blocks[crossed.high] = ue8m0_t::from_raw(127 + 97);
+                            std::fill_n(blocks, crossed.scales->scale_stride, narrow<ue8m0_t>(0x1p8f));
+                            blocks[crossed.high] = narrow<ue8m0_t>(0x1p97f);
                         }
             auto key_value_packed = make_vector<std::byte>(
                 backend, pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth, key_tokens,
@@ -2947,8 +2956,8 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, value_tensor_scale);
     if constexpr (format.scale_dtype == nk_ue8m0_k)
         for (auto *scales : {&key_scales, &value_scales}) {
-            scales->blocks.operator[](segments.key_offsets[0] + before[0], 0) = ue8m0_t::from_raw(127 + 90);
-            scales->blocks.operator[](segments.key_offsets[2] + before[2], 0) = ue8m0_t::from_raw(127 + 20);
+            scales->blocks.operator[](segments.key_offsets[0] + before[0], 0) = narrow<ue8m0_t>(0x1p90f);
+            scales->blocks.operator[](segments.key_offsets[2] + before[2], 0) = narrow<ue8m0_t>(0x1p20f);
         }
     std::size_t const bytes = pack_size_bytes(stats, packed_size_fn, layout.key_value_head_count, layout.depth,
                                               key_tokens, segments.count());
@@ -3100,8 +3109,8 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size)
                     for (auto *scales : {&key_scales, &value_scales}) {
-                        scales->blocks.operator[](0, 0) = ue8m0_t::from_raw(127 - 90);
-                        scales->blocks.operator[](0, 1) = ue8m0_t::from_raw(127 + 3);
+                        scales->blocks.operator[](0, 0) = narrow<ue8m0_t>(0x1p-90f);
+                        scales->blocks.operator[](0, 1) = narrow<ue8m0_t>(0x1p3f);
                     }
             nk::matrix_span<nk_f64_t> const queries_view = resize_matrix(query_values, query_tokens,
                                                                          layout.query_width());

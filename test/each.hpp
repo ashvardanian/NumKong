@@ -280,12 +280,13 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
     std::size_t const rows = 33;
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_t::dtype());
     constexpr bool block_scaled = format.block_size != 0;
+    constexpr std::size_t block_size = block_scaled ? format.block_size : 1;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
         for (layout const vectors :
              {layout {1, 99}, layout {3, 16385}, layout {8, 128}, layout {1, 2048}, layout {1, 36864}}) {
             std::size_t const groups = vectors.groups, columns = vectors.columns;
-            if (block_scaled && columns % format.block_size) continue;
+            if (columns % block_size != 0) continue;
             std::size_t const row_values = groups * columns + (block_scaled ? format.block_size : 16);
             nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
             auto x = make_vector<input_t>(backend, rows * row_values);
@@ -297,7 +298,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
             nk_f32_t const *gains = groups == 1 ? gamma.raw_values_data() : nullptr;
 
             if constexpr (block_scaled) {
-                typename scalar_t::ref_t const y_ref = y.span().ref();
+                typename scalar_t::ref_t const y_ref = y.ref();
                 backend.call(rmsnorm_fn, x.raw_values_data(), gains, &y_ref, rows, groups, columns,
                              row_values * sizeof(input_t),
                              row_values * nk_dtype_bits(format.element_dtype) / NUMKONG_BITS_PER_BYTE, epsilon);
@@ -316,30 +317,35 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                 for (std::size_t group = 0; group < groups; group++) {
                     std::size_t const first = row * row_values + group * columns;
                     double sum_squares = 0;
-                    for (std::size_t col = 0; col < columns; col++) {
-                        double const value = to_double(x[first + col]);
+                    for (std::size_t column = 0; column < columns; ++column) {
+                        double const value = to_double(x[first + column]);
                         sum_squares += value * value;
                     }
                     double const inverse_rms = 1 / std::sqrt(sum_squares / columns + epsilon);
-                    for (std::size_t col = 0; col < columns; col++) {
-                        double const expected = to_double(x[first + col]) * inverse_rms * (gains ? gains[col] : 1.0f);
-                        if constexpr (block_scaled) {
-                            // Rounding and clipping each take up to a top-binade step
-                            constexpr double block_step = [] {
-                                if constexpr (requires { scalar_t::mantissa_bits(); })
-                                    return 2.0 / (1u << scalar_t::mantissa_bits());
-                                else return 2.0 / (1u << 6);
-                            }();
-                            std::size_t const start = col / format.block_size * format.block_size;
-                            double block_amax = 0;
-                            for (std::size_t c = start; c != start + format.block_size; c++)
-                                block_amax = nk::max_of(block_amax, std::fabs(to_double(x[first + c]) * inverse_rms *
-                                                                              (gains ? gains[c] : 1.0f)));
-                            stats.accumulate_bounded(decoded[first + col], expected,
-                                                     bound * std::fabs(expected) + block_step * block_amax);
+                    auto const normalized = [&](std::size_t column) -> double {
+                        return to_double(x[first + column]) * inverse_rms * (gains ? gains[column] : 1.0f);
+                    };
+                    if constexpr (block_scaled) {
+                        using element_t = typename scalar_t::element_t;
+                        // Rounding and clipping each take up to a top-binade step
+                        constexpr double block_step = 2.0 / (1u << (nk::numeric_limits_of<element_t>::digits - 1));
+                        for (std::size_t start = 0; start < columns; start += block_size) {
+                            double expected[block_size];
+                            double largest = 0;
+                            for (std::size_t index = 0; index < block_size; ++index) {
+                                expected[index] = normalized(start + index);
+                                largest = nk::max_of(largest, std::fabs(expected[index]));
+                            }
+                            for (std::size_t index = 0; index < block_size; ++index)
+                                stats.accumulate_bounded(decoded[first + start + index], expected[index],
+                                                         bound * std::fabs(expected[index]) + block_step * largest);
                         }
-                        else stats.accumulate_bounded(y[first + col], expected, bound * std::fabs(expected));
                     }
+                    else
+                        for (std::size_t column = 0; column < columns; ++column) {
+                            double const expected = normalized(column);
+                            stats.accumulate_bounded(y[first + column], expected, bound * std::fabs(expected));
+                        }
                 }
         }
 

@@ -310,7 +310,7 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
     constexpr std::size_t block = scalar_type_::dimensions_per_value();
-    std::size_t n = nk::divide_round_up(test_run.settings.dense_dimensions, block) * block;
+    std::size_t n = nk::max_of(std::size_t(3), nk::divide_round_up(test_run.settings.dense_dimensions, block)) * block;
     if (n % 128 == 0) n += block;
     error_stats_t angular_stats(nk_angular_error_bound(scalar_type_::dtype(), n));
     error_stats_t euclidean_stats(nk_euclidean_error_bound(scalar_type_::dtype(), n));
@@ -324,11 +324,12 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
         for (std::size_t i = 0; i != n; ++i) {
             double const x = block_scaled_value_at<scalar_type_>(a_row, i),
                          y = block_scaled_value_at<scalar_type_>(b_row, i);
-            tracked<f64_t> const a_value {f64_t(x), std::fabs(x)}, b_value {f64_t(y), std::fabs(y)};
+            tracked<f64_t> const a_value {f64_t(x)}, b_value {f64_t(y)};
             ab = ab + a_value * b_value, aa = aa + a_value * a_value, bb = bb + b_value * b_value;
-            squares = squares + (a_value - b_value) * (a_value - b_value);
+            tracked<f64_t> const difference = a_value - b_value;
+            squares = squares + difference * difference;
         }
-        tracked<f64_t> const one {f64_t(1), 1}, zero {f64_t(0), 0};
+        tracked<f64_t> const one(1), zero(0);
         tracked<f64_t> angular = one - ab / (aa.sqrt() * bb.sqrt());
         if (angular < zero) angular = zero;
         f32_t angular_result, euclidean_result, sqeuclidean_result;
@@ -347,7 +348,6 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
 
     narrow_codes_t const codes = find_narrow_codes(1 + scalar_type_::exponent_bits() + scalar_type_::mantissa_bits(),
                                                    block_scaled_code_value<scalar_type_>);
-    narrow_codes_t const scales = find_narrow_codes(8, [](nk_u8_t code) { return to_double(scale_t::from_raw(code)); });
     double const largest = block_scaled_code_value<scalar_type_>(codes.largest),
                  smallest = block_scaled_code_value<scalar_type_>(codes.smallest);
     // The largest scale whose largest squares stay finite over the row, and the smallest whose
@@ -364,19 +364,19 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
         if (scale < narrow_scale && smallest_square >= (std::numeric_limits<float>::min)())
             narrow_scale = scale, narrow = static_cast<nk_u8_t>(code);
     }
-    nk_u8_t *const a_scales = reinterpret_cast<nk_u8_t *>(a.values_data()) + block_scaled_code_bytes<scalar_type_>(n);
-    a_scales[0] = scales.smallest, a_scales[1] = wide, a_scales[2] = 0;
+    nk_u8_t *const a_scales = a.ref().scales;
+    a_scales[0] = std::numeric_limits<scale_t>::denorm_min().raw_;
+    a_scales[1] = wide;
+    a_scales[2] = scale_t::zero().raw_;
     accumulate_pair();
 
     auto first = make_vector<scalar_type_>(2 * block), second = make_vector<scalar_type_>(2 * block);
-    nk_u8_t *const first_bytes = reinterpret_cast<nk_u8_t *>(first.values_data());
-    nk_u8_t *const second_bytes = reinterpret_cast<nk_u8_t *>(second.values_data());
-    std::size_t const pair_bytes = block_scaled_code_bytes<scalar_type_>(2 * block);
-    set_block_scaled_code<scalar_type_>(first_bytes, 0, codes.largest);
-    set_block_scaled_code<scalar_type_>(second_bytes, 0, codes.largest);
-    set_block_scaled_code<scalar_type_>(first_bytes, block, codes.smallest);
-    first_bytes[pair_bytes] = second_bytes[pair_bytes] = wide;
-    first_bytes[pair_bytes + 1] = second_bytes[pair_bytes + 1] = narrow;
+    typename scalar_type_::ref_t const first_row_buffer = first.ref(), second_row_buffer = second.ref();
+    set_block_scaled_code<scalar_type_>(reinterpret_cast<nk_u8_t *>(first_row_buffer.elements), 0, codes.largest);
+    set_block_scaled_code<scalar_type_>(reinterpret_cast<nk_u8_t *>(second_row_buffer.elements), 0, codes.largest);
+    set_block_scaled_code<scalar_type_>(reinterpret_cast<nk_u8_t *>(first_row_buffer.elements), block, codes.smallest);
+    first_row_buffer.scales[0] = second_row_buffer.scales[0] = wide;
+    first_row_buffer.scales[1] = second_row_buffer.scales[1] = narrow;
     cref_t const first_row = first.view().cref(), second_row = second.view().cref();
     f32_t pair_result;
     sqeuclidean_stats.expect_status(sqeuclidean_kernel(&first_row, &second_row, 2 * block, &pair_result.raw_, nullptr));
@@ -384,7 +384,7 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
     euclidean_stats.expect_status(euclidean_kernel(&first_row, &second_row, 2 * block, &pair_result.raw_, nullptr));
     euclidean_stats.accumulate_bounded(pair_result, smallest * narrow_scale, 0.0);
 
-    a_scales[0] = scales.nan;
+    a_scales[0] = scale_t::quiet_nan().raw_;
     f32_t nan_result;
     angular_stats.expect_status(angular_kernel(&a_row, &b_row, n, &nan_result.raw_, nullptr));
     angular_stats.expect_true(std::isnan(nan_result.raw_), "a NaN scale gives a number for the angular");

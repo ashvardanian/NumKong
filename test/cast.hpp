@@ -254,32 +254,32 @@ error_stats_t test_cast_packed_order(cast_t kernel) {
     error_stats_t stats(comparison_family_t::exact_k);
     auto values = make_vector<f32_t>(backend, dimensions), decoded = make_vector<f32_t>(backend, dimensions);
     auto packed = make_vector<u8_t>(backend, dimensions);
-    auto packed_order = [&]<typename packed_type_>() {
-        constexpr std::size_t per_byte = nk::dimensions_per_value<packed_type_>();
-        constexpr unsigned bits = NUMKONG_BITS_PER_BYTE / per_byte, codes = 1u << bits;
-        // A byte repeating one code decodes to that code's value in every order
-        for (std::size_t i = 0; i != per_byte; ++i) packed[i].raw_ = nk_u8_t((i + 1) % codes * (0xFF / (codes - 1)));
-        backend.call(kernel, static_cast<void const *>(packed.raw_values_data()), packed_type_::dtype(),
+    for (nk_dtype_t const data_type : {nk_e2m1_k, nk_i4_k, nk_u4_k, nk_u1_k}) {
+        std::size_t const per_byte = nk_dimensions_per_value(data_type);
+        unsigned const bits = nk_dtype_bits(data_type), codes = 1u << bits;
+        // A byte repeating one code decodes to that code's value in every order.
+        for (std::size_t index = 0; index != per_byte; ++index)
+            packed[index].raw_ = nk_u8_t((index + 1) % codes * (0xFF / (codes - 1)));
+        backend.call(kernel, static_cast<void const *>(packed.raw_values_data()), data_type,
                      static_cast<void *>(decoded.raw_values_data()), nk_f32_k, nk_size_t(per_byte * per_byte));
-        if (!stats.expect_status(backend.synchronize())) return;
+        if (!stats.expect_status(backend.synchronize())) continue;
         nk_u8_t expected = 0;
-        for (std::size_t i = 0; i != per_byte; ++i) {
-            expected |= nk_u8_t((i + 1) % codes << (i * bits));
-            for (std::size_t j = i; j < dimensions; j += per_byte) values[j].raw_ = decoded[i * per_byte].raw_;
+        for (std::size_t index = 0; index != per_byte; ++index) {
+            expected |= nk_u8_t((index + 1) % codes << (index * bits));
+            for (std::size_t destination = index; destination < dimensions; destination += per_byte)
+                values[destination].raw_ = decoded[index * per_byte].raw_;
         }
         backend.call(kernel, static_cast<void const *>(values.raw_values_data()), nk_f32_k,
-                     static_cast<void *>(packed.raw_values_data()), packed_type_::dtype(), nk_size_t(dimensions));
-        if (!stats.expect_status(backend.synchronize())) return;
-        for (std::size_t i = 0; i != dimensions / per_byte; ++i) stats.accumulate(int(packed[i].raw_), int(expected));
-        backend.call(kernel, static_cast<void const *>(packed.raw_values_data()), packed_type_::dtype(),
+                     static_cast<void *>(packed.raw_values_data()), data_type, nk_size_t(dimensions));
+        if (!stats.expect_status(backend.synchronize())) continue;
+        for (std::size_t index = 0; index != dimensions / per_byte; ++index)
+            stats.accumulate(int(packed[index].raw_), int(expected));
+        backend.call(kernel, static_cast<void const *>(packed.raw_values_data()), data_type,
                      static_cast<void *>(decoded.raw_values_data()), nk_f32_k, nk_size_t(dimensions));
-        if (!stats.expect_status(backend.synchronize())) return;
-        for (std::size_t i = 0; i != dimensions; ++i) stats.accumulate(decoded[i].raw_, values[i].raw_);
-    };
-    [&]<typename... packed_types_>(std::type_identity<packed_types_>...) {
-        (packed_order.template operator()<packed_types_>(), ...);
-    }(std::type_identity<e2m1x2_t> {}, std::type_identity<i4x2_t> {}, std::type_identity<u4x2_t> {},
-      std::type_identity<u1x8_t> {});
+        if (!stats.expect_status(backend.synchronize())) continue;
+        for (std::size_t index = 0; index != dimensions; ++index)
+            stats.accumulate(decoded[index].raw_, values[index].raw_);
+    }
     return stats;
 }
 

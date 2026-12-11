@@ -1879,9 +1879,10 @@ nk::matrix_span<value_type_> resize_matrix(nk::matrix<value_type_> &matrix, std:
 template <typename scalar_type_>
 double block_scaled_code_value(nk_u8_t code) noexcept {
     using element_t = typename scalar_type_::element_t;
-    if constexpr (scalar_type_::bits_per_dimension() == 4)
-        return element_t::nibble_to_f32(static_cast<nk_u8_t>(code & 0x0F));
-    else return to_double(element_t::from_raw(code));
+    element_t const element = element_t::from_raw(code);
+    double value;
+    decode_values(&element, 1, &value);
+    return value;
 }
 
 /** Dimension @p index of a planar block-scaled row: its code times its block's scale. */
@@ -1905,10 +1906,9 @@ void set_block_scaled_code(nk_u8_t *codes, std::size_t index, nk_u8_t code) noex
     else codes[index] = code;
 }
 
-/** Codes of a narrow float: its largest finite value, smallest positive value, one, and its first
- *  NaN, zero where it has none. */
+/** Codes for a narrow float's largest finite value, smallest positive value, and one. */
 struct narrow_codes_t {
-    nk_u8_t largest = 0, smallest = 0, one = 0, nan = 0;
+    nk_u8_t largest = 0, smallest = 0, one = 0;
 };
 
 /** The @c narrow_codes_t of a narrow float, decoding its @p bits wide codes through @p decode. */
@@ -1918,7 +1918,6 @@ narrow_codes_t find_narrow_codes(unsigned bits, decode_type_ decode) noexcept {
     double largest = 0, smallest = std::numeric_limits<double>::infinity();
     for (unsigned code = 0; code != 1u << bits; ++code) {
         double const value = decode(static_cast<nk_u8_t>(code));
-        if (std::isnan(value) && codes.nan == 0) codes.nan = static_cast<nk_u8_t>(code);
         if (std::isfinite(value) && value > largest) largest = value, codes.largest = static_cast<nk_u8_t>(code);
         if (value > 0 && value < smallest) smallest = value, codes.smallest = static_cast<nk_u8_t>(code);
         if (value == 1) codes.one = static_cast<nk_u8_t>(code);

@@ -33,20 +33,23 @@ result_type_ maxsim_reference(in_type_ const *queries, std::size_t query_count, 
     for (std::size_t query_index = 0; query_index < query_count; query_index++) {
         in_type_ const *query_row = reinterpret_cast<in_type_ const *>(reinterpret_cast<char const *>(queries) +
                                                                        query_index * query_stride);
+        result_type_ query_squared_norm {};
+        for (std::size_t index = 0; index < depth; ++index)
+            query_squared_norm = fma_reference(query_row[index], query_row[index], query_squared_norm);
+        result_type_ const query_norm = square_root_reference(query_squared_norm);
         result_type_ min_angular = result_type_::finite_max();
         for (std::size_t document_index = 0; document_index < document_count; document_index++) {
             in_type_ const *document_row = reinterpret_cast<in_type_ const *>(
                 reinterpret_cast<char const *>(documents) + document_index * document_stride);
-            result_type_ ab {}, aa {}, bb {};
+            result_type_ dot {}, document_squared_norm {};
             for (std::size_t i = 0; i < depth; i++) {
-                ab = fma_reference(query_row[i], document_row[i], ab);
-                aa = fma_reference(query_row[i], query_row[i], aa);
-                bb = fma_reference(document_row[i], document_row[i], bb);
+                dot = fma_reference(query_row[i], document_row[i], dot);
+                document_squared_norm = fma_reference(document_row[i], document_row[i], document_squared_norm);
             }
-            result_type_ angular_distance = one - ab / (square_root_reference(aa) * square_root_reference(bb));
+            result_type_ angular_distance = one - dot / (query_norm * square_root_reference(document_squared_norm));
             // As in `spatial.h`: two zero norms give 0, one zero norm or a zero dot 1, NaN stays
-            if (aa == zero && bb == zero) angular_distance = zero;
-            else if (ab == zero || aa == zero || bb == zero) angular_distance = one;
+            if (query_squared_norm == zero && document_squared_norm == zero) angular_distance = zero;
+            else if (dot == zero || query_squared_norm == zero || document_squared_norm == zero) angular_distance = one;
             // Clamped, a distance keeps its cosine's rounding scale, as kernels near 0 err by it
             if (angular_distance < zero) angular_distance = result_type_(zero.value, angular_distance.magnitude);
             if (angular_distance < min_angular) min_angular = angular_distance;

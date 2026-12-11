@@ -192,7 +192,6 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
 
     constexpr unsigned code_bits = 1 + scalar_type_::exponent_bits() + scalar_type_::mantissa_bits();
     narrow_codes_t const codes = find_narrow_codes(code_bits, block_scaled_code_value<scalar_type_>);
-    narrow_codes_t const scales = find_narrow_codes(8, [](nk_u8_t code) { return to_double(scale_t::from_raw(code)); });
     nk_u8_t const negative = static_cast<nk_u8_t>(1u << (code_bits - 1));
     auto first = make_vector<scalar_type_>(4 * block), second = make_vector<scalar_type_>(4 * block);
     nk_u8_t *const first_bytes = reinterpret_cast<nk_u8_t *>(first.values_data());
@@ -207,9 +206,11 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
         set_block_scaled_code<scalar_type_>(first_bytes, 3 * block + i, codes.largest);
         set_block_scaled_code<scalar_type_>(second_bytes, 3 * block + i, codes.largest);
     }
-    nk_u8_t *const first_scales = first_bytes + 4 * block_bytes, *const second_scales = second_bytes + 4 * block_bytes;
-    first_scales[0] = second_scales[0] = first_scales[1] = second_scales[1] = second_scales[2] = scales.largest;
-    first_scales[2] = scales.smallest, first_scales[3] = second_scales[3] = 0;
+    nk_u8_t *const first_scales = first.ref().scales, *const second_scales = second.ref().scales;
+    first_scales[0] = second_scales[0] = first_scales[1] = second_scales[1] = second_scales[2] =
+        scale_t::finite_max().raw_;
+    first_scales[2] = std::numeric_limits<scale_t>::denorm_min().raw_;
+    first_scales[3] = second_scales[3] = scale_t::zero().raw_;
     cref_t const first_row = first.view().cref(), second_row = second.view().cref();
     double pinned_dot = 0;
     for (std::size_t i = 0; i != 4 * block; ++i)
@@ -220,7 +221,7 @@ error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_
     stats.accumulate_bounded(pinned, pinned_dot, 0.0);
     if constexpr (sizeof...(moments_kernel_types_) != 0)
         expect_moments(first_row, first_row, 4 * block, block_bytes, 0.0);
-    first_scales[3] = scales.nan;
+    first_scales[3] = scale_t::quiet_nan().raw_;
     stats.expect_status(dot_kernel(&first_row, &second_row, 4 * block, &pinned.raw_, nullptr));
     stats.expect_true(std::isnan(pinned.raw_), "a NaN scale gives a number");
     return stats;

@@ -33,23 +33,22 @@ void fill_random_block_scaled(generator_type_ &generator,
     constexpr nk_u8_t byte_mask = static_cast<nk_u8_t>((1u << (code_bits * codes_per_byte)) - 1);
     constexpr nk_u8_t sign = static_cast<nk_u8_t>(1u << (code_bits - 1));
     constexpr int scale_bias = (1 << (scale_t::exponent_bits() - 1)) - 1;
-    constexpr int scale_low = (scale_bias - 20) << scale_t::mantissa_bits();
-    constexpr int scale_high = (scale_bias + 20) << scale_t::mantissa_bits();
-    constexpr nk_u8_t lowest_scale = static_cast<nk_u8_t>(scale_low < 1 ? 1 : scale_low);
-    constexpr nk_u8_t highest_scale = static_cast<nk_u8_t>(
-        scale_high > scale_t::finite_max().raw_ ? scale_t::finite_max().raw_ : scale_high);
-    nk_u8_t *const bytes = reinterpret_cast<nk_u8_t *>(row.values_data());
+    constexpr int codes_per_binade = 1 << scale_t::mantissa_bits();
+    constexpr int lowest_scale = max_of(1, (scale_bias - 20) * codes_per_binade);
+    constexpr int highest_scale = min_of(int(scale_t::finite_max().raw_), (scale_bias + 20) * codes_per_binade);
+    typename scalar_type_::ref_t const reference = row.ref();
+    nk_u8_t *const bytes = reinterpret_cast<nk_u8_t *>(reference.elements);
     std::size_t const dimensions = row.size(), code_bytes = block_scaled_code_bytes<scalar_type_>(dimensions);
     for (std::size_t i = 0; i != code_bytes; ++i) {
         nk_u8_t code = static_cast<nk_u8_t>(generator()) & byte_mask;
         // Magnitudes past the finite maximum encode NaN or infinity
-        if constexpr (scalar_type_::has_nan() || scalar_type_::has_infinity())
+        if constexpr (element_t::has_nan() || element_t::has_infinity())
             if ((code & (sign - 1)) > element_t::finite_max().raw_)
                 code = static_cast<nk_u8_t>((code & sign) | element_t::finite_max().raw_);
         bytes[i] = code;
     }
     for (std::size_t i = 0; i != dimensions / scalar_type_::dimensions_per_value(); ++i)
-        bytes[code_bytes + i] = static_cast<nk_u8_t>(lowest_scale + generator.below(highest_scale - lowest_scale + 1));
+        reference.scales[i] = static_cast<nk_u8_t>(lowest_scale + generator.below(highest_scale - lowest_scale + 1));
 }
 
 } // namespace ashvardanian::numkong::test
