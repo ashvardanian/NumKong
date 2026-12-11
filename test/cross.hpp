@@ -772,40 +772,18 @@ void dots_reference(nk::operand_pointer<in_type_> a, nk::operand_pointer<in_type
         }
     }
     else {
-        using element_t = typename in_type_::element_t;
-        using scale_t = typename in_type_::scale_t;
-        constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(in_type_::dtype());
-        auto const dequantize = [format](element_t const *elements, scale_t const *scales, double tensor_scale,
-                                         std::size_t index) noexcept {
-            float element;
-            if constexpr (std::is_same_v<element_t, e2m1x2_t>)
-                element = index & 1 ? elements[index / 2].second() : elements[index / 2].first();
-            else element = static_cast<float>(to_double(elements[index]));
-            return f64_t(double(element) * to_double(scales[index / format.block_size]) * tensor_scale);
-        };
-        double a_tensor_scale = 1.0, b_tensor_scale = 1.0;
-        if constexpr (format.tensor_scale_dtype == nk_f32_k) {
-            if (a->tensor_scale) a_tensor_scale = *a->tensor_scale;
-            if (b->tensor_scale) b_tensor_scale = *b->tensor_scale;
-        }
-        char const *a_bytes = reinterpret_cast<char const *>(a->elements);
-        char const *b_bytes = reinterpret_cast<char const *>(b->elements);
-        char const *a_scales_bytes = reinterpret_cast<char const *>(a->scales);
-        char const *b_scales_bytes = reinterpret_cast<char const *>(b->scales);
-
+        using cref_t = typename in_type_::cref_t;
+        nk::scaled_matrix_view<in_type_> const a_rows {*a, rows, depth, a_stride},
+            b_rows {*b, column_count, depth, b_stride};
         for (std::size_t i = 0; i < rows; i++) {
-            element_t const *a_row = reinterpret_cast<element_t const *>(a_bytes + i * a_stride);
-            scale_t const *a_row_scales = reinterpret_cast<scale_t const *>(a_scales_bytes +
-                                                                            i * (a_stride / format.block_bytes));
+            cref_t const a_row = a_rows.row(i);
             result_type_ *c_row = reinterpret_cast<result_type_ *>(c_bytes + i * c_stride);
             for (std::size_t j = 0; j < column_count; j++) {
-                element_t const *b_row = reinterpret_cast<element_t const *>(b_bytes + j * b_stride);
-                scale_t const *b_row_scales = reinterpret_cast<scale_t const *>(b_scales_bytes +
-                                                                                j * (b_stride / format.block_bytes));
+                cref_t const b_row = b_rows.row(j);
                 result_type_ sum {};
                 for (std::size_t l = 0; l < depth; l++)
-                    sum = fma_reference(dequantize(a_row, a_row_scales, a_tensor_scale, l),
-                                        dequantize(b_row, b_row_scales, b_tensor_scale, l), sum);
+                    sum = fma_reference(f64_t(block_scaled_value_at<in_type_>(a_row, l)),
+                                        f64_t(block_scaled_value_at<in_type_>(b_row, l)), sum);
                 c_row[j] = sum;
             }
         }
@@ -1598,14 +1576,12 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         for (std::size_t index = 0; index < 8; ++index)
             raw_scales[index] = format.scale_dtype == nk_ue8m0_k ? 127 : 0x38;
         raw_scales[0] = format.scale_dtype == nk_ue8m0_k ? 255 : 127;
-        typename cref_of_<scalar_type_>::type a {}, b {};
-        a.elements = reinterpret_cast<decltype(a.elements)>(codes.raw_values_data());
-        b.elements = reinterpret_cast<decltype(b.elements)>(reinterpret_cast<char *>(codes.raw_values_data()) +
-                                                            row_bytes);
-        a.scales = reinterpret_cast<decltype(a.scales)>(raw_scales);
-        b.scales = reinterpret_cast<decltype(b.scales)>(raw_scales + 2);
-        if constexpr (format.tensor_scale_dtype == nk_f32_k)
-            a.tensor_scale = tensor.raw_values_data(), b.tensor_scale = tensor.raw_values_data();
+        typename scalar_type_::cref_t first {};
+        first.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(codes.raw_values_data());
+        first.scales = reinterpret_cast<typename scalar_type_::scale_t::raw_t const *>(raw_scales);
+        if constexpr (format.tensor_scale_dtype == nk_f32_k) first.tensor_scale = tensor.raw_values_data();
+        nk::scaled_matrix_view<scalar_type_> const operands {first, 4, depth, row_bytes};
+        typename scalar_type_::cref_t const a = operands.row(0), b = operands.row(1);
         auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
         auto result = make_vector<result_t>(backend, columns);
         backend.call(pack_fn, &b, columns, depth, row_bytes, packed.raw_values_data(), 0, columns);

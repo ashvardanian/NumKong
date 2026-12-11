@@ -345,17 +345,21 @@ struct vector_view {
         return {{data(), dimensions_ / dimensions_per_value<value_type>()}, status_t::success_k};
     }
 
-    /** The planar row of a block-scaled view, as its kernels read it: the codes from the start,
-     *  the scales right after all of them, and for NVFP4 a null tensor scale, reading as 1. The
-     *  view must be contiguous and hold whole storage units. */
+    /** The planar row of a block-scaled view from @p first_dimension on, as its kernels read it:
+     *  the codes from there, the scales of its blocks from there, all scales sitting after all
+     *  codes, and for NVFP4 a null tensor scale, reading as 1. The view must be contiguous and
+     *  hold whole storage units, and @p first_dimension must start one. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
+    constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept {
         using elements_t = typename block_scaled_type_::element_t::raw_t;
         using scales_t = typename block_scaled_type_::scale_t::raw_t;
-        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_));
+        constexpr std::size_t bits_k = block_scaled_type_::element_bits();
+        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_) &&
+                   fills_whole_values_<block_scaled_type_>(first_dimension));
         typename block_scaled_type_::cref_t row {};
-        row.elements = reinterpret_cast<elements_t const *>(data_);
-        row.scales = reinterpret_cast<scales_t const *>(data_ + dimensions_ * block_scaled_type_::element_bits() / 8);
+        row.elements = reinterpret_cast<elements_t const *>(data_ + first_dimension * bits_k / 8);
+        row.scales = reinterpret_cast<scales_t const *>(data_ + dimensions_ * bits_k / 8) +
+                     first_dimension / block_scaled_type_::dimensions_per_value();
         return row;
     }
 
@@ -493,19 +497,22 @@ struct vector_span {
 
     /** The planar row of a block-scaled span, as @ref vector_view::cref reads it. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
-        return vector_view<value_type>(*this).template cref<block_scaled_type_>();
+    constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept {
+        return vector_view<value_type>(*this).template cref<block_scaled_type_>(first_dimension);
     }
 
     /** The writable twin of @ref vector_view::cref. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::ref_t ref() const noexcept {
+    constexpr typename block_scaled_type_::ref_t ref(std::size_t first_dimension = 0) const noexcept {
         using elements_t = typename block_scaled_type_::element_t::raw_t;
         using scales_t = typename block_scaled_type_::scale_t::raw_t;
-        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_));
+        constexpr std::size_t bits_k = block_scaled_type_::element_bits();
+        nk_assert_(is_contiguous() && fills_whole_values_<block_scaled_type_>(dimensions_) &&
+                   fills_whole_values_<block_scaled_type_>(first_dimension));
         typename block_scaled_type_::ref_t row {};
-        row.elements = reinterpret_cast<elements_t *>(data_);
-        row.scales = reinterpret_cast<scales_t *>(data_ + dimensions_ * block_scaled_type_::element_bits() / 8);
+        row.elements = reinterpret_cast<elements_t *>(data_ + first_dimension * bits_k / 8);
+        row.scales = reinterpret_cast<scales_t *>(data_ + dimensions_ * bits_k / 8) +
+                     first_dimension / block_scaled_type_::dimensions_per_value();
         return row;
     }
 
@@ -946,16 +953,16 @@ struct vector {
     constexpr expected<std::span<value_type const>> values() const noexcept { return view().values(); }
     constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
 
-    /** The planar row of a block-scaled vector, as its kernels read it. */
+    /** The planar row of a block-scaled vector from @p first_dimension on, as kernels read it. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
-        return view().template cref<block_scaled_type_>();
+    constexpr typename block_scaled_type_::cref_t cref(std::size_t first_dimension = 0) const noexcept {
+        return view().template cref<block_scaled_type_>(first_dimension);
     }
 
     /** The writable twin of @ref cref. */
     template <a_block_scaled_dtype block_scaled_type_ = value_type>
-    constexpr typename block_scaled_type_::ref_t ref() noexcept {
-        return span().template ref<block_scaled_type_>();
+    constexpr typename block_scaled_type_::ref_t ref(std::size_t first_dimension = 0) noexcept {
+        return span().template ref<block_scaled_type_>(first_dimension);
     }
 
     /** A reversed view or span. */

@@ -2416,11 +2416,12 @@ struct scaled_matrix_view {
     /** True if empty. */
     constexpr bool empty() const noexcept { return rows_ == 0 || columns_ == 0; }
 
-    /** Row @p i, sharing the tensor scale. */
-    constexpr cref_type row(size_type i) const noexcept {
+    /** Row @p i from @p first_dimension on, a block start, sharing the tensor scale. */
+    constexpr cref_type row(size_type i, size_type first_dimension = 0) const noexcept {
+        nk_assert_(first_dimension % block_size == 0);
         cref_type result = first_;
-        result.elements += i * row_stride_bytes_;
-        result.scales += i * scale_stride_bytes();
+        result.elements += i * row_stride_bytes_ + first_dimension / block_size * block_bytes;
+        result.scales += i * scale_stride_bytes() + first_dimension / block_size;
         return result;
     }
 };

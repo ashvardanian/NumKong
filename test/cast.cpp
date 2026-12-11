@@ -37,6 +37,21 @@ error_stats_t test_block_scaled_composites() {
     stats.expect_true(mxfp8e4m3_vec.size_values() == 4, "mxfp8e4m3_t size_values mismatch");
     stats.expect_true(mxfp8e4m3_vec.size_bytes() == 132, "mxfp8e4m3_t size_bytes mismatch (4 × 33)");
 
+    // A row's planar reference from any block on reads what the kernels' own positioning reads
+    nk_nvfp4_cref_t const nvfp4_row = nvfp4_vec.cref();
+    nk_mxfp4_cref_t const mxfp4_row = mxfp4_vec.cref();
+    for (std::size_t first = 0; first != 112; first += 16) {
+        nk_nvfp4_cref_t const expected = nk_nvfp4_cref_at_(&nvfp4_row, first), positioned = nvfp4_vec.cref(first);
+        stats.expect_true(positioned.elements == expected.elements && positioned.scales == expected.scales &&
+                              nvfp4_vec.ref(first).scales == expected.scales,
+                          "nvfp4_t row positioned off a block start");
+    }
+    for (std::size_t first = 0; first != 128; first += 32) {
+        nk_mxfp4_cref_t const expected = nk_mxfp4_cref_at_(&mxfp4_row, first), positioned = mxfp4_vec.cref(first);
+        stats.expect_true(positioned.elements == expected.elements && positioned.scales == expected.scales,
+                          "mxfp4_t row positioned off a block start");
+    }
+
     // Cast 16 f32s into a planar NVFP4 row at tensor scale 1 and back, bounding the error
     float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
                            6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
@@ -271,7 +286,12 @@ error_stats_t test_scaled_tensor() {
                       "derived tensor_scale differs from reference");
 
     std::size_t const row_element_bytes = nk_block_scaled_elements_size(columns, nvfp4_format); // 32
-    std::size_t const row_scale_bytes = nk_block_scaled_scales_size(columns, nvfp4_format);     // 4
+    nk::scaled_matrix_view<nk::nvfp4_t> const reference {
+        {reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data()),
+         reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data()), &reference_tensor_scale},
+        rows,
+        columns,
+        row_element_bytes};
 
     // Slice one row and materialize it to a dense f32 vector.
     auto restored_row = make_vector<f32_t>(columns);
@@ -279,10 +299,7 @@ error_stats_t test_scaled_tensor() {
     {
         auto reference_row = make_vector<f32_t>(columns);
         nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
-        nk_nvfp4_cref_t const row_reference = {
-            reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + 1 * row_element_bytes),
-            reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + 1 * row_scale_bytes),
-            &tensor_scale};
+        nk_nvfp4_cref_t const row_reference = reference.row(1);
         for (std::size_t c = 0; c < columns; ++c)
             reference_row[c] = f32_t(
                 block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
@@ -305,10 +322,7 @@ error_stats_t test_scaled_tensor() {
         auto reference_tile_row = make_vector<f32_t>(32);
         for (std::size_t r = 0; r < rows; ++r) {
             nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
-            nk_nvfp4_cref_t const row_reference = {
-                reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + r * row_element_bytes),
-                reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + r * row_scale_bytes),
-                &tensor_scale};
+            nk_nvfp4_cref_t const row_reference = reference.row(r);
             for (std::size_t c = 0; c < 32; ++c)
                 reference_tile_row[c] = f32_t(
                     block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
@@ -345,12 +359,7 @@ error_stats_t test_scaled_tensor() {
         auto reference_mid = make_vector<f32_t>(32);
         for (std::size_t r = 0; r < rows; ++r) {
             nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
-            nk_nvfp4_cref_t const row_reference = {
-                reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + r * row_element_bytes +
-                                                      16 / 2), // column 16 → byte 8
-                reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + r * row_scale_bytes +
-                                                     16 / 16), // block 1
-                &tensor_scale};
+            nk_nvfp4_cref_t const row_reference = reference.row(r, 16);
             for (std::size_t c = 0; c < 32; ++c)
                 reference_mid[c] = f32_t(
                     block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));

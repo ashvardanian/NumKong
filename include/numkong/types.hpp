@@ -6310,8 +6310,7 @@ struct operand_pointer_ {
     using type = in_type_ const *;
 };
 
-template <typename in_type_>
-    requires requires { typename in_type_::cref_t; }
+template <a_block_scaled_dtype in_type_>
 struct operand_pointer_<in_type_> {
     using type = typename in_type_::cref_t const *;
 };
