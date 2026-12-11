@@ -46,8 +46,6 @@ template struct nk::tensor_span<nk::bf16_t, 2>;
 
 namespace ashvardanian::numkong::test {
 
-error_stats_t test_format_scalars();
-
 template <typename value_type_>
 error_stats_t test_vector_basics() {
     error_stats_t stats(comparison_family_t::exact_k);
@@ -62,17 +60,7 @@ error_stats_t test_vector_basics() {
     return stats;
 }
 
-error_stats_t test_signed_indexing() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<float>(100);
-    v[50] = 3.14f;
-    stats.expect_true(v[50] == 3.14f, "float operator[] failed");
-    v[-1] = 42.0f;
-    stats.expect_true(v[99] == 42.0f, "float signed indexing failed");
-    return stats;
-}
-
-error_stats_t test_integral_indexing_api() {
+error_stats_t test_vector_indexing() {
     error_stats_t stats(comparison_family_t::exact_k);
     auto v = make_vector<float>(5);
     for (std::size_t i = 0; i < v.size(); ++i) v[i] = static_cast<float>(i + 1);
@@ -101,7 +89,259 @@ error_stats_t test_integral_indexing_api() {
     stats.expect_true(tail.size() == 2, "signed range size mismatch");
     stats.expect_true(tail[0u] == 3.0f, "signed range first element mismatch");
     stats.expect_true(tail[1u] == 4.0f, "signed range last element mismatch");
+    auto wide = make_vector<float>(100);
+    wide[50] = 3.14f;
+    wide[-1] = 42.0f;
+    stats.expect_true(wide[50] == 3.14f && wide[99] == 42.0f, "vector signed indexing failed");
     return stats;
+}
+
+error_stats_t test_move_semantics() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto v1 = make_vector<nk::f32_t>(100);
+    v1[50] = nk::f32_t(42.0f);
+
+    nk::vector<nk::f32_t> v2 = std::move(v1);
+    stats.expect_true(v2.size() == 100, "move ctor size mismatch");
+    stats.expect_true(v2[50] == nk::f32_t(42.0f), "move ctor value mismatch");
+    stats.expect_true(v1.size() == 0, "moved-from vector not empty"); // NOLINT(bugprone-use-after-move)
+
+    nk::vector<nk::f32_t> v3;
+    v3 = std::move(v2);
+    stats.expect_true(v3.size() == 100, "move assign size mismatch");
+    stats.expect_true(v3[50] == nk::f32_t(42.0f), "move assign value mismatch");
+    return stats;
+}
+
+error_stats_t test_swap() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto v1 = make_vector<nk::i8_t>(10);
+    auto v2 = make_vector<nk::i8_t>(20);
+    v1[0] = nk::i8_t(1);
+    v2[0] = nk::i8_t(2);
+
+    swap(v1, v2);
+    stats.expect_true(v1.size() == 20, "swap v1 size mismatch");
+    stats.expect_true(v2.size() == 10, "swap v2 size mismatch");
+    stats.expect_true(v1[0] == nk::i8_t(2), "swap v1 value mismatch");
+    stats.expect_true(v2[0] == nk::i8_t(1), "swap v2 value mismatch");
+    return stats;
+}
+
+error_stats_t test_view_span_rev() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto v = make_vector<float>(5);
+    v[0] = 1.0f;
+    v[1] = 2.0f;
+    v[2] = 3.0f;
+    v[3] = 4.0f;
+    v[4] = 5.0f;
+
+    auto view = v.view();
+    stats.expect_true(view.size() == 5, "view size mismatch");
+    stats.expect_true(view[-1] == 5.0f, "view signed indexing failed");
+
+    auto span = v.span();
+    span[0] = 10.0f;
+    stats.expect_true(v[0] == 10.0f, "span write-through failed");
+
+    auto rev = view.rev();
+    stats.expect_true(rev[0] == 5.0f, "reversed view first element mismatch");
+    stats.expect_true(rev[4] == 10.0f, "reversed view last element mismatch");
+    return stats;
+}
+
+error_stats_t test_range_slicing() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto v = make_vector<float>(5);
+    v[0] = 1.0f;
+    v[1] = 2.0f;
+    v[2] = 3.0f;
+    v[3] = 4.0f;
+    v[4] = 5.0f;
+
+    auto sub = v[nk::range(1, 4)];
+    stats.expect_true(sub.size() == 3, "range slice size mismatch");
+    stats.expect_true(sub[0] == 2.0f, "range slice first element mismatch");
+    stats.expect_true(sub[2] == 4.0f, "range slice last element mismatch");
+    return stats;
+}
+
+error_stats_t test_custom_allocator() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    using custom_alloc_t = nk::aligned_allocator<nk::f32_t, 128>;
+    auto [v, v_status] = nk::vector<nk::f32_t, custom_alloc_t>::zeros(256);
+    stats.expect_true(nk::succeeded(v_status), "custom allocator allocation failed");
+    stats.expect_true(v.size() == 256, "custom allocator size mismatch");
+    v[128] = nk::f32_t(99.0f);
+    stats.expect_true(v[128] == nk::f32_t(99.0f), "custom allocator value mismatch");
+    stats.expect_true(reinterpret_cast<std::size_t>(v.data()) % 128 == 0, "custom allocator alignment mismatch");
+    stats.expect_true(custom_alloc_t().allocate((std::numeric_limits<std::size_t>::max)()) == nullptr,
+                      "allocation size overflow accepted");
+
+    alignas(64) char storage[256];
+    nk_allocator_t policy;
+    stats.expect_true(nk_allocator_init_arena(&policy, storage, sizeof(storage), 64) == nk_success_k,
+                      "arena initialization failed");
+    nk::allocator<float> arena(policy);
+    nk::allocator<char> rebound(arena);
+    stats.expect_true(rebound == arena, "rebind lost allocation context");
+    stats.expect_true(rebound.allocate(sizeof(storage)) == nullptr, "arena accepted oversized allocation");
+    auto *first = rebound.allocate(64);
+    stats.expect_true(first == storage + 64, "failed allocation consumed arena space");
+    auto const saved = policy;
+    stats.expect_true(nk_allocator_init_heap(&policy, 3) == nk_unexpected_dimensions_k &&
+                          policy.allocate == saved.allocate && policy.free == saved.free &&
+                          policy.handle == saved.handle,
+                      "invalid initializer changed allocation policy");
+    rebound.deallocate(first, 64);
+
+    return stats;
+}
+
+/** One packed type's dimensions: storage counts whole values, element reads return the dimension's
+ *  component, @c code reads its raw bits with the first dimension lowest, writes leave neighbours
+ *  alone, and views from a @c std::span count dimensions. */
+template <typename packed_type_>
+error_stats_t test_packed_dimension_access() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    constexpr std::size_t per_value = nk::dimensions_per_value<packed_type_>();
+    constexpr unsigned bits = nk::bits_per_dimension<packed_type_>();
+    using copy_t = nk::dimension_copy<packed_type_>;
+    static_assert(std::is_same_v<copy_t, std::conditional_t<bits == 1, bool, typename packed_type_::component_t>>,
+                  "element reads of packed types return their components, and a bit reads as bool");
+
+    auto v = make_vector<packed_type_>(64);
+    stats.expect_true(v.size() == 64 && v.size_values() == 64 / per_value, "size counts dimensions, values values");
+    stats.expect_true(nk::vector<packed_type_>::zeros(per_value + 1).status == nk::status_t::unexpected_dimensions_k,
+                      "allocated part of a value");
+    stats.expect_true(v.resize(63) == nk::status_t::unexpected_dimensions_k && v.size() == 64,
+                      "resized to part of a value");
+
+    constexpr unsigned pattern = 0xA5, mask = (1u << bits) - 1;
+    *v.raw_values_data() = pattern;
+    for (std::size_t dimension = 0; dimension != per_value; ++dimension)
+        stats.expect_true(v[dimension].code() == ((pattern >> (dimension * bits)) & mask),
+                          "code reads a dimension's bits, the first dimension lowest");
+
+    if constexpr (std::is_assignable_v<nk::dimension_proxy<packed_type_> &, copy_t>) {
+        nk::vector_view<packed_type_> const read = v.view();
+        copy_t const first = read[0];
+        v[per_value] = first;
+        stats.expect_true(read[per_value] == first && v[per_value + 1].code() == 0,
+                          "a write sets its dimension and leaves the next one alone");
+    }
+
+    nk::vector_view<packed_type_> const view = std::span<packed_type_ const>(v.values_data(), v.size_values());
+    nk::tensor_view<packed_type_, 1> const tensor = std::span<packed_type_ const>(v.values_data(), v.size_values());
+    auto const [values, values_status] = tensor.values();
+    stats.expect_true(
+        view.size() == 64 && tensor.extent(0) == 64 && nk::succeeded(values_status) && values.size() == v.size_values(),
+        "views from a std::span count dimensions and give their values back");
+    return stats;
+}
+
+error_stats_t test_packed_tensor_indexing() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto [t4, t4_status] = nk::tensor<nk::u4x2_t>::zeros({2, 4});
+    stats.expect_true(nk::succeeded(t4_status), "packed u4 tensor allocation failed");
+
+    for (int i = 0; i < 8; ++i) t4[i] = i + 1;
+
+    stats.expect_true(int(t4[0]) == 1, "packed flat lookup failed");
+    stats.expect_true(int(t4[-1]) == 8, "packed negative flat lookup failed");
+    stats.expect_true((int(t4[0, 3]) == 4), "packed exact lookup failed");
+    stats.expect_true((int(t4[1, -1]) == 8), "packed negative exact lookup failed");
+
+    auto second_row = t4[1, nk::slice];
+    stats.expect_true(second_row.rank() == 1 && second_row.extent(0) == 4, "packed row slice rank mismatch");
+    stats.expect_true(int(second_row[0]) == 5 && int(second_row[-1]) == 8, "packed row slice values mismatch");
+    second_row[1] = 14;
+    stats.expect_true((int(t4[1, 1]) == 14), "packed row slice write-through failed");
+
+    auto [t1, t1_status] = nk::tensor<nk::u1x8_t>::zeros({2, 8});
+    stats.expect_true(nk::succeeded(t1_status), "packed u1 tensor allocation failed");
+    t1[0] = true;
+    t1[7] = true;
+    t1[11] = true;
+    t1[-1] = true;
+
+    stats.expect_true(bool(t1[0]), "packed bit flat lookup failed");
+    stats.expect_true((bool(t1[0, 7])), "packed bit exact lookup failed");
+    stats.expect_true((bool(t1[1, 3])), "packed bit second-row lookup failed");
+    stats.expect_true(bool(t1[-1]), "packed bit negative flat lookup failed");
+
+    auto bits = t1[1, nk::slice];
+    stats.expect_true(bits.rank() == 1 && bits.extent(0) == 8, "packed bit slice rank mismatch");
+    bits[4] = true;
+    stats.expect_true((bool(t1[1, 4])), "packed bit slice write-through failed");
+    return stats;
+}
+
+error_stats_t test_packed_tensor_fail_closed_views() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto [packed, packed_status] = nk::tensor<nk::i4x2_t>::zeros({2, 4});
+    stats.expect_true(nk::succeeded(packed_status), "packed tensor allocation failed");
+    stats.expect_true(packed.view().transpose().empty(), "packed transpose should fail closed");
+    stats.expect_true((!packed[1, nk::slice].empty()), "packed row slice should remain supported");
+    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed scalar trailing slice should fail closed");
+    return stats;
+}
+
+/** Packed values and their dimension proxies print through @c std::format. */
+error_stats_t test_std_format_packed() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    // Packed type formatters
+    { [[maybe_unused]] auto s = std::format("{}", nk::i4x2_t {}); }
+    { [[maybe_unused]] auto s = std::format("{:x}", nk::u4x2_t {}); }
+    { [[maybe_unused]] auto s = std::format("{}", nk::u1x8_t {}); }
+
+    // Sub-byte ref formatters
+    nk_i4x2_t packed_i = 0x53;
+    nk::dimension_proxy<nk::i4x2_t> iref(&packed_i, 0);
+    stats.expect_true(std::format("{}", iref) == "3", "i4 dimension_proxy default format");
+    stats.expect_true(std::format("{:x}", iref) == "3", "i4 dimension_proxy hex format");
+    stats.expect_true(std::format("{:b}", iref) == "0011", "i4 dimension_proxy binary format");
+    stats.expect_true(std::format("{:#}", iref) == "3 [0x3]", "i4 dimension_proxy annotated format");
+
+    nk_u4x2_t packed_u = 0xA7;
+    nk::dimension_proxy<nk::u4x2_t> uref(&packed_u, 1);
+    stats.expect_true(std::format("{}", uref) == "10", "u4 dimension_proxy default format");
+    stats.expect_true(std::format("{:x}", uref) == "a", "u4 dimension_proxy hex format");
+    stats.expect_true(std::format("{:b}", uref) == "1010", "u4 dimension_proxy binary format");
+
+    nk_u1x8_t packed_b = 0xA0;
+    nk::dimension_proxy<nk::u1x8_t> bref(&packed_b, 7);
+    stats.expect_true(std::format("{}", bref) == "1", "u1 dimension_proxy format");
+    return stats;
+}
+
+/** Vector owners, views and spans, and the packed dimensions they address. */
+void run_vector_cases() {
+    auto const serial = nk_cap_serial_k;
+
+    run_kernel_case("test_vector_basics<float>", test_vector_basics<float>, serial);
+    run_kernel_case("test_vector_basics<double>", test_vector_basics<double>, serial);
+    run_kernel_case("test_vector_basics<nk::f16_t>", test_vector_basics<nk::f16_t>, serial);
+    run_kernel_case("test_vector_basics<nk::bf16_t>", test_vector_basics<nk::bf16_t>, serial);
+    run_kernel_case("test_vector_basics<nk::i8_t>", test_vector_basics<nk::i8_t>, serial);
+    run_kernel_case("test_vector_basics<nk::f32c_t>", test_vector_basics<nk::f32c_t>, serial);
+    run_kernel_case("test_vector_basics<std::complex<double>>", test_vector_basics<std::complex<double>>, serial);
+    run_kernel_case("test_vector_basics<nk::i4x2_t>", test_vector_basics<nk::i4x2_t>, serial);
+    run_kernel_case("test_vector_basics<nk::u1x8_t>", test_vector_basics<nk::u1x8_t>, serial);
+
+    run_kernel_case("test_vector_indexing", test_vector_indexing, serial);
+    run_kernel_case("test_move_semantics", test_move_semantics, serial);
+    run_kernel_case("test_swap", test_swap, serial);
+    run_kernel_case("test_view_span_rev", test_view_span_rev, serial);
+    run_kernel_case("test_range_slicing", test_range_slicing, serial);
+    run_kernel_case("test_custom_allocator", test_custom_allocator, serial);
+
+    run_kernel_case("test_packed_dimension_access<nk::i4x2_t>", test_packed_dimension_access<nk::i4x2_t>, serial);
+    run_kernel_case("test_packed_dimension_access<nk::u4x2_t>", test_packed_dimension_access<nk::u4x2_t>, serial);
+    run_kernel_case("test_packed_dimension_access<nk::u1x8_t>", test_packed_dimension_access<nk::u1x8_t>, serial);
+    run_kernel_case("test_packed_dimension_access<nk::e2m1x2_t>", test_packed_dimension_access<nk::e2m1x2_t>, serial);
+    run_kernel_case("test_std_format_packed", test_std_format_packed, serial);
 }
 
 error_stats_t test_tensor_operator_indexing() {
@@ -203,239 +443,6 @@ error_stats_t test_tensor_iteration() {
         matched += std::memcmp(&value, &looked_up, sizeof(value)) == 0;
     }
     stats.expect_true(matched == half.numel(), "tensor iteration differs from its lookup");
-    return stats;
-}
-
-error_stats_t test_packed_tensor_operator_indexing() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto [t4, t4_status] = nk::tensor<nk::u4x2_t>::zeros({2, 4});
-    stats.expect_true(nk::succeeded(t4_status), "packed u4 tensor allocation failed");
-
-    for (int i = 0; i < 8; ++i) t4[i] = i + 1;
-
-    stats.expect_true(int(t4[0]) == 1, "packed flat lookup failed");
-    stats.expect_true(int(t4[-1]) == 8, "packed negative flat lookup failed");
-    stats.expect_true((int(t4[0, 3]) == 4), "packed exact lookup failed");
-    stats.expect_true((int(t4[1, -1]) == 8), "packed negative exact lookup failed");
-
-    auto second_row = t4[1, nk::slice];
-    stats.expect_true(second_row.rank() == 1 && second_row.extent(0) == 4, "packed row slice rank mismatch");
-    stats.expect_true(int(second_row[0]) == 5 && int(second_row[-1]) == 8, "packed row slice values mismatch");
-    second_row[1] = 14;
-    stats.expect_true((int(t4[1, 1]) == 14), "packed row slice write-through failed");
-
-    auto [t1, t1_status] = nk::tensor<nk::u1x8_t>::zeros({2, 8});
-    stats.expect_true(nk::succeeded(t1_status), "packed u1 tensor allocation failed");
-    t1[0] = true;
-    t1[7] = true;
-    t1[11] = true;
-    t1[-1] = true;
-
-    stats.expect_true(bool(t1[0]), "packed bit flat lookup failed");
-    stats.expect_true((bool(t1[0, 7])), "packed bit exact lookup failed");
-    stats.expect_true((bool(t1[1, 3])), "packed bit second-row lookup failed");
-    stats.expect_true(bool(t1[-1]), "packed bit negative flat lookup failed");
-
-    auto bits = t1[1, nk::slice];
-    stats.expect_true(bits.rank() == 1 && bits.extent(0) == 8, "packed bit slice rank mismatch");
-    bits[4] = true;
-    stats.expect_true((bool(t1[1, 4])), "packed bit slice write-through failed");
-    return stats;
-}
-
-error_stats_t test_move_semantics() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v1 = make_vector<nk::f32_t>(100);
-    v1[50] = nk::f32_t(42.0f);
-
-    nk::vector<nk::f32_t> v2 = std::move(v1);
-    stats.expect_true(v2.size() == 100, "move ctor size mismatch");
-    stats.expect_true(v2[50] == nk::f32_t(42.0f), "move ctor value mismatch");
-    stats.expect_true(v1.size() == 0, "moved-from vector not empty"); // NOLINT(bugprone-use-after-move)
-
-    nk::vector<nk::f32_t> v3;
-    v3 = std::move(v2);
-    stats.expect_true(v3.size() == 100, "move assign size mismatch");
-    stats.expect_true(v3[50] == nk::f32_t(42.0f), "move assign value mismatch");
-    return stats;
-}
-
-error_stats_t test_swap() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v1 = make_vector<nk::i8_t>(10);
-    auto v2 = make_vector<nk::i8_t>(20);
-    v1[0] = nk::i8_t(1);
-    v2[0] = nk::i8_t(2);
-
-    swap(v1, v2);
-    stats.expect_true(v1.size() == 20, "swap v1 size mismatch");
-    stats.expect_true(v2.size() == 10, "swap v2 size mismatch");
-    stats.expect_true(v1[0] == nk::i8_t(2), "swap v1 value mismatch");
-    stats.expect_true(v2[0] == nk::i8_t(1), "swap v2 value mismatch");
-    return stats;
-}
-
-error_stats_t test_view_span_rev() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<float>(5);
-    v[0] = 1.0f;
-    v[1] = 2.0f;
-    v[2] = 3.0f;
-    v[3] = 4.0f;
-    v[4] = 5.0f;
-
-    auto view = v.view();
-    stats.expect_true(view.size() == 5, "view size mismatch");
-    stats.expect_true(view[-1] == 5.0f, "view signed indexing failed");
-
-    auto span = v.span();
-    span[0] = 10.0f;
-    stats.expect_true(v[0] == 10.0f, "span write-through failed");
-
-    auto rev = view.rev();
-    stats.expect_true(rev[0] == 5.0f, "reversed view first element mismatch");
-    stats.expect_true(rev[4] == 10.0f, "reversed view last element mismatch");
-    return stats;
-}
-
-error_stats_t test_range_slicing() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<float>(5);
-    v[0] = 1.0f;
-    v[1] = 2.0f;
-    v[2] = 3.0f;
-    v[3] = 4.0f;
-    v[4] = 5.0f;
-
-    auto sub = v[nk::range(1, 4)];
-    stats.expect_true(sub.size() == 3, "range slice size mismatch");
-    stats.expect_true(sub[0] == 2.0f, "range slice first element mismatch");
-    stats.expect_true(sub[2] == 4.0f, "range slice last element mismatch");
-    return stats;
-}
-
-error_stats_t test_sub_byte_i4x2() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<nk::i4x2_t>(100);
-    stats.expect_true(v.size() == 100, "i4x2_t size mismatch");
-    stats.expect_true(v.size_values() == 50, "i4x2_t size_values mismatch (should be dims/2)");
-
-    v[0] = 5, v[1] = -3;
-    stats.expect_true(v[0] == 5, "i4x2_t dim 0 mismatch");
-    stats.expect_true(v[1] == -3, "i4x2_t dim 1 mismatch");
-
-    stats.expect_true(nk::vector<nk::i4x2_t>::zeros(7).status == nk::status_t::unexpected_dimensions_k,
-                      "i4x2_t allocated half a byte");
-    stats.expect_true(v.resize(99) == nk::status_t::unexpected_dimensions_k && v.size() == 100,
-                      "i4x2_t resized to half a byte");
-    return stats;
-}
-
-error_stats_t test_sub_byte_u1x8() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<nk::u1x8_t>(64);
-    stats.expect_true(v.size() == 64, "u1x8_t size mismatch");
-    stats.expect_true(v.size_values() == 8, "u1x8_t size_values mismatch (should be dims/8)");
-
-    v[0] = true, v[1] = false, v[7] = true;
-    stats.expect_true(v[0] == true, "u1x8_t dim 0 mismatch");
-    stats.expect_true(v[1] == false, "u1x8_t dim 1 mismatch");
-    stats.expect_true(v[7] == true, "u1x8_t dim 7 mismatch");
-    nk::vector_view<nk::u1x8_t> const bits = std::span<nk::u1x8_t>(v.values_data(), v.size_values());
-    stats.expect_true(bits.size() == 64 && bits[7] == true, "u1x8_t view from a span must count dimensions");
-    nk::tensor_view<nk::u1x8_t, 1> const bit_tensor = std::span<nk::u1x8_t const>(v.values_data(), v.size_values());
-    auto const [bit_values, bit_values_status] = bit_tensor.values();
-    stats.expect_true(bit_tensor.extent(0) == 64 && nk::succeeded(bit_values_status) && bit_values.size() == 8,
-                      "u1x8_t tensor from a span must count dimensions and give its values back");
-    return stats;
-}
-
-error_stats_t test_sub_byte_e2m1x2() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    // A packed reference reads its component, and an E2M1 one keeps its code through code()
-    static_assert(std::is_same_v<nk::dimension_copy<nk::u1x8_t>, bool> &&
-                      std::is_same_v<nk::dimension_copy<nk::i4x2_t>, nk::i8_t> &&
-                      std::is_same_v<nk::dimension_copy<nk::u4x2_t>, nk::u8_t> &&
-                      std::is_same_v<nk::dimension_copy<nk::e2m1x2_t>, nk::f32_t>,
-                  "element reads of packed types return their components");
-    nk::e2m1x2_t negative_zero {nk::e2m1x2_t::raw_t(0x78)};
-    nk::dimension_proxy<nk::e2m1x2_t> const zero_ref(&negative_zero.raw_, 0), six_ref(&negative_zero.raw_, 1);
-    stats.expect_true(std::signbit(zero_ref.get().raw()) && zero_ref.get().raw() == 0.0f && zero_ref.code() == 0x8 &&
-                          six_ref.get().raw() == 6.0f && six_ref.code() == 0x7,
-                      "an E2M1 reference decodes -0 and 6 and keeps their codes");
-    return stats;
-}
-
-error_stats_t test_block_scaled_composites() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    // NVFP4: 9 bytes per 16 dims, 56 code bytes then 7 scales, for 112 logical dims.
-    auto nvfp4_vec = make_vector<nk::nvfp4_t>(112);
-    stats.expect_true(nvfp4_vec.size() == 112, "nvfp4_t size mismatch");
-    stats.expect_true(nvfp4_vec.size_values() == 7, "nvfp4_t size_values mismatch (112/16)");
-    stats.expect_true(nvfp4_vec.size_bytes() == 63, "nvfp4_t size_bytes mismatch (7 × 9)");
-
-    // MXFP4: 17 bytes per block × 4 blocks for 128 logical dims.
-    auto mxfp4_vec = make_vector<nk::mxfp4_t>(128);
-    stats.expect_true(mxfp4_vec.size() == 128, "mxfp4_t size mismatch");
-    stats.expect_true(mxfp4_vec.size_values() == 4, "mxfp4_t size_values mismatch (128/32)");
-    stats.expect_true(mxfp4_vec.size_bytes() == 68, "mxfp4_t size_bytes mismatch (4 × 17)");
-
-    // MXFP8 E4M3: 33 bytes per block × 4 blocks for 128 logical dims.
-    auto mxfp8e4m3_vec = make_vector<nk::mxfp8e4m3_t>(128);
-    stats.expect_true(mxfp8e4m3_vec.size() == 128, "mxfp8e4m3_t size mismatch");
-    stats.expect_true(mxfp8e4m3_vec.size_values() == 4, "mxfp8e4m3_t size_values mismatch");
-    stats.expect_true(mxfp8e4m3_vec.size_bytes() == 132, "mxfp8e4m3_t size_bytes mismatch (4 × 33)");
-
-    // Cast 16 f32s into a planar NVFP4 row at tensor scale 1 and back, bounding the error
-    float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
-                           6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
-    nk::vector<nk::nvfp4_t> row = make_vector<nk::nvfp4_t>(16);
-    nk_nvfp4_ref_t row_ref = row.ref();
-    nk_nvfp4_cref_t const row_cref = row.cref();
-    float decoded[16];
-    nk_capability_t const capabilities = nk::default_capabilities();
-    if (!stats.expect_status(nk_cast_best(src, nk_f32_k, &row_ref, nk_nvfp4_k, 16, capabilities, nullptr)) ||
-        !stats.expect_status(nk_cast_best(&row_cref, nk_nvfp4_k, decoded, nk_f32_k, 16, capabilities, nullptr)))
-        return stats;
-    for (unsigned i = 0; i < 16; ++i)
-        stats.expect_true(std::fabs(decoded[i] - src[i]) <= 1.67f,
-                          "nvfp4_t round-trip error exceeds quantisation bound");
-    return stats;
-}
-
-error_stats_t test_block_scaled_references() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
-                           6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
-
-    // A block-scaled reference reads its element under the block scale, as the block decoder does
-    auto const check_references = [&]<typename block_type_>(std::type_identity<block_type_>) {
-        float values[32], expected[32];
-        for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i) values[i] = src[i % 16] * float(i % 3 + 1);
-        block_type_ block;
-        if constexpr (std::is_same_v<block_type_, nk::nvfp4_t>)
-            block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, expected, 1.0f);
-        else block = nk::encode_from<block_type_>(values), nk::decode_to(block, expected);
-        for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i)
-            stats.expect_true(nk::dimension_proxy<block_type_>(&block.raw_, i).get().raw() == expected[i],
-                              "a block-scaled reference reads its decoded element");
-    };
-    check_references(std::type_identity<nk::nvfp4_t> {}), check_references(std::type_identity<nk::mxfp4_t> {});
-    check_references(std::type_identity<nk::mxfp6e2m3_t> {}), check_references(std::type_identity<nk::mxfp6e3m2_t> {});
-    check_references(std::type_identity<nk::mxfp8e4m3_t> {}), check_references(std::type_identity<nk::mxfp8e5m2_t> {});
-    check_references(std::type_identity<nk::mxint8_t> {});
-
-    // Scales at both ends of UE8M0 and the non-finite E5M2 codes, which no encoded block holds
-    nk::mxfp8e5m2_t extremes;
-    extremes.raw_.scale_ = 0xFE, extremes.raw_.elements_[0] = 0x38, extremes.raw_.elements_[1] = 0xFC;
-    extremes.raw_.elements_[2] = 0x7E;
-    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p126f &&
-                          nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 1).get().raw() == -INFINITY &&
-                          std::isnan(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 2).get().raw()),
-                      "an E5M2 reference keeps its largest scale, infinity and NaN");
-    extremes.raw_.scale_ = 0x01;
-    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p-127f,
-                      "an E5M2 reference scales into F32 subnormals exactly");
     return stats;
 }
 
@@ -634,209 +641,6 @@ error_stats_t test_scaled_tensor() {
     return stats;
 }
 
-/**
- *  @brief Per-format bidirectional round-trip checks, one block, covering three regimes:
- *
- *  - B exactly-representable: a block of powers of two — amax = 2 is a power of two, no scale clip
- *    — must round-trip bit-exactly through UE8M0 formats; NVFP4's two-level f32 × UE4M3 scale only
- *    reaches it within the element resolution, so that case asserts the same relative bound as C.
- *  - C narrow range [1, 1.5): every value's mantissa is below each element format's max mantissa,
- *    so nothing clips and the relative error is bounded by the element resolution
- *    @p narrow_relative_bound.
- *  - D idempotence: re-quantizing an already-quantized block is a fixed point, bit-stable.
- */
-template <typename format_>
-error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
-    error_stats_t stats(comparison_family_t::exact_k);
-    using nk::f32_t;
-    constexpr std::size_t block = format_::dimensions_per_value();
-    auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
-
-    auto encode_decode = [&stats](float const *input_values) {
-        auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {1}, block});
-        stats.expect_true(nk::succeeded(input_status), "input allocation failed");
-        auto writable = input.span();
-        for (std::size_t i = 0; i < block; ++i) writable[0, i] = f32_t(input_values[i]);
-        auto [quantized, quantized_status] = nk::scaled_tensor<format_>::uninitialized({std::size_t {1}, block});
-        stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
-        stats.expect_status(nk::cast(input.view(), quantized.span()));
-        auto restored = make_vector<f32_t>(block);
-        stats.expect_status(nk::cast<format_>(quantized.row(0), restored.span()));
-        return restored;
-    };
-
-    // B — powers of two: amax = 2.0 is a power of two so the scale is exact and nothing clips.
-    {
-        float values[32];
-        for (std::size_t i = 0; i < block; ++i) values[i] = (i % 2 == 0) ? 2.0f : 1.0f;
-        auto restored = encode_decode(values);
-        for (std::size_t i = 0; i < block; ++i) {
-            if constexpr (format_::has_tensor_scale())
-                stats.expect_true(
-                    abs_diff(restored.raw_values_data()[i], values[i]) <= narrow_relative_bound * values[i],
-                    "NVFP4 power-of-two round-trip outside element resolution");
-            else
-                stats.expect_true(restored.raw_values_data()[i] == values[i],
-                                  "UE8M0 power-of-two round-trip is not bit-exact");
-        }
-    }
-    // C — narrow range [1, 1.5): no clipping, relative error bounded by element resolution.
-    {
-        float values[32];
-        for (std::size_t i = 0; i < block; ++i) values[i] = 1.0f + 0.5f * (static_cast<float>(i % 4) / 4.0f);
-        auto restored = encode_decode(values);
-        float max_relative_error = 0.0f;
-        for (std::size_t i = 0; i < block; ++i) {
-            float relative = abs_diff(restored.raw_values_data()[i], values[i]) / values[i];
-            if (relative > max_relative_error) max_relative_error = relative;
-        }
-        stats.expect_true(max_relative_error <= narrow_relative_bound,
-                          "narrow-range round-trip exceeds element resolution");
-    }
-    // D — idempotence: a second round-trip reproduces the first bit-for-bit.
-    {
-        float values[32];
-        for (std::size_t i = 0; i < block; ++i)
-            values[i] = static_cast<float>(static_cast<int>((i * 5) % 19) - 9) * 0.3f;
-        auto first = encode_decode(values);
-        auto second = encode_decode(first.raw_values_data());
-        for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(second.raw_values_data()[i] == first.raw_values_data()[i],
-                              "round-trip is not idempotent");
-    }
-    return stats;
-}
-
-/** Degenerate-input handling: all-zero blocks decode to zero; a NaN poisons only its block. */
-error_stats_t test_scaled_tensor_degenerate() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    using nk::f32_t;
-    auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
-    constexpr std::size_t block = 32; // MXFP8 block size
-    // All-zero block → zero scale → all-zero decode (no division-by-zero, no NaN).
-    {
-        auto [input, input_status] = nk::tensor<f32_t>::zeros({std::size_t {1}, block});
-        auto [quantized,
-              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {1}, block});
-        stats.expect_true(nk::succeeded(input_status) && nk::succeeded(quantized_status), "allocation failed");
-        stats.expect_status(nk::cast(input.view(), quantized.span()));
-        auto restored = make_vector<f32_t>(block);
-        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.row(0), restored.span()));
-        for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(restored.raw_values_data()[i] == 0.0f, "all-zero block did not decode to zero");
-    }
-    // A NaN in one block sets that block's scale to the NaN sentinel; a clean block is unaffected.
-    {
-        auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(input_status), "input allocation failed");
-        auto writable = input.span();
-        float const quiet_nan = std::numeric_limits<float>::quiet_NaN();
-        for (std::size_t i = 0; i < block; ++i) {
-            writable[0, i] = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
-            writable[1, i] = f32_t(1.5f);                      // row 1 clean
-        }
-        auto [quantized,
-              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
-        stats.expect_status(nk::cast(input.view(), quantized.span()));
-        auto [restored, restored_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
-        stats.expect_true(nk::succeeded(restored_status), "restored allocation failed");
-        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.view(), restored.span()));
-        auto const *clean_row = reinterpret_cast<float const *>(restored.data()) + block;
-        for (std::size_t i = 0; i < block; ++i)
-            stats.expect_true(abs_diff(clean_row[i], 1.5f) <= 0.1f, "clean block corrupted by a NaN in another block");
-    }
-    return stats;
-}
-
-error_stats_t test_custom_allocator() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    using custom_alloc_t = nk::aligned_allocator<nk::f32_t, 128>;
-    auto [v, v_status] = nk::vector<nk::f32_t, custom_alloc_t>::zeros(256);
-    stats.expect_true(nk::succeeded(v_status), "custom allocator allocation failed");
-    stats.expect_true(v.size() == 256, "custom allocator size mismatch");
-    v[128] = nk::f32_t(99.0f);
-    stats.expect_true(v[128] == nk::f32_t(99.0f), "custom allocator value mismatch");
-    stats.expect_true(reinterpret_cast<std::size_t>(v.data()) % 128 == 0, "custom allocator alignment mismatch");
-    stats.expect_true(custom_alloc_t().allocate((std::numeric_limits<std::size_t>::max)()) == nullptr,
-                      "allocation size overflow accepted");
-
-    alignas(64) char storage[256];
-    nk_allocator_t policy;
-    stats.expect_true(nk_allocator_init_arena(&policy, storage, sizeof(storage), 64) == nk_success_k,
-                      "arena initialization failed");
-    nk::allocator<float> arena(policy);
-    nk::allocator<char> rebound(arena);
-    stats.expect_true(rebound == arena, "rebind lost allocation context");
-    stats.expect_true(rebound.allocate(sizeof(storage)) == nullptr, "arena accepted oversized allocation");
-    auto *first = rebound.allocate(64);
-    stats.expect_true(first == storage + 64, "failed allocation consumed arena space");
-    auto const saved = policy;
-    stats.expect_true(nk_allocator_init_heap(&policy, 3) == nk_unexpected_dimensions_k &&
-                          policy.allocate == saved.allocate && policy.free == saved.free &&
-                          policy.handle == saved.handle,
-                      "invalid initializer changed allocation policy");
-    rebound.deallocate(first, 64);
-
-    return stats;
-}
-
-/** Lanes along a leading axis of a sub-byte tensor hold one value per row, which no kernel strides
- *  over, so they answer @c misaligned_k, while the innermost axis reduces each contiguous row. */
-template <typename value_type_, std::size_t rank_, std::size_t rows_, std::size_t cols_>
-void test_sub_byte_tensor_axis_reduction_case(error_stats_t &stats,
-                                              std::array<std::array<int, cols_>, rows_> const &rows) {
-    using tensor_t = nk::tensor<value_type_>;
-    using sum_t = typename value_type_::reduce_moments_sum_t;
-    using sumsq_t = typename value_type_::reduce_moments_sumsq_t;
-    using minmax_t = typename value_type_::reduce_minmax_value_t;
-    static_assert(rows_ == (std::size_t(1) << (rank_ - 1)),
-                  "the extents below are all 2, so the leading axes hold 2^(rank - 1) rows");
-
-    std::array<std::size_t, rank_> extents;
-    extents.fill(2);
-    extents[rank_ - 1] = cols_;
-    auto [t, t_status] = tensor_t::zeros(extents.data(), rank_);
-    if (!stats.expect_status(t_status)) return;
-    auto values = t.span().flatten().as_vector();
-    for (std::size_t row = 0; row < rows_; ++row)
-        for (std::size_t i = 0; i < cols_; ++i) values[row * cols_ + i] = rows[row][i];
-
-    for (std::size_t axis = 0; axis + 1 < rank_; ++axis) {
-        stats.expect_true(nk::sum<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
-                          "leading-axis sum must refuse");
-        stats.expect_true(nk::moments<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
-                          "leading-axis moments must refuse");
-        stats.expect_true(nk::minmax<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
-                          "leading-axis minmax must refuse");
-    }
-
-    auto [sums, sums_status] = nk::sum<value_type_>(t.view(), rank_ - 1);
-    auto [moments, moments_status] = nk::moments<value_type_>(t.view(), rank_ - 1);
-    auto [minmax, minmax_status] = nk::minmax<value_type_>(t.view(), rank_ - 1);
-    if (!stats.expect_status(sums_status) || !stats.expect_status(moments_status) ||
-        !stats.expect_status(minmax_status))
-        return;
-    auto sum_values = sums.view().flatten().as_vector();
-    auto moment_sums = moments.sum.view().flatten().as_vector();
-    auto moment_sumsqs = moments.sumsq.view().flatten().as_vector();
-    auto min_values = minmax.min_value.view().flatten().as_vector();
-    auto max_values = minmax.max_value.view().flatten().as_vector();
-    if (!stats.expect_true(sum_values.size() == rows_ && moment_sumsqs.size() == rows_ && min_values.size() == rows_,
-                           "innermost-axis reduction must keep one value per row"))
-        return;
-    for (std::size_t row = 0; row < rows_; ++row) {
-        int sum = 0, sumsq = 0, min = rows[row][0], max = rows[row][0];
-        for (int value : rows[row])
-            sum += value, sumsq += value * value, min = nk::min_of(min, value), max = nk::max_of(max, value);
-        stats.expect_true(sum_values[row] == sum_t(sum) && moment_sums[row] == sum_t(sum),
-                          "innermost-axis sum mismatch");
-        stats.expect_true(moment_sumsqs[row] == sumsq_t(sumsq), "innermost-axis sumsq mismatch");
-        stats.expect_true(min_values[row] == minmax_t(min) && max_values[row] == minmax_t(max),
-                          "innermost-axis minmax mismatch");
-    }
-}
-
 template <typename tensor_type_, typename expected_type_>
 void assert_scalar_tensor_equals(error_stats_t &stats, tensor_type_ const &tensor, expected_type_ expected) {
     auto flat = tensor.view().flatten();
@@ -850,27 +654,6 @@ void assert_scalar_tensor_equals(error_stats_t &stats, tensor_type_ const &tenso
 template <typename value_type_>
 void expect_nonempty(error_stats_t &stats, nk::expected<value_type_> const &result, char const *what) {
     stats.expect_true(nk::succeeded(result.status) && !result.value.empty(), what);
-}
-
-error_stats_t test_sub_byte_tensor_axis_reductions() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    test_sub_byte_tensor_axis_reduction_case<nk::i4x2_t, 2, 2, 4>(stats, {{{1, -2, 7, -8}, {-3, 4, -5, 6}}});
-    test_sub_byte_tensor_axis_reduction_case<nk::u4x2_t, 2, 2, 4>(stats, {{{1, 15, 3, 8}, {14, 2, 9, 7}}});
-    test_sub_byte_tensor_axis_reduction_case<nk::u1x8_t, 2, 2, 8>(
-        stats, {{{1, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 0, 1, 0, 0, 1}}});
-    return stats;
-}
-
-error_stats_t test_sub_byte_tensor_rank3_axis_reductions() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    test_sub_byte_tensor_axis_reduction_case<nk::i4x2_t, 3, 4, 4>(
-        stats, {{{1, -2, 3, -4}, {5, -6, 7, -8}, {-1, 2, -3, 4}, {-5, 6, -7, 7}}});
-    test_sub_byte_tensor_axis_reduction_case<nk::u4x2_t, 3, 4, 4>(
-        stats, {{{1, 2, 3, 4}, {5, 6, 7, 8}, {14, 13, 12, 11}, {10, 9, 8, 7}}});
-    test_sub_byte_tensor_axis_reduction_case<nk::u1x8_t, 3, 4, 8>(
-        stats,
-        {{{1, 0, 1, 0, 1, 0, 1, 0}, {0, 1, 0, 1, 0, 1, 0, 1}, {1, 1, 0, 0, 1, 1, 0, 0}, {0, 0, 1, 1, 0, 0, 1, 1}}});
-    return stats;
 }
 
 error_stats_t test_rank1_negative_stride_reductions() {
@@ -932,101 +715,6 @@ error_stats_t test_rank1_axis_reductions() {
     return stats;
 }
 
-error_stats_t test_packed_tensor_fail_closed_views() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto [packed, packed_status] = nk::tensor<nk::i4x2_t>::zeros({2, 4});
-    stats.expect_true(nk::succeeded(packed_status), "packed tensor allocation failed");
-    stats.expect_true(packed.view().transpose().empty(), "packed transpose should fail closed");
-    stats.expect_true((!packed[1, nk::slice].empty()), "packed row slice should remain supported");
-    stats.expect_true((packed[1, 2, nk::slice].empty()), "packed scalar trailing slice should fail closed");
-    return stats;
-}
-
-/** Smoke-test for the vector-shaped reduction wrappers @c nk::moments, @c minmax, @c sum, and more,
- *  exercising every accessor variant on a small random vector. Numerical accuracy of the underlying
- *  kernels is validated by @c test_reduce_moments and @c test_reduce_minmax above. */
-template <typename value_type_>
-error_stats_t test_vector_reductions_for_type() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<value_type_>(32);
-    split_mix_generator_t generator(case_stream_key());
-    fill_random(generator, v);
-    auto view = nk::vector_view<value_type_>(v.values_data(), static_cast<std::size_t>(v.size()));
-
-    auto [mm, minmax_status] = nk::minmax(view);
-    auto [minimum, min_status] = (nk::min)(view);
-    auto [maximum, max_status] = (nk::max)(view);
-    auto [minimum_index, argmin_status] = nk::argmin(view);
-    auto [maximum_index, argmax_status] = nk::argmax(view);
-    auto [sum, sum_status] = nk::sum(view);
-    auto [moments, moments_status] = nk::moments(view);
-    for (nk::status_t status :
-         {minmax_status, min_status, max_status, argmin_status, argmax_status, sum_status, moments_status})
-        stats.expect_status(status);
-    stats.expect_true(!sorts_before_reference(mm.max_value, mm.min_value), "minmax inverted");
-    stats.expect_true(mm.min_index < v.size(), "argmin out of range");
-    stats.expect_true(mm.max_index < v.size(), "argmax out of range");
-    stats.expect_true(to_double(minimum) == to_double(mm.min_value), "min disagrees with minmax");
-    stats.expect_true(to_double(maximum) == to_double(mm.max_value), "max disagrees with minmax");
-    stats.expect_true(minimum_index == mm.min_index, "argmin disagrees with minmax");
-    stats.expect_true(maximum_index == mm.max_index, "argmax disagrees with minmax");
-    stats.expect_true(sum == moments.sum, "sum disagrees with moments");
-    return stats;
-}
-
-void run_vector_cases() {
-    auto const serial = nk_cap_serial_k;
-
-    run_kernel_case("test_vector_basics<float>", test_vector_basics<float>, serial);
-    run_kernel_case("test_vector_basics<double>", test_vector_basics<double>, serial);
-    run_kernel_case("test_vector_basics<nk::f16_t>", test_vector_basics<nk::f16_t>, serial);
-    run_kernel_case("test_vector_basics<nk::bf16_t>", test_vector_basics<nk::bf16_t>, serial);
-    run_kernel_case("test_vector_basics<nk::i8_t>", test_vector_basics<nk::i8_t>, serial);
-    run_kernel_case("test_vector_basics<nk::f32c_t>", test_vector_basics<nk::f32c_t>, serial);
-    run_kernel_case("test_vector_basics<std::complex<double>>", test_vector_basics<std::complex<double>>, serial);
-    run_kernel_case("test_vector_basics<nk::i4x2_t>", test_vector_basics<nk::i4x2_t>, serial);
-    run_kernel_case("test_vector_basics<nk::u1x8_t>", test_vector_basics<nk::u1x8_t>, serial);
-
-    run_kernel_case("test_vector_reductions_for_type<nk::f32_t>", test_vector_reductions_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_vector_reductions_for_type<nk::f64_t>", test_vector_reductions_for_type<nk::f64_t>, serial);
-    run_kernel_case("test_vector_reductions_for_type<nk::f16_t>", test_vector_reductions_for_type<nk::f16_t>, serial);
-    run_kernel_case("test_vector_reductions_for_type<nk::bf16_t>", test_vector_reductions_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_vector_reductions_for_type<nk::i8_t>", test_vector_reductions_for_type<nk::i8_t>, serial);
-    run_kernel_case("test_vector_reductions_for_type<nk::u8_t>", test_vector_reductions_for_type<nk::u8_t>, serial);
-
-    run_kernel_case("test_signed_indexing", test_signed_indexing, serial);
-    run_kernel_case("test_integral_indexing_api", test_integral_indexing_api, serial);
-    run_kernel_case("test_move_semantics", test_move_semantics, serial);
-    run_kernel_case("test_swap", test_swap, serial);
-    run_kernel_case("test_view_span_rev", test_view_span_rev, serial);
-    run_kernel_case("test_range_slicing", test_range_slicing, serial);
-    run_kernel_case("test_sub_byte_i4x2", test_sub_byte_i4x2, serial);
-    run_kernel_case("test_sub_byte_u1x8", test_sub_byte_u1x8, serial);
-    run_kernel_case("test_sub_byte_e2m1x2", test_sub_byte_e2m1x2, serial);
-    run_kernel_case("test_block_scaled_composites", test_block_scaled_composites, serial);
-    run_kernel_case("test_block_scaled_references", test_block_scaled_references, serial);
-    run_kernel_case("test_scaled_tensor", test_scaled_tensor, serial);
-
-    // Per-element resolution = 2^-mantissa_bits (E2M1:1, E3M2/E5M2:2, E2M3/E4M3:3 mantissa bits);
-    // MXINT8 resolves to ~1/64 over the narrow band.
-    run_kernel_case("test_scaled_roundtrip<nk::nvfp4_t>(0.5f)", test_scaled_roundtrip<nk::nvfp4_t>, serial, 0.5f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxfp4_t>(0.5f)", test_scaled_roundtrip<nk::mxfp4_t>, serial, 0.5f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxfp6e2m3_t>(0.125f)", test_scaled_roundtrip<nk::mxfp6e2m3_t>, serial,
-                    0.125f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxfp6e3m2_t>(0.25f)", test_scaled_roundtrip<nk::mxfp6e3m2_t>, serial,
-                    0.25f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxfp8e4m3_t>(0.125f)", test_scaled_roundtrip<nk::mxfp8e4m3_t>, serial,
-                    0.125f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxfp8e5m2_t>(0.25f)", test_scaled_roundtrip<nk::mxfp8e5m2_t>, serial,
-                    0.25f);
-    run_kernel_case("test_scaled_roundtrip<nk::mxint8_t>(0.05f)", test_scaled_roundtrip<nk::mxint8_t>, serial, 0.05f);
-    run_kernel_case("test_scaled_tensor_degenerate", test_scaled_tensor_degenerate, serial);
-
-    run_kernel_case("test_custom_allocator", test_custom_allocator, serial);
-
-    run_kernel_case("test_format_scalars", test_format_scalars, serial);
-}
-
 /**
  *  @brief Explicit template instantiation test for all tensor-level operations.
  *
@@ -1034,7 +722,7 @@ void run_vector_cases() {
  *  mismatches, missing type traits, and implicit conversion errors that syntax-only checks miss.
  */
 template <typename value_type_>
-error_stats_t test_tensor_ops_for_type() {
+error_stats_t test_tensor_ops() {
     error_stats_t stats(comparison_family_t::exact_k);
     using tensor_t = nk::tensor<value_type_>;
 
@@ -1130,7 +818,7 @@ error_stats_t test_tensor_ops_for_type() {
 }
 
 template <typename value_type_>
-error_stats_t test_tensor_symmetric_for_type() {
+error_stats_t test_tensor_symmetric() {
     error_stats_t stats(comparison_family_t::exact_k);
     using tensor_t = nk::tensor<value_type_>;
     auto [a, a_status] = tensor_t::zeros({4, 8});
@@ -1144,7 +832,7 @@ error_stats_t test_tensor_symmetric_for_type() {
 }
 
 template <typename value_type_>
-error_stats_t test_tensor_packed_for_type() {
+error_stats_t test_tensor_packed() {
     error_stats_t stats(comparison_family_t::exact_k);
     using tensor_t = nk::tensor<value_type_>;
     auto [a, a_status] = tensor_t::zeros({4, 8});
@@ -1163,7 +851,7 @@ error_stats_t test_tensor_packed_for_type() {
 }
 
 template <typename value_type_>
-error_stats_t test_tensor_maxsim_for_type() {
+error_stats_t test_tensor_maxsim() {
     error_stats_t stats(comparison_family_t::exact_k);
     using tensor_t = nk::tensor<value_type_>;
     auto [q, q_status] = tensor_t::zeros({3, 16});
@@ -1325,7 +1013,7 @@ error_stats_t test_custom_allocator_factories() {
 }
 
 template <typename from_type_, typename to_type_>
-error_stats_t test_cast_for_types() {
+error_stats_t test_tensor_cast() {
     error_stats_t stats(comparison_family_t::exact_k);
     auto src = make_vector<from_type_>(64);
     auto dst = make_vector<to_type_>(64);
@@ -1342,33 +1030,6 @@ error_stats_t test_cast_for_types() {
     stats.expect_status(nk::cast<from_type_, to_type_>(src.values_data(), src.size(), dst.values_data()));
     stats.expect_status(nk::cast<from_type_, to_type_>(src_view, dst_via_views_span));
     for (std::size_t i = 0; i < dst.size(); ++i) stats.accumulate(dst[i], dst_via_views[i]);
-    return stats;
-}
-
-error_stats_t test_format_scalars() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    // Packed type formatters
-    { [[maybe_unused]] auto s = std::format("{}", nk::i4x2_t {}); }
-    { [[maybe_unused]] auto s = std::format("{:x}", nk::u4x2_t {}); }
-    { [[maybe_unused]] auto s = std::format("{}", nk::u1x8_t {}); }
-
-    // Sub-byte ref formatters
-    nk_i4x2_t packed_i = 0x53;
-    nk::dimension_proxy<nk::i4x2_t> iref(&packed_i, 1);
-    stats.expect_true(std::format("{}", iref) == "3", "i4 dimension_proxy default format");
-    stats.expect_true(std::format("{:x}", iref) == "3", "i4 dimension_proxy hex format");
-    stats.expect_true(std::format("{:b}", iref) == "0011", "i4 dimension_proxy binary format");
-    stats.expect_true(std::format("{:#}", iref) == "3 [0x3]", "i4 dimension_proxy annotated format");
-
-    nk_u4x2_t packed_u = 0xA7;
-    nk::dimension_proxy<nk::u4x2_t> uref(&packed_u, 0);
-    stats.expect_true(std::format("{}", uref) == "10", "u4 dimension_proxy default format");
-    stats.expect_true(std::format("{:x}", uref) == "a", "u4 dimension_proxy hex format");
-    stats.expect_true(std::format("{:b}", uref) == "1010", "u4 dimension_proxy binary format");
-
-    nk_u1x8_t packed_b = 0xA0;
-    nk::dimension_proxy<nk::u1x8_t> bref(&packed_b, 0);
-    stats.expect_true(std::format("{}", bref) == "1", "u1 dimension_proxy format");
     return stats;
 }
 
@@ -1585,7 +1246,7 @@ error_stats_t test_resize_capacity() {
  *  allocating and into-span variants on a small zero tensor, just exercising the dispatch paths,
  *  not the numerical accuracy, which the kernel tests above cover. */
 template <typename value_type_>
-error_stats_t test_tensor_trig_for_type() {
+error_stats_t test_tensor_trig() {
     error_stats_t stats(comparison_family_t::exact_k);
     using tensor_t = nk::tensor<value_type_>;
     auto [a, a_status] = tensor_t::zeros({4, 8});
@@ -1617,7 +1278,7 @@ bool check_equal_elements(nk::tensor_view<value_type_> actual, nk::tensor_view<v
 /** Packs through @c packed_attention and runs the view overloads, which must match the raw-pointer
  *  layer bit for bit on the same capabilities, in place and allocating. */
 template <typename value_type_>
-error_stats_t test_tensor_attention_for_type() {
+error_stats_t test_tensor_attention() {
     using result_t = typename value_type_::attention_result_t;
     error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
@@ -1713,56 +1374,57 @@ error_stats_t test_tensor_attention_for_type() {
 void run_tensor_cases() {
     auto const serial = nk_cap_serial_k;
 
-    run_kernel_case("test_tensor_ops_for_type<nk::f32_t>", test_tensor_ops_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_tensor_ops_for_type<nk::f64_t>", test_tensor_ops_for_type<nk::f64_t>, serial);
-    run_kernel_case("test_tensor_ops_for_type<nk::f16_t>", test_tensor_ops_for_type<nk::f16_t>, serial);
-    run_kernel_case("test_tensor_ops_for_type<nk::bf16_t>", test_tensor_ops_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_tensor_ops_for_type<nk::i8_t>", test_tensor_ops_for_type<nk::i8_t>, serial);
-    run_kernel_case("test_tensor_ops_for_type<nk::u8_t>", test_tensor_ops_for_type<nk::u8_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::f32_t>", test_tensor_ops<nk::f32_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::f64_t>", test_tensor_ops<nk::f64_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::f16_t>", test_tensor_ops<nk::f16_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::bf16_t>", test_tensor_ops<nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::i8_t>", test_tensor_ops<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_ops<nk::u8_t>", test_tensor_ops<nk::u8_t>, serial);
 
-    run_kernel_case("test_tensor_trig_for_type<nk::f32_t>", test_tensor_trig_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_tensor_trig_for_type<nk::f64_t>", test_tensor_trig_for_type<nk::f64_t>, serial);
-    run_kernel_case("test_tensor_trig_for_type<nk::f16_t>", test_tensor_trig_for_type<nk::f16_t>, serial);
+    run_kernel_case("test_tensor_trig<nk::f32_t>", test_tensor_trig<nk::f32_t>, serial);
+    run_kernel_case("test_tensor_trig<nk::f64_t>", test_tensor_trig<nk::f64_t>, serial);
+    run_kernel_case("test_tensor_trig<nk::f16_t>", test_tensor_trig<nk::f16_t>, serial);
 
-    run_kernel_case("test_sub_byte_tensor_axis_reductions", test_sub_byte_tensor_axis_reductions, serial);
-    run_kernel_case("test_sub_byte_tensor_rank3_axis_reductions", test_sub_byte_tensor_rank3_axis_reductions, serial);
     run_kernel_case("test_rank1_negative_stride_reductions", test_rank1_negative_stride_reductions, serial);
     run_kernel_case("test_rank1_axis_reductions", test_rank1_axis_reductions, serial);
     run_kernel_case("test_tensor_operator_indexing", test_tensor_operator_indexing, serial);
-    run_kernel_case("test_packed_tensor_operator_indexing", test_packed_tensor_operator_indexing, serial);
+    run_kernel_case("test_scaled_tensor", test_scaled_tensor, serial);
+    run_kernel_case("test_packed_tensor_indexing", test_packed_tensor_indexing, serial);
+    run_kernel_case("test_packed_tensor_fail_closed_views", test_packed_tensor_fail_closed_views, serial);
     run_kernel_case("test_tensor_iteration<float>", test_tensor_iteration<float>, serial);
     run_kernel_case("test_tensor_iteration<nk::f32c_t>", test_tensor_iteration<nk::f32c_t>, serial);
     run_kernel_case("test_tensor_iteration<nk::u1x8_t>", test_tensor_iteration<nk::u1x8_t>, serial);
     run_kernel_case("test_tensor_iteration<nk::e2m1x2_t>", test_tensor_iteration<nk::e2m1x2_t>, serial);
-    run_kernel_case("test_packed_tensor_fail_closed_views", test_packed_tensor_fail_closed_views, serial);
 
-    run_kernel_case("test_tensor_symmetric_for_type<nk::f32_t>", test_tensor_symmetric_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_tensor_symmetric_for_type<nk::f64_t>", test_tensor_symmetric_for_type<nk::f64_t>, serial);
-    run_kernel_case("test_tensor_symmetric_for_type<nk::f16_t>", test_tensor_symmetric_for_type<nk::f16_t>, serial);
-    run_kernel_case("test_tensor_symmetric_for_type<nk::bf16_t>", test_tensor_symmetric_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_tensor_symmetric_for_type<nk::i8_t>", test_tensor_symmetric_for_type<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::f32_t>", test_tensor_symmetric<nk::f32_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::f64_t>", test_tensor_symmetric<nk::f64_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::f16_t>", test_tensor_symmetric<nk::f16_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::bf16_t>", test_tensor_symmetric<nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::i8_t>", test_tensor_symmetric<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_symmetric<nk::u8_t>", test_tensor_symmetric<nk::u8_t>, serial);
 
-    run_kernel_case("test_tensor_packed_for_type<nk::f32_t>", test_tensor_packed_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_tensor_packed_for_type<nk::f64_t>", test_tensor_packed_for_type<nk::f64_t>, serial);
-    run_kernel_case("test_tensor_packed_for_type<nk::f16_t>", test_tensor_packed_for_type<nk::f16_t>, serial);
-    run_kernel_case("test_tensor_packed_for_type<nk::bf16_t>", test_tensor_packed_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_tensor_packed_for_type<nk::i8_t>", test_tensor_packed_for_type<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::f32_t>", test_tensor_packed<nk::f32_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::f64_t>", test_tensor_packed<nk::f64_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::f16_t>", test_tensor_packed<nk::f16_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::bf16_t>", test_tensor_packed<nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::i8_t>", test_tensor_packed<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_packed<nk::u8_t>", test_tensor_packed<nk::u8_t>, serial);
 
-    run_kernel_case("test_tensor_maxsim_for_type<nk::bf16_t>", test_tensor_maxsim_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_tensor_maxsim_for_type<nk::f32_t>", test_tensor_maxsim_for_type<nk::f32_t>, serial);
-    run_kernel_case("test_tensor_maxsim_for_type<nk::f16_t>", test_tensor_maxsim_for_type<nk::f16_t>, serial);
+    run_kernel_case("test_tensor_maxsim<nk::bf16_t>", test_tensor_maxsim<nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_maxsim<nk::f32_t>", test_tensor_maxsim<nk::f32_t>, serial);
+    run_kernel_case("test_tensor_maxsim<nk::f16_t>", test_tensor_maxsim<nk::f16_t>, serial);
 
     run_kernel_case("test_view_overloads", test_view_overloads, serial);
     run_kernel_case("test_custom_allocator_factories", test_custom_allocator_factories, serial);
 
-    run_kernel_case("test_cast_for_types<nk::f32_t, nk::f16_t>", test_cast_for_types<nk::f32_t, nk::f16_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::f16_t, nk::f32_t>", test_cast_for_types<nk::f16_t, nk::f32_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::f32_t, nk::bf16_t>", test_cast_for_types<nk::f32_t, nk::bf16_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::bf16_t, nk::f32_t>", test_cast_for_types<nk::bf16_t, nk::f32_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::f32_t, nk::e4m3_t>", test_cast_for_types<nk::f32_t, nk::e4m3_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::e4m3_t, nk::f32_t>", test_cast_for_types<nk::e4m3_t, nk::f32_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::i8_t, nk::i32_t>", test_cast_for_types<nk::i8_t, nk::i32_t>, serial);
-    run_kernel_case("test_cast_for_types<nk::f64_t, nk::f32_t>", test_cast_for_types<nk::f64_t, nk::f32_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::f32_t, nk::f16_t>", test_tensor_cast<nk::f32_t, nk::f16_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::f16_t, nk::f32_t>", test_tensor_cast<nk::f16_t, nk::f32_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::f32_t, nk::bf16_t>", test_tensor_cast<nk::f32_t, nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::bf16_t, nk::f32_t>", test_tensor_cast<nk::bf16_t, nk::f32_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::f32_t, nk::e4m3_t>", test_tensor_cast<nk::f32_t, nk::e4m3_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::e4m3_t, nk::f32_t>", test_tensor_cast<nk::e4m3_t, nk::f32_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::i8_t, nk::i32_t>", test_tensor_cast<nk::i8_t, nk::i32_t>, serial);
+    run_kernel_case("test_tensor_cast<nk::f64_t, nk::f32_t>", test_tensor_cast<nk::f64_t, nk::f32_t>, serial);
 
     run_kernel_case("test_typed_pointer_ctors", test_typed_pointer_ctors, serial);
     run_kernel_case("test_raw_values_data", test_raw_values_data, serial);
@@ -1771,9 +1433,9 @@ void run_tensor_cases() {
     run_kernel_case("test_flatten_out_rank", test_flatten_out_rank, serial);
     run_kernel_case("test_resize_capacity", test_resize_capacity, serial);
 
-    run_kernel_case("test_tensor_attention_for_type<nk::bf16_t>", test_tensor_attention_for_type<nk::bf16_t>, serial);
-    run_kernel_case("test_tensor_attention_for_type<nk::e4m3_t>", test_tensor_attention_for_type<nk::e4m3_t>, serial);
-    run_kernel_case("test_tensor_attention_for_type<nk::i8_t>", test_tensor_attention_for_type<nk::i8_t>, serial);
+    run_kernel_case("test_tensor_attention<nk::bf16_t>", test_tensor_attention<nk::bf16_t>, serial);
+    run_kernel_case("test_tensor_attention<nk::e4m3_t>", test_tensor_attention<nk::e4m3_t>, serial);
+    run_kernel_case("test_tensor_attention<nk::i8_t>", test_tensor_attention<nk::i8_t>, serial);
 }
 
 } // namespace ashvardanian::numkong::test

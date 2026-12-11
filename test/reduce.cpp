@@ -68,10 +68,120 @@ inline error_stats_t test_vector_reductions() {
     return stats;
 }
 
+/** Lanes along a leading axis of a sub-byte tensor hold one value per row, which no kernel strides
+ *  over, so they answer @c misaligned_k, while the innermost axis reduces each contiguous row. */
+template <typename value_type_, std::size_t rank_, std::size_t rows_, std::size_t cols_>
+void check_packed_axis_reductions(error_stats_t &stats, std::array<std::array<int, cols_>, rows_> const &rows) {
+    using tensor_t = nk::tensor<value_type_>;
+    using sum_t = typename value_type_::reduce_moments_sum_t;
+    using sumsq_t = typename value_type_::reduce_moments_sumsq_t;
+    using minmax_t = typename value_type_::reduce_minmax_value_t;
+    static_assert(rows_ == (std::size_t(1) << (rank_ - 1)),
+                  "the extents below are all 2, so the leading axes hold 2^(rank - 1) rows");
+
+    std::array<std::size_t, rank_> extents;
+    extents.fill(2);
+    extents[rank_ - 1] = cols_;
+    auto [t, t_status] = tensor_t::zeros(extents.data(), rank_);
+    if (!stats.expect_status(t_status)) return;
+    auto values = t.span().flatten().as_vector();
+    for (std::size_t row = 0; row < rows_; ++row)
+        for (std::size_t i = 0; i < cols_; ++i) values[row * cols_ + i] = rows[row][i];
+
+    for (std::size_t axis = 0; axis + 1 < rank_; ++axis) {
+        stats.expect_true(nk::sum<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis sum must refuse");
+        stats.expect_true(nk::moments<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis moments must refuse");
+        stats.expect_true(nk::minmax<value_type_>(t.view(), axis).status == nk::status_t::misaligned_k,
+                          "leading-axis minmax must refuse");
+    }
+
+    auto [sums, sums_status] = nk::sum<value_type_>(t.view(), rank_ - 1);
+    auto [moments, moments_status] = nk::moments<value_type_>(t.view(), rank_ - 1);
+    auto [minmax, minmax_status] = nk::minmax<value_type_>(t.view(), rank_ - 1);
+    if (!stats.expect_status(sums_status) || !stats.expect_status(moments_status) ||
+        !stats.expect_status(minmax_status))
+        return;
+    auto sum_values = sums.view().flatten().as_vector();
+    auto moment_sums = moments.sum.view().flatten().as_vector();
+    auto moment_sumsqs = moments.sumsq.view().flatten().as_vector();
+    auto min_values = minmax.min_value.view().flatten().as_vector();
+    auto max_values = minmax.max_value.view().flatten().as_vector();
+    if (!stats.expect_true(sum_values.size() == rows_ && moment_sumsqs.size() == rows_ && min_values.size() == rows_,
+                           "innermost-axis reduction must keep one value per row"))
+        return;
+    for (std::size_t row = 0; row < rows_; ++row) {
+        int sum = 0, sumsq = 0, min = rows[row][0], max = rows[row][0];
+        for (int value : rows[row])
+            sum += value, sumsq += value * value, min = nk::min_of(min, value), max = nk::max_of(max, value);
+        stats.expect_true(sum_values[row] == sum_t(sum) && moment_sums[row] == sum_t(sum),
+                          "innermost-axis sum mismatch");
+        stats.expect_true(moment_sumsqs[row] == sumsq_t(sumsq), "innermost-axis sumsq mismatch");
+        stats.expect_true(min_values[row] == minmax_t(min) && max_values[row] == minmax_t(max),
+                          "innermost-axis minmax mismatch");
+    }
+}
+
+/** Packed tensors reduce along their innermost axis only, at ranks 2 and 3. */
+error_stats_t test_packed_axis_reductions() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    check_packed_axis_reductions<nk::i4x2_t, 2, 2, 4>(stats, {{{1, -2, 7, -8}, {-3, 4, -5, 6}}});
+    check_packed_axis_reductions<nk::u4x2_t, 2, 2, 4>(stats, {{{1, 15, 3, 8}, {14, 2, 9, 7}}});
+    check_packed_axis_reductions<nk::u1x8_t, 2, 2, 8>(stats, {{{1, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 1, 0, 1, 0, 0, 1}}});
+    check_packed_axis_reductions<nk::i4x2_t, 3, 4, 4>(
+        stats, {{{1, -2, 3, -4}, {5, -6, 7, -8}, {-1, 2, -3, 4}, {-5, 6, -7, 7}}});
+    check_packed_axis_reductions<nk::u4x2_t, 3, 4, 4>(stats,
+                                                      {{{1, 2, 3, 4}, {5, 6, 7, 8}, {14, 13, 12, 11}, {10, 9, 8, 7}}});
+    check_packed_axis_reductions<nk::u1x8_t, 3, 4, 8>(
+        stats,
+        {{{1, 0, 1, 0, 1, 0, 1, 0}, {0, 1, 0, 1, 0, 1, 0, 1}, {1, 1, 0, 0, 1, 1, 0, 0}, {0, 0, 1, 1, 0, 0, 1, 1}}});
+    return stats;
+}
+
+/** Smoke-test for the vector-shaped reduction wrappers @c nk::moments, @c minmax, @c sum, and more,
+ *  exercising every accessor variant on a small random vector. Numerical accuracy of the underlying
+ *  kernels is validated by @c test_reduce_moments and @c test_reduce_minmax above. */
+template <typename value_type_>
+error_stats_t test_vector_reductions_agree() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto v = make_vector<value_type_>(32);
+    split_mix_generator_t generator(case_stream_key());
+    fill_random(generator, v);
+    auto view = nk::vector_view<value_type_>(v.values_data(), static_cast<std::size_t>(v.size()));
+
+    auto [mm, minmax_status] = nk::minmax(view);
+    auto [minimum, min_status] = (nk::min)(view);
+    auto [maximum, max_status] = (nk::max)(view);
+    auto [minimum_index, argmin_status] = nk::argmin(view);
+    auto [maximum_index, argmax_status] = nk::argmax(view);
+    auto [sum, sum_status] = nk::sum(view);
+    auto [moments, moments_status] = nk::moments(view);
+    for (nk::status_t status :
+         {minmax_status, min_status, max_status, argmin_status, argmax_status, sum_status, moments_status})
+        stats.expect_status(status);
+    stats.expect_true(!sorts_before_reference(mm.max_value, mm.min_value), "minmax inverted");
+    stats.expect_true(mm.min_index < v.size(), "argmin out of range");
+    stats.expect_true(mm.max_index < v.size(), "argmax out of range");
+    stats.expect_true(to_double(minimum) == to_double(mm.min_value), "min disagrees with minmax");
+    stats.expect_true(to_double(maximum) == to_double(mm.max_value), "max disagrees with minmax");
+    stats.expect_true(minimum_index == mm.min_index, "argmin disagrees with minmax");
+    stats.expect_true(maximum_index == mm.max_index, "argmax disagrees with minmax");
+    stats.expect_true(sum == moments.sum, "sum disagrees with moments");
+    return stats;
+}
+
 void run_reduce_cases() {
     auto const serial = nk_cap_serial_k;
 
     run_kernel_case("test_vector_reductions", test_vector_reductions, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::f32_t>", test_vector_reductions_agree<nk::f32_t>, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::f64_t>", test_vector_reductions_agree<nk::f64_t>, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::f16_t>", test_vector_reductions_agree<nk::f16_t>, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::bf16_t>", test_vector_reductions_agree<nk::bf16_t>, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::i8_t>", test_vector_reductions_agree<nk::i8_t>, serial);
+    run_kernel_case("test_vector_reductions_agree<nk::u8_t>", test_vector_reductions_agree<nk::u8_t>, serial);
+    run_kernel_case("test_packed_axis_reductions", test_packed_axis_reductions, serial);
     run_kernel_case("nk_reduce_moments_f32_serial", test_reduce_moments<f32_t>, serial, nk_reduce_moments_f32_serial);
     run_kernel_case("nk_reduce_moments_f64_serial", test_reduce_moments<f64_t>, serial, nk_reduce_moments_f64_serial);
     run_kernel_case("nk_reduce_moments_i8_serial", test_reduce_moments<i8_t>, serial, nk_reduce_moments_i8_serial);

@@ -6,10 +6,210 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
+#include <cmath> // `std::isnan`, `std::signbit`
+
 #include "harness.hpp"
 #include "cast.hpp" // `test_cast`, `test_cast_pairs`, `test_cast_block_scaled`
 
+#include "numkong/cast.hpp"    // `nk::cast`, `nk::encode_from`, `nk::decode_to`
+#include "numkong/devices.hpp" // `nk::default_capabilities`
+#include "numkong/tensor.hpp"  // `nk::scaled_tensor`
+
 namespace ashvardanian::numkong::test {
+
+error_stats_t test_block_scaled_composites() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    // NVFP4: 9 bytes per 16 dims, 56 code bytes then 7 scales, for 112 logical dims.
+    auto nvfp4_vec = make_vector<nk::nvfp4_t>(112);
+    stats.expect_true(nvfp4_vec.size() == 112, "nvfp4_t size mismatch");
+    stats.expect_true(nvfp4_vec.size_values() == 7, "nvfp4_t size_values mismatch (112/16)");
+    stats.expect_true(nvfp4_vec.size_bytes() == 63, "nvfp4_t size_bytes mismatch (7 × 9)");
+
+    // MXFP4: 17 bytes per block × 4 blocks for 128 logical dims.
+    auto mxfp4_vec = make_vector<nk::mxfp4_t>(128);
+    stats.expect_true(mxfp4_vec.size() == 128, "mxfp4_t size mismatch");
+    stats.expect_true(mxfp4_vec.size_values() == 4, "mxfp4_t size_values mismatch (128/32)");
+    stats.expect_true(mxfp4_vec.size_bytes() == 68, "mxfp4_t size_bytes mismatch (4 × 17)");
+
+    // MXFP8 E4M3: 33 bytes per block × 4 blocks for 128 logical dims.
+    auto mxfp8e4m3_vec = make_vector<nk::mxfp8e4m3_t>(128);
+    stats.expect_true(mxfp8e4m3_vec.size() == 128, "mxfp8e4m3_t size mismatch");
+    stats.expect_true(mxfp8e4m3_vec.size_values() == 4, "mxfp8e4m3_t size_values mismatch");
+    stats.expect_true(mxfp8e4m3_vec.size_bytes() == 132, "mxfp8e4m3_t size_bytes mismatch (4 × 33)");
+
+    // Cast 16 f32s into a planar NVFP4 row at tensor scale 1 and back, bounding the error
+    float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
+                           6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
+    nk::vector<nk::nvfp4_t> row = make_vector<nk::nvfp4_t>(16);
+    nk_nvfp4_ref_t row_ref = row.ref();
+    nk_nvfp4_cref_t const row_cref = row.cref();
+    float decoded[16];
+    nk_capability_t const capabilities = nk::default_capabilities();
+    if (!stats.expect_status(nk_cast_best(src, nk_f32_k, &row_ref, nk_nvfp4_k, 16, capabilities, nullptr)) ||
+        !stats.expect_status(nk_cast_best(&row_cref, nk_nvfp4_k, decoded, nk_f32_k, 16, capabilities, nullptr)))
+        return stats;
+    for (unsigned i = 0; i < 16; ++i)
+        stats.expect_true(std::fabs(decoded[i] - src[i]) <= 1.67f,
+                          "nvfp4_t round-trip error exceeds quantisation bound");
+    return stats;
+}
+
+/** One block-scaled type's dimensions: each reference reads its element under the block scale, as
+ *  the block decoder does. */
+template <typename block_type_>
+error_stats_t test_block_scaled_dimension_access() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
+                           6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
+    float values[32], expected[32];
+    for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i) values[i] = src[i % 16] * float(i % 3 + 1);
+    block_type_ block;
+    if constexpr (std::is_same_v<block_type_, nk::nvfp4_t>)
+        block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, expected, 1.0f);
+    else block = nk::encode_from<block_type_>(values), nk::decode_to(block, expected);
+    for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i)
+        stats.expect_true(nk::dimension_proxy<block_type_>(&block.raw_, i).get().raw() == expected[i],
+                          "a block-scaled reference reads its decoded element");
+    return stats;
+}
+
+/** Scales at both ends of UE8M0 and the non-finite E5M2 codes, which no encoded block holds. */
+error_stats_t test_mxfp8e5m2_extremes() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    nk::mxfp8e5m2_t extremes;
+    extremes.raw_.scale_ = 0xFE, extremes.raw_.elements_[0] = 0x38, extremes.raw_.elements_[1] = 0xFC;
+    extremes.raw_.elements_[2] = 0x7E;
+    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p126f &&
+                          nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 1).get().raw() == -INFINITY &&
+                          std::isnan(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 2).get().raw()),
+                      "an E5M2 reference keeps its largest scale, infinity and NaN");
+    extremes.raw_.scale_ = 0x01;
+    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p-127f,
+                      "an E5M2 reference scales into F32 subnormals exactly");
+    return stats;
+}
+
+/** E2M1 decodes its signed zero and largest magnitude, and keeps their codes. */
+error_stats_t test_e2m1x2_signed_zero() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    nk::e2m1x2_t negative_zero {nk::e2m1x2_t::raw_t(0x78)};
+    nk::dimension_proxy<nk::e2m1x2_t> const zero_ref(&negative_zero.raw_, 0), six_ref(&negative_zero.raw_, 1);
+    stats.expect_true(std::signbit(zero_ref.get().raw()) && zero_ref.get().raw() == 0.0f && zero_ref.code() == 0x8 &&
+                          six_ref.get().raw() == 6.0f && six_ref.code() == 0x7,
+                      "an E2M1 reference decodes -0 and 6 and keeps their codes");
+    return stats;
+}
+
+/**
+ *  @brief Per-format bidirectional round-trip checks, one block, covering three regimes:
+ *
+ *  - B exactly-representable: a block of powers of two — amax = 2 is a power of two, no scale clip
+ *    — must round-trip bit-exactly through UE8M0 formats; NVFP4's two-level f32 × UE4M3 scale only
+ *    reaches it within the element resolution, so that case asserts the same relative bound as C.
+ *  - C narrow range [1, 1.5): every value's mantissa is below each element format's max mantissa,
+ *    so nothing clips and the relative error is bounded by the element resolution
+ *    @p narrow_relative_bound.
+ *  - D idempotence: re-quantizing an already-quantized block is a fixed point, bit-stable.
+ */
+template <typename format_>
+error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
+    error_stats_t stats(comparison_family_t::exact_k);
+    using nk::f32_t;
+    constexpr std::size_t block = format_::dimensions_per_value();
+    auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
+
+    auto encode_decode = [&stats](float const *input_values) {
+        auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {1}, block});
+        stats.expect_true(nk::succeeded(input_status), "input allocation failed");
+        auto writable = input.span();
+        for (std::size_t i = 0; i < block; ++i) writable[0, i] = f32_t(input_values[i]);
+        auto [quantized, quantized_status] = nk::scaled_tensor<format_>::uninitialized({std::size_t {1}, block});
+        stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
+        stats.expect_status(nk::cast(input.view(), quantized.span()));
+        auto restored = make_vector<f32_t>(block);
+        stats.expect_status(nk::cast<format_>(quantized.row(0), restored.span()));
+        return restored;
+    };
+
+    // B — powers of two: amax = 2.0 is a power of two so the scale is exact and nothing clips.
+    {
+        float values[32];
+        for (std::size_t i = 0; i < block; ++i) values[i] = (i % 2 == 0) ? 2.0f : 1.0f;
+        auto restored = encode_decode(values);
+        for (std::size_t i = 0; i < block; ++i) {
+            if constexpr (format_::has_tensor_scale())
+                stats.expect_true(abs_diff(restored[i].raw(), values[i]) <= narrow_relative_bound * values[i],
+                                  "NVFP4 power-of-two round-trip outside element resolution");
+            else stats.expect_true(restored[i].raw() == values[i], "UE8M0 power-of-two round-trip is not bit-exact");
+        }
+    }
+    // C — narrow range [1, 1.5): no clipping, relative error bounded by element resolution.
+    {
+        float values[32];
+        for (std::size_t i = 0; i < block; ++i) values[i] = 1.0f + 0.5f * (static_cast<float>(i % 4) / 4.0f);
+        auto restored = encode_decode(values);
+        float max_relative_error = 0.0f;
+        for (std::size_t i = 0; i < block; ++i) {
+            float relative = abs_diff(restored[i].raw(), values[i]) / values[i];
+            if (relative > max_relative_error) max_relative_error = relative;
+        }
+        stats.expect_true(max_relative_error <= narrow_relative_bound,
+                          "narrow-range round-trip exceeds element resolution");
+    }
+    // D — idempotence: a second round-trip reproduces the first bit-for-bit.
+    {
+        float values[32];
+        for (std::size_t i = 0; i < block; ++i)
+            values[i] = static_cast<float>(static_cast<int>((i * 5) % 19) - 9) * 0.3f;
+        auto first = encode_decode(values);
+        auto second = encode_decode(first.raw_values_data());
+        for (std::size_t i = 0; i < block; ++i)
+            stats.expect_true(second[i].raw() == first[i].raw(), "round-trip is not idempotent");
+    }
+    return stats;
+}
+
+/** Degenerate-input handling: all-zero blocks decode to zero; a NaN poisons only its block. */
+error_stats_t test_scaled_tensor_degenerate() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    using nk::f32_t;
+    auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
+    constexpr std::size_t block = 32; // MXFP8 block size
+    // All-zero block → zero scale → all-zero decode (no division-by-zero, no NaN).
+    {
+        auto [input, input_status] = nk::tensor<f32_t>::zeros({std::size_t {1}, block});
+        auto [quantized,
+              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {1}, block});
+        stats.expect_true(nk::succeeded(input_status) && nk::succeeded(quantized_status), "allocation failed");
+        stats.expect_status(nk::cast(input.view(), quantized.span()));
+        auto restored = make_vector<f32_t>(block);
+        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.row(0), restored.span()));
+        for (std::size_t i = 0; i < block; ++i)
+            stats.expect_true(restored[i].raw() == 0.0f, "all-zero block did not decode to zero");
+    }
+    // A NaN in one block sets that block's scale to the NaN sentinel; a clean block is unaffected.
+    {
+        auto [input, input_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
+        stats.expect_true(nk::succeeded(input_status), "input allocation failed");
+        auto writable = input.span();
+        float const quiet_nan = std::numeric_limits<float>::quiet_NaN();
+        for (std::size_t i = 0; i < block; ++i) {
+            writable[0, i] = f32_t(i == 3 ? quiet_nan : 1.5f); // row 0 poisoned
+            writable[1, i] = f32_t(1.5f);                      // row 1 clean
+        }
+        auto [quantized,
+              quantized_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({std::size_t {2}, block});
+        stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
+        stats.expect_status(nk::cast(input.view(), quantized.span()));
+        auto [restored, restored_status] = nk::tensor<f32_t>::uninitialized({std::size_t {2}, block});
+        stats.expect_true(nk::succeeded(restored_status), "restored allocation failed");
+        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(quantized.view(), restored.span()));
+        auto const *clean_row = reinterpret_cast<float const *>(restored.data()) + block;
+        for (std::size_t i = 0; i < block; ++i)
+            stats.expect_true(abs_diff(clean_row[i], 1.5f) <= 0.1f, "clean block corrupted by a NaN in another block");
+    }
+    return stats;
+}
 
 void run_cast_cases() {
     auto const serial = nk_cap_serial_k;
@@ -322,6 +522,39 @@ void run_cast_cases() {
     run_kernel_case("test_cast<u16_t, f32_t>(nk_cast_powervsx)", test_cast<u16_t, f32_t>, powervsx, nk_cast_powervsx);
     run_kernel_case("test_cast<f32_t, u16_t>(nk_cast_powervsx)", test_cast<f32_t, u16_t>, powervsx, nk_cast_powervsx);
 #endif // NUMKONG_TARGET_POWERVSX
+
+    run_kernel_case("test_e2m1x2_signed_zero", test_e2m1x2_signed_zero, serial);
+    run_kernel_case("test_block_scaled_composites", test_block_scaled_composites, serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::nvfp4_t>", test_block_scaled_dimension_access<nk::nvfp4_t>,
+                    serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxfp4_t>", test_block_scaled_dimension_access<nk::mxfp4_t>,
+                    serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxfp6e2m3_t>",
+                    test_block_scaled_dimension_access<nk::mxfp6e2m3_t>, serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxfp6e3m2_t>",
+                    test_block_scaled_dimension_access<nk::mxfp6e3m2_t>, serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxfp8e4m3_t>",
+                    test_block_scaled_dimension_access<nk::mxfp8e4m3_t>, serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxfp8e5m2_t>",
+                    test_block_scaled_dimension_access<nk::mxfp8e5m2_t>, serial);
+    run_kernel_case("test_block_scaled_dimension_access<nk::mxint8_t>",
+                    test_block_scaled_dimension_access<nk::mxint8_t>, serial);
+    run_kernel_case("test_mxfp8e5m2_extremes", test_mxfp8e5m2_extremes, serial);
+    run_kernel_case("test_scaled_tensor_degenerate", test_scaled_tensor_degenerate, serial);
+
+    // Per-element resolution = 2^-mantissa_bits (E2M1:1, E3M2/E5M2:2, E2M3/E4M3:3 mantissa bits);
+    // MXINT8 resolves to ~1/64 over the narrow band.
+    run_kernel_case("test_scaled_roundtrip<nk::nvfp4_t>(0.5f)", test_scaled_roundtrip<nk::nvfp4_t>, serial, 0.5f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxfp4_t>(0.5f)", test_scaled_roundtrip<nk::mxfp4_t>, serial, 0.5f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxfp6e2m3_t>(0.125f)", test_scaled_roundtrip<nk::mxfp6e2m3_t>, serial,
+                    0.125f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxfp6e3m2_t>(0.25f)", test_scaled_roundtrip<nk::mxfp6e3m2_t>, serial,
+                    0.25f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxfp8e4m3_t>(0.125f)", test_scaled_roundtrip<nk::mxfp8e4m3_t>, serial,
+                    0.125f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxfp8e5m2_t>(0.25f)", test_scaled_roundtrip<nk::mxfp8e5m2_t>, serial,
+                    0.25f);
+    run_kernel_case("test_scaled_roundtrip<nk::mxint8_t>(0.05f)", test_scaled_roundtrip<nk::mxint8_t>, serial, 0.05f);
 }
 
 } // namespace ashvardanian::numkong::test
