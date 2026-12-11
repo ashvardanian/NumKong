@@ -1328,6 +1328,53 @@ NUMKONG_INLINE void nk_dot_ue8m0_f32x128_differences_update_neon(nk_dot_ue8m0_st
                              larger_i32x4, larger_i32x4);
 }
 
+/** Squared differences of four MXFP4 or MXFP6 E2M3 blocks as
+ *  @c nk_dot_ue8m0_f32x128_differences_update_neon takes them, from codes lifted by the inverse of
+ *  @p unlift: word j of every register widens to F32 times block j's factor and @p unlift, both
+ *  powers of two, so each difference subtracts before it rounds. */
+NUMKONG_INLINE void nk_dot_ue8m0_i8x128_differences_update_neon(nk_dot_ue8m0_state_neon_t *state,
+                                                                nk_dot_ue8m0_i8x128_operand_neon_t a,
+                                                                nk_dot_ue8m0_i8x128_operand_neon_t b, nk_f32_t unlift) {
+    int32x4_t const larger_i32x4 = vmaxq_s32(a.scales_i32x4, b.scales_i32x4);
+    int32x4_t const lowest_i32x4 = vdupq_n_s32(-126);
+    float32x4_t const a_factors_f32x4 = vbslq_f32(
+        vceqzq_s32(a.scales_i32x4), vdupq_n_f32(0),
+        vmulq_n_f32(nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(a.scales_i32x4, larger_i32x4), lowest_i32x4)),
+                    unlift));
+    float32x4_t const b_factors_f32x4 = vbslq_f32(
+        vceqzq_s32(b.scales_i32x4), vdupq_n_f32(0),
+        vmulq_n_f32(nk_f32x4_powers_of_two_neon_(vmaxq_s32(vsubq_s32(b.scales_i32x4, larger_i32x4), lowest_i32x4)),
+                    unlift));
+    float32x4_t const a_block_factors_f32x4[4] = {
+        vdupq_laneq_f32(a_factors_f32x4, 0), vdupq_laneq_f32(a_factors_f32x4, 1), vdupq_laneq_f32(a_factors_f32x4, 2),
+        vdupq_laneq_f32(a_factors_f32x4, 3)};
+    float32x4_t const b_block_factors_f32x4[4] = {
+        vdupq_laneq_f32(b_factors_f32x4, 0), vdupq_laneq_f32(b_factors_f32x4, 1), vdupq_laneq_f32(b_factors_f32x4, 2),
+        vdupq_laneq_f32(b_factors_f32x4, 3)};
+    float32x4_t sums_f32x4[4] = {vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0)};
+    for (nk_size_t index = 0; index != 8; ++index) {
+        int16x8_t const a_low_i16x8 = vmovl_s8(vget_low_s8(a.values_i8x16[index]));
+        int16x8_t const a_high_i16x8 = vmovl_high_s8(a.values_i8x16[index]);
+        int16x8_t const b_low_i16x8 = vmovl_s8(vget_low_s8(b.values_i8x16[index]));
+        int16x8_t const b_high_i16x8 = vmovl_high_s8(b.values_i8x16[index]);
+        float32x4_t const a_blocks_f32x4[4] = {
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(a_low_i16x8))), vcvtq_f32_s32(vmovl_high_s16(a_low_i16x8)),
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(a_high_i16x8))), vcvtq_f32_s32(vmovl_high_s16(a_high_i16x8))};
+        float32x4_t const b_blocks_f32x4[4] = {
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(b_low_i16x8))), vcvtq_f32_s32(vmovl_high_s16(b_low_i16x8)),
+            vcvtq_f32_s32(vmovl_s16(vget_low_s16(b_high_i16x8))), vcvtq_f32_s32(vmovl_high_s16(b_high_i16x8))};
+        for (nk_size_t block = 0; block != 4; ++block) {
+            float32x4_t const difference_f32x4 = vfmsq_f32(
+                vmulq_f32(a_blocks_f32x4[block], a_block_factors_f32x4[block]), b_blocks_f32x4[block],
+                b_block_factors_f32x4[block]);
+            sums_f32x4[block] = vfmaq_f32(sums_f32x4[block], difference_f32x4, difference_f32x4);
+        }
+    }
+    nk_dot_ue8m0_flush_neon_(
+        state, vpaddq_f32(vpaddq_f32(sums_f32x4[0], sums_f32x4[1]), vpaddq_f32(sums_f32x4[2], sums_f32x4[3])),
+        larger_i32x4, larger_i32x4);
+}
+
 #pragma endregion MX One To One
 
 #pragma region F32 and F64 Floats

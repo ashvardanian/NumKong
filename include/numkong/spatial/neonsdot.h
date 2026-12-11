@@ -667,9 +667,9 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp4_neonsdot(nk_mxfp4_cref_t const *a, nk
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp4_with_norms_neonsdot_(a, b, n, &dot_state, &a_state, &b_state);
-    *result = nk_euclidean_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -2);
+    nk_dot_ue8m0_state_neon_t state;
+    nk_mxfp4_squared_differences_neon_(a, b, n, &state);
+    *result = nk_euclidean_from_wide_differences_neon_(&state, n);
     return nk_success_k;
 }
 
@@ -678,10 +678,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_neonsdot(nk_mxfp4_cref_t const *a, 
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp4_with_norms_neonsdot_(a, b, n, &dot_state, &a_state, &b_state);
-    nk_f32_t const distance = nk_euclidean_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -2);
-    *result = distance * distance;
+    nk_dot_ue8m0_state_neon_t state;
+    nk_mxfp4_squared_differences_neon_(a, b, n, &state);
+    *result = nk_sqeuclidean_from_wide_differences_neon_(&state, n);
     return nk_success_k;
 }
 
@@ -701,9 +700,9 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t cons
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp6e2m3_with_norms_neonsdot_(a, b, n, &dot_state, &a_state, &b_state);
-    *result = nk_euclidean_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -6);
+    nk_dot_ue8m0_state_neon_t state;
+    nk_mxfp6e2m3_squared_differences_neon_(a, b, n, &state);
+    *result = nk_euclidean_from_wide_differences_neon_(&state, n);
     return nk_success_k;
 }
 
@@ -712,10 +711,9 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t co
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp6e2m3_with_norms_neonsdot_(a, b, n, &dot_state, &a_state, &b_state);
-    nk_f32_t const distance = nk_euclidean_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -6);
-    *result = distance * distance;
+    nk_dot_ue8m0_state_neon_t state;
+    nk_mxfp6e2m3_squared_differences_neon_(a, b, n, &state);
+    *result = nk_sqeuclidean_from_wide_differences_neon_(&state, n);
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL
