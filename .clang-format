@@ -170,6 +170,7 @@ StatementMacros:
   - nk_define_each_rmsnorm_simt_
   - nk_define_each_rmsnorm_kernel_simt_
   - nk_define_each_rmscast_block_scaled_simt_
+  - nk_define_each_rmscast_block_scaled_kernel_simt_
   - nk_define_each_rmscast_block_scaled_
   - nk_define_each_swiglu_cuda_
   - nk_define_each_swiglu_rocm_

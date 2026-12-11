@@ -502,14 +502,12 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
             sizeof(nk_##output_type##_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream); \
     }
 
-/** Generates RMSCast from F32 into the block-scaled @p output_type for @p isa_suffix, the sibling
- *  of @c nk_define_each_rmsnorm_simt_ and its kernel that stores per block, not per element: one
- *  block of threads per vector sums its squares through the primitives of @p vendor, and each
- *  thread normalizes whole blocks of the output, encoding each through
- *  @c nk_cast_block_scaled_chunk_simt_, in a device body its kernel calls. The entry point reads
- *  the block scales and @p tensor_scale, a field of @c y or NULL, off the reference it takes, and
- *  strides rows of scales as the planar layout does. */
-#define nk_define_each_rmscast_block_scaled_simt_(output_type, isa_suffix, vendor, tensor_scale)                       \
+/** Generates the device body of RMSCast from F32 into the block-scaled @p output_type for
+ *  @p isa_suffix, the sibling of @c nk_define_each_rmsnorm_simt_ that stores per block, not per
+ *  element: one block of threads per vector sums its squares through the primitives of @p vendor,
+ *  and each thread normalizes whole blocks of the output, encoding each through
+ *  @c nk_cast_block_scaled_chunk_simt_. */
+#define nk_define_each_rmscast_block_scaled_simt_(output_type, isa_suffix, vendor)                                     \
     NUMKONG_DEVICE void nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(                                       \
         nk_each_rmsnorm_arguments_t arguments) {                                                                       \
         __shared__ nk_f32_t partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];                              \
@@ -553,7 +551,13 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                 nk_cast_block_scaled_chunk_simt_(&encoding, 0);                                                        \
             }                                                                                                          \
         }                                                                                                              \
-    }                                                                                                                  \
+    }
+
+/** Generates the kernel over the body @c nk_define_each_rmscast_block_scaled_simt_ defines, and the
+ *  entry point that launches it through the host side of @p vendor, reading the block scales and
+ *  @p tensor_scale, a field of @c y or NULL, off the reference it takes and striding rows of scales
+ *  as the planar layout does. */
+#define nk_define_each_rmscast_block_scaled_kernel_simt_(output_type, isa_suffix, vendor, tensor_scale)                \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_rmscast_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {                \
         nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(arguments);                                            \
