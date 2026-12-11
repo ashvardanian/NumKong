@@ -92,7 +92,8 @@ Probabilities enter P · V in the same format as V on matrix, tile and widening 
 
 ### One Recipe for Block-Scaled Formats
 
-An NVFP4 element times its UE4M3 block scale is an exact F16, so NVFP4 planes store those products and run each tier's F16 path, with both tensor scales in the pack header.
+NVFP4 planes keep each row's E2M1 codes and UE4M3 scales at NumKong's NVFP4 bytes, with both tensor scales in the pack header.
+An element times its block scale is an exact F16, so each tier widens keys and values to F16 as it reads them, NEON once per tile for a group of query rows, and runs its F16 path.
 MX scales span 254 binades, so each MX plane rebases its elements by its largest finite block exponent less 31, exact in BF16, runs each tier's BF16 path, and records that exponent in a small table past the planes.
 A plane whose block exponents span more than 89 binades keeps its raw codes and scale codes, and it and any query row past the window take serial's exact path outside the fast loop.
 Block-scaled kernels meet `nk_accumulation_error_bound` over Σ|aᵢ · bᵢ|, the element products after their scales, a score's being Σ|qᵢ · kᵢ| as `nk_attention_score_error_bound` states.

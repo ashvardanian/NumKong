@@ -432,7 +432,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_best(nk_size_t key_value_hea
  *  @par Statuses:
  *  - @c nk_unexpected_dimensions_k No K/V heads, a shape other than the pack's, a count over
  *    @c UINT32_MAX, or a window splitting a segment's K/V heads.
- *  - @c nk_pack_mismatch_k A CPU pack from another capability.
+ *  - @c nk_pack_mismatch_k A CPU pack from another capability, or NVFP4 rows under other tensor
+ *    scales.
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
 NUMKONG_API nk_status_t nk_attention_append_bf16_best(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5260,6 +5261,29 @@ NUMKONG_INLINE nk_error_bound_t nk_attention_score_error_bound(nk_dtype_t dtype,
     nk_f64_t const unit = nk_accumulation_error_bound(nk_f32_k);
     nk_error_bound_t const bound = {unit, nk_error_gamma_(depth + 1.0, unit), 0};
     return bound;
+}
+
+/** Returns the error of each softmax weight as the weighted values read it: every kernel rounds
+ *  the weights once to the type its score multiply ran in, F16 for F16, E4M3 and NVFP4 inputs
+ *  and BF16 for BF16 and MX inputs, so each errs by 2⁻¹¹ or 2⁻⁸ relative, and F16 weights under
+ *  2⁻¹⁴ by 2⁻²⁵ absolute. A mean of values then moves by at most twice the sum of both terms
+ *  over its keys, times max|value|. Tiers whose scores run on FP8 units, as Diamond Rapids AMX
+ *  and Blackwell RTX, round to E4M3 and state that coarser rounding in their tests; I8 weights
+ *  keep their own quantization. */
+NUMKONG_INLINE nk_error_bound_t nk_attention_weights_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const f16 = {0x1p-11, 0, 0x1p-25}, bf16 = {0x1p-8, 0, 0x1p-134}, none = {0, 0, 0};
+    switch (dtype) {
+    case nk_f16_k: return f16;
+    case nk_e4m3_k: return f16;
+    case nk_nvfp4_k: return f16;
+    case nk_bf16_k: return bf16;
+    case nk_mxfp4_k: return bf16;
+    case nk_mxfp6e2m3_k: return bf16;
+    case nk_mxfp6e3m2_k: return bf16;
+    case nk_mxfp8e4m3_k: return bf16;
+    case nk_mxfp8e5m2_k: return bf16;
+    default: return none;
+    }
 }
 
 /** Returns the error bound of RoPE outputs before they round into their type, in F32, which every

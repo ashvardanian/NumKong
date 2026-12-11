@@ -151,6 +151,14 @@ inline uint nk_e2m1_nibble_to_f32_metal_(uint nibble) {
     return ((nibble & 8u) << 28) | magnitude;
 }
 
+/** Widens the E2M1 code in the low 4 bits of @p nibble to a @c half of value × 2⁸.
+ *  Its product with @c nk_ue4m3_to_f16_shifted_metal_ needs no rescale. */
+inline half nk_e2m1_nibble_to_f16_shifted_metal_(uint nibble) {
+    uint const magnitude = nibble & 7u;
+    return as_type<half>(
+        ushort(((nibble & 8u) << 12) | (magnitude > 1 ? (magnitude << 9) + 0x5800u : magnitude * 0x5800u)));
+}
+
 /** Widens one UE8M0 scale to F32 bits: 0x00 to zero and 0xFF to a NaN. */
 inline uint nk_ue8m0_to_f32_metal_(uint code) { return (code << 23) | (uint(code == 0xFF) << 22); }
 

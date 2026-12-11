@@ -457,12 +457,14 @@ NUMKONG_INLINE void nk_attention_scores_panel_e4m3_haswell_(nk_f32_t const *quer
     }
 }
 
-/** Adds the panel's weights times its BF16 V rows into @p output_row. */
+/** Adds the panel's weights, each rounded once to BF16, times its BF16 value rows into
+ *  @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_bf16_haswell_(nk_f32_t *output_row, nk_f32_t const *scores,
                                                             char const *values_rows, nk_size_t panel_length,
                                                             nk_size_t depth_padded, nk_size_t plane_row_bytes) {
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        __m256 const weight_f32x8 = _mm256_set1_ps(scores[position_idx]);
+        __m256 const weight_f32x8 = nk_bf16x8_to_f32x8_haswell_(
+            nk_f32x8_to_bf16x8_haswell_(_mm256_set1_ps(scores[position_idx])));
         char const *values_row = values_rows + position_idx * plane_row_bytes;
         for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 8)
             _mm256_store_ps(
@@ -473,12 +475,14 @@ NUMKONG_INLINE void nk_attention_weighted_sum_bf16_haswell_(nk_f32_t *output_row
     }
 }
 
-/** Adds the panel's weights times its E4M3 V rows into @p output_row. */
+/** Adds the panel's weights, each rounded once to F16, times its E4M3 value rows into
+ *  @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_e4m3_haswell_(nk_f32_t *output_row, nk_f32_t const *scores,
                                                             char const *values_rows, nk_size_t panel_length,
                                                             nk_size_t depth_padded, nk_size_t plane_row_bytes) {
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        __m256 const weight_f32x8 = _mm256_set1_ps(scores[position_idx]);
+        __m256 const weight_f32x8 = _mm256_cvtph_ps(
+            _mm256_cvtps_ph(_mm256_set1_ps(scores[position_idx]), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
         char const *values_row = values_rows + position_idx * plane_row_bytes;
         for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 8)
             _mm256_store_ps(

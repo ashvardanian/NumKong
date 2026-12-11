@@ -265,6 +265,28 @@ NUMKONG_INLINE void nk_attention_scores_chunk_genoa_(nk_bf16_t const *query_row,
     }
 }
 
+/** Rounds the panel's @p count weights once to BF16, as the weighted values read BF16
+ *  and MX attention. */
+NUMKONG_INLINE void nk_attention_round_weights_bf16_genoa_(nk_f32_t *scores, nk_size_t count) {
+    for (nk_size_t weight_index = 0; weight_index < count; weight_index += 16) {
+        __mmask16 const weight_m16 = nk_attention_channel_mask_skylake_(weight_index, count);
+        __m512 const weights_f32x16 = _mm512_maskz_loadu_ps(weight_m16, scores + weight_index);
+        __m256bh const weights_bf16x16 = _mm512_cvtneps_pbh(weights_f32x16);
+        _mm512_mask_storeu_ps(scores + weight_index, weight_m16, _mm512_cvtpbh_ps(weights_bf16x16));
+    }
+}
+
+/** Rounds the panel's @p count weights once to F16, as the weighted values read F16
+ *  and E4M3 attention. */
+NUMKONG_INLINE void nk_attention_round_weights_f16_genoa_(nk_f32_t *scores, nk_size_t count) {
+    for (nk_size_t weight_index = 0; weight_index < count; weight_index += 16) {
+        __mmask16 const weight_m16 = nk_attention_channel_mask_skylake_(weight_index, count);
+        __m512 const weights_f32x16 = _mm512_maskz_loadu_ps(weight_m16, scores + weight_index);
+        __m256i const weights_f16x16 = _mm512_cvtps_ph(weights_f32x16, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+        _mm512_mask_storeu_ps(scores + weight_index, weight_m16, _mm512_cvtph_ps(weights_f16x16));
+    }
+}
+
 /** Adds the panel's weights times its BF16 V rows into @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_genoa_(nk_f32_t *output_row, nk_f32_t const *scores,
                                                      nk_bf16_t const *values_rows, nk_size_t panel_length,
@@ -283,6 +305,42 @@ NUMKONG_INLINE void nk_attention_weighted_sum_genoa_(nk_f32_t *output_row, nk_f3
     }
 }
 
+/** Adds the panels of one BF16 query row, keys from @p key_begin up to @p key_end, into
+ *  @p output_row: narrowing @p query_source into @p query_row a depth chunk at a time, scoring
+ *  each panel into @p scores and rounding its weights once to BF16, with the online maximum and
+ *  sum in @p running_max2 and @p running_sum. */
+NUMKONG_INLINE void nk_attention_sweep_panels_bf16_genoa_(nk_byte_t const *query_source, nk_bf16_t *query_row,
+                                                          nk_f32_t *scores, nk_bf16_t const *keys_plane,
+                                                          nk_bf16_t const *values_plane, nk_size_t key_begin,
+                                                          nk_size_t key_end, nk_size_t depth, nk_size_t depth_padded,
+                                                          nk_f32_t scale2, nk_f32_t *running_max2,
+                                                          nk_f32_t *running_sum, nk_f32_t *output_row) {
+    nk_size_t const panel_width = nk_attention_panel_genoa_k;
+    for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
+        nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width : (key_end - panel_start);
+        nk_size_t position_idx = 0;
+        for (; position_idx < panel_length; position_idx += 16)
+            _mm512_store_ps(scores + position_idx, _mm512_setzero_ps());
+        for (nk_size_t chunk_start = 0; chunk_start < depth_padded; chunk_start += nk_attention_depth_chunk_genoa_k) {
+            nk_size_t const chunk_padded = depth_padded - chunk_start < nk_attention_depth_chunk_genoa_k
+                                               ? depth_padded - chunk_start
+                                               : nk_attention_depth_chunk_genoa_k;
+            nk_attention_narrow_bf16_genoa_(query_source + chunk_start * sizeof(nk_bf16_t), query_row,
+                                            depth - chunk_start < chunk_padded ? depth - chunk_start : chunk_padded,
+                                            chunk_padded);
+            nk_attention_scores_chunk_genoa_(query_row, scores, keys_plane + panel_start * depth_padded + chunk_start,
+                                             panel_length, chunk_padded, depth_padded);
+        }
+
+        nk_f32_t const correction = nk_attention_softmax_panel_skylake_(scores, panel_length, scale2, running_max2,
+                                                                        running_sum);
+        nk_attention_scale_row_skylake_(output_row, depth, correction);
+        nk_attention_round_weights_bf16_genoa_(scores, panel_length);
+        nk_attention_weighted_sum_genoa_(output_row, scores, values_plane + panel_start * depth_padded, panel_length,
+                                         depth, depth_padded);
+    }
+}
+
 /** BF16 attention core over BF16 planes: per query row, panel-flash with an exact online
  *  correction; scores use @c vdpbf16ps with four KV rows in flight. */
 NUMKONG_INLINE void nk_attention_packed_bf16_genoa_(                                                 //
@@ -298,13 +356,12 @@ NUMKONG_INLINE void nk_attention_packed_bf16_genoa_(                            
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
     nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_serial_(segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_serial_(segment_count);
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const head_group_size = head_count / key_value_head_count;
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_; // softmax(x) = softmax₂(x · log₂e)
-    nk_size_t const panel_width = nk_attention_panel_genoa_k;
 
     nk_size_t const grid_begin = query_offsets[0] * head_count, grid_end = query_offsets[segment_count] * head_count;
     if (tasks_begin < grid_begin) tasks_begin = grid_begin;
@@ -332,8 +389,8 @@ NUMKONG_INLINE void nk_attention_packed_bf16_genoa_(                            
             nk_bf16_t const *values_plane = keys_plane + key_value_head_count * plane_values;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
-                char const *query_source = (char const *)queries + (query_first + row_idx) * query_stride +
-                                           head_idx * depth * sizeof(nk_bf16_t);
+                nk_byte_t const *query_source = (nk_byte_t const *)queries + (query_first + row_idx) * query_stride +
+                                                head_idx * depth * sizeof(nk_bf16_t);
                 nk_size_t const token = query_first + row_idx;
                 nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;
                 nk_attention_zero_row_skylake_(output_row, depth);
@@ -342,31 +399,9 @@ NUMKONG_INLINE void nk_attention_packed_bf16_genoa_(                            
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
 
-                for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
-                    nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width
-                                                                                          : (key_end - panel_start);
-                    nk_size_t position_idx = 0;
-                    for (; position_idx < panel_length; position_idx += 16)
-                        _mm512_store_ps(scores + position_idx, _mm512_setzero_ps());
-                    for (nk_size_t chunk_start = 0; chunk_start < depth_padded;
-                         chunk_start += nk_attention_depth_chunk_genoa_k) {
-                        nk_size_t const chunk_padded = depth_padded - chunk_start < nk_attention_depth_chunk_genoa_k
-                                                           ? depth_padded - chunk_start
-                                                           : nk_attention_depth_chunk_genoa_k;
-                        nk_attention_narrow_bf16_genoa_(
-                            query_source + chunk_start * sizeof(nk_bf16_t), query_row,
-                            depth - chunk_start < chunk_padded ? depth - chunk_start : chunk_padded, chunk_padded);
-                        nk_attention_scores_chunk_genoa_(query_row, scores,
-                                                         keys_plane + panel_start * depth_padded + chunk_start,
-                                                         panel_length, chunk_padded, depth_padded);
-                    }
-
-                    nk_f32_t const correction = nk_attention_softmax_panel_skylake_(scores, panel_length, scale2,
-                                                                                    &running_max2, &running_sum);
-                    nk_attention_scale_row_skylake_(output_row, depth, correction);
-                    nk_attention_weighted_sum_genoa_(output_row, scores, values_plane + panel_start * depth_padded,
-                                                     panel_length, depth, depth_padded);
-                }
+                nk_attention_sweep_panels_bf16_genoa_(query_source, query_row, scores, keys_plane, values_plane,
+                                                      key_begin, key_end, depth, depth_padded, scale2, &running_max2,
+                                                      &running_sum, output_row);
 
                 nk_attention_scale_row_skylake_(output_row, depth, running_sum > 0 ? 1 / running_sum : 0);
                 if (log_sum_exp)
@@ -374,6 +409,42 @@ NUMKONG_INLINE void nk_attention_packed_bf16_genoa_(                            
                                                                                                   running_sum);
             }
         }
+    }
+}
+
+/** Adds the panels of one E4M3 query row, keys from @p key_begin up to @p key_end, into
+ *  @p output_row: narrowing @p query_source into @p query_row a depth chunk at a time, scoring
+ *  each panel into @p scores and rounding its weights once to F16, with the online maximum and
+ *  sum in @p running_max2 and @p running_sum. */
+NUMKONG_INLINE void nk_attention_sweep_panels_e4m3_genoa_(nk_byte_t const *query_source, nk_bf16_t *query_row,
+                                                          nk_f32_t *scores, nk_bf16_t const *keys_plane,
+                                                          nk_bf16_t const *values_plane, nk_size_t key_begin,
+                                                          nk_size_t key_end, nk_size_t depth, nk_size_t depth_padded,
+                                                          nk_f32_t scale2, nk_f32_t *running_max2,
+                                                          nk_f32_t *running_sum, nk_f32_t *output_row) {
+    nk_size_t const panel_width = nk_attention_panel_genoa_k;
+    for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
+        nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width : (key_end - panel_start);
+        nk_size_t position_idx = 0;
+        for (; position_idx < panel_length; position_idx += 16)
+            _mm512_store_ps(scores + position_idx, _mm512_setzero_ps());
+        for (nk_size_t chunk_start = 0; chunk_start < depth_padded; chunk_start += nk_attention_depth_chunk_genoa_k) {
+            nk_size_t const chunk_padded = depth_padded - chunk_start < nk_attention_depth_chunk_genoa_k
+                                               ? depth_padded - chunk_start
+                                               : nk_attention_depth_chunk_genoa_k;
+            nk_attention_narrow_e4m3_genoa_(query_source + chunk_start * sizeof(nk_e4m3_t), query_row,
+                                            depth - chunk_start < chunk_padded ? depth - chunk_start : chunk_padded,
+                                            chunk_padded);
+            nk_attention_scores_chunk_genoa_(query_row, scores, keys_plane + panel_start * depth_padded + chunk_start,
+                                             panel_length, chunk_padded, depth_padded);
+        }
+
+        nk_f32_t const correction = nk_attention_softmax_panel_skylake_(scores, panel_length, scale2, running_max2,
+                                                                        running_sum);
+        nk_attention_scale_row_skylake_(output_row, depth, correction);
+        nk_attention_round_weights_f16_genoa_(scores, panel_length);
+        nk_attention_weighted_sum_genoa_(output_row, scores, values_plane + panel_start * depth_padded, panel_length,
+                                         depth, depth_padded);
     }
 }
 
@@ -392,13 +463,12 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_genoa_(                            
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
     nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_serial_(segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_serial_(segment_count);
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const head_group_size = head_count / key_value_head_count;
     nk_size_t const depth_padded = nk_size_round_up_to_multiple_(depth, 32);
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_; // softmax(x) = softmax₂(x · log₂e)
-    nk_size_t const panel_width = nk_attention_panel_genoa_k;
 
     nk_size_t const grid_begin = query_offsets[0] * head_count, grid_end = query_offsets[segment_count] * head_count;
     if (tasks_begin < grid_begin) tasks_begin = grid_begin;
@@ -426,8 +496,8 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_genoa_(                            
             nk_bf16_t const *values_plane = keys_plane + key_value_head_count * plane_values;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
-                char const *query_source = (char const *)queries + (query_first + row_idx) * query_stride +
-                                           head_idx * depth * sizeof(nk_e4m3_t);
+                nk_byte_t const *query_source = (nk_byte_t const *)queries + (query_first + row_idx) * query_stride +
+                                                head_idx * depth * sizeof(nk_e4m3_t);
                 nk_size_t const token = query_first + row_idx;
                 nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;
                 nk_attention_zero_row_skylake_(output_row, depth);
@@ -436,31 +506,9 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_genoa_(                            
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
 
-                for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
-                    nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width
-                                                                                          : (key_end - panel_start);
-                    nk_size_t position_idx = 0;
-                    for (; position_idx < panel_length; position_idx += 16)
-                        _mm512_store_ps(scores + position_idx, _mm512_setzero_ps());
-                    for (nk_size_t chunk_start = 0; chunk_start < depth_padded;
-                         chunk_start += nk_attention_depth_chunk_genoa_k) {
-                        nk_size_t const chunk_padded = depth_padded - chunk_start < nk_attention_depth_chunk_genoa_k
-                                                           ? depth_padded - chunk_start
-                                                           : nk_attention_depth_chunk_genoa_k;
-                        nk_attention_narrow_e4m3_genoa_(
-                            query_source + chunk_start * sizeof(nk_e4m3_t), query_row,
-                            depth - chunk_start < chunk_padded ? depth - chunk_start : chunk_padded, chunk_padded);
-                        nk_attention_scores_chunk_genoa_(query_row, scores,
-                                                         keys_plane + panel_start * depth_padded + chunk_start,
-                                                         panel_length, chunk_padded, depth_padded);
-                    }
-
-                    nk_f32_t const correction = nk_attention_softmax_panel_skylake_(scores, panel_length, scale2,
-                                                                                    &running_max2, &running_sum);
-                    nk_attention_scale_row_skylake_(output_row, depth, correction);
-                    nk_attention_weighted_sum_genoa_(output_row, scores, values_plane + panel_start * depth_padded,
-                                                     panel_length, depth, depth_padded);
-                }
+                nk_attention_sweep_panels_e4m3_genoa_(query_source, query_row, scores, keys_plane, values_plane,
+                                                      key_begin, key_end, depth, depth_padded, scale2, &running_max2,
+                                                      &running_sum, output_row);
 
                 nk_attention_scale_row_skylake_(output_row, depth, running_sum > 0 ? 1 / running_sum : 0);
                 if (log_sum_exp)

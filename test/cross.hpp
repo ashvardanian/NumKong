@@ -37,8 +37,8 @@ namespace ashvardanian::numkong::test {
 
 #pragma region Backend Policy
 
-/** Significant bits of the softmax weights as P · V reads them, which floors how close an attention
- *  output lands. */
+/** Significant bits of the softmax weights as the weighted values read them where a kernel
+ *  rounds them coarser than @c nk_attention_weights_error_bound states. */
 enum class attention_weights_t : unsigned {
 
     /** Judged by the scale threshold alone. */
@@ -211,18 +211,19 @@ void decode_scaled_rows(codes_vector_type_ const &codes, scales_type_ const &sca
 }
 
 /** Folds every attention output into @p stats: the scale threshold of the largest reference, or
- *  that threshold floored by @p weights_ and widened by what the entry of @p score_errors for its
- *  query token and head, shared by its @p depth channels, moves a softmax mean of @p values by. */
-template <attention_weights_t weights_, typename output_vector_, typename reference_vector_>
+ *  that threshold floored by what weights off by @p weights_error of their sum move a softmax mean
+ *  of @p values by, and widened by what the entry of @p score_errors for its query token and head,
+ *  shared by its @p depth channels, moves that mean by. */
+template <typename output_vector_, typename reference_vector_>
 void accumulate_attention(error_stats_t &stats, output_vector_ const &output, reference_vector_ const &reference,
-                          nk::matrix_view<nk_f64_t> values, nk::matrix_view<nk_f64_t> score_errors, std::size_t depth) {
+                          nk::matrix_view<nk_f64_t> values, nk::matrix_view<nk_f64_t> score_errors, std::size_t depth,
+                          double weights_error) {
     double largest_value = 0, largest_reference = 0;
     for (auto const [position, value] : values) largest_value = nk::max_of(largest_value, std::fabs(value));
     for (std::size_t index = 0; index < reference.size_values(); index++)
         largest_reference = nk::max_of(largest_reference, std::fabs(to_double(reference[index])));
-    double const weights_floor = weights_ == attention_weights_t::unquantized_k
-                                     ? 0
-                                     : std::ldexp(largest_value, -static_cast<int>(weights_) - 1);
+    // Rounded weights move a mean by their errors times |value − mean|, at most 2 · max|value|
+    double const weights_floor = 2 * weights_error * largest_value;
     double const floor = nk::max_of(test_run.settings.scale_threshold * largest_reference, weights_floor);
     for (std::size_t index = 0; index < output.size_values(); index++) {
         // Scores off by ε move the mean by (e^2ε − 1) · max|v|, and no mean leaves ±max|v|
@@ -2722,15 +2723,12 @@ void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<n
 }
 
 /** Expects every log-sum-exp within the scale threshold of its reference, relative to its magnitude
- *  past 1, or within what @p weights_ rounding moves a sum of weights by, plus its entry of
- *  @p score_errors, and exactly the reference's −∞ on rows that see no keys. */
-template <attention_weights_t weights_ = attention_weights_t::unquantized_k, typename actual_vector_type_,
-          typename expected_vector_type_>
+ *  past 1, or within what weights off by @p weights_error of their sum move it by, plus its entry
+ *  of @p score_errors, and exactly the reference's −∞ on rows that see no keys. */
+template <typename actual_vector_type_, typename expected_vector_type_>
 void expect_log_sum_exp(error_stats_t &stats, actual_vector_type_ const &actual, expected_vector_type_ const &expected,
-                        nk::matrix_view<nk_f64_t> score_errors = {}) {
-    double const rounding = weights_ == attention_weights_t::unquantized_k
-                                ? 0
-                                : std::log1p(std::ldexp(1.0, -static_cast<int>(weights_)));
+                        double weights_error, nk::matrix_view<nk_f64_t> score_errors = {}) {
+    double const rounding = std::log1p(weights_error);
     bool held = true;
     for (std::size_t index = 0; index < actual.size_values(); index++) {
         double const result = to_double(actual[index]), reference = to_double(expected[index]);
@@ -2755,7 +2753,8 @@ void expect_log_sum_exp(error_stats_t &stats, actual_vector_type_ const &actual,
  *  an MX plane rebases across, as does the last query row against rebased planes. The fourth
  *  segment's MX query and key rows hold 2⁸ blocks but for a 2⁹⁷ first block in queries and second
  *  in keys, so its first head's score multiplier overflows while its scores stay finite.
- *  Block-scaled outputs and log-sum-exps widen by @c attention_score_errors through the softmax. */
+ *  Block-scaled outputs and log-sum-exps widen by @c attention_score_errors through the softmax,
+ *  and every output by the weights rounding of @c nk_attention_weights_error_bound. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t,
           attention_weights_t weights_ = attention_weights_t::unquantized_k, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename attention_kernel_type_>
@@ -2773,6 +2772,11 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
     std::vector<attention_case_t> const cases = attention_cases();
     attention_gradients_t reference;
     nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors;
+    nk_error_bound_t const weights_bound = nk_attention_weights_error_bound(scalar_type_::dtype());
+    double const weights_relative = weights_ == attention_weights_t::unquantized_k
+                                        ? weights_bound.relative
+                                        : nk::max_of(weights_bound.relative,
+                                                     std::ldexp(1.0, -static_cast<int>(weights_)));
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         for (attention_case_t const &test_case : cases) {
@@ -2788,6 +2792,8 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                                              nk::divide_round_up(test_case.depth, depth_multiple) * depth_multiple,
                                              0.05f};
             std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();
+            // No row sees more keys than the batch holds, each off by the absolute term at most
+            double const weights_error = weights_relative + key_tokens * weights_bound.absolute;
             std::size_t const query_stride = attention_row_bytes<scalar_t>(layout.query_width()),
                               key_value_stride = attention_row_bytes<scalar_t>(layout.key_value_width()),
                               output_stride = layout.query_width() * sizeof(result_t);
@@ -2808,6 +2814,13 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                                                           key_value_stride, 0x1.8p-9f),
                  value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                             key_value_stride, 1.25f);
+            // Equal-halved first query blocks against the last key row's opposite halves under 448
+            if constexpr (format.scale_dtype == nk_ue4m3_k) {
+                fill_cancelling_blocks<scalar_type_>(queries, query_scales, query_tokens,
+                                                     query_stride / sizeof(scalar_t), 0);
+                fill_cancelling_blocks<scalar_type_>(keys, key_scales, key_tokens, key_value_stride / sizeof(scalar_t),
+                                                     1);
+            }
             // 2⁻⁹⁰ and 2³ blocks keep the first and last query rows, K and V planes past the window
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size)
@@ -2881,11 +2894,12 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                 return backend.synchronize();
             };
             auto const check = [&] {
-                accumulate_attention<weights_>(stats, output, reference.output, values_view, errors_view, layout.depth);
-                accumulate_attention<weights_>(stats, windowed_output, reference.output, values_view, errors_view,
-                                               layout.depth);
-                expect_log_sum_exp<weights_>(stats, log_sum_exp, reference.log_sum_exp, errors_view);
-                expect_log_sum_exp<weights_>(stats, windowed_log_sum_exp, reference.log_sum_exp, errors_view);
+                accumulate_attention(stats, output, reference.output, values_view, errors_view, layout.depth,
+                                     weights_error);
+                accumulate_attention(stats, windowed_output, reference.output, values_view, errors_view, layout.depth,
+                                     weights_error);
+                expect_log_sum_exp(stats, log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
+                expect_log_sum_exp(stats, windowed_log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
             };
             if (!expect_workspace_sizes(stats, workspace_record, workspace.raw_values_data(), launch, check))
                 return stats;
@@ -2899,7 +2913,8 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
  *  of the grown segments. Then appends five rows where four fit and expects the full slot's lengths
  *  and rows with only the header and directory apart: the overflow flag, which rewriting them from
  *  the full slot clears. MX rows appended to the first segment leave its planes' exponent window
- *  and those of the third raise their base, so both re-encode. */
+ *  and those of the third raise their base, so both re-encode. NVFP4 rows under another key tensor
+ *  scale than the pack's are refused, and the byte comparison after shows they wrote nothing. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename append_kernel_type_>
 error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
@@ -2925,7 +2940,8 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_
     auto keys = make_vector<scalar_t>(backend, key_tokens * width),
          values = make_vector<scalar_t>(backend, key_tokens * width);
     fill_random(generator, keys), fill_random(generator, values);
-    float const key_tensor_scale = 0x1.8p-9f, value_tensor_scale = 1.25f;
+    float key_tensor_scale = 0x1.8p-9f;
+    float const value_tensor_scale = 1.25f;
     auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, key_tensor_scale),
          value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, width, stride, value_tensor_scale);
     if constexpr (format.scale_dtype == nk_ue8m0_k)
@@ -2995,6 +3011,13 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_
     if (!pack(before, packed, NUMKONG_SIZE_MAX)) return stats;
     stats.expect_true(append(before, appended, 0, {1, heads + 1}) == nk_unexpected_dimensions_k,
                       "windows splitting a segment's heads refused");
+    if constexpr (format.tensor_scale_dtype == nk_f32_k) {
+        // Rows under another tensor scale than the pack's would mis-score, so they are refused
+        key_tensor_scale *= 2;
+        stats.expect_true(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX}) == nk_pack_mismatch_k,
+                          "rows under another tensor scale refused");
+        key_tensor_scale /= 2;
+    }
     if (!stats.expect_status(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX})) ||
         !pack(after, expected, NUMKONG_SIZE_MAX))
         return stats;

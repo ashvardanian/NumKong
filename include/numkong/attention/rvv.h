@@ -330,13 +330,40 @@ NUMKONG_INLINE void nk_attention_softmax_panel_rvv_(nk_f32_t *scores, nk_size_t 
     *running_sum = *running_sum * correction + panel_sum;
 }
 
+/** Rounds the panel's @p count weights once to BF16, as the weighted values read BF16
+ *  and MX attention. */
+NUMKONG_INLINE void nk_attention_round_weights_bf16_rvv_(nk_f32_t *scores, nk_size_t count) {
+    for (nk_size_t weight_index = 0, remaining = count, vector_length = 0; remaining > 0;
+         remaining -= vector_length, weight_index += vector_length) {
+        vector_length = __riscv_vsetvl_e32m2(remaining);
+        vfloat32m2_t const weights_f32m2 = __riscv_vle32_v_f32m2(scores + weight_index, vector_length);
+        __riscv_vse32_v_f32m2(
+            scores + weight_index,
+            nk_bf16m1_to_f32m2_rvv_(nk_f32m2_to_bf16m1_rvv_(weights_f32m2, vector_length), vector_length),
+            vector_length);
+    }
+}
+
+/** Rounds the panel's @p count weights once to F16, as the weighted values read F16
+ *  and E4M3 attention. */
+NUMKONG_INLINE void nk_attention_round_weights_f16_rvv_(nk_f32_t *scores, nk_size_t count) {
+    for (nk_size_t weight_index = 0, remaining = count, vector_length = 0; remaining > 0;
+         remaining -= vector_length, weight_index += vector_length) {
+        vector_length = __riscv_vsetvl_e32m2(remaining);
+        vfloat32m2_t const weights_f32m2 = __riscv_vle32_v_f32m2(scores + weight_index, vector_length);
+        __riscv_vse32_v_f32m2(
+            scores + weight_index,
+            nk_f16m1_to_f32m2_rvv_(nk_f32m2_to_f16m1_rvv_(weights_f32m2, vector_length), vector_length), vector_length);
+    }
+}
+
 /** Adds the panel's weights times its BF16 V rows into @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_rvv_(nk_f32_t *output_row, nk_f32_t const *scores,
-                                                   char const *values_rows, nk_size_t panel_length, nk_size_t depth,
-                                                   nk_size_t plane_row_bytes) {
+                                                   nk_byte_t const *values_rows, nk_size_t panel_length,
+                                                   nk_size_t depth, nk_size_t plane_row_bytes) {
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
         nk_f32_t const weight = scores[position_idx];
-        char const *values_row = values_rows + position_idx * plane_row_bytes;
+        nk_byte_t const *values_row = values_rows + position_idx * plane_row_bytes;
         for (nk_size_t channel_idx = 0, remaining = depth, vector_length = 0; remaining > 0;
              remaining -= vector_length, channel_idx += vector_length) {
             vector_length = __riscv_vsetvl_e32m2(remaining);
@@ -352,12 +379,12 @@ NUMKONG_INLINE void nk_attention_weighted_sum_rvv_(nk_f32_t *output_row, nk_f32_
 }
 
 /** Scores of one panel of BF16 keys against the BF16 query, one KV row at a time. */
-NUMKONG_INLINE void nk_attention_scores_panel_bf16_rvv_(char const *query_source, char const *keys_rows,
+NUMKONG_INLINE void nk_attention_scores_panel_bf16_rvv_(nk_byte_t const *query_source, nk_byte_t const *keys_rows,
                                                         nk_f32_t *scores, nk_size_t panel_length, nk_size_t depth,
                                                         nk_size_t plane_row_bytes) {
     nk_size_t const vlmax2 = __riscv_vsetvlmax_e32m2();
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        char const *keys_row = keys_rows + position_idx * plane_row_bytes;
+        nk_byte_t const *keys_row = keys_rows + position_idx * plane_row_bytes;
         vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, vlmax2);
         for (nk_size_t channel_idx = 0, remaining = depth, vector_length = 0; remaining > 0;
              remaining -= vector_length, channel_idx += vector_length) {
@@ -374,12 +401,12 @@ NUMKONG_INLINE void nk_attention_scores_panel_bf16_rvv_(char const *query_source
 }
 
 /** Scores of one panel of BF16 keys against the E4M3 query, one KV row at a time. */
-NUMKONG_INLINE void nk_attention_scores_panel_e4m3_rvv_(char const *query_source, char const *keys_rows,
+NUMKONG_INLINE void nk_attention_scores_panel_e4m3_rvv_(nk_byte_t const *query_source, nk_byte_t const *keys_rows,
                                                         nk_f32_t *scores, nk_size_t panel_length, nk_size_t depth,
                                                         nk_size_t plane_row_bytes) {
     nk_size_t const vlmax2 = __riscv_vsetvlmax_e32m2();
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        char const *keys_row = keys_rows + position_idx * plane_row_bytes;
+        nk_byte_t const *keys_row = keys_rows + position_idx * plane_row_bytes;
         vfloat32m2_t accumulator_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, vlmax2);
         for (nk_size_t channel_idx = 0, remaining = depth, vector_length = 0; remaining > 0;
              remaining -= vector_length, channel_idx += vector_length) {
@@ -392,6 +419,27 @@ NUMKONG_INLINE void nk_attention_scores_panel_e4m3_rvv_(char const *query_source
         }
         scores[position_idx] = __riscv_vfmv_f_s_f32m1_f32(
             __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, __riscv_vfmv_v_f_f32m1(0.0f, 1), vlmax2));
+    }
+}
+
+/** Adds the panels of one BF16 query row, keys from @p key_begin up to @p key_end, into
+ *  @p output_row: scoring each panel into @p scores and rounding its weights once to BF16, with
+ *  the online maximum and sum in @p running_max2 and @p running_sum. */
+NUMKONG_INLINE void nk_attention_sweep_panels_bf16_rvv_(nk_byte_t const *query_source, nk_f32_t *scores,
+                                                        nk_byte_t const *keys_plane, nk_byte_t const *values_plane,
+                                                        nk_size_t key_begin, nk_size_t key_end, nk_size_t depth,
+                                                        nk_size_t plane_row_bytes, nk_f32_t scale2,
+                                                        nk_f32_t *running_max2, nk_f32_t *running_sum,
+                                                        nk_f32_t *output_row) {
+    nk_size_t const panel_width = nk_attention_panel_rvv_k;
+    for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
+        nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width : (key_end - panel_start);
+        nk_attention_scores_panel_bf16_rvv_(query_source, keys_plane + panel_start * plane_row_bytes, scores,
+                                            panel_length, depth, plane_row_bytes);
+        nk_attention_softmax_panel_rvv_(scores, panel_length, scale2, output_row, depth, running_max2, running_sum);
+        nk_attention_round_weights_bf16_rvv_(scores, panel_length);
+        nk_attention_weighted_sum_rvv_(output_row, scores, values_plane + panel_start * plane_row_bytes, panel_length,
+                                       depth, plane_row_bytes);
     }
 }
 
@@ -410,13 +458,12 @@ NUMKONG_INLINE void nk_attention_packed_bf16_rvv_(                              
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
     nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_serial_(segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_serial_(segment_count);
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const head_group_size = head_count / key_value_head_count;
     nk_size_t const plane_row_bytes = depth * sizeof(nk_bf16_t);
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_; // softmax(x) = softmax₂(x · log₂e)
-    nk_size_t const panel_width = nk_attention_panel_rvv_k;
     nk_size_t const grid_begin = query_offsets[0] * head_count, grid_end = query_offsets[segment_count] * head_count;
     if (tasks_begin < grid_begin) tasks_begin = grid_begin;
     if (tasks_end > grid_end) tasks_end = grid_end;
@@ -437,31 +484,24 @@ NUMKONG_INLINE void nk_attention_packed_bf16_rvv_(                              
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
             nk_size_t const plane_bytes = slot_positions * plane_row_bytes;
-            char const *keys_plane = payload_base + payload_offsets[segment_idx] +
-                                     (head_idx / head_group_size) * plane_bytes;
-            char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
+            nk_byte_t const *keys_plane = payload_base + payload_offsets[segment_idx] +
+                                          (head_idx / head_group_size) * plane_bytes;
+            nk_byte_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                char const *query_source = (char const *)queries + (query_first + row_idx) * query_stride +
-                                           head_idx * depth * sizeof(nk_bf16_t);
+                nk_byte_t const *query_source = (nk_byte_t const *)queries + (query_first + row_idx) * query_stride +
+                                                head_idx * depth * sizeof(nk_bf16_t);
                 nk_size_t const token = query_first + row_idx;
                 nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;
                 nk_attention_zero_row_rvv_(output_row, depth);
                 nk_f32_t running_max2 = NUMKONG_F32_MIN, running_sum = 0;
 
-                for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
-                    nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width
-                                                                                          : (key_end - panel_start);
-                    nk_attention_scores_panel_bf16_rvv_(query_source, keys_plane + panel_start * plane_row_bytes,
-                                                        scores, panel_length, depth, plane_row_bytes);
-                    nk_attention_softmax_panel_rvv_(scores, panel_length, scale2, output_row, depth, &running_max2,
-                                                    &running_sum);
-                    nk_attention_weighted_sum_rvv_(output_row, scores, values_plane + panel_start * plane_row_bytes,
-                                                   panel_length, depth, plane_row_bytes);
-                }
+                nk_attention_sweep_panels_bf16_rvv_(query_source, scores, keys_plane, values_plane, key_begin, key_end,
+                                                    depth, plane_row_bytes, scale2, &running_max2, &running_sum,
+                                                    output_row);
 
                 nk_attention_scale_row_rvv_(output_row, depth, running_sum > 0 ? 1 / running_sum : 0.0f);
                 if (log_sum_exp)
@@ -469,6 +509,27 @@ NUMKONG_INLINE void nk_attention_packed_bf16_rvv_(                              
                                                                                                   running_sum);
             }
         }
+    }
+}
+
+/** Adds the panels of one E4M3 query row, keys from @p key_begin up to @p key_end, into
+ *  @p output_row: scoring each panel into @p scores and rounding its weights once to F16, with
+ *  the online maximum and sum in @p running_max2 and @p running_sum. */
+NUMKONG_INLINE void nk_attention_sweep_panels_e4m3_rvv_(nk_byte_t const *query_source, nk_f32_t *scores,
+                                                        nk_byte_t const *keys_plane, nk_byte_t const *values_plane,
+                                                        nk_size_t key_begin, nk_size_t key_end, nk_size_t depth,
+                                                        nk_size_t plane_row_bytes, nk_f32_t scale2,
+                                                        nk_f32_t *running_max2, nk_f32_t *running_sum,
+                                                        nk_f32_t *output_row) {
+    nk_size_t const panel_width = nk_attention_panel_rvv_k;
+    for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
+        nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width : (key_end - panel_start);
+        nk_attention_scores_panel_e4m3_rvv_(query_source, keys_plane + panel_start * plane_row_bytes, scores,
+                                            panel_length, depth, plane_row_bytes);
+        nk_attention_softmax_panel_rvv_(scores, panel_length, scale2, output_row, depth, running_max2, running_sum);
+        nk_attention_round_weights_f16_rvv_(scores, panel_length);
+        nk_attention_weighted_sum_rvv_(output_row, scores, values_plane + panel_start * plane_row_bytes, panel_length,
+                                       depth, plane_row_bytes);
     }
 }
 
@@ -487,13 +548,12 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_rvv_(                              
     nk_u64_t const *payload_offsets = nk_attention_packed_payload_offsets_serial_(key_value_packed);
     nk_u32_t const *key_offsets = nk_attention_packed_key_offsets_serial_(key_value_packed, segment_count);
     nk_u32_t const *key_lengths = nk_attention_packed_key_lengths_serial_(key_value_packed, segment_count);
-    char const *payload_base = (char const *)key_value_packed + sizeof(*header) +
-                               nk_attention_pack_directory_size_serial_(segment_count);
+    nk_byte_t const *payload_base = (nk_byte_t const *)key_value_packed + sizeof(*header) +
+                                    nk_attention_pack_directory_size_serial_(segment_count);
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const head_group_size = head_count / key_value_head_count;
     nk_size_t const plane_row_bytes = depth * sizeof(nk_bf16_t);
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_; // softmax(x) = softmax₂(x · log₂e)
-    nk_size_t const panel_width = nk_attention_panel_rvv_k;
     nk_size_t const grid_begin = query_offsets[0] * head_count, grid_end = query_offsets[segment_count] * head_count;
     if (tasks_begin < grid_begin) tasks_begin = grid_begin;
     if (tasks_end > grid_end) tasks_end = grid_end;
@@ -514,31 +574,24 @@ NUMKONG_INLINE void nk_attention_packed_e4m3_rvv_(                              
             nk_i64_t const first_position = nk_attention_first_position_serial_(query_end - query_first,
                                                                                 position_count);
             nk_size_t const plane_bytes = slot_positions * plane_row_bytes;
-            char const *keys_plane = payload_base + payload_offsets[segment_idx] +
-                                     (head_idx / head_group_size) * plane_bytes;
-            char const *values_plane = keys_plane + key_value_head_count * plane_bytes;
+            nk_byte_t const *keys_plane = payload_base + payload_offsets[segment_idx] +
+                                          (head_idx / head_group_size) * plane_bytes;
+            nk_byte_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
 
             for (nk_size_t row_idx = row_begin; row_idx < row_end; row_idx++) {
                 nk_size_t key_begin, key_end;
                 nk_diagonal_band_row_range_(band, first_position + (nk_i64_t)row_idx, position_count, &key_begin,
                                             &key_end);
-                char const *query_source = (char const *)queries + (query_first + row_idx) * query_stride +
-                                           head_idx * depth * sizeof(nk_e4m3_t);
+                nk_byte_t const *query_source = (nk_byte_t const *)queries + (query_first + row_idx) * query_stride +
+                                                head_idx * depth * sizeof(nk_e4m3_t);
                 nk_size_t const token = query_first + row_idx;
                 nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;
                 nk_attention_zero_row_rvv_(output_row, depth);
                 nk_f32_t running_max2 = NUMKONG_F32_MIN, running_sum = 0;
 
-                for (nk_size_t panel_start = key_begin; panel_start < key_end; panel_start += panel_width) {
-                    nk_size_t const panel_length = (panel_start + panel_width <= key_end) ? panel_width
-                                                                                          : (key_end - panel_start);
-                    nk_attention_scores_panel_e4m3_rvv_(query_source, keys_plane + panel_start * plane_row_bytes,
-                                                        scores, panel_length, depth, plane_row_bytes);
-                    nk_attention_softmax_panel_rvv_(scores, panel_length, scale2, output_row, depth, &running_max2,
-                                                    &running_sum);
-                    nk_attention_weighted_sum_rvv_(output_row, scores, values_plane + panel_start * plane_row_bytes,
-                                                   panel_length, depth, plane_row_bytes);
-                }
+                nk_attention_sweep_panels_e4m3_rvv_(query_source, scores, keys_plane, values_plane, key_begin, key_end,
+                                                    depth, plane_row_bytes, scale2, &running_max2, &running_sum,
+                                                    output_row);
 
                 nk_attention_scale_row_rvv_(output_row, depth, running_sum > 0 ? 1 / running_sum : 0.0f);
                 if (log_sum_exp)

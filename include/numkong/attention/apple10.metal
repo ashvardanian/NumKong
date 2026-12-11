@@ -71,7 +71,8 @@ inline void nk_attention_qk_end_f16_apple10_(thread nk_attention_qk_f16_apple10_
 
 /** P · V of the staged weights against a panel of values staged in @c half, 32 channels,
  *  into @p scores. */
-inline void nk_attention_pv_f16_apple10_(threadgroup half *left, threadgroup half *right, threadgroup float *scores) {
+inline void nk_attention_weighted_values_f16_apple10_(threadgroup half *left, threadgroup half *right,
+                                                      threadgroup float *scores) {
     using weights_t = tensor<threadgroup half, extents<int32_t, 64, 32>, tensor_inline>;
     using values_t = tensor<threadgroup half, extents<int32_t, 32, 64>, tensor_inline>;
     using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
@@ -123,8 +124,8 @@ inline void nk_attention_qk_end_bf16_apple10_(thread nk_attention_qk_bf16_apple1
 
 /** P · V of the staged weights against a panel of values staged in @c bfloat, 32 channels,
  *  into @p scores. */
-inline void nk_attention_pv_bf16_apple10_(threadgroup bfloat *left, threadgroup bfloat *right,
-                                          threadgroup float *scores) {
+inline void nk_attention_weighted_values_bf16_apple10_(threadgroup bfloat *left, threadgroup bfloat *right,
+                                                       threadgroup float *scores) {
     using weights_t = tensor<threadgroup bfloat, extents<int32_t, 64, 32>, tensor_inline>;
     using values_t = tensor<threadgroup bfloat, extents<int32_t, 32, 64>, tensor_inline>;
     using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
@@ -257,46 +258,77 @@ inline void nk_attention_scores_in_place_bf16_apple10_(device uchar const *queri
     threadgroup_barrier(mem_flags::mem_threadgroup);
 }
 
-/*  Each plane's P · V of a panel's values 32 channels from @p depth_first: staged for E4M3, and for
- *  F16 or BF16 planes that do not read in place. */
-
-inline void nk_attention_values_staged_f16_apple10_(thread nk_attention_work_metal_t const &work,
-                                                    constant nk_attention_arguments_metal_t &a, uint key_first,
-                                                    uint depth_first, threadgroup half *left, threadgroup half *right,
-                                                    threadgroup float *scores, uint thread_index) {
-    nk_attention_stage_v_f16_metal_(work, a, key_first, depth_first, right, thread_index);
+/** Weighted values of U8 weights offset by −128 against a staged panel of I8 values, summed in
+ *  @c int, with the offset added back as 128 times each channel's value sum. */
+inline void nk_attention_weighted_values_i8_apple10_(threadgroup int8_t *left, threadgroup int8_t *right,
+                                                     threadgroup float *scores, uint thread_index) {
+    using weights_t = tensor<threadgroup int8_t, extents<int32_t, 64, 32>, tensor_inline>;
+    using values_t = tensor<threadgroup int8_t, extents<int32_t, 32, 64>, tensor_inline>;
+    using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
+    using tile_t = multiply_t::cooperative_tensor_destination_t<weights_t, values_t, int>;
+    threadgroup int *bias = (threadgroup int *)(scores + 1024);
+    if (thread_index < 32) {
+        int sum = 0;
+        for (uint key = 0; key < 64; ++key) sum += int(right[key * 32 + thread_index]);
+        bias[thread_index] = 128 * sum;
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    nk_attention_pv_f16_apple10_(left, right, scores);
+    multiply_t multiply;
+    weights_t weights(left, extents<int32_t, 64, 32>());
+    values_t values(right, extents<int32_t, 32, 64>());
+    tile_t tile = multiply.get_destination_cooperative_tensor<weights_t, values_t, int>();
+    for (uint16_t i = 0; i < tile.get_capacity(); ++i)
+        if (tile.is_valid_element(i)) tile[i] = 0;
+    multiply.run(weights, values, tile);
+    for (uint16_t i = 0; i < tile.get_capacity(); ++i) {
+        if (!tile.is_valid_element(i)) continue;
+        array<int, 2> const cell = tile.get_multidimensional_index(i);
+        scores[cell[1] * 32 + cell[0]] = float(tile[i] + bias[cell[0]]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 }
 
-inline void nk_attention_values_staged_bf16_apple10_(thread nk_attention_work_metal_t const &work,
-                                                     constant nk_attention_arguments_metal_t &a, uint key_first,
-                                                     uint depth_first, threadgroup bfloat *left,
-                                                     threadgroup bfloat *right, threadgroup float *scores,
-                                                     uint thread_index) {
-    nk_attention_stage_v_bf16_metal_(work, a, key_first, depth_first, right, thread_index);
+/** Weighted values of the staged weights against a panel of values that @p stage_ stages, 32
+ *  channels from @p depth_first, I8 weights offset by −128 and summed in @c int, with the offset
+ *  added back as 128 times each channel's value sum. */
+template <typename stage_type_, nk_attention_stage_metal_t<stage_type_> &stage_>
+inline void nk_attention_values_staged_apple10_(thread nk_attention_work_metal_t const &work,
+                                                constant nk_attention_arguments_metal_t &a, uint key_first,
+                                                uint depth_first, threadgroup stage_type_ *left,
+                                                threadgroup stage_type_ *right, threadgroup float *scores,
+                                                uint thread_index, uint) {
+    stage_(work.values, work.length, a, key_first, depth_first, right, thread_index);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    nk_attention_pv_bf16_apple10_(left, right, scores);
+    if constexpr (is_same<stage_type_, half>::value) nk_attention_weighted_values_f16_apple10_(left, right, scores);
+    else if constexpr (is_same<stage_type_, bfloat>::value)
+        nk_attention_weighted_values_bf16_apple10_(left, right, scores);
+    else nk_attention_weighted_values_i8_apple10_(left, right, scores, thread_index);
 }
 
-inline void nk_attention_values_e4m3_apple10_(thread nk_attention_work_metal_t const &work,
-                                              constant nk_attention_arguments_metal_t &a, uint key_first,
-                                              uint depth_first, threadgroup half *left, threadgroup half *right,
-                                              threadgroup float *scores, uint thread_index, uint) {
-    nk_attention_stage_v_e4m3_metal_(work, a, key_first, depth_first, right, thread_index);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    nk_attention_pv_f16_apple10_(left, right, scores);
+/** Staged values never skip the stage, and each output slot lies where @c nk_attention_cell_metal_
+ *  lays it out. */
+template <typename stage_type_>
+inline bool nk_attention_outputs_staged_apple10_(thread float *, thread nk_attention_work_metal_t const &,
+                                                 constant nk_attention_arguments_metal_t &, uint,
+                                                 threadgroup stage_type_ *, threadgroup float const *) {
+    return false;
+}
+
+inline bool nk_attention_cell_staged_apple10_(constant nk_attention_arguments_metal_t &, uint slot, uint thread_index,
+                                              thread uint &row, thread uint &channel) {
+    return nk_attention_cell_metal_(slot, thread_index, row, channel);
 }
 
 /** P · V of the staged weights against F16 values read in place, 32 channels from @p depth_first
  *  and the panel's keys, clipped to the segment and the depth. */
+template <typename stage_type_, nk_attention_stage_metal_t<stage_type_> &stage_>
 inline void nk_attention_values_f16_apple10_(thread nk_attention_work_metal_t const &work,
                                              constant nk_attention_arguments_metal_t &a, uint key_first,
                                              uint depth_first, threadgroup half *left, threadgroup half *right,
                                              threadgroup float *scores, uint thread_index, uint) {
     if (!nk_attention_in_place_apple10_(a))
-        return nk_attention_values_staged_f16_apple10_(work, a, key_first, depth_first, left, right, scores,
-                                                       thread_index);
+        return nk_attention_values_staged_apple10_<stage_type_, stage_>(work, a, key_first, depth_first, left, right,
+                                                                        scores, thread_index, 0);
     using weights_t = tensor<threadgroup half, extents<int32_t, 64, 32>, tensor_inline>;
     using rows_t = tensor<device half, dextents<int32_t, 2>, tensor_inline>;
     using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
@@ -318,13 +350,14 @@ inline void nk_attention_values_f16_apple10_(thread nk_attention_work_metal_t co
 }
 
 /** P · V against BF16 values read in place, as @c nk_attention_values_f16_apple10_ reads F16. */
+template <typename stage_type_, nk_attention_stage_metal_t<stage_type_> &stage_>
 inline void nk_attention_values_bf16_apple10_(thread nk_attention_work_metal_t const &work,
                                               constant nk_attention_arguments_metal_t &a, uint key_first,
                                               uint depth_first, threadgroup bfloat *left, threadgroup bfloat *right,
                                               threadgroup float *scores, uint thread_index, uint) {
     if (!nk_attention_in_place_apple10_(a))
-        return nk_attention_values_staged_bf16_apple10_(work, a, key_first, depth_first, left, right, scores,
-                                                        thread_index);
+        return nk_attention_values_staged_apple10_<stage_type_, stage_>(work, a, key_first, depth_first, left, right,
+                                                                        scores, thread_index, 0);
     using weights_t = tensor<threadgroup bfloat, extents<int32_t, 64, 32>, tensor_inline>;
     using rows_t = tensor<device bfloat, dextents<int32_t, 2>, tensor_inline>;
     using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
@@ -444,72 +477,31 @@ inline bool nk_attention_cell_bf16_apple10_(constant nk_attention_arguments_meta
     return true;
 }
 
-/** P · V of U8 weights offset by −128 against staged I8 values, summed in @c int, with the offset
- *  added back as 128 times each channel's value sum. */
-inline void nk_attention_values_i8_apple10_(thread nk_attention_work_metal_t const &work,
-                                            constant nk_attention_arguments_metal_t &a, uint key_first,
-                                            uint depth_first, threadgroup int8_t *left, threadgroup int8_t *right,
-                                            threadgroup float *scores, uint thread_index, uint) {
-    using weights_t = tensor<threadgroup int8_t, extents<int32_t, 64, 32>, tensor_inline>;
-    using values_t = tensor<threadgroup int8_t, extents<int32_t, 32, 64>, tensor_inline>;
-    using multiply_t = matmul2d<matmul2d_descriptor(32, 32, 64, false, false, false), execution_simdgroups<4>>;
-    using tile_t = multiply_t::cooperative_tensor_destination_t<weights_t, values_t, int>;
-    nk_attention_stage_v_i8_metal_(work, a, key_first, depth_first, right, thread_index);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    threadgroup int *bias = (threadgroup int *)(scores + 1024);
-    if (thread_index < 32) {
-        int sum = 0;
-        for (uint key = 0; key < 64; ++key) sum += int(right[key * 32 + thread_index]);
-        bias[thread_index] = 128 * sum;
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    multiply_t multiply;
-    weights_t weights(left, extents<int32_t, 64, 32>());
-    values_t values(right, extents<int32_t, 32, 64>());
-    tile_t tile = multiply.get_destination_cooperative_tensor<weights_t, values_t, int>();
-    for (uint16_t i = 0; i < tile.get_capacity(); ++i)
-        if (tile.is_valid_element(i)) tile[i] = 0;
-    multiply.run(weights, values, tile);
-    for (uint16_t i = 0; i < tile.get_capacity(); ++i) {
-        if (!tile.is_valid_element(i)) continue;
-        array<int, 2> const cell = tile.get_multidimensional_index(i);
-        scores[cell[1] * 32 + cell[0]] = float(tile[i] + bias[cell[0]]);
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-}
-
-/*  The E4M3 and I8 planes always stage, so their outputs never skip the stage, and each output slot
- *  lies where @c nk_attention_cell_metal_ lays it out. */
-
-inline bool nk_attention_outputs_e4m3_apple10_(thread float *, thread nk_attention_work_metal_t const &,
-                                               constant nk_attention_arguments_metal_t &, uint, threadgroup half *,
-                                               threadgroup float const *) {
-    return false;
-}
-inline bool nk_attention_outputs_i8_apple10_(thread float *, thread nk_attention_work_metal_t const &,
-                                             constant nk_attention_arguments_metal_t &, uint, threadgroup int8_t *,
-                                             threadgroup float const *) {
-    return false;
-}
-inline bool nk_attention_cell_e4m3_apple10_(constant nk_attention_arguments_metal_t &, uint slot, uint thread_index,
-                                            thread uint &row, thread uint &channel) {
-    return nk_attention_cell_metal_(slot, thread_index, row, channel);
-}
-inline bool nk_attention_cell_i8_apple10_(constant nk_attention_arguments_metal_t &, uint slot, uint thread_index,
-                                          thread uint &row, thread uint &channel) {
-    return nk_attention_cell_metal_(slot, thread_index, row, channel);
-}
-
-nk_define_attention_packed_metal_(bf16, apple10, bf16, plain, f32, bf16, 2, nk_attention_scores_in_place_bf16_apple10_)
-nk_define_attention_packed_metal_(f16, apple10, f16, plain, f32, f16, 2, nk_attention_scores_in_place_f16_apple10_)
-nk_define_attention_packed_metal_(e4m3, apple10, f16, plain, f32, e4m3, 1, nk_attention_scores_e4m3_apple10_)
-nk_define_attention_packed_metal_(i8, apple10, i8, plain, u8, i8, 1, nk_attention_scores_i8_apple10_)
-nk_define_attention_packed_metal_(nvfp4, apple10, f16, ue4m3, f32, f16, 2, nk_attention_scores_nvfp4_apple10_)
-nk_define_attention_packed_metal_(mxfp4, apple10, bf16, ue8m0, f32, bf16, 2, nk_attention_scores_mxfp4_apple10_)
-nk_define_attention_packed_metal_(mxfp6e2m3, apple10, bf16, ue8m0, f32, bf16, 2, nk_attention_scores_mxfp6e2m3_apple10_)
-nk_define_attention_packed_metal_(mxfp6e3m2, apple10, bf16, ue8m0, f32, bf16, 2, nk_attention_scores_mxfp6e3m2_apple10_)
-nk_define_attention_packed_metal_(mxfp8e4m3, apple10, bf16, ue8m0, f32, bf16, 2, nk_attention_scores_mxfp8e4m3_apple10_)
-nk_define_attention_packed_metal_(mxfp8e5m2, apple10, bf16, ue8m0, f32, bf16, 2, nk_attention_scores_mxfp8e5m2_apple10_)
+nk_define_attention_packed_metal_(bf16, apple10, bf16, plain, f32, bf16, nk_attention_stage_values_bf16_metal_,
+                                  nk_attention_scores_in_place_bf16_apple10_)
+nk_define_attention_packed_metal_(f16, apple10, f16, plain, f32, f16, nk_attention_stage_values_f16_metal_,
+                                  nk_attention_scores_in_place_f16_apple10_)
+nk_define_attention_packed_metal_(e4m3, apple10, f16, plain, f32, staged, nk_attention_stage_values_e4m3_metal_,
+                                  nk_attention_scores_e4m3_apple10_)
+nk_define_attention_packed_metal_(i8, apple10, i8, plain, u8, staged, nk_attention_stage_values_i8_metal_,
+                                  nk_attention_scores_i8_apple10_)
+nk_define_attention_packed_metal_(nvfp4, apple10, f16, ue4m3, f32, staged, nk_attention_stage_blocks_nvfp4_metal_,
+                                  nk_attention_scores_nvfp4_apple10_)
+nk_define_attention_packed_metal_(mxfp4, apple10, bf16, ue8m0, f32, staged,
+                                  (nk_attention_stage_ue8m0_metal_<nk_e2m1_load_f32_metal_, 16>),
+                                  nk_attention_scores_mxfp4_apple10_)
+nk_define_attention_packed_metal_(mxfp6e2m3, apple10, bf16, ue8m0, f32, staged,
+                                  (nk_attention_stage_ue8m0_metal_<nk_e2m3_load_f32_metal_, 32>),
+                                  nk_attention_scores_mxfp6e2m3_apple10_)
+nk_define_attention_packed_metal_(mxfp6e3m2, apple10, bf16, ue8m0, f32, staged,
+                                  (nk_attention_stage_ue8m0_metal_<nk_e3m2_load_f32_metal_, 32>),
+                                  nk_attention_scores_mxfp6e3m2_apple10_)
+nk_define_attention_packed_metal_(mxfp8e4m3, apple10, bf16, ue8m0, f32, staged,
+                                  (nk_attention_stage_ue8m0_metal_<nk_e4m3_load_f32_metal_, 32>),
+                                  nk_attention_scores_mxfp8e4m3_apple10_)
+nk_define_attention_packed_metal_(mxfp8e5m2, apple10, bf16, ue8m0, f32, staged,
+                                  (nk_attention_stage_ue8m0_metal_<nk_e5m2_load_f32_metal_, 32>),
+                                  nk_attention_scores_mxfp8e5m2_apple10_)
 
 /** The @c matmul2d the gradients sum in, four simdgroups cooperating on 32 rows by 128 columns, and
  *  the BF16 tiles and slices it multiplies. */

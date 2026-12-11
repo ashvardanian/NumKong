@@ -146,12 +146,15 @@ NUMKONG_INLINE void nk_attention_scores_panel_bf16_v128relaxed_(nk_f32_t const *
     }
 }
 
-/** Adds the panel's weights times its BF16 V rows into @p output_row. */
+/** Adds the panel's weights, each rounded once to BF16, times its BF16 value rows into
+ *  @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_bf16_v128relaxed_(nk_f32_t *output_row, nk_f32_t const *scores,
                                                                 char const *values_rows, nk_size_t panel_length,
                                                                 nk_size_t depth_padded, nk_size_t plane_row_bytes) {
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        v128_t const weight_f32x4 = wasm_f32x4_splat(scores[position_idx]);
+        nk_b128_vec_t weight_vec;
+        weight_vec.v128 = wasm_f32x4_splat(scores[position_idx]);
+        v128_t const weight_f32x4 = nk_bf16x4_to_f32x4_v128_(nk_f32x4_to_bf16x4_v128_(weight_vec)).v128;
         char const *values_row = values_rows + position_idx * plane_row_bytes;
         for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 8) {
             nk_size_t const chunk_bytes = channel_idx * sizeof(nk_bf16_t);
@@ -282,12 +285,15 @@ NUMKONG_INLINE void nk_attention_scores_panel_e4m3_v128relaxed_(nk_f32_t const *
     }
 }
 
-/** Adds the panel's weights times its E4M3 V rows into @p output_row. */
+/** Adds the panel's weights, each rounded once to F16, times its E4M3 value rows into
+ *  @p output_row. */
 NUMKONG_INLINE void nk_attention_weighted_sum_e4m3_v128relaxed_(nk_f32_t *output_row, nk_f32_t const *scores,
                                                                 char const *values_rows, nk_size_t panel_length,
                                                                 nk_size_t depth_padded, nk_size_t plane_row_bytes) {
     for (nk_size_t position_idx = 0; position_idx < panel_length; position_idx++) {
-        v128_t const weight_f32x4 = wasm_f32x4_splat(scores[position_idx]);
+        nk_b128_vec_t weight_vec;
+        weight_vec.v128 = wasm_f32x4_splat(scores[position_idx]);
+        v128_t const weight_f32x4 = nk_f16x4_to_f32x4_v128relaxed_(nk_f32x4_to_f16x4_v128relaxed_(weight_vec)).v128;
         char const *values_row = values_rows + position_idx * plane_row_bytes;
         for (nk_size_t channel_idx = 0; channel_idx < depth_padded; channel_idx += 8) {
             nk_size_t const chunk_bytes = channel_idx * sizeof(nk_e4m3_t);
