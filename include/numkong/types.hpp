@@ -2821,8 +2821,9 @@ struct f118_t {
     constexpr bool operator>=(f118_t const &o) const noexcept { return !(*this < o); }
 
     /** Convert to double, losing ~53 bits of precision. */
-    constexpr explicit operator double() const noexcept { return high_ + low_; }
-    constexpr explicit operator float() const noexcept { return static_cast<float>(high_ + low_); }
+    /** The nearest double, keeping a zero's sign, which adding a zero low part would drop. */
+    constexpr explicit operator double() const noexcept { return low_ == 0 ? high_ : high_ + low_; }
+    constexpr explicit operator float() const noexcept { return static_cast<float>(static_cast<double>(*this)); }
     constexpr explicit operator f64_t() const noexcept { return {static_cast<double>(*this)}; }
     constexpr explicit operator f32_t() const noexcept { return {static_cast<float>(*this)}; }
 
@@ -3501,8 +3502,11 @@ constexpr raw_integral_type_ nk_f118_to_integer_(double high, double low) noexce
                 integer_part = (limits_t::max)() - static_cast<raw_integral_type_>(-negative_offset);
             }
             else {
-                integer_part = static_cast<raw_integral_type_>(static_cast<std::uint64_t>(truncated.high_) +
-                                                               static_cast<std::uint64_t>(truncated.low_));
+                // A double-double's low part may be negative, so it subtracts its magnitude instead
+                std::uint64_t const high_part = static_cast<std::uint64_t>(truncated.high_),
+                                    low_magnitude = static_cast<std::uint64_t>(std::fabs(truncated.low_));
+                integer_part = static_cast<raw_integral_type_>(truncated.low_ < 0 ? high_part - low_magnitude
+                                                                                  : high_part + low_magnitude);
             }
         }
         else {
