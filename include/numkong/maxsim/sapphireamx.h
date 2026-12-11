@@ -442,6 +442,8 @@ NUMKONG_INLINE nk_f64_t nk_maxsim_packed_f32_sapphireamx_(                      
                 nk_size_t const query_index = query_row_start + query_in_tile;
                 nk_maxsim_screen_lower_bound_serial_(group_dots[query_in_tile], 1, weights, 1, group_documents,
                                                      errors[query_in_tile], &lower_bounds[query_in_tile]);
+                nk_maxsim_screen_floor_f64_serial_(best_cosines[query_in_tile], query_screen_weights[query_index],
+                                                   depth, &lower_bounds[query_in_tile]);
                 nk_size_t const candidate_count = nk_maxsim_screen_candidates_serial_(
                     group_dots[query_in_tile], 1, weights, 1, group_documents, errors[query_in_tile],
                     lower_bounds[query_in_tile], candidates);
@@ -566,6 +568,8 @@ NUMKONG_INLINE nk_f32_t nk_maxsim_packed_f16_sapphireamx_(                      
                 nk_size_t const query_index = query_row_start + query_in_tile;
                 nk_maxsim_screen_lower_bound_serial_(group_dots[query_in_tile], 1, weights, 1, group_documents,
                                                      errors[query_in_tile], &lower_bounds[query_in_tile]);
+                nk_maxsim_screen_floor_f32_serial_(best_cosines[query_in_tile], query_screen_weights[query_index],
+                                                   depth, &lower_bounds[query_in_tile]);
                 nk_size_t const candidate_count = nk_maxsim_screen_candidates_serial_(
                     group_dots[query_in_tile], 1, weights, 1, group_documents, errors[query_in_tile],
                     lower_bounds[query_in_tile], candidates);

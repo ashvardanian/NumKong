@@ -138,6 +138,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_v128relaxed( //
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
+                nk_maxsim_screen_floor_f32_serial_(best_cosines[query_index],
+                                                   regions.query_metadata[query_global_index].screen_weight_f32, depth,
+                                                   &lower_bounds[query_index]);
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
                     dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);
@@ -210,6 +213,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_v128relaxed( //
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
+                nk_maxsim_screen_floor_f64_serial_(best_cosines[query_index],
+                                                   regions.query_metadata[query_global_index].screen_weight_f32, depth,
+                                                   &lower_bounds[query_index]);
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
                     dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);
@@ -283,6 +289,9 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_v128relaxed( //
 
             for (nk_size_t query_index = 0; query_index < query_tile; query_index++) {
                 nk_size_t const query_global_index = query_start + query_index;
+                nk_maxsim_screen_floor_f32_serial_(best_cosines[query_index],
+                                                   regions.query_metadata[query_global_index].screen_weight_f32, depth,
+                                                   &lower_bounds[query_index]);
                 nk_size_t const candidate_count = nk_maxsim_screen_query_serial_(
                     dots + query_index * document_tile, weights, metadata_stride, document_tile, errors[query_index],
                     &lower_bounds[query_index], candidates);

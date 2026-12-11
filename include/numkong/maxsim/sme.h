@@ -609,8 +609,15 @@ typedef struct {
     nk_size_t depth;
     nk_f64_t const *query_inverse_norms;
     nk_f64_t const *document_inverse_norms;
-    nk_f32_t const *document_screen_weights;
 } nk_maxsim_refine_f32_sme_t;
+
+/** Per query row of a row tile, up to the 64 rows of the largest SVL: the best refined cosines,
+ *  the screened floors they set, and the inverse query screening weights that relate the two. */
+typedef struct {
+    nk_f64_t best_cosines[64];
+    nk_f64_t inverse_screen_weights[64];
+    nk_f32_t floors[64];
+} nk_maxsim_row_tile_f32_sme_t;
 
 /** Raises each query's lower bound with a column, like @c nk_maxsim_screen_lower_bound_serial_. */
 NUMKONG_INLINE svfloat32_t nk_maxsim_fold_column_sme_(                          //
@@ -625,37 +632,51 @@ NUMKONG_INLINE svfloat32_t nk_maxsim_fold_column_sme_(                          
                          svsub_f32_x(predicate_all_b32x, scores_f32x, errors_f32x));
 }
 
-/** Refines against @p document_index every query whose screened score plus error reaches its lower
- *  bound, as @c nk_maxsim_screen_candidates_serial_ selects, keeping each query's best cosine. */
-NUMKONG_INLINE void nk_maxsim_refine_column_sme_(                                                    //
-    nk_maxsim_refine_f32_sme_t const *refine, svint32_t dots_i32x, nk_size_t document_index,         //
-    svfloat32_t error_bases_f32x, svfloat32_t error_per_weights_f32x, svfloat32_t lower_bounds_f32x, //
-    svbool_t row_predicate_b32x, nk_size_t row_start, nk_f64_t *best_cosines) NUMKONG_STREAMING_ {
+/** Refines against @p document_index every query whose screened score plus error reaches the
+ *  larger of its lower bound and its floor, as @c nk_maxsim_screen_candidates_serial_ selects,
+ *  keeping each query's best cosine and raising its floor as @c nk_maxsim_screen_floor_f64_serial_
+ *  sets it, below which a pair refines to less than the best. Zeros and maxima come from bits and
+ *  selects, since a branch on a scalar compare stalls streaming mode. */
+NUMKONG_INLINE void nk_maxsim_refine_column_sme_(                                               //
+    nk_maxsim_refine_f32_sme_t const *refine, svint32_t dots_i32x, nk_f32_t screen_weight,      //
+    nk_size_t document_index, svfloat32_t error_bases_f32x, svfloat32_t error_per_weights_f32x, //
+    svfloat32_t lower_bounds_f32x, svbool_t row_predicate_b32x, nk_size_t row_start,            //
+    nk_maxsim_row_tile_f32_sme_t *row_tile) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
-    nk_f32_t const screen_weight = refine->document_screen_weights[document_index];
     svfloat32_t scores_f32x = svmul_n_f32_x(predicate_all_b32x, svcvt_f32_s32_x(predicate_all_b32x, dots_i32x),
                                             screen_weight);
     svfloat32_t highs_f32x = svadd_f32_x(
         predicate_all_b32x, scores_f32x,
         svmla_n_f32_x(predicate_all_b32x, error_bases_f32x, error_per_weights_f32x, screen_weight));
-    svbool_t candidates_b32x = svcmpge_f32(row_predicate_b32x, highs_f32x, lower_bounds_f32x);
+    svfloat32_t const floors_f32x = svmax_f32_x(predicate_all_b32x, lower_bounds_f32x,
+                                                svld1_f32(predicate_all_b32x, row_tile->floors));
+    svbool_t const candidates_b32x = svcmpge_f32(row_predicate_b32x, highs_f32x, floors_f32x);
     if (!svptest_any(row_predicate_b32x, candidates_b32x)) return;
 
-    nk_u32_t candidate_flags[64]; // max tile_dimension across all SVL values
-    svst1_u32(predicate_all_b32x, candidate_flags, svdup_n_u32_z(candidates_b32x, 1));
+    nk_u8_t candidate_flags[nk_sme_max_tile_k];
+    svst1b_u32(predicate_all_b32x, candidate_flags, svdup_n_u32_z(candidates_b32x, 1));
+    nk_f64_t const dot_rounding = (nk_f64_t)(refine->depth + 8) * 0x1p-51; // as nk_accumulation_error_bound(nk_f64_k)
     nk_f32_t const *document_original = refine->document_originals + document_index * refine->document_stride_elements;
+    nk_fui64_t document_inverse_norm;
+    document_inverse_norm.f = refine->document_inverse_norms[document_index];
     for (nk_size_t row_in_tile = 0; row_in_tile < svcntw(); row_in_tile++) {
         if (!candidate_flags[row_in_tile]) continue;
         nk_size_t const query_index = row_start + row_in_tile;
-        nk_f64_t const query_inverse_norm = refine->query_inverse_norms[query_index];
-        nk_f64_t const document_inverse_norm = refine->document_inverse_norms[document_index];
-        nk_f64_t cosine = nk_maxsim_reduce_dot_f32_sme_streaming_(
-                              refine->query_originals + query_index * refine->query_stride_elements, document_original,
-                              refine->depth) *
-                          query_inverse_norm * document_inverse_norm;
+        nk_fui64_t query_inverse_norm;
+        query_inverse_norm.f = refine->query_inverse_norms[query_index];
+        nk_f64_t const dot = nk_maxsim_reduce_dot_f32_sme_streaming_(
+            refine->query_originals + query_index * refine->query_stride_elements, document_original, refine->depth);
         // Two zero vectors are 0 apart, while one zero vector is 1 from any other
-        if (query_inverse_norm == 0 && document_inverse_norm == 0) cosine = 1;
-        if (cosine > best_cosines[row_in_tile]) best_cosines[row_in_tile] = cosine;
+        int const both_zero = ((query_inverse_norm.u | document_inverse_norm.u) << 1) == 0;
+        nk_f64_t const cosine = both_zero ? 1.0 : dot * query_inverse_norm.f * document_inverse_norm.f;
+        nk_f64_t const best = nk_max_of_two(row_tile->best_cosines[row_in_tile], cosine);
+        nk_f64_t const inverse_screen_weight = row_tile->inverse_screen_weights[row_in_tile];
+        nk_f64_t const floor = (best - dot_rounding) * inverse_screen_weight;
+        row_tile->best_cosines[row_in_tile] = best;
+        // Infinite screening weights, of subnormal queries, screen nothing, so they set no floor
+        row_tile->floors[row_in_tile] = inverse_screen_weight == 0
+                                            ? NUMKONG_F32_MIN
+                                            : (nk_f32_t)(floor - nk_max_of_two(floor, -floor) * 0x1p-20);
     }
 }
 
@@ -667,7 +688,7 @@ NUMKONG_INLINE void nk_maxsim_refine_column_sme_(                               
  *
  *  Each 4-tile group is read from ZA twice: once to raise every query's lower bound, then to refine
  *  in f64 every (query, document) pair the screen cannot rule out, so the compensated sum of
- *  angular distances 1 − dot / (‖q‖ · ‖d‖) matches an exhaustive search.
+ *  angular distances 1 − dot / (‖query‖ · ‖document‖) matches an exhaustive search.
  */
 __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
@@ -700,7 +721,6 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
     refine.depth = depth;
     refine.query_inverse_norms = (nk_f64_t const *)((char const *)query_packed + query_header->norms_offset);
     refine.document_inverse_norms = (nk_f64_t const *)((char const *)document_packed + document_header->norms_offset);
-    refine.document_screen_weights = document_screen_weights;
 
     nk_size_t const expansion = 4; // i8 → i32 SMOPA
 
@@ -727,14 +747,19 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
                                                                                : svwhilelt_b32_u64(0u, rows_remaining);
 
         nk_f32_t error_bases[64], error_per_weights[64]; // max tile_dimension across all SVL values
-        nk_f64_t best_cosines[64];
+        nk_maxsim_row_tile_f32_sme_t row_tile;
         for (nk_size_t row_in_tile = 0; row_in_tile < tile_dimension; row_in_tile++) {
             nk_maxsim_screen_error_t error = {0.0f, 0.0f};
+            nk_f32_t const query_screen_weight = row_in_tile < rows_remaining
+                                                     ? query_screen_weights[row_start + row_in_tile]
+                                                     : 0.0f;
             if (row_in_tile < rows_remaining)
-                error = nk_maxsim_screen_error_serial_(query_screen_weights[row_start + row_in_tile], residue, depth);
+                error = nk_maxsim_screen_error_serial_(query_screen_weight, residue, depth);
             error_bases[row_in_tile] = error.base;
             error_per_weights[row_in_tile] = error.per_weight;
-            best_cosines[row_in_tile] = NUMKONG_F32_MIN;
+            row_tile.best_cosines[row_in_tile] = NUMKONG_F32_MIN;
+            row_tile.inverse_screen_weights[row_in_tile] = query_screen_weight > 0 ? 1.0 / query_screen_weight : 0.0;
+            row_tile.floors[row_in_tile] = NUMKONG_F32_MIN;
         }
         svfloat32_t const error_bases_f32x = svld1_f32(predicate_all_b32x, error_bases);
         svfloat32_t const error_per_weights_f32x = svld1_f32(predicate_all_b32x, error_per_weights);
@@ -806,21 +831,26 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
                 nk_size_t const document_index = first_column + column_within_tile;
                 nk_maxsim_refine_column_sme_(
                     &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 0, column_within_tile),
-                    document_index + 0 * tile_dimension, error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x,
-                    row_predicate_b32x, row_start, best_cosines);
+                    document_screen_weights[document_index + 0 * tile_dimension], document_index + 0 * tile_dimension,
+                    error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x, row_predicate_b32x, row_start,
+                    &row_tile);
                 nk_maxsim_refine_column_sme_(
                     &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 1, column_within_tile),
-                    document_index + 1 * tile_dimension, error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x,
-                    row_predicate_b32x, row_start, best_cosines);
+                    document_screen_weights[document_index + 1 * tile_dimension], document_index + 1 * tile_dimension,
+                    error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x, row_predicate_b32x, row_start,
+                    &row_tile);
                 nk_maxsim_refine_column_sme_(
                     &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 2, column_within_tile),
-                    document_index + 2 * tile_dimension, error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x,
-                    row_predicate_b32x, row_start, best_cosines);
-                if (column_within_tile < last_columns_remaining)
-                    nk_maxsim_refine_column_sme_(
-                        &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 3, column_within_tile),
-                        document_index + 3 * tile_dimension, error_bases_f32x, error_per_weights_f32x,
-                        lower_bounds_f32x, row_predicate_b32x, row_start, best_cosines);
+                    document_screen_weights[document_index + 2 * tile_dimension], document_index + 2 * tile_dimension,
+                    error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x, row_predicate_b32x, row_start,
+                    &row_tile);
+                // Tile 3's zero-padded columns stay unrefined
+                int const last_column_real = column_within_tile < last_columns_remaining;
+                nk_maxsim_refine_column_sme_(
+                    &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 3, column_within_tile),
+                    last_column_real ? document_screen_weights[document_index + 3 * tile_dimension] : 0.0f,
+                    document_index + 3 * tile_dimension, error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x,
+                    last_column_real ? row_predicate_b32x : svpfalse_b(), row_start, &row_tile);
             }
         }
 
@@ -855,12 +885,13 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
             for (nk_size_t column_within_tile = 0; column_within_tile < columns_remaining; column_within_tile++)
                 nk_maxsim_refine_column_sme_(
                     &refine, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 0, column_within_tile),
-                    col_start + column_within_tile, error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x,
-                    row_predicate_b32x, row_start, best_cosines);
+                    document_screen_weights[col_start + column_within_tile], col_start + column_within_tile,
+                    error_bases_f32x, error_per_weights_f32x, lower_bounds_f32x, row_predicate_b32x, row_start,
+                    &row_tile);
         }
 
         for (nk_size_t row_in_tile = 0; row_in_tile < rows_remaining; row_in_tile++) {
-            nk_f64_t angular = 1.0 - best_cosines[row_in_tile];
+            nk_f64_t angular = 1.0 - row_tile.best_cosines[row_in_tile];
             if (angular < 0.0) angular = 0.0;
             nk_dot2_f64_serial_(&total_angular_distance_f64, &total_compensation_f64, angular, 1.0);
         }
