@@ -1835,6 +1835,80 @@ NUMKONG_INLINE int nk_probe_simt_(int value) { return value; }
 
 RUNTIME_DECLARATION = r'^(extern\s+"C"\s+)?(NUMKONG_[A-Z_]+|static|inline)\s[^(=;]*[^A-Za-z0-9_]nk_[a-z0-9_]+\s*\('
 
+def _dispatch_masks_list_their_kernels(c):
+    """Each capability list names exactly the tiers its kernel array compiles, as dispatch indexes the
+    array by counting the list's bits."""
+    raw = c.lines()
+    arrays = {}
+    current = ""
+    collecting = False
+    entries = ""
+    reports = []
+    for index in range(len(raw)):
+        text = raw[index]
+        opened = re.search(r"static nk_kernel_punned_t const [a-z0-9_]+\[\] = \{", text)
+        if opened != None:
+            current = re.sub(r"^.*const ([a-z0-9_]+)\[\].*$", r"\1", text)
+            arrays[current] = ["serial"] if current == "cpu" else []
+            continue
+        if current != "":
+            if re.search(r"#if NUMKONG_TARGET_[A-Z0-9]+", text) != None:
+                arrays[current].append(re.sub(r"^.*#if NUMKONG_TARGET_([A-Z0-9]+).*$", r"\1", text).lower())
+            if re.match(r"\s*\};", text) != None:
+                current = ""
+            continue
+        if re.search(r"lists\[nk_capability_groups_k\] = \{", text) != None:
+            collecting = True
+            entries = ""
+            continue
+        if not collecting:
+            continue
+        if re.match(r"\s*\};", text) == None:
+            entries += " " + text
+            continue
+        collecting = False
+        for entry in re.findall(r"\{[^{}]*\}", entries):
+            name = re.sub(r"^.*[^a-z0-9_]([a-z0-9_]+)\s*\}$", r"\1", entry)
+            listed = sorted([re.sub(r"^nk_cap_([a-z0-9]+)_k$", r"\1", bit) for bit in re.findall(r"nk_cap_[a-z0-9]+_k", entry)])
+            compiled = sorted(arrays.get(name, []))
+            if listed != compiled:
+                reports.append("line %d: %s lists %s for kernels %s" % (index + 1, name, listed, compiled))
+        arrays = {}
+    if not reports:
+        return []
+    return [c.deny(reports, "%s lists capabilities that differ from the tiers its kernel array compiles; dispatch picks a\n" % c.path() +
+                            "            kernel by counting the list's bits, so every listed bit needs its #if NUMKONG_TARGET_ entry:")]
+
+check("dispatch_masks_list_their_kernels", _dispatch_masks_list_their_kernels, paths = ["src/dispatch/*.c"], when = "always")
+example(rejects = "dispatch_masks_list_their_kernels", path = "src/dispatch/probe.c", text = source_file("src/dispatch/probe.c", r"""static nk_capability_kernels_t const *nk_probe_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_probe_serial,
+#if NUMKONG_TARGET_NEON
+        (nk_kernel_punned_t)&nk_probe_neon,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+    };
+    return lists;
+}
+"""))
+example(accepts = "dispatch_masks_list_their_kernels", path = "src/dispatch/probe.c", text = source_file("src/dispatch/probe.c", r"""static nk_capability_kernels_t const *nk_probe_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_probe_serial,
+#if NUMKONG_TARGET_NEON
+        (nk_kernel_punned_t)&nk_probe_neon,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON, cpu},
+    };
+    return lists;
+}
+"""))
+
 def _runtime_guards_match_declarations(c):
     gpu_capabilities = "|".join([name for name, architecture in c.fact("capability_architectures").items()
                                  if architecture in ["CUDA", "ROCM", "METAL"]])
