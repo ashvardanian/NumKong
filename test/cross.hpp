@@ -1373,7 +1373,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         // per byte element, one scale per block and the 8-byte line, at a depth needing no padding
         constexpr std::size_t columns = 64, depth = 1536;
         constexpr std::size_t code_bytes = scalar_type_::bits_per_dimension() < 8 ? 1 : 2;
-        std::size_t const scale_bytes = depth / scalar_type_::elements() * sizeof(typename scalar_type_::scale_t);
+        std::size_t const scale_bytes = depth / scalar_type_::dimensions_per_value() *
+                                        sizeof(typename scalar_type_::scale_t);
         std::size_t const budget = 64 + columns * (depth * code_bytes + scale_bytes + 8);
         stats.expect_true(pack_size_bytes(stats, packed_size_fn, columns, depth) <= budget,
                           "the pack takes more than its budgeted bytes per value");
@@ -1501,7 +1502,7 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         // dots pin the scale order, the rows and columns each scale reaches, and that even and
         // odd depths pair alike
         using scale_t = typename scalar_type_::scale_t;
-        constexpr std::size_t rows = 16, columns = 8, blocks = 8, block_size = scalar_type_::elements();
+        constexpr std::size_t rows = 16, columns = 8, blocks = 8, block_size = scalar_type_::dimensions_per_value();
         constexpr std::size_t depth = blocks * block_size;
         std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
         auto codes = make_vector<scalar_t>(backend, (rows + columns) * depth);
@@ -1549,7 +1550,7 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         // A zero block scale zeroes its block, though UE8M0 spells it as the exponent code 0,
         // against B's block under a scale of 256, so a zero decoded as 2⁻¹²⁷ leaves a nonzero dot
         using scale_t = typename scalar_type_::scale_t;
-        constexpr std::size_t block_size = scalar_type_::elements();
+        constexpr std::size_t block_size = scalar_type_::dimensions_per_value();
         std::size_t const row_bytes = block_size / dimensions_per_value * sizeof(scalar_t);
         auto codes = make_vector<scalar_t>(backend, 2 * block_size);
         auto scales = make_vector<scale_t>(backend, 2);

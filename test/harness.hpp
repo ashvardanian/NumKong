@@ -1504,6 +1504,9 @@ struct tracked {
     double magnitude = 0;
 
     static constexpr nk_dtype_t dtype() noexcept { return value_type_::dtype(); }
+    static constexpr unsigned bits_per_word() noexcept { return value_type_::bits_per_word(); }
+    static constexpr unsigned bits_per_dimension() noexcept { return value_type_::bits_per_dimension(); }
+    static constexpr unsigned bits_per_value() noexcept { return value_type_::bits_per_value(); }
     static constexpr bool is_integer() noexcept { return false; }
     static tracked finite_max() noexcept { return tracked(value_type_::finite_max()); }
 
@@ -1889,7 +1892,7 @@ double block_scaled_value_at(typename scalar_type_::cref_t row, std::size_t inde
                              ? static_cast<nk_u8_t>(codes[index / 2] >> (index & 1 ? 4 : 0))
                              : codes[index];
     return block_scaled_code_value<scalar_type_>(code) *
-           to_double(scalar_type_::scale_t::from_raw(row.scales[index / scalar_type_::elements()]));
+           to_double(scalar_type_::scale_t::from_raw(row.scales[index / scalar_type_::dimensions_per_value()]));
 }
 
 /** Sets element @p index of a planar block-scaled row's @p codes to @p code. */

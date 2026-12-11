@@ -309,7 +309,7 @@ error_stats_t test_spatial_block_scaled(angular_kernel_type_ angular_kernel, euc
                                         sqeuclidean_kernel_type_ sqeuclidean_kernel) {
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
-    constexpr std::size_t block = scalar_type_::elements();
+    constexpr std::size_t block = scalar_type_::dimensions_per_value();
     std::size_t n = nk::divide_round_up(test_run.settings.dense_dimensions, block) * block;
     if (n % 128 == 0) n += block;
     error_stats_t angular_stats(nk_angular_error_bound(scalar_type_::dtype(), n));

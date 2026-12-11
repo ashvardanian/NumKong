@@ -48,7 +48,7 @@ void fill_random_block_scaled(generator_type_ &generator,
                 code = static_cast<nk_u8_t>((code & sign) | element_t::finite_max().raw_);
         bytes[i] = code;
     }
-    for (std::size_t i = 0; i != dimensions / scalar_type_::elements(); ++i)
+    for (std::size_t i = 0; i != dimensions / scalar_type_::dimensions_per_value(); ++i)
         bytes[code_bytes + i] = static_cast<nk_u8_t>(lowest_scale + generator.below(highest_scale - lowest_scale + 1));
 }
 

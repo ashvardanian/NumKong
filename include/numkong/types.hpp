@@ -34,14 +34,22 @@
  *  - @b dimension: A logical unit of work, like a single nibble of @c i4x2_t, or a single bit of
  *    @c u1x8_t. For complex numbers, it would be a pair of floating-point values.
  *
- *  In a tabular form, with more examples, it would look like:
+ *  - @b component: The scalar a dimension's parts read as, named @c component_t: @c i8_t for an
+ *    @c i4x2_t nibble, @c f32_t for each half of an @c f32c_t pair or for an @c nvfp4_t element
+ *    under its block scale.
+ *
+ *  A block-scaled value, like @c nvfp4_t, is a block of dimensions together with their scale,
+ *  so its bits per value exceed its dimensions times their bits. In a tabular form, with more
+ *  examples, it would look like:
  *
  *  @verbatim
- *  Type       bits/word   bits/dimension   bits/value   dims/value   words/value
- *  f32_t         32             32             32           1             1
- *  f32c_t        32             64             64           1             2
- *  u1x8_t         8              1              8           8             1
- *  i4x2_t         8              4              8           2             1
+ *  Type          bits/word   bits/dimension   bits/value   dims/value   words/value
+ *  f32_t            32             32             32           1             1
+ *  f32c_t           32             64             64           1             2
+ *  u1x8_t            8              1              8           8             1
+ *  i4x2_t            8              4              8           2             1
+ *  nvfp4_t           8              4             72          16             9
+ *  mxfp8e4m3_t       8              8            264          32            33
  *  @endverbatim
  *
  *  @sa @c dimensions_per_value to convert dimension counts to value counts.
@@ -117,12 +125,6 @@
 
 #if NUMKONG_CXX_STANDARD_ < 202302L
 #error "NumKong's C++ interface requires C++23; the C interface in `numkong.h` has no such floor."
-#endif
-
-#if defined(__cpp_lib_constexpr_cmath) && __cpp_lib_constexpr_cmath >= 202202L
-#define NUMKONG_CMATH_CONSTEXPR_ constexpr
-#else
-#define NUMKONG_CMATH_CONSTEXPR_ inline
 #endif
 
 namespace ashvardanian::numkong {
@@ -254,6 +256,9 @@ struct u1x8_t;
 template <typename scalar_type_>
 concept a_numeric_dtype = requires {
     { scalar_type_::dtype() } -> std::same_as<nk_dtype_t>;
+    { scalar_type_::bits_per_word() } -> std::same_as<unsigned>;
+    { scalar_type_::bits_per_dimension() } -> std::same_as<unsigned>;
+    { scalar_type_::bits_per_value() } -> std::same_as<unsigned>;
 };
 
 /** A NumKong dtype that can hold NaN, like the IEEE floats and their complex forms. */
@@ -531,16 +536,16 @@ struct f32_t {
         return is_sign_negative() ? f32_t {-1.0f} : f32_t {1.0f};
     }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t floor() const noexcept { return f32_t {std::floor(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t ceil() const noexcept { return f32_t {std::ceil(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t round() const noexcept { return f32_t {std::round(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t trunc() const noexcept { return f32_t {std::trunc(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t fract() const noexcept { return f32_t {raw_ - std::trunc(raw_)}; }
+    constexpr f32_t floor() const noexcept { return f32_t {std::floor(raw_)}; }
+    constexpr f32_t ceil() const noexcept { return f32_t {std::ceil(raw_)}; }
+    constexpr f32_t round() const noexcept { return f32_t {std::round(raw_)}; }
+    constexpr f32_t trunc() const noexcept { return f32_t {std::trunc(raw_)}; }
+    constexpr f32_t fract() const noexcept { return f32_t {raw_ - std::trunc(raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t cbrt() const noexcept { return f32_t {std::cbrt(raw_)}; }
+    constexpr f32_t cbrt() const noexcept { return f32_t {std::cbrt(raw_)}; }
     constexpr f32_t recip() const noexcept { return f32_t {1.0f / raw_}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t powf(f32_t exp) const noexcept { return f32_t {std::pow(raw_, exp.raw_)}; }
+    constexpr f32_t powf(f32_t exp) const noexcept { return f32_t {std::pow(raw_, exp.raw_)}; }
     constexpr f32_t powi(int n) const noexcept {
         float result = 1.0f, base = raw_;
         if (n < 0) {
@@ -555,37 +560,35 @@ struct f32_t {
         return f32_t {result};
     }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t exp() const noexcept { return f32_t {std::exp(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t exp2() const noexcept { return f32_t {std::exp2(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t exp_m1() const noexcept { return f32_t {std::expm1(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t ln() const noexcept { return f32_t {std::log(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t ln_1p() const noexcept { return f32_t {std::log1p(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t log2() const noexcept { return f32_t {std::log2(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t log10() const noexcept { return f32_t {std::log10(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t log(f32_t base) const noexcept {
-        return f32_t {std::log(raw_) / std::log(base.raw_)};
-    }
+    constexpr f32_t exp() const noexcept { return f32_t {std::exp(raw_)}; }
+    constexpr f32_t exp2() const noexcept { return f32_t {std::exp2(raw_)}; }
+    constexpr f32_t exp_m1() const noexcept { return f32_t {std::expm1(raw_)}; }
+    constexpr f32_t ln() const noexcept { return f32_t {std::log(raw_)}; }
+    constexpr f32_t ln_1p() const noexcept { return f32_t {std::log1p(raw_)}; }
+    constexpr f32_t log2() const noexcept { return f32_t {std::log2(raw_)}; }
+    constexpr f32_t log10() const noexcept { return f32_t {std::log10(raw_)}; }
+    constexpr f32_t log(f32_t base) const noexcept { return f32_t {std::log(raw_) / std::log(base.raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t sin() const noexcept { return f32_t {std::sin(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t cos() const noexcept { return f32_t {std::cos(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t tan() const noexcept { return f32_t {std::tan(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t asin() const noexcept { return f32_t {std::asin(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t acos() const noexcept { return f32_t {std::acos(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t atan() const noexcept { return f32_t {std::atan(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t atan2(f32_t x) const noexcept { return f32_t {std::atan2(raw_, x.raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t hypot(f32_t y) const noexcept { return f32_t {std::hypot(raw_, y.raw_)}; }
+    constexpr f32_t sin() const noexcept { return f32_t {std::sin(raw_)}; }
+    constexpr f32_t cos() const noexcept { return f32_t {std::cos(raw_)}; }
+    constexpr f32_t tan() const noexcept { return f32_t {std::tan(raw_)}; }
+    constexpr f32_t asin() const noexcept { return f32_t {std::asin(raw_)}; }
+    constexpr f32_t acos() const noexcept { return f32_t {std::acos(raw_)}; }
+    constexpr f32_t atan() const noexcept { return f32_t {std::atan(raw_)}; }
+    constexpr f32_t atan2(f32_t x) const noexcept { return f32_t {std::atan2(raw_, x.raw_)}; }
+    constexpr f32_t hypot(f32_t y) const noexcept { return f32_t {std::hypot(raw_, y.raw_)}; }
     constexpr f32_t to_radians() const noexcept { return f32_t {raw_ * 0.017453292519943295f}; }
     constexpr f32_t to_degrees() const noexcept { return f32_t {raw_ * 57.29577951308232f}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t sinh() const noexcept { return f32_t {std::sinh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t cosh() const noexcept { return f32_t {std::cosh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t tanh() const noexcept { return f32_t {std::tanh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t asinh() const noexcept { return f32_t {std::asinh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t acosh() const noexcept { return f32_t {std::acosh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t atanh() const noexcept { return f32_t {std::atanh(raw_)}; }
+    constexpr f32_t sinh() const noexcept { return f32_t {std::sinh(raw_)}; }
+    constexpr f32_t cosh() const noexcept { return f32_t {std::cosh(raw_)}; }
+    constexpr f32_t tanh() const noexcept { return f32_t {std::tanh(raw_)}; }
+    constexpr f32_t asinh() const noexcept { return f32_t {std::asinh(raw_)}; }
+    constexpr f32_t acosh() const noexcept { return f32_t {std::acosh(raw_)}; }
+    constexpr f32_t atanh() const noexcept { return f32_t {std::atanh(raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f32_t(min)(f32_t o) const noexcept { return f32_t {std::fmin(raw_, o.raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f32_t(max)(f32_t o) const noexcept { return f32_t {std::fmax(raw_, o.raw_)}; }
+    constexpr f32_t(min)(f32_t o) const noexcept { return f32_t {std::fmin(raw_, o.raw_)}; }
+    constexpr f32_t(max)(f32_t o) const noexcept { return f32_t {std::fmax(raw_, o.raw_)}; }
     inline f32_t clamp(f32_t lo, f32_t hi) const noexcept { return ((max)(lo).min)(hi); }
 
     static constexpr f32_t clamped_to_finite_(float x) noexcept {
@@ -824,16 +827,16 @@ struct f64_t {
         return is_sign_negative() ? f64_t {-1.0} : f64_t {1.0};
     }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t floor() const noexcept { return f64_t {std::floor(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t ceil() const noexcept { return f64_t {std::ceil(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t round() const noexcept { return f64_t {std::round(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t trunc() const noexcept { return f64_t {std::trunc(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t fract() const noexcept { return f64_t {raw_ - std::trunc(raw_)}; }
+    constexpr f64_t floor() const noexcept { return f64_t {std::floor(raw_)}; }
+    constexpr f64_t ceil() const noexcept { return f64_t {std::ceil(raw_)}; }
+    constexpr f64_t round() const noexcept { return f64_t {std::round(raw_)}; }
+    constexpr f64_t trunc() const noexcept { return f64_t {std::trunc(raw_)}; }
+    constexpr f64_t fract() const noexcept { return f64_t {raw_ - std::trunc(raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t cbrt() const noexcept { return f64_t {std::cbrt(raw_)}; }
+    constexpr f64_t cbrt() const noexcept { return f64_t {std::cbrt(raw_)}; }
     constexpr f64_t recip() const noexcept { return f64_t {1.0 / raw_}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t powf(f64_t exp) const noexcept { return f64_t {std::pow(raw_, exp.raw_)}; }
+    constexpr f64_t powf(f64_t exp) const noexcept { return f64_t {std::pow(raw_, exp.raw_)}; }
     constexpr f64_t powi(int n) const noexcept {
         double result = 1.0, base = raw_;
         if (n < 0) {
@@ -848,38 +851,36 @@ struct f64_t {
         return f64_t {result};
     }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t exp() const noexcept { return f64_t {std::exp(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t exp2() const noexcept { return f64_t {std::exp2(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t exp_m1() const noexcept { return f64_t {std::expm1(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t ln() const noexcept { return f64_t {std::log(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t log() const noexcept { return f64_t {std::log(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t ln_1p() const noexcept { return f64_t {std::log1p(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t log2() const noexcept { return f64_t {std::log2(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t log10() const noexcept { return f64_t {std::log10(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t log(f64_t base) const noexcept {
-        return f64_t {std::log(raw_) / std::log(base.raw_)};
-    }
+    constexpr f64_t exp() const noexcept { return f64_t {std::exp(raw_)}; }
+    constexpr f64_t exp2() const noexcept { return f64_t {std::exp2(raw_)}; }
+    constexpr f64_t exp_m1() const noexcept { return f64_t {std::expm1(raw_)}; }
+    constexpr f64_t ln() const noexcept { return f64_t {std::log(raw_)}; }
+    constexpr f64_t log() const noexcept { return f64_t {std::log(raw_)}; }
+    constexpr f64_t ln_1p() const noexcept { return f64_t {std::log1p(raw_)}; }
+    constexpr f64_t log2() const noexcept { return f64_t {std::log2(raw_)}; }
+    constexpr f64_t log10() const noexcept { return f64_t {std::log10(raw_)}; }
+    constexpr f64_t log(f64_t base) const noexcept { return f64_t {std::log(raw_) / std::log(base.raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t sin() const noexcept { return f64_t {std::sin(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t cos() const noexcept { return f64_t {std::cos(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t tan() const noexcept { return f64_t {std::tan(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t asin() const noexcept { return f64_t {std::asin(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t acos() const noexcept { return f64_t {std::acos(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t atan() const noexcept { return f64_t {std::atan(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t atan2(f64_t x) const noexcept { return f64_t {std::atan2(raw_, x.raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t hypot(f64_t y) const noexcept { return f64_t {std::hypot(raw_, y.raw_)}; }
+    constexpr f64_t sin() const noexcept { return f64_t {std::sin(raw_)}; }
+    constexpr f64_t cos() const noexcept { return f64_t {std::cos(raw_)}; }
+    constexpr f64_t tan() const noexcept { return f64_t {std::tan(raw_)}; }
+    constexpr f64_t asin() const noexcept { return f64_t {std::asin(raw_)}; }
+    constexpr f64_t acos() const noexcept { return f64_t {std::acos(raw_)}; }
+    constexpr f64_t atan() const noexcept { return f64_t {std::atan(raw_)}; }
+    constexpr f64_t atan2(f64_t x) const noexcept { return f64_t {std::atan2(raw_, x.raw_)}; }
+    constexpr f64_t hypot(f64_t y) const noexcept { return f64_t {std::hypot(raw_, y.raw_)}; }
     constexpr f64_t to_radians() const noexcept { return f64_t {raw_ * 0.017453292519943295}; }
     constexpr f64_t to_degrees() const noexcept { return f64_t {raw_ * 57.29577951308232}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t sinh() const noexcept { return f64_t {std::sinh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t cosh() const noexcept { return f64_t {std::cosh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t tanh() const noexcept { return f64_t {std::tanh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t asinh() const noexcept { return f64_t {std::asinh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t acosh() const noexcept { return f64_t {std::acosh(raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t atanh() const noexcept { return f64_t {std::atanh(raw_)}; }
+    constexpr f64_t sinh() const noexcept { return f64_t {std::sinh(raw_)}; }
+    constexpr f64_t cosh() const noexcept { return f64_t {std::cosh(raw_)}; }
+    constexpr f64_t tanh() const noexcept { return f64_t {std::tanh(raw_)}; }
+    constexpr f64_t asinh() const noexcept { return f64_t {std::asinh(raw_)}; }
+    constexpr f64_t acosh() const noexcept { return f64_t {std::acosh(raw_)}; }
+    constexpr f64_t atanh() const noexcept { return f64_t {std::atanh(raw_)}; }
 
-    NUMKONG_CMATH_CONSTEXPR_ f64_t(min)(f64_t o) const noexcept { return f64_t {std::fmin(raw_, o.raw_)}; }
-    NUMKONG_CMATH_CONSTEXPR_ f64_t(max)(f64_t o) const noexcept { return f64_t {std::fmax(raw_, o.raw_)}; }
+    constexpr f64_t(min)(f64_t o) const noexcept { return f64_t {std::fmin(raw_, o.raw_)}; }
+    constexpr f64_t(max)(f64_t o) const noexcept { return f64_t {std::fmax(raw_, o.raw_)}; }
     inline f64_t clamp(f64_t lo, f64_t hi) const noexcept { return ((max)(lo).min)(hi); }
 
     static constexpr f64_t clamped_to_finite_(double x) noexcept {
@@ -2797,7 +2798,7 @@ struct f118_t {
 
     /** Saturating multiplication - forwards to operator*, no saturation semantics for
      *  double-double. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t saturating_mul(f118_t o) const noexcept { return *this * o; }
+    constexpr f118_t saturating_mul(f118_t o) const noexcept { return *this * o; }
 
     /** Exact equality, both high_ and low_ must match. */
     constexpr bool operator==(f118_t const &o) const noexcept { return high_ == o.high_ && low_ == o.low_; }
@@ -2833,7 +2834,7 @@ struct f118_t {
 
     /** Square root with ~103 bits precision, max rel err 6.8e-32 vs __float128, roughly ~103 bits
      *  vs Boost. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t sqrt() const noexcept {
+    constexpr f118_t sqrt() const noexcept {
         if (high_ <= 0) return f118_t(std::sqrt(high_));
         double inv_sqrt_approx = 1.0 / std::sqrt(high_);
         double sqrt_approx = high_ * inv_sqrt_approx;
@@ -2843,11 +2844,11 @@ struct f118_t {
     }
 
     /** Reciprocal square root, 1/sqrt. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t rsqrt() const noexcept { return f118_t(1.0) / sqrt(); }
+    constexpr f118_t rsqrt() const noexcept { return f118_t(1.0) / sqrt(); }
 
     /** Exponential with ~101 bits precision, max rel err 2.2e-31 vs __float128, roughly ~102 bits
      *  vs Boost. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t exp() const noexcept {
+    constexpr f118_t exp() const noexcept {
         // High-precision ln(2)
         constexpr double ln2_high = 0.6931471805599453;
         constexpr double ln2_low = 2.3190468138462996e-17;
@@ -2872,7 +2873,7 @@ struct f118_t {
 
     /** Natural logarithm with ~105 bits precision, max rel err 2.2e-32 vs __float128, ~105 bits vs
      *  Boost. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t log() const noexcept {
+    constexpr f118_t log() const noexcept {
         if (high_ <= 0) return f118_t(std::log(high_)); // NaN or -inf
 
         // High-precision ln(2)
@@ -2911,7 +2912,7 @@ struct f118_t {
      *  @brief Sine with ~103 bits precision (max rel err: 6.8e-32 vs __float128) for |x| < 10.
      *  @note Quad-double π/2 with staged error-free reduction; precision degrades for |x| > 1000.
      */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t sin() const noexcept {
+    constexpr f118_t sin() const noexcept {
         if (is_nan() || is_infinite()) return f118_t(std::sin(high_));
 
         f118_t reduced_angle;
@@ -2932,7 +2933,7 @@ struct f118_t {
      *  @brief Cosine with ~103 bits precision (max rel err: 7.8e-32 vs __float128) for |x| < 10.
      *  @note Quad-double π/2 with staged error-free reduction; precision degrades for |x| > 1000.
      */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t cos() const noexcept {
+    constexpr f118_t cos() const noexcept {
         if (is_nan() || is_infinite()) return f118_t(std::cos(high_));
 
         f118_t reduced_angle;
@@ -2992,21 +2993,21 @@ struct f118_t {
     }
 
     /** Nearest integer, rounding half away from zero. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t round() const noexcept {
+    constexpr f118_t round() const noexcept {
         double round_high = std::round(high_);
         if (round_high != high_) return f118_t(round_high);
         return quick_two_sum_(round_high, std::round(low_));
     }
 
     /** Integer part, truncated toward zero. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t trunc() const noexcept {
+    constexpr f118_t trunc() const noexcept {
         double trunc_high = std::trunc(high_);
         if (trunc_high != high_) return f118_t(trunc_high);
         return quick_two_sum_(trunc_high, std::trunc(low_));
     }
 
     /** Fractional part, self - trunc(self). */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t fract() const noexcept { return *this - trunc(); }
+    constexpr f118_t fract() const noexcept { return *this - trunc(); }
 
     /** Returns the minimum of self and other. */
     constexpr f118_t(min)(f118_t o) const noexcept { return *this < o ? *this : o; }
@@ -3018,7 +3019,7 @@ struct f118_t {
     constexpr f118_t clamp(f118_t lower, f118_t upper) const noexcept { return ((max)(lower).min)(upper); }
 
     /** Total ordering: -NaN < -Inf < ... < -0 < +0 < ... < +Inf < +NaN. Returns -1, 0, or 1. */
-    NUMKONG_CMATH_CONSTEXPR_ int order(f118_t o) const noexcept {
+    constexpr int order(f118_t o) const noexcept {
         // Handle NaN cases first
         bool this_nan = is_nan(), o_nan = o.is_nan();
         if (this_nan && o_nan) return 0;
@@ -3037,7 +3038,7 @@ struct f118_t {
     }
 
     /** Alias for order(), Rust-style. */
-    NUMKONG_CMATH_CONSTEXPR_ int total_cmp(f118_t o) const noexcept { return order(o); }
+    constexpr int total_cmp(f118_t o) const noexcept { return order(o); }
 
     /** Returns -1, 0, or 1 based on sign. */
     constexpr f118_t signum() const noexcept {
@@ -3048,7 +3049,7 @@ struct f118_t {
     }
 
     /** Returns value with magnitude of self and sign of @p sign. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t copysign(f118_t sign) const noexcept {
+    constexpr f118_t copysign(f118_t sign) const noexcept {
         bool this_neg = is_sign_negative();
         bool sign_neg = sign.is_sign_negative();
         if (this_neg == sign_neg) return *this;
@@ -3080,7 +3081,7 @@ struct f118_t {
     }
 
     /** Cube root with ~101 bits precision, max rel err 2.4e-31 vs __float128. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t cbrt() const noexcept {
+    constexpr f118_t cbrt() const noexcept {
         if (high_ == 0.0) return f118_t(0.0);
         double cbrt_approx = std::cbrt(high_);
         // One Newton-Raphson iteration: x′ = x − (x³ − a) / (3x²) = (2x + a/x²) / 3
@@ -3090,7 +3091,7 @@ struct f118_t {
     }
 
     /** 2ˣ. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t exp2() const noexcept {
+    constexpr f118_t exp2() const noexcept {
         constexpr double ln2_high = 0.6931471805599453;
         constexpr double ln2_low = 2.3190468138462996e-17;
         return (*this * f118_t(ln2_high, ln2_low)).exp();
@@ -3111,7 +3112,7 @@ struct f118_t {
     }
 
     /** eˣ − 1, accurate for small x. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t exp_m1() const noexcept {
+    constexpr f118_t exp_m1() const noexcept {
         // For small x, use Taylor series directly for accuracy
         if (std::abs(high_) < 0.5) {
             f118_t series_sum(0.0), current_term(1.0);
@@ -3126,7 +3127,7 @@ struct f118_t {
     }
 
     /** ln(1 + x), accurate for small x. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t ln_1p() const noexcept {
+    constexpr f118_t ln_1p() const noexcept {
         // For small x, use series: ln(1+x) = x − x²/2 + x³/3 − …
         if (std::abs(high_) < 0.5) {
             f118_t series_sum = *this, current_term = *this;
@@ -3141,10 +3142,10 @@ struct f118_t {
     }
 
     /** Tangent with ~103 bits precision, max rel err 9.4e-32 vs __float128. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t tan() const noexcept { return sin() / cos(); }
+    constexpr f118_t tan() const noexcept { return sin() / cos(); }
 
     /** Arcsine, inverse sine. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t asin() const noexcept {
+    constexpr f118_t asin() const noexcept {
         // asin(x) = atan(x / sqrt(1 − x²))
         if (std::abs(high_) >= 1.0) return f118_t(std::asin(high_));
         f118_t x_squared = *this * *this;
@@ -3152,7 +3153,7 @@ struct f118_t {
     }
 
     /** Arccosine, inverse cosine. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t acos() const noexcept {
+    constexpr f118_t acos() const noexcept {
         // acos(x) = pi/2 - asin(x)
         constexpr double half_pi_high = 1.5707963267948966;
         constexpr double half_pi_low = 6.123233995736766e-17;
@@ -3160,7 +3161,7 @@ struct f118_t {
     }
 
     /** Arctangent, inverse tangent. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t atan() const noexcept {
+    constexpr f118_t atan() const noexcept {
         constexpr double half_pi_high = 1.5707963267948966;
         constexpr double half_pi_low = 6.123233995736766e-17;
         f118_t half_pi(half_pi_high, half_pi_low);
@@ -3216,7 +3217,7 @@ struct f118_t {
     }
 
     /** Four-quadrant arctangent: atan2(y, x) where this = y. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t atan2(f118_t x) const noexcept {
+    constexpr f118_t atan2(f118_t x) const noexcept {
         constexpr double pi_high = 3.141592653589793;
         constexpr double pi_low = 1.2246467991473532e-16;
         f118_t pi(pi_high, pi_low);
@@ -3233,13 +3234,13 @@ struct f118_t {
     }
 
     /** Computes both sin(x) and cos(x), returning them in an array. */
-    NUMKONG_CMATH_CONSTEXPR_ void sin_cos(f118_t &out_sin, f118_t &out_cos) const noexcept {
+    constexpr void sin_cos(f118_t &out_sin, f118_t &out_cos) const noexcept {
         out_sin = sin();
         out_cos = cos();
     }
 
     /** Hyperbolic sine with ~102 bits precision, max rel err ~1.4e-31 vs __float128. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t sinh() const noexcept {
+    constexpr f118_t sinh() const noexcept {
         // Use Taylor series for |x| < 1 to avoid catastrophic cancellation
         if (std::abs(high_) < 1.0) {
             // Taylor: sinh(x) = x + x³/3! + x⁵/5! + x⁷/7! + …
@@ -3262,37 +3263,35 @@ struct f118_t {
     }
 
     /** Hyperbolic cosine with ~102 bits precision, max rel err 1.5e-31 vs __float128. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t cosh() const noexcept {
+    constexpr f118_t cosh() const noexcept {
         f118_t exp_x = exp();
         return (exp_x + exp_x.recip()) / f118_t(2.0);
     }
 
     /** Hyperbolic tangent with ~102 bits precision, max rel err ~1e-31 vs __float128. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t tanh() const noexcept {
+    constexpr f118_t tanh() const noexcept {
         if (std::abs(high_) > 20.0) return high_ > 0 ? f118_t(1.0) : f118_t(-1.0);
         // Use sinh/cosh which are optimized with Taylor series for small args
         return sinh() / cosh();
     }
 
     /** Inverse hyperbolic sine: ln(x + √(x² + 1)). */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t asinh() const noexcept {
-        return (*this + (*this * *this + f118_t(1.0)).sqrt()).log();
-    }
+    constexpr f118_t asinh() const noexcept { return (*this + (*this * *this + f118_t(1.0)).sqrt()).log(); }
 
     /** Inverse hyperbolic cosine: ln(x + √(x² − 1)). */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t acosh() const noexcept {
+    constexpr f118_t acosh() const noexcept {
         if (high_ < 1.0) return f118_t(std::numeric_limits<double>::quiet_NaN());
         return (*this + (*this * *this - f118_t(1.0)).sqrt()).log();
     }
 
     /** Inverse hyperbolic tangent: ½ · ln((1+x)/(1−x)). */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t atanh() const noexcept {
+    constexpr f118_t atanh() const noexcept {
         if (std::abs(high_) >= 1.0) return f118_t(std::atanh(high_));
         return ((f118_t(1.0) + *this) / (f118_t(1.0) - *this)).log() / f118_t(2.0);
     }
 
     /** √(x² + y²) without overflow. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t hypot(f118_t y) const noexcept {
+    constexpr f118_t hypot(f118_t y) const noexcept {
         f118_t abs_x = abs(), abs_y = y.abs();
         if (abs_x < abs_y) std::swap(abs_x, abs_y);
         if (abs_x.high_ == 0.0) return f118_t(0.0);
@@ -3301,17 +3300,17 @@ struct f118_t {
     }
 
     /** Fused multiply-add: self * a + b. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t fma(f118_t a, f118_t b) const noexcept { return *this * a + b; }
+    constexpr f118_t fma(f118_t a, f118_t b) const noexcept { return *this * a + b; }
 
     /** Convert degrees to radians. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t to_radians() const noexcept {
+    constexpr f118_t to_radians() const noexcept {
         constexpr double deg_to_rad_high = 0.017453292519943295;
         constexpr double deg_to_rad_low = 2.9486522708701687e-19;
         return *this * f118_t(deg_to_rad_high, deg_to_rad_low);
     }
 
     /** Convert radians to degrees. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t to_degrees() const noexcept {
+    constexpr f118_t to_degrees() const noexcept {
         constexpr double rad_to_deg_high = 57.29577951308232;
         constexpr double rad_to_deg_low = -1.9878495670576283e-15;
         return *this * f118_t(rad_to_deg_high, rad_to_deg_low);
@@ -3328,7 +3327,7 @@ struct f118_t {
      *  @param[out] quadrant Quadrant index, 0-3, for sign/function selection
      *  @note Precision: ~106 bits for |x| < 2⁵² using staged error-free subtraction
      */
-    NUMKONG_CMATH_CONSTEXPR_ void reduce_trig_arg_(f118_t &reduced_angle, int &quadrant) const noexcept {
+    constexpr void reduce_trig_arg_(f118_t &reduced_angle, int &quadrant) const noexcept {
         // Quad-double π/2 for ~212 bits of precision (more than we need)
         // π/2 = 1.5707963267948966192313216916397514420985846996875529...
         // Split into 4 parts to ensure exact representation of each chunk
@@ -3382,7 +3381,7 @@ struct f118_t {
      *  @param[in] angle Input angle in radians, must be small.
      *  @return sin(angle) with ~106 bits precision
      */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t sin_taylor_(f118_t angle) const noexcept {
+    constexpr f118_t sin_taylor_(f118_t angle) const noexcept {
         f118_t angle_squared = angle * angle;
         f118_t series_sum = angle;
         f118_t current_term = angle;
@@ -3402,7 +3401,7 @@ struct f118_t {
      *  @param[in] angle Input angle in radians, must be small.
      *  @return cos(angle) with ~106 bits precision
      */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t cos_taylor_(f118_t angle) const noexcept {
+    constexpr f118_t cos_taylor_(f118_t angle) const noexcept {
         f118_t angle_squared = angle * angle;
         f118_t series_sum(1.0);
         f118_t current_term(1.0);
@@ -3460,14 +3459,14 @@ struct f118_t {
      *  @param[in] b Second operand.
      *  @return f118_t with <tt>a * b</tt> rounded in @c high_ and its rounding error in @c low_.
      */
-    static NUMKONG_CMATH_CONSTEXPR_ f118_t two_prod_(double a, double b) noexcept {
+    static constexpr f118_t two_prod_(double a, double b) noexcept {
         double product = a * b;
         double error = std::fma(a, b, -product);
         return f118_t(product, error);
     }
 
     /** Multiply double-double by scalar with extended precision. */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t mul_scalar_(double k) const noexcept {
+    constexpr f118_t mul_scalar_(double k) const noexcept {
         f118_t p = two_prod_(high_, k);
         p.low_ += low_ * k;
         return quick_two_sum_(p.high_, p.low_);
@@ -3600,27 +3599,27 @@ struct f118c_t {
 
     constexpr f118c_t operator+(f118c_t o) const noexcept { return {real_ + o.real_, imag_ + o.imag_}; }
     constexpr f118c_t operator-(f118c_t o) const noexcept { return {real_ - o.real_, imag_ - o.imag_}; }
-    NUMKONG_CMATH_CONSTEXPR_ f118c_t operator*(f118c_t o) const noexcept {
+    constexpr f118c_t operator*(f118c_t o) const noexcept {
         return {real_ * o.real_ - imag_ * o.imag_, real_ * o.imag_ + imag_ * o.real_};
     }
-    NUMKONG_CMATH_CONSTEXPR_ f118c_t operator/(f118c_t o) const noexcept {
+    constexpr f118c_t operator/(f118c_t o) const noexcept {
         f118_t denom = o.real_ * o.real_ + o.imag_ * o.imag_;
         return {(real_ * o.real_ + imag_ * o.imag_) / denom, (imag_ * o.real_ - real_ * o.imag_) / denom};
     }
 
     constexpr f118c_t &operator+=(f118c_t o) noexcept { return *this = *this + o; }
     constexpr f118c_t &operator-=(f118c_t o) noexcept { return *this = *this - o; }
-    NUMKONG_CMATH_CONSTEXPR_ f118c_t &operator*=(f118c_t o) noexcept { return *this = *this * o; }
-    NUMKONG_CMATH_CONSTEXPR_ f118c_t &operator/=(f118c_t o) noexcept { return *this = *this / o; }
+    constexpr f118c_t &operator*=(f118c_t o) noexcept { return *this = *this * o; }
+    constexpr f118c_t &operator/=(f118c_t o) noexcept { return *this = *this / o; }
 
     constexpr f118c_t operator-() const noexcept { return {-real_, -imag_}; }
     constexpr f118c_t conj() const noexcept { return {real_, -imag_}; }
 
     /** Squared magnitude: |z|² = real² + imag² */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t norm_sq() const noexcept { return real_ * real_ + imag_ * imag_; }
+    constexpr f118_t norm_sq() const noexcept { return real_ * real_ + imag_ * imag_; }
 
     /** Magnitude: |z| = sqrt(real² + imag²) */
-    NUMKONG_CMATH_CONSTEXPR_ f118_t abs() const noexcept { return norm_sq().sqrt(); }
+    constexpr f118_t abs() const noexcept { return norm_sq().sqrt(); }
 
     constexpr bool operator==(f118c_t const &o) const noexcept { return real_ == o.real_ && imag_ == o.imag_; }
     constexpr bool operator!=(f118c_t const &o) const noexcept { return !(*this == o); }
@@ -4826,48 +4825,68 @@ struct i4x2_t;
  *  @tparam packed_type_ One of @c nk::u1x8_t, @c nk::i4x2_t, @c nk::u4x2_t.
  */
 template <typename packed_type_>
-struct sub_byte_ref;
+struct dimension_proxy;
+
+/** A finite minifloat @p magnitude of @p mantissa_bits and exponent bias @p bias, exactly in F32,
+ *  as the block-scaled references widen their codes and scales. */
+constexpr float minifloat_magnitude_to_f32_(unsigned magnitude, unsigned mantissa_bits, unsigned bias) noexcept {
+    unsigned const exponent = magnitude >> mantissa_bits, mantissa = magnitude & ((1u << mantissa_bits) - 1u);
+    if (exponent == 0) return float(mantissa) * std::bit_cast<float>((128u - bias - mantissa_bits) << 23);
+    return std::bit_cast<float>((exponent + 127u - bias) << 23 | mantissa << (23u - mantissa_bits));
+}
+
+/** One UE8M0 block scale in F32, as @c nk_ue8m0_rebased_to_f32_ decodes it: 0x00 is zero and
+ *  0xFF a NaN. */
+constexpr float ue8m0_to_f32_(std::uint8_t code) noexcept {
+    return std::bit_cast<float>(std::uint32_t(code) << 23 | std::uint32_t(code == 0xFF) << 22);
+}
 
 /** Single-bit access for u1x8_t vectors, 8 bits packed per byte. */
 template <>
-struct sub_byte_ref<u1x8_t> {
+struct dimension_proxy<u1x8_t> {
     nk_u1x8_t *raw_ptr_;
     nk_u1x8_t bit_mask_;
 
-    constexpr sub_byte_ref(nk_u1x8_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_u1x8_t *data, std::size_t scalar_index) noexcept
         : raw_ptr_(data + scalar_index / 8), bit_mask_(static_cast<nk_u1x8_t>(1u << (scalar_index & 7))) {}
 
     constexpr bool get() const noexcept { return (*raw_ptr_ & bit_mask_) != 0; }
     constexpr operator bool() const noexcept { return get(); }
 
+    /** The raw code of the bit, 0 or 1. */
+    constexpr std::uint8_t code() const noexcept { return get(); }
+
     template <std::integral integral_type_>
-    constexpr sub_byte_ref &operator=(integral_type_ value) noexcept {
+    constexpr dimension_proxy &operator=(integral_type_ value) noexcept {
         if (value != integral_type_ {0}) *raw_ptr_ |= bit_mask_;
         else *raw_ptr_ &= static_cast<nk_u1x8_t>(~bit_mask_);
         return *this;
     }
-    constexpr sub_byte_ref &operator=(u8_t value) noexcept { return *this = value.raw(); }
+    constexpr dimension_proxy &operator=(u8_t value) noexcept { return *this = value.raw(); }
 
     constexpr void flip() noexcept { *raw_ptr_ ^= bit_mask_; }
 };
 
 /** Signed 4-bit access for i4x2_t vectors, 2 nibbles packed per byte. */
 template <>
-struct sub_byte_ref<i4x2_t> {
+struct dimension_proxy<i4x2_t> {
     nk_i4x2_t *raw_ptr_;
     bool high_nibble_;
 
-    constexpr sub_byte_ref(nk_i4x2_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_i4x2_t *data, std::size_t scalar_index) noexcept
         : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
-    constexpr std::int8_t get() const noexcept {
-        nk_i4x2_t nibble = high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F);
-        return (nibble & 0x08) ? static_cast<std::int8_t>(nibble | 0xF0) : static_cast<std::int8_t>(nibble);
+    constexpr i8_t get() const noexcept {
+        std::uint8_t const nibble = code();
+        return i8_t((nibble & 0x08) ? static_cast<std::int8_t>(nibble | 0xF0) : static_cast<std::int8_t>(nibble));
     }
     constexpr operator std::int8_t() const noexcept { return get(); }
 
+    /** The raw code of the nibble, before sign extension. */
+    constexpr std::uint8_t code() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
+
     template <std::integral integral_type_>
-    constexpr sub_byte_ref &operator=(integral_type_ value) noexcept {
+    constexpr dimension_proxy &operator=(integral_type_ value) noexcept {
         std::int8_t clamped;
         if constexpr (std::is_signed_v<integral_type_>) {
             clamped = value < integral_type_(-8)  ? std::int8_t(-8)
@@ -4880,23 +4899,26 @@ struct sub_byte_ref<i4x2_t> {
         else *raw_ptr_ = static_cast<nk_i4x2_t>((*raw_ptr_ & 0xF0) | nibble);
         return *this;
     }
-    constexpr sub_byte_ref &operator=(i8_t value) noexcept { return *this = value.raw(); }
+    constexpr dimension_proxy &operator=(i8_t value) noexcept { return *this = value.raw(); }
 };
 
 /** Unsigned 4-bit access for u4x2_t vectors, 2 nibbles packed per byte. */
 template <>
-struct sub_byte_ref<u4x2_t> {
+struct dimension_proxy<u4x2_t> {
     nk_u4x2_t *raw_ptr_;
     bool high_nibble_;
 
-    constexpr sub_byte_ref(nk_u4x2_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_u4x2_t *data, std::size_t scalar_index) noexcept
         : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
-    constexpr std::uint8_t get() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
+    constexpr u8_t get() const noexcept { return u8_t(code()); }
     constexpr operator std::uint8_t() const noexcept { return get(); }
 
+    /** The raw code of the nibble. */
+    constexpr std::uint8_t code() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
+
     template <std::integral integral_type_>
-    constexpr sub_byte_ref &operator=(integral_type_ value) noexcept {
+    constexpr dimension_proxy &operator=(integral_type_ value) noexcept {
         std::uint8_t clamped;
         if constexpr (std::is_signed_v<integral_type_>) {
             clamped = value < integral_type_(0)    ? std::uint8_t(0)
@@ -4908,162 +4930,243 @@ struct sub_byte_ref<u4x2_t> {
         else *raw_ptr_ = static_cast<nk_u4x2_t>((*raw_ptr_ & 0xF0) | clamped);
         return *this;
     }
-    constexpr sub_byte_ref &operator=(u8_t value) noexcept { return *this = value.raw(); }
+    constexpr dimension_proxy &operator=(u8_t value) noexcept { return *this = value.raw(); }
 };
 
-/** Raw-nibble access for e2m1x2_t vectors, 2 nibbles packed per byte. */
+/** Nibble access for e2m1x2_t vectors, 2 nibbles packed per byte: @c get decodes, the conversion
+ *  reads the code. */
 template <>
-struct sub_byte_ref<e2m1x2_t> {
+struct dimension_proxy<e2m1x2_t> {
     nk_e2m1x2_t *raw_ptr_;
     bool high_nibble_;
 
-    constexpr sub_byte_ref(nk_e2m1x2_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_e2m1x2_t *data, std::size_t scalar_index) noexcept
         : raw_ptr_(data + scalar_index / 2), high_nibble_((scalar_index & 1) != 0) {}
 
-    constexpr std::uint8_t get() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
+    constexpr f32_t get() const noexcept;
 
-    constexpr sub_byte_ref &operator=(std::uint8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t value) noexcept {
         if (high_nibble_) *raw_ptr_ = static_cast<nk_e2m1x2_t>((*raw_ptr_ & 0x0F) | ((value & 0x0F) << 4));
         else *raw_ptr_ = static_cast<nk_e2m1x2_t>((*raw_ptr_ & 0xF0) | (value & 0x0F));
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept { return high_nibble_ ? (*raw_ptr_ >> 4) : (*raw_ptr_ & 0x0F); }
 };
 
-/** Raw-nibble access for NVFP4 blocks, 16 nibbles packed 2/byte plus a scale byte. */
+/** Nibble access for NVFP4 blocks, 16 nibbles packed 2/byte plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<nvfp4_t> {
+struct dimension_proxy<nvfp4_t> {
     nk_nvfp4_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_nvfp4_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_nvfp4_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 16), index_in_block_(static_cast<std::uint8_t>(scalar_index % 16)) {}
 
-    constexpr std::uint8_t get() const noexcept {
-        nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
-        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
+    /** The element times its block scale, without the tensor scale. */
+    constexpr f32_t get() const noexcept {
+        std::uint8_t const nibble = code(), scale = block_ptr_->scale_ & 0x7Fu;
+        float const magnitude = minifloat_magnitude_to_f32_(nibble & 0x07u, 1, 1);
+        float const multiplier = scale == 0x7Fu ? std::numeric_limits<float>::quiet_NaN()
+                                                : minifloat_magnitude_to_f32_(scale, 3, 7);
+        return f32_t((nibble & 0x08u ? -magnitude : magnitude) * multiplier);
     }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t nibble) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t nibble) noexcept {
         nk_u8_t *byte = &block_ptr_->elements_[index_in_block_ / 2];
         if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
         else *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept {
+        nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
+        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
+    }
 };
 
-/** Raw-nibble access for MXFP4 blocks, 32 nibbles packed 2/byte plus a scale byte. */
+/** Nibble access for MXFP4 blocks, 32 nibbles packed 2/byte plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxfp4_t> {
+struct dimension_proxy<mxfp4_t> {
     nk_mxfp4_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxfp4_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxfp4_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::uint8_t get() const noexcept {
-        nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
-        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
+    /** The element times its block scale. */
+    constexpr f32_t get() const noexcept {
+        float const magnitude = minifloat_magnitude_to_f32_(code() & 0x07u, 1, 1);
+        return f32_t((code() & 0x08u ? -magnitude : magnitude) * ue8m0_to_f32_(block_ptr_->scale_));
     }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t nibble) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t nibble) noexcept {
         nk_u8_t *byte = &block_ptr_->elements_[index_in_block_ / 2];
         if (index_in_block_ & 1) *byte = static_cast<nk_u8_t>((*byte & 0x0F) | ((nibble & 0x0F) << 4));
         else *byte = static_cast<nk_u8_t>((*byte & 0xF0) | (nibble & 0x0F));
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept {
+        nk_u8_t byte = block_ptr_->elements_[index_in_block_ / 2];
+        return (index_in_block_ & 1) ? (byte >> 4) : (byte & 0x0F);
+    }
 };
 
-/** Raw-byte access for MXFP6 E2M3 blocks, 32 byte-sized elements plus a scale byte. */
+/** Byte access for MXFP6 E2M3 blocks, 32 byte-sized elements plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxfp6e2m3_t> {
+struct dimension_proxy<mxfp6e2m3_t> {
     nk_mxfp6e2m3_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxfp6e2m3_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxfp6e2m3_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::uint8_t get() const noexcept { return block_ptr_->elements_[index_in_block_]; }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
+    /** The element times its block scale. */
+    constexpr f32_t get() const noexcept {
+        float const magnitude = minifloat_magnitude_to_f32_(code() & 0x1Fu, 3, 1);
+        return f32_t((code() & 0x20u ? -magnitude : magnitude) * ue8m0_to_f32_(block_ptr_->scale_));
+    }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t value) noexcept {
         block_ptr_->elements_[index_in_block_] = static_cast<nk_e2m3_t>(value);
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept { return block_ptr_->elements_[index_in_block_]; }
 };
 
-/** Raw-byte access for MXFP6 E3M2 blocks, 32 byte-sized elements plus a scale byte. */
+/** Byte access for MXFP6 E3M2 blocks, 32 byte-sized elements plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxfp6e3m2_t> {
+struct dimension_proxy<mxfp6e3m2_t> {
     nk_mxfp6e3m2_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxfp6e3m2_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxfp6e3m2_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::uint8_t get() const noexcept { return block_ptr_->elements_[index_in_block_]; }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
+    /** The element times its block scale. */
+    constexpr f32_t get() const noexcept {
+        float const magnitude = minifloat_magnitude_to_f32_(code() & 0x1Fu, 2, 3);
+        return f32_t((code() & 0x20u ? -magnitude : magnitude) * ue8m0_to_f32_(block_ptr_->scale_));
+    }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t value) noexcept {
         block_ptr_->elements_[index_in_block_] = static_cast<nk_e3m2_t>(value);
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept { return block_ptr_->elements_[index_in_block_]; }
 };
 
-/** Raw-byte access for MXFP8 E4M3 blocks, 32 byte-sized elements plus a scale byte. */
+/** Byte access for MXFP8 E4M3 blocks, 32 byte-sized elements plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxfp8e4m3_t> {
+struct dimension_proxy<mxfp8e4m3_t> {
     nk_mxfp8e4m3_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxfp8e4m3_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxfp8e4m3_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::uint8_t get() const noexcept { return block_ptr_->elements_[index_in_block_]; }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
+    /** The element times its block scale, the E4M3FN code 0x7F a NaN. */
+    constexpr f32_t get() const noexcept {
+        std::uint8_t const bits = code() & 0x7Fu;
+        float const magnitude = bits == 0x7Fu ? std::numeric_limits<float>::quiet_NaN()
+                                              : minifloat_magnitude_to_f32_(bits, 3, 7);
+        return f32_t((code() & 0x80u ? -magnitude : magnitude) * ue8m0_to_f32_(block_ptr_->scale_));
+    }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t value) noexcept {
         block_ptr_->elements_[index_in_block_] = static_cast<nk_e4m3_t>(value);
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept { return block_ptr_->elements_[index_in_block_]; }
 };
 
-/** Raw-byte access for MXFP8 E5M2 blocks, 32 byte-sized elements plus a scale byte. */
+/** Byte access for MXFP8 E5M2 blocks, 32 byte-sized elements plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxfp8e5m2_t> {
+struct dimension_proxy<mxfp8e5m2_t> {
     nk_mxfp8e5m2_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxfp8e5m2_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxfp8e5m2_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::uint8_t get() const noexcept { return block_ptr_->elements_[index_in_block_]; }
-    constexpr operator std::uint8_t() const noexcept { return get(); }
+    /** The element times its block scale, the top E5M2 exponent an infinity or a NaN. */
+    constexpr f32_t get() const noexcept {
+        std::uint8_t const bits = code() & 0x7Fu;
+        float const magnitude = bits == 0x7Cu  ? std::numeric_limits<float>::infinity()
+                                : bits > 0x7Cu ? std::numeric_limits<float>::quiet_NaN()
+                                               : minifloat_magnitude_to_f32_(bits, 2, 15);
+        return f32_t((code() & 0x80u ? -magnitude : magnitude) * ue8m0_to_f32_(block_ptr_->scale_));
+    }
 
-    constexpr sub_byte_ref &operator=(std::uint8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::uint8_t value) noexcept {
         block_ptr_->elements_[index_in_block_] = static_cast<nk_e5m2_t>(value);
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::uint8_t code() const noexcept { return block_ptr_->elements_[index_in_block_]; }
 };
 
-/** Raw-byte access for MXINT8 blocks, 32 byte-sized elements plus a scale byte. */
+/** Byte access for MXINT8 blocks, 32 byte-sized elements plus a scale byte: @c get decodes and
+ *  @c code reads it raw. */
 template <>
-struct sub_byte_ref<mxint8_t> {
+struct dimension_proxy<mxint8_t> {
     nk_mxint8_t *block_ptr_;
     std::uint8_t index_in_block_;
 
-    constexpr sub_byte_ref(nk_mxint8_t *data, std::size_t scalar_index) noexcept
+    constexpr dimension_proxy(nk_mxint8_t *data, std::size_t scalar_index) noexcept
         : block_ptr_(data + scalar_index / 32), index_in_block_(static_cast<std::uint8_t>(scalar_index % 32)) {}
 
-    constexpr std::int8_t get() const noexcept { return block_ptr_->elements_[index_in_block_]; }
-    constexpr operator std::int8_t() const noexcept { return get(); }
+    /** The element times its block scale. */
+    constexpr f32_t get() const noexcept { return f32_t(float(code()) * ue8m0_to_f32_(block_ptr_->scale_)); }
 
-    constexpr sub_byte_ref &operator=(std::int8_t value) noexcept {
+    /** A decoded value would need its scale to encode: assign a code, or cast whole rows. */
+    dimension_proxy &operator=(f32_t) = delete;
+
+    constexpr dimension_proxy &operator=(std::int8_t value) noexcept {
         block_ptr_->elements_[index_in_block_] = static_cast<nk_i8_t>(value);
         return *this;
     }
+
+    /** The raw code of the element, before any scale. */
+    constexpr std::int8_t code() const noexcept { return block_ptr_->elements_[index_in_block_]; }
 };
 
 /**
@@ -5076,7 +5179,7 @@ struct u1x8_t {
 
     using raw_t = nk_u1x8_t;
     using component_t = u8_t;
-    using sub_byte_ref_t = sub_byte_ref<u1x8_t>;
+    using dimension_proxy_t = dimension_proxy<u1x8_t>;
 
     using dot_result_t = u32_t;           // `nk_dot_u1` output
     using hamming_result_t = u32_t;       // `nk_hamming_u1` output
@@ -5134,7 +5237,7 @@ struct u1x8_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 1; } // Each bit is one dimension
     static constexpr unsigned bits_per_value() noexcept { return 8; }
-    static constexpr unsigned elements() noexcept { return 8; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 8; }
     static constexpr bool is_integer() noexcept { return true; }
     static constexpr bool is_signed() noexcept { return false; }
     static constexpr bool is_complex() noexcept { return false; }
@@ -5159,7 +5262,7 @@ struct u1x8_t {
 
     constexpr bool bit(unsigned i) const noexcept { return (raw_ >> i) & 1; }
     constexpr bool operator[](unsigned i) const & noexcept { return bit(i); }
-    constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     constexpr u1x8_t set_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ | (1u << i))}; }
     constexpr u1x8_t clear_bit(unsigned i) const noexcept { return u1x8_t {static_cast<raw_t>(raw_ & ~(1u << i))}; }
@@ -5204,7 +5307,7 @@ struct i4x2_t {
 
     using raw_t = nk_i4x2_t;
     using component_t = i8_t;
-    using sub_byte_ref_t = sub_byte_ref<i4x2_t>;
+    using dimension_proxy_t = dimension_proxy<i4x2_t>;
 
     using dot_result_t = i32_t;           // `nk_dot_i4` output
     using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_i4` output
@@ -5248,7 +5351,7 @@ struct i4x2_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 4; } // Each nibble is one dimension
     static constexpr unsigned bits_per_value() noexcept { return 8; }
-    static constexpr unsigned elements() noexcept { return 2; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 2; }
     static constexpr unsigned element_bits() noexcept { return 4; }
     static constexpr bool is_integer() noexcept { return true; }
     static constexpr bool is_signed() noexcept { return true; }
@@ -5281,7 +5384,7 @@ struct i4x2_t {
     constexpr component_t second() const noexcept { return sign_extend((raw_ >> 4) & 0x0F); }
     constexpr component_t nibble(unsigned i) const noexcept { return i ? second() : first(); }
     constexpr component_t operator[](unsigned i) const & noexcept { return nibble(i); }
-    constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     constexpr std::pair<component_t, component_t> widening_add(i4x2_t o) const noexcept {
         return {first() + o.first(), second() + o.second()};
@@ -5328,7 +5431,7 @@ struct u4x2_t {
 
     using raw_t = nk_u4x2_t;
     using component_t = u8_t;
-    using sub_byte_ref_t = sub_byte_ref<u4x2_t>;
+    using dimension_proxy_t = dimension_proxy<u4x2_t>;
 
     using dot_result_t = u32_t;
     using sqeuclidean_result_t = u32_t;
@@ -5372,7 +5475,7 @@ struct u4x2_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 4; } // Each nibble is one dimension
     static constexpr unsigned bits_per_value() noexcept { return 8; }
-    static constexpr unsigned elements() noexcept { return 2; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 2; }
     static constexpr unsigned element_bits() noexcept { return 4; }
     static constexpr bool is_integer() noexcept { return true; }
     static constexpr bool is_signed() noexcept { return false; }
@@ -5401,7 +5504,7 @@ struct u4x2_t {
     constexpr component_t second() const noexcept { return component_t(static_cast<nk_u8_t>((raw_ >> 4) & 0x0F)); }
     constexpr component_t nibble(unsigned i) const noexcept { return i ? second() : first(); }
     constexpr component_t operator[](unsigned i) const & noexcept { return nibble(i); }
-    constexpr sub_byte_ref_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy_t operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     constexpr std::pair<component_t, component_t> widening_add(u4x2_t o) const noexcept {
         return {first() + o.first(), second() + o.second()};
@@ -5478,7 +5581,7 @@ struct e2m1x2_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 4; }
     static constexpr unsigned bits_per_value() noexcept { return 8; }
-    static constexpr unsigned elements() noexcept { return 2; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 2; }
     static constexpr unsigned element_bits() noexcept { return 4; }
     static constexpr unsigned mantissa_bits() noexcept { return 1; }
     static constexpr unsigned exponent_bits() noexcept { return 2; }
@@ -5503,7 +5606,10 @@ struct e2m1x2_t {
     static constexpr e2m1x2_t finite_max() noexcept { return e2m1x2_t {raw_t(0x77)}; } // (+6, +6)
     static constexpr e2m1x2_t finite_min() noexcept { return e2m1x2_t {raw_t(0xFF)}; } // (−6, −6)
 
-    constexpr sub_byte_ref<e2m1x2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr component_t operator[](unsigned i) const & noexcept {
+        return component_t(nibble_to_f32(static_cast<nk_u8_t>(raw_ >> (i ? 4 : 0))));
+    }
+    constexpr dimension_proxy<e2m1x2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decodes one nibble, low 4 bits, of sign, 2 exponent and 1 mantissa bits. */
     static constexpr float nibble_to_f32(nk_u8_t nibble) noexcept {
@@ -5519,6 +5625,8 @@ struct e2m1x2_t {
 
     constexpr std::strong_ordering operator<=>(e2m1x2_t const &o) const noexcept = default;
 };
+
+constexpr f32_t dimension_proxy<e2m1x2_t>::get() const noexcept { return f32_t(e2m1x2_t::nibble_to_f32(code())); }
 
 /**
  *  @brief NVIDIA NVFP4 block value: 16 E2M1 nibbles + 1 UE4M3 scale byte per value.
@@ -5551,14 +5659,14 @@ struct nvfp4_t {
 
     /** Output of @c nk_attention_packed_nvfp4. */
     using attention_result_t = f32_t;
-    using sub_byte_ref_t = sub_byte_ref<nvfp4_t>;
+    using dimension_proxy_t = dimension_proxy<nvfp4_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_nvfp4_k; }
     static constexpr char const *dtype_name() noexcept { return "nvfp4"; }
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 4; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 16; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 16; }
     static constexpr unsigned element_bits() noexcept { return 4; }
     static constexpr unsigned mantissa_bits() noexcept { return 1; }
     static constexpr unsigned exponent_bits() noexcept { return 2; }
@@ -5579,7 +5687,7 @@ struct nvfp4_t {
     constexpr explicit nvfp4_t(raw_t v) noexcept : raw_(v) {}
     static constexpr nvfp4_t from_raw(raw_t r) noexcept { return nvfp4_t {r}; }
 
-    constexpr sub_byte_ref<nvfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<nvfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5606,14 +5714,14 @@ struct mxfp4_t {
 
     /** Output of @c nk_attention_packed_mxfp4. */
     using attention_result_t = f32_t;
-    using sub_byte_ref_t = sub_byte_ref<mxfp4_t>;
+    using dimension_proxy_t = dimension_proxy<mxfp4_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp4_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp4"; }
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 4; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 4; }
     static constexpr unsigned mantissa_bits() noexcept { return 1; }
     static constexpr unsigned exponent_bits() noexcept { return 2; }
@@ -5634,7 +5742,7 @@ struct mxfp4_t {
     constexpr explicit mxfp4_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxfp4_t from_raw(raw_t r) noexcept { return mxfp4_t {r}; }
 
-    constexpr sub_byte_ref<mxfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5649,7 +5757,7 @@ struct mxfp6e2m3_t {
     using ref_t = nk_mxfp6e2m3_ref_t;
     using scale_t = ue8m0_t;
     using tensor_scale_t = void;
-    using sub_byte_ref_t = sub_byte_ref<mxfp6e2m3_t>;
+    using dimension_proxy_t = dimension_proxy<mxfp6e2m3_t>;
     using dot_result_t = f32_t;
     using angular_result_t = f32_t;
     using euclidean_result_t = f32_t;
@@ -5660,7 +5768,7 @@ struct mxfp6e2m3_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 8; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 8; }
     static constexpr unsigned mantissa_bits() noexcept { return 3; }
     static constexpr unsigned exponent_bits() noexcept { return 2; }
@@ -5681,7 +5789,7 @@ struct mxfp6e2m3_t {
     constexpr explicit mxfp6e2m3_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxfp6e2m3_t from_raw(raw_t r) noexcept { return mxfp6e2m3_t {r}; }
 
-    constexpr sub_byte_ref<mxfp6e2m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxfp6e2m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5696,7 +5804,7 @@ struct mxfp6e3m2_t {
     using ref_t = nk_mxfp6e3m2_ref_t;
     using scale_t = ue8m0_t;
     using tensor_scale_t = void;
-    using sub_byte_ref_t = sub_byte_ref<mxfp6e3m2_t>;
+    using dimension_proxy_t = dimension_proxy<mxfp6e3m2_t>;
     using dot_result_t = f32_t;
     using angular_result_t = f32_t;
     using euclidean_result_t = f32_t;
@@ -5707,7 +5815,7 @@ struct mxfp6e3m2_t {
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 8; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 8; }
     static constexpr unsigned mantissa_bits() noexcept { return 2; }
     static constexpr unsigned exponent_bits() noexcept { return 3; }
@@ -5728,7 +5836,7 @@ struct mxfp6e3m2_t {
     constexpr explicit mxfp6e3m2_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxfp6e3m2_t from_raw(raw_t r) noexcept { return mxfp6e3m2_t {r}; }
 
-    constexpr sub_byte_ref<mxfp6e3m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxfp6e3m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5755,14 +5863,14 @@ struct mxfp8e4m3_t {
 
     /** Output of @c nk_attention_packed_mxfp8e4m3. */
     using attention_result_t = f32_t;
-    using sub_byte_ref_t = sub_byte_ref<mxfp8e4m3_t>;
+    using dimension_proxy_t = dimension_proxy<mxfp8e4m3_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e4m3_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp8e4m3"; }
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 8; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 8; }
     static constexpr unsigned mantissa_bits() noexcept { return 3; }
     static constexpr unsigned exponent_bits() noexcept { return 4; }
@@ -5783,7 +5891,7 @@ struct mxfp8e4m3_t {
     constexpr explicit mxfp8e4m3_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxfp8e4m3_t from_raw(raw_t r) noexcept { return mxfp8e4m3_t {r}; }
 
-    constexpr sub_byte_ref<mxfp8e4m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxfp8e4m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5810,14 +5918,14 @@ struct mxfp8e5m2_t {
 
     /** Output of @c nk_attention_packed_mxfp8e5m2. */
     using attention_result_t = f32_t;
-    using sub_byte_ref_t = sub_byte_ref<mxfp8e5m2_t>;
+    using dimension_proxy_t = dimension_proxy<mxfp8e5m2_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxfp8e5m2_k; }
     static constexpr char const *dtype_name() noexcept { return "mxfp8e5m2"; }
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 8; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 8; }
     static constexpr unsigned mantissa_bits() noexcept { return 2; }
     static constexpr unsigned exponent_bits() noexcept { return 5; }
@@ -5838,7 +5946,7 @@ struct mxfp8e5m2_t {
     constexpr explicit mxfp8e5m2_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxfp8e5m2_t from_raw(raw_t r) noexcept { return mxfp8e5m2_t {r}; }
 
-    constexpr sub_byte_ref<mxfp8e5m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxfp8e5m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -5853,14 +5961,14 @@ struct mxint8_t {
     using ref_t = nk_mxint8_ref_t;
     using scale_t = ue8m0_t;
     using tensor_scale_t = void;
-    using sub_byte_ref_t = sub_byte_ref<mxint8_t>;
+    using dimension_proxy_t = dimension_proxy<mxint8_t>;
 
     static constexpr nk_dtype_t dtype() noexcept { return nk_mxint8_k; }
     static constexpr char const *dtype_name() noexcept { return "mxint8"; }
     static constexpr unsigned bits_per_word() noexcept { return 8; }
     static constexpr unsigned bits_per_dimension() noexcept { return 8; }
     static constexpr unsigned bits_per_value() noexcept { return sizeof(raw_t) * 8; }
-    static constexpr unsigned elements() noexcept { return 32; }
+    static constexpr unsigned dimensions_per_value() noexcept { return 32; }
     static constexpr unsigned element_bits() noexcept { return 8; }
     static constexpr bool is_integer() noexcept { return true; }
     static constexpr bool is_signed() noexcept { return true; }
@@ -5879,7 +5987,7 @@ struct mxint8_t {
     constexpr explicit mxint8_t(raw_t v) noexcept : raw_(v) {}
     static constexpr mxint8_t from_raw(raw_t r) noexcept { return mxint8_t {r}; }
 
-    constexpr sub_byte_ref<mxint8_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
+    constexpr dimension_proxy<mxint8_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
     /** Decode through @c nk::decode_to, a multiversioned kernel. */
     void decode_to(float *) const = delete;
@@ -6053,27 +6161,48 @@ constexpr unsigned bits_per_value() noexcept {
     else return sizeof(scalar_type_) * NUMKONG_BITS_PER_BYTE;
 }
 
-/** Bits per value. For complex types matches value size. */
+/** Bits per dimension. For complex types, both halves of the pair. */
 template <typename scalar_type_>
 constexpr unsigned bits_per_dimension() noexcept {
     if constexpr (is_numeric_dtype<scalar_type_>()) return scalar_type_::bits_per_dimension();
     else return sizeof(scalar_type_) * NUMKONG_BITS_PER_BYTE;
 }
 
+/** A NumKong dtype whose value packs several dimensions, sub-byte or block-scaled, and states
+ *  how many through its own @c dimensions_per_value. */
+template <typename scalar_type_>
+concept a_packed_dtype = requires {
+    { scalar_type_::dimensions_per_value() } -> std::same_as<unsigned>;
+};
+
 /**
- *  @brief Dimensions per container value. For normal types = 1, for sub-byte packed types > 1.
+ *  @brief Dimensions per storage value: 1 for plain scalars, more for packed and block-scaled ones.
  *
- *  Block-scaled values, MX and NVFP4, carry a per-block scale byte inside the struct, so
- *  <tt>bits_per_value / bits_per_dimension</tt> would over-count by the scale overhead — NVFP4 is a 9-byte
- *  struct holding 16 four-bit dims, so the ratio yields 18, not 16. Every packed/block type exposes
- *  the authoritative logical-dimension count via <tt>elements()</tt>; prefer it when available and fall
- *  back to the bit ratio, correct at 1, for plain scalar types.
+ *  Packed types state their own count, as a block's value also holds its scale and the bit ratio
+ *  would over-count: a 72-bit NVFP4 value holds 16 four-bit dimensions, not 18. Plain scalars fall
+ *  back to that ratio, which is 1.
  */
 template <typename scalar_type_>
 constexpr unsigned dimensions_per_value() noexcept {
-    if constexpr (requires { scalar_type_::elements(); }) return scalar_type_::elements();
+    if constexpr (a_packed_dtype<scalar_type_>) return scalar_type_::dimensions_per_value();
     else return bits_per_value<scalar_type_>() / bits_per_dimension<scalar_type_>();
 }
+
+/** Whether @p scalar_type_ matches its row of the terminology table, bits per word, dimension and
+ *  value, dimensions per value, and words per value. */
+template <typename scalar_type_>
+constexpr bool matches_terminology_row_(unsigned word_bits, unsigned dimension_bits, unsigned value_bits,
+                                        unsigned dimensions, unsigned words) noexcept {
+    return scalar_type_::bits_per_word() == word_bits && bits_per_dimension<scalar_type_>() == dimension_bits &&
+           bits_per_value<scalar_type_>() == value_bits && dimensions_per_value<scalar_type_>() == dimensions &&
+           bits_per_value<scalar_type_>() / scalar_type_::bits_per_word() == words;
+}
+
+static_assert(matches_terminology_row_<f32_t>(32, 32, 32, 1, 1) && matches_terminology_row_<f32c_t>(32, 64, 64, 1, 2) &&
+                  matches_terminology_row_<u1x8_t>(8, 1, 8, 8, 1) && matches_terminology_row_<i4x2_t>(8, 4, 8, 2, 1) &&
+                  matches_terminology_row_<nvfp4_t>(8, 4, 72, 16, 9) &&
+                  matches_terminology_row_<mxfp8e4m3_t>(8, 8, 264, 32, 33),
+              "the types must match the terminology table, which callers size their storage from");
 
 /** Whether @p dimensions fill a whole number of storage values: the one rule every allocation and
  *  every conversion of a run into storage values applies, refusing runs that end mid-value. */
@@ -6086,11 +6215,11 @@ constexpr bool fills_whole_values_(std::size_t dimensions) noexcept {
  *  @brief The mutable reference type for one logical dimension of a value.
  *
  *  For normal types, 1 dim per value, a plain <tt>value_type_ &</tt>. For sub-byte packed types, a
- *  @c sub_byte_ref<value_type_> proxy.
+ *  @c dimension_proxy<value_type_> proxy.
  */
 template <typename value_type_>
-using value_ref =
-    std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ &, sub_byte_ref<value_type_>>;
+using dimension_ref =
+    std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ &, dimension_proxy<value_type_>>;
 
 /**
  *  @brief Extract the word type from a value type.
@@ -6124,31 +6253,53 @@ struct raw_pod_type<value_type_, std::void_t<typename value_type_::raw_t>> {
     using type = typename value_type_::raw_t;
 };
 
-/** One dimension of the value at @p value: itself, or a packed one's code at @p sub_index. */
+/** One dimension of the value at @p value: itself, or the @c dimension_copy of a packed one's
+ *  @p sub_index. */
 template <typename value_type_>
 constexpr decltype(auto) dimension_at_(void const *value, std::size_t sub_index) noexcept {
     if constexpr (dimensions_per_value<value_type_>() == 1) return *static_cast<value_type_ const *>(value);
     else {
+        static_assert(!a_block_scaled_dtype<value_type_>,
+                      "a container of block-scaled values holds planar rows; read them through cref()");
         using raw_type = typename raw_pod_type<value_type_>::type;
-        return sub_byte_ref<value_type_>(const_cast<raw_type *>(static_cast<raw_type const *>(value)), sub_index).get();
+        return dimension_proxy<value_type_>(const_cast<raw_type *>(static_cast<raw_type const *>(value)), sub_index)
+            .get();
     }
 }
 
-/** The mutable twin of @ref dimension_at_: a reference, or a @c sub_byte_ref to the code. */
+/** The mutable twin of @ref dimension_at_: a reference, or a @c dimension_proxy to the code. */
 template <typename value_type_>
-constexpr value_ref<value_type_> dimension_ref_at_(void *value, std::size_t sub_index) noexcept {
+constexpr dimension_ref<value_type_> dimension_ref_at_(void *value, std::size_t sub_index) noexcept {
     if constexpr (dimensions_per_value<value_type_>() == 1) return *static_cast<value_type_ *>(value);
-    else return {static_cast<typename raw_pod_type<value_type_>::type *>(value), sub_index};
+    else {
+        static_assert(!a_block_scaled_dtype<value_type_>,
+                      "a container of block-scaled values holds planar rows; write them through ref()");
+        return {static_cast<typename raw_pod_type<value_type_>::type *>(value), sub_index};
+    }
 }
 
-/** One logical dimension of a value read by copy, the immutable twin of @ref value_ref. */
 template <typename value_type_>
-using value_copy = std::remove_cvref_t<decltype(dimension_at_<value_type_>(nullptr, 0))>;
+struct dimension_copy_ {
+    using type = value_type_;
+};
 
-/** One dimension read in place, the twin of @c value_ref: a const reference, or a packed code. */
 template <typename value_type_>
-using value_cref =
-    std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ const &, value_copy<value_type_>>;
+    requires(dimensions_per_value<value_type_>() > 1 && !a_block_scaled_dtype<value_type_>)
+struct dimension_copy_<value_type_> {
+    using type = std::conditional_t<value_type_::bits_per_dimension() == 1, bool, typename value_type_::component_t>;
+};
+
+/** One dimension of a value read by copy, the immutable twin of @ref dimension_ref: what its
+ *  @c dimension_proxy reads, a bit as @c bool and a nibble as its component. A block-scaled type
+ *  names itself, as its containers hold planar rows that no element access addresses. */
+template <typename value_type_>
+using dimension_copy = typename dimension_copy_<value_type_>::type;
+
+/** One dimension read in place, the twin of @c dimension_ref: a const reference or a
+ *  @c dimension_copy. */
+template <typename value_type_>
+using dimension_cref =
+    std::conditional_t<dimensions_per_value<value_type_>() == 1, value_type_ const &, dimension_copy<value_type_>>;
 
 template <typename in_type_>
 struct operand_pointer_ {
@@ -6515,12 +6666,12 @@ struct std::formatter<ashvardanian::numkong::u1x8_t> {
 /** Formatter for a single signed nibble, -8..7. Supports <tt>{}</tt>, <tt>{:#}</tt>, <tt>{:x}</tt>, <tt>{:b}</tt>.
  *  Float-precision specs, such as <tt>{:.2f}</tt>, are not meaningful and ignored. */
 template <>
-struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::i4x2_t>> {
+struct std::formatter<ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::i4x2_t>> {
     ashvardanian::numkong::scalar_format_spec_t spec_;
 
     constexpr std::format_parse_context::iterator parse(std::format_parse_context &ctx) { return spec_.parse(ctx); }
 
-    std::format_context::iterator format(ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::i4x2_t> v,
+    std::format_context::iterator format(ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::i4x2_t> v,
                                          std::format_context &ctx) const {
         namespace nk = ashvardanian::numkong;
         using mode_t = nk::scalar_format_spec_t::mode_t;
@@ -6540,12 +6691,12 @@ struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong:
 /** Formatter for a single unsigned nibble, 0..15. Supports <tt>{}</tt>, <tt>{:#}</tt>, <tt>{:x}</tt>, <tt>{:b}</tt>.
  *  Float-precision specs, such as <tt>{:.2f}</tt>, are not meaningful and ignored. */
 template <>
-struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::u4x2_t>> {
+struct std::formatter<ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::u4x2_t>> {
     ashvardanian::numkong::scalar_format_spec_t spec_;
 
     constexpr std::format_parse_context::iterator parse(std::format_parse_context &ctx) { return spec_.parse(ctx); }
 
-    std::format_context::iterator format(ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::u4x2_t> v,
+    std::format_context::iterator format(ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::u4x2_t> v,
                                          std::format_context &ctx) const {
         namespace nk = ashvardanian::numkong;
         using mode_t = nk::scalar_format_spec_t::mode_t;
@@ -6564,10 +6715,10 @@ struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong:
 
 /** Formatter for a single bit. Only <tt>{}</tt> is supported — hex and binary are not meaningful. */
 template <>
-struct std::formatter<ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::u1x8_t>> {
+struct std::formatter<ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::u1x8_t>> {
     constexpr std::format_parse_context::iterator parse(std::format_parse_context &ctx) { return ctx.begin(); }
 
-    std::format_context::iterator format(ashvardanian::numkong::sub_byte_ref<ashvardanian::numkong::u1x8_t> v,
+    std::format_context::iterator format(ashvardanian::numkong::dimension_proxy<ashvardanian::numkong::u1x8_t> v,
                                          std::format_context &ctx) const {
         return std::format_to(ctx.out(), "{}", v.get() ? 1u : 0u);
     }

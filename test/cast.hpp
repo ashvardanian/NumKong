@@ -26,14 +26,12 @@ using cast_t = nk_status_t (*)(void const *, nk_dtype_t, void *, nk_dtype_t, nk_
 /**
  *  @brief Pull one logical element out of a vector as a primitive comparable value.
  *
- *  For sub-byte value types — i4x2, u4x2, u1x8, e2m1x2 — `vec[i]` returns a @c sub_byte_ref whose
- *  conversion operator upcasts the nibble/bit to its natural integer type, i8, u8 or bool; unary
- *  `+` triggers that conversion. For byte-sized types, the indexed wrapper struct exposes the
- *  primitive directly through `.raw_`.
+ *  Packed value types, i4x2, u4x2, u1x8 and e2m1x2, compare their raw codes through @c code, so a
+ *  cast is judged bit for bit; byte-sized types expose their primitive through @c raw_.
  */
 template <typename vec_type_>
-static auto read_element_(vec_type_ const &v, std::size_t i) {
-    if constexpr (nk::dimensions_per_value<typename vec_type_::value_type>() > 1) return +v[i];
+static auto read_element_(vec_type_ &v, std::size_t i) {
+    if constexpr (nk::dimensions_per_value<typename vec_type_::value_type>() > 1) return v[i].code();
     else return v[i].raw_;
 }
 
@@ -133,7 +131,7 @@ error_stats_t test_cast(cast_t kernel) {
             if (!stats.expect_status(backend.synchronize())) return stats;
             for (std::size_t i = 0; i != 16; ++i)
                 stats.accumulate(int(read_element_(target.elements, i)),
-                                 to_type_::dtype() == nk_i4_k ? signed_codes[i] : unsigned_codes[i]);
+                                 to_type_::dtype() == nk_i4_k ? signed_codes[i] & 0x0F : unsigned_codes[i]);
         }
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {

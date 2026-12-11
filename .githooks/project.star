@@ -399,6 +399,18 @@ example(rejects = "call_value_unwrap", path = "include/numkong/probe.hpp", text 
 example(accepts = "call_value_unwrap", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""inline int probe(text_t text) { auto [value, status] = parse(text); static_assert(std::is_same_v<int, int> && std::is_integral<int>::value, "The parsed value stays an int, so callers read it as one"); return value; }
 """))
 
+check("retired_dimension_vocabulary", paths = CPP_SOURCES,
+      patterns = {"retired": r"(^|[^A-Za-z0-9_])(value_ref|value_cref|value_copy|sub_byte_ref|sub_byte_ref_t)([^A-Za-z0-9_]|$)|" +
+                             r"::elements\(\)|static\s+constexpr\s+unsigned\s+elements\("},
+      message = "{path} spells a retired name for one dimension; write dimension_ref, dimension_cref, dimension_copy,\n" +
+                "            dimension_proxy or dimensions_per_value(), the words of types.hpp's terminology:")
+example(rejects = "retired_dimension_vocabulary", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename packed_type_>
+inline unsigned probe() { return packed_type_::elements(); }
+"""))
+example(accepts = "retired_dimension_vocabulary", path = "include/numkong/probe.hpp", text = source_file("include/numkong/probe.hpp", r"""template <typename packed_type_>
+inline unsigned probe(scaled_view_t view) { return packed_type_::dimensions_per_value() + unsigned(view.elements().size()); }
+"""))
+
 check("expected_local_binding", paths = CPP_SOURCES, unless = ["statement"],
       patterns = {"binding": r"^\s*([A-Za-z_]+::)?expected<[^()]*>(\s+const)?\s+[A-Za-z_][A-Za-z0-9_]*\s*(=|\{)\s*[A-Za-z_]",
                   "statement": r"^\s*(return|using|typedef|template)\b"},

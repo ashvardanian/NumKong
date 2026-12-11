@@ -136,7 +136,8 @@ template <typename scalar_type_, typename dot_kernel_type_, typename... moments_
 error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_types_... moments_kernels) {
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
-    constexpr std::size_t block = scalar_type_::elements(), block_bytes = block_scaled_code_bytes<scalar_type_>(block);
+    constexpr std::size_t block = scalar_type_::dimensions_per_value(),
+                          block_bytes = block_scaled_code_bytes<scalar_type_>(block);
     // A width past whole 128-dimension steps exercises the partial loaders too
     std::size_t n = nk::divide_round_up(test_run.settings.dense_dimensions, block) * block;
     if (n % 128 == 0) n += block;

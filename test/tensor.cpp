@@ -8,6 +8,7 @@
 
 #include <array>
 #include <complex>
+#include <format> // `std::format`
 #include <limits>
 #include <span>
 #include <vector>
@@ -28,16 +29,6 @@
 #include "numkong/set.hpp"
 #include "numkong/trigonometry.hpp"
 
-#if __has_include(<format>)
-#include <format>
-#if defined(__cpp_lib_format) && __cpp_lib_format >= 202110L
-#define NUMKONG_TEST_FORMAT_ 1
-#endif
-#endif
-#ifndef NUMKONG_TEST_FORMAT_
-#define NUMKONG_TEST_FORMAT_ 0
-#endif
-
 /*  Explicit instantiations for tensor types, forcing full compilation of all APIs. */
 template struct nk::tensor<nk::f32_t>;
 template struct nk::tensor<nk::f64_t>;
@@ -55,9 +46,7 @@ template struct nk::tensor_span<nk::bf16_t, 2>;
 
 namespace ashvardanian::numkong::test {
 
-#if NUMKONG_TEST_FORMAT_
 error_stats_t test_format_scalars();
-#endif
 
 template <typename value_type_>
 error_stats_t test_vector_basics() {
@@ -193,7 +182,7 @@ error_stats_t test_tensor_operator_indexing() {
     return stats;
 }
 
-/** Native, foreign, packed and block-scaled elements iterate exactly as their lookup reads them. */
+/** Native, foreign and packed elements iterate exactly as their lookup reads them. */
 template <typename value_type_>
 error_stats_t test_tensor_iteration() {
     error_stats_t stats(comparison_family_t::exact_k);
@@ -361,9 +350,25 @@ error_stats_t test_sub_byte_u1x8() {
     return stats;
 }
 
+error_stats_t test_sub_byte_e2m1x2() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    // A packed reference reads its component, and an E2M1 one keeps its code through code()
+    static_assert(std::is_same_v<nk::dimension_copy<nk::u1x8_t>, bool> &&
+                      std::is_same_v<nk::dimension_copy<nk::i4x2_t>, nk::i8_t> &&
+                      std::is_same_v<nk::dimension_copy<nk::u4x2_t>, nk::u8_t> &&
+                      std::is_same_v<nk::dimension_copy<nk::e2m1x2_t>, nk::f32_t>,
+                  "element reads of packed types return their components");
+    nk::e2m1x2_t negative_zero {nk::e2m1x2_t::raw_t(0x78)};
+    nk::dimension_proxy<nk::e2m1x2_t> const zero_ref(&negative_zero.raw_, 0), six_ref(&negative_zero.raw_, 1);
+    stats.expect_true(std::signbit(zero_ref.get().raw()) && zero_ref.get().raw() == 0.0f && zero_ref.code() == 0x8 &&
+                          six_ref.get().raw() == 6.0f && six_ref.code() == 0x7,
+                      "an E2M1 reference decodes -0 and 6 and keeps their codes");
+    return stats;
+}
+
 error_stats_t test_block_scaled_composites() {
     error_stats_t stats(comparison_family_t::exact_k);
-    // NVFP4: 9 bytes per block × 7 blocks for 112 logical dims.
+    // NVFP4: 9 bytes per 16 dims, 56 code bytes then 7 scales, for 112 logical dims.
     auto nvfp4_vec = make_vector<nk::nvfp4_t>(112);
     stats.expect_true(nvfp4_vec.size() == 112, "nvfp4_t size mismatch");
     stats.expect_true(nvfp4_vec.size_values() == 7, "nvfp4_t size_values mismatch (112/16)");
@@ -381,19 +386,56 @@ error_stats_t test_block_scaled_composites() {
     stats.expect_true(mxfp8e4m3_vec.size_values() == 4, "mxfp8e4m3_t size_values mismatch");
     stats.expect_true(mxfp8e4m3_vec.size_bytes() == 132, "mxfp8e4m3_t size_bytes mismatch (4 × 33)");
 
-    // Round-trip: encode 16 random f32s into an NVFP4 block, decode back, check bounded error.
+    // Cast 16 f32s into a planar NVFP4 row at tensor scale 1 and back, bounding the error
     float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
                            6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
-    nk::nvfp4_t block = nk::encode_from<nk::nvfp4_t>(src, /*global=*/1.0f);
+    nk::vector<nk::nvfp4_t> row = make_vector<nk::nvfp4_t>(16);
+    nk_nvfp4_ref_t row_ref = row.ref();
+    nk_nvfp4_cref_t const row_cref = row.cref();
     float decoded[16];
-    nk::decode_to(block, decoded, /*global=*/1.0f);
-    float max_error = 0.0f;
-    for (unsigned i = 0; i < 16; ++i) {
-        float err = decoded[i] - src[i];
-        if (err < 0) err = -err;
-        if (err > max_error) max_error = err;
-    }
-    stats.expect_true(max_error <= 1.67f, "nvfp4_t round-trip error exceeds quantisation bound");
+    nk_capability_t const capabilities = nk::default_capabilities();
+    if (!stats.expect_status(nk_cast_best(src, nk_f32_k, &row_ref, nk_nvfp4_k, 16, capabilities, nullptr)) ||
+        !stats.expect_status(nk_cast_best(&row_cref, nk_nvfp4_k, decoded, nk_f32_k, 16, capabilities, nullptr)))
+        return stats;
+    for (unsigned i = 0; i < 16; ++i)
+        stats.expect_true(std::fabs(decoded[i] - src[i]) <= 1.67f,
+                          "nvfp4_t round-trip error exceeds quantisation bound");
+    return stats;
+}
+
+error_stats_t test_block_scaled_references() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    float const src[16] = {-5.3f, 2.1f,  0.5f, -0.1f, 3.7f,  -4.2f, 1.0f, 0.0f,
+                           6.0f,  -6.0f, 2.5f, 1.25f, -3.5f, 0.75f, 4.0f, -1.5f};
+
+    // A block-scaled reference reads its element under the block scale, as the block decoder does
+    auto const check_references = [&]<typename block_type_>(std::type_identity<block_type_>) {
+        float values[32], expected[32];
+        for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i) values[i] = src[i % 16] * float(i % 3 + 1);
+        block_type_ block;
+        if constexpr (std::is_same_v<block_type_, nk::nvfp4_t>)
+            block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, expected, 1.0f);
+        else block = nk::encode_from<block_type_>(values), nk::decode_to(block, expected);
+        for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i)
+            stats.expect_true(nk::dimension_proxy<block_type_>(&block.raw_, i).get().raw() == expected[i],
+                              "a block-scaled reference reads its decoded element");
+    };
+    check_references(std::type_identity<nk::nvfp4_t> {}), check_references(std::type_identity<nk::mxfp4_t> {});
+    check_references(std::type_identity<nk::mxfp6e2m3_t> {}), check_references(std::type_identity<nk::mxfp6e3m2_t> {});
+    check_references(std::type_identity<nk::mxfp8e4m3_t> {}), check_references(std::type_identity<nk::mxfp8e5m2_t> {});
+    check_references(std::type_identity<nk::mxint8_t> {});
+
+    // Scales at both ends of UE8M0 and the non-finite E5M2 codes, which no encoded block holds
+    nk::mxfp8e5m2_t extremes;
+    extremes.raw_.scale_ = 0xFE, extremes.raw_.elements_[0] = 0x38, extremes.raw_.elements_[1] = 0xFC;
+    extremes.raw_.elements_[2] = 0x7E;
+    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p126f &&
+                          nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 1).get().raw() == -INFINITY &&
+                          std::isnan(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 2).get().raw()),
+                      "an E5M2 reference keeps its largest scale, infinity and NaN");
+    extremes.raw_.scale_ = 0x01;
+    stats.expect_true(nk::dimension_proxy<nk::mxfp8e5m2_t>(&extremes.raw_, 0).get().raw() == 0x1p-127f,
+                      "an E5M2 reference scales into F32 subnormals exactly");
     return stats;
 }
 
@@ -607,7 +649,7 @@ template <typename format_>
 error_stats_t test_scaled_roundtrip(float narrow_relative_bound) {
     error_stats_t stats(comparison_family_t::exact_k);
     using nk::f32_t;
-    constexpr std::size_t block = format_::elements();
+    constexpr std::size_t block = format_::dimensions_per_value();
     auto abs_diff = [](float a, float b) { return a > b ? a - b : b - a; };
 
     auto encode_decode = [&stats](float const *input_values) {
@@ -960,7 +1002,9 @@ void run_vector_cases() {
     run_kernel_case("test_range_slicing", test_range_slicing, serial);
     run_kernel_case("test_sub_byte_i4x2", test_sub_byte_i4x2, serial);
     run_kernel_case("test_sub_byte_u1x8", test_sub_byte_u1x8, serial);
+    run_kernel_case("test_sub_byte_e2m1x2", test_sub_byte_e2m1x2, serial);
     run_kernel_case("test_block_scaled_composites", test_block_scaled_composites, serial);
+    run_kernel_case("test_block_scaled_references", test_block_scaled_references, serial);
     run_kernel_case("test_scaled_tensor", test_scaled_tensor, serial);
 
     // Per-element resolution = 2^-mantissa_bits (E2M1:1, E3M2/E5M2:2, E2M3/E4M3:3 mantissa bits);
@@ -980,9 +1024,7 @@ void run_vector_cases() {
 
     run_kernel_case("test_custom_allocator", test_custom_allocator, serial);
 
-#if NUMKONG_TEST_FORMAT_
     run_kernel_case("test_format_scalars", test_format_scalars, serial);
-#endif
 }
 
 /**
@@ -1303,7 +1345,6 @@ error_stats_t test_cast_for_types() {
     return stats;
 }
 
-#if NUMKONG_TEST_FORMAT_
 error_stats_t test_format_scalars() {
     error_stats_t stats(comparison_family_t::exact_k);
     // Packed type formatters
@@ -1313,24 +1354,23 @@ error_stats_t test_format_scalars() {
 
     // Sub-byte ref formatters
     nk_i4x2_t packed_i = 0x53;
-    nk::sub_byte_ref<nk::i4x2_t> iref(&packed_i, 1);
-    stats.expect_true(std::format("{}", iref) == "3", "i4 sub_byte_ref default format");
-    stats.expect_true(std::format("{:x}", iref) == "3", "i4 sub_byte_ref hex format");
-    stats.expect_true(std::format("{:b}", iref) == "0011", "i4 sub_byte_ref binary format");
-    stats.expect_true(std::format("{:#}", iref) == "3 [0x3]", "i4 sub_byte_ref annotated format");
+    nk::dimension_proxy<nk::i4x2_t> iref(&packed_i, 1);
+    stats.expect_true(std::format("{}", iref) == "3", "i4 dimension_proxy default format");
+    stats.expect_true(std::format("{:x}", iref) == "3", "i4 dimension_proxy hex format");
+    stats.expect_true(std::format("{:b}", iref) == "0011", "i4 dimension_proxy binary format");
+    stats.expect_true(std::format("{:#}", iref) == "3 [0x3]", "i4 dimension_proxy annotated format");
 
     nk_u4x2_t packed_u = 0xA7;
-    nk::sub_byte_ref<nk::u4x2_t> uref(&packed_u, 0);
-    stats.expect_true(std::format("{}", uref) == "10", "u4 sub_byte_ref default format");
-    stats.expect_true(std::format("{:x}", uref) == "a", "u4 sub_byte_ref hex format");
-    stats.expect_true(std::format("{:b}", uref) == "1010", "u4 sub_byte_ref binary format");
+    nk::dimension_proxy<nk::u4x2_t> uref(&packed_u, 0);
+    stats.expect_true(std::format("{}", uref) == "10", "u4 dimension_proxy default format");
+    stats.expect_true(std::format("{:x}", uref) == "a", "u4 dimension_proxy hex format");
+    stats.expect_true(std::format("{:b}", uref) == "1010", "u4 dimension_proxy binary format");
 
     nk_u1x8_t packed_b = 0xA0;
-    nk::sub_byte_ref<nk::u1x8_t> bref(&packed_b, 0);
-    stats.expect_true(std::format("{}", bref) == "1", "u1 sub_byte_ref format");
+    nk::dimension_proxy<nk::u1x8_t> bref(&packed_b, 0);
+    stats.expect_true(std::format("{}", bref) == "1", "u1 dimension_proxy format");
     return stats;
 }
-#endif // NUMKONG_TEST_FORMAT_
 
 /** Typed-pointer ctors — count, initializer_list, @c std::array — with an out-of-range guard. */
 error_stats_t test_typed_pointer_ctors() {
@@ -1694,8 +1734,6 @@ void run_tensor_cases() {
     run_kernel_case("test_tensor_iteration<nk::f32c_t>", test_tensor_iteration<nk::f32c_t>, serial);
     run_kernel_case("test_tensor_iteration<nk::u1x8_t>", test_tensor_iteration<nk::u1x8_t>, serial);
     run_kernel_case("test_tensor_iteration<nk::e2m1x2_t>", test_tensor_iteration<nk::e2m1x2_t>, serial);
-    run_kernel_case("test_tensor_iteration<nk::nvfp4_t>", test_tensor_iteration<nk::nvfp4_t>, serial);
-    run_kernel_case("test_tensor_iteration<nk::mxfp8e4m3_t>", test_tensor_iteration<nk::mxfp8e4m3_t>, serial);
     run_kernel_case("test_packed_tensor_fail_closed_views", test_packed_tensor_fail_closed_views, serial);
 
     run_kernel_case("test_tensor_symmetric_for_type<nk::f32_t>", test_tensor_symmetric_for_type<nk::f32_t>, serial);
