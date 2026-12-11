@@ -245,7 +245,7 @@ def test_hammings_symmetric_matches_pairwise_hamming(capabilities, np_rng: np.ra
     """Test nk.hammings_symmetric against pairwise Hamming (upper triangle)."""
     count, bit_depth = 16, 128
     bits = np_rng.integers(2, size=(count, bit_depth)).astype(np.uint8)
-    packed = np.packbits(bits, axis=1)
+    packed = np.packbits(bits, axis=1, bitorder="little")
 
     result = np.asarray(nk.hammings_symmetric(packed, dtype="uint1", capabilities=capabilities))
 
@@ -476,8 +476,8 @@ def test_hammings_packed_matches_pairwise_hamming(capabilities, np_rng: np.rando
     num_rows_a, num_rows_b, bit_depth = 8, 16, 128
     a_bits = np_rng.integers(2, size=(num_rows_a, bit_depth)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, bit_depth)).astype(np.uint8)
-    a_packed = np.packbits(a_bits, axis=1)
-    b_packed_raw = np.packbits(b_bits, axis=1)
+    a_packed = np.packbits(a_bits, axis=1, bitorder="little")
+    b_packed_raw = np.packbits(b_bits, axis=1, bitorder="little")
 
     b_packed = nk.hammings_pack(b_packed_raw, dtype="uint1", capabilities=capabilities)
     result = np.asarray(nk.hammings_packed(a_packed, b_packed, capabilities=capabilities))
@@ -536,8 +536,8 @@ def test_jaccards_packed_match_scipy_cdist(capabilities, np_rng: np.random.Gener
     num_rows_a, num_rows_b, bit_depth = 8, 16, 128
     a_bits = np_rng.integers(2, size=(num_rows_a, bit_depth)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, bit_depth)).astype(np.uint8)
-    a_packed = np.packbits(a_bits, axis=1)
-    b_packed_raw = np.packbits(b_bits, axis=1)
+    a_packed = np.packbits(a_bits, axis=1, bitorder="little")
+    b_packed_raw = np.packbits(b_bits, axis=1, bitorder="little")
 
     b_packed = nk.hammings_pack(b_packed_raw, dtype="uint1", capabilities=capabilities)
     result = np.asarray(nk.jaccards_packed(a_packed, b_packed, capabilities=capabilities))
@@ -552,7 +552,7 @@ def test_jaccards_symmetric_match_scipy_cdist(capabilities, np_rng: np.random.Ge
     """Test jaccards_symmetric against SciPy cdist (upper triangle)."""
     num_rows, bit_depth = 16, 128
     bits = np_rng.integers(2, size=(num_rows, bit_depth)).astype(np.uint8)
-    packed = np.packbits(bits, axis=1)
+    packed = np.packbits(bits, axis=1, bitorder="little")
 
     result = np.asarray(nk.jaccards_symmetric(packed, dtype="uint1", capabilities=capabilities))
     expected = spd.cdist(bits, bits, "jaccard")
@@ -569,10 +569,12 @@ def test_packed_kernels_refuse_another_familys_pack(np_rng: np.random.Generator)
     dots_packed = nk.dots_pack(b_float, dtype="float32")
 
     bits = np_rng.integers(2, size=(5, 64)).astype(np.uint8)
-    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1), dtype="uint1")
+    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype="uint1")
 
     with pytest.raises(TypeError):
-        nk.jaccards_packed(np.packbits(np_rng.integers(2, size=(4, 64)).astype(np.uint8), axis=1), dots_packed)
+        nk.jaccards_packed(
+            np.packbits(np_rng.integers(2, size=(4, 64)).astype(np.uint8), axis=1, bitorder="little"), dots_packed
+        )
     with pytest.raises(TypeError):
         nk.angulars_packed(a_float, hamming_packed)
 

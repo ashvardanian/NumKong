@@ -82,7 +82,11 @@ def test_hamming_and_jaccard_match_scipy(stats, capabilities, ndim: int, metric:
     accurate_ns, accurate = timed_call(baseline_kernel, a_bits.astype(np.uint64), b_bits.astype(np.uint64))
     expected_ns, expected = timed_call(baseline_kernel, a_bits, b_bits)
     result_ns, result = timed_call(
-        simd_kernel, np.packbits(a_bits), np.packbits(b_bits), "uint1", capabilities=capabilities
+        simd_kernel,
+        np.packbits(a_bits, bitorder="little"),
+        np.packbits(b_bits, bitorder="little"),
+        "uint1",
+        capabilities=capabilities,
     )
     result = np.asarray(result)
 
@@ -104,8 +108,8 @@ def test_hamming_and_jaccard_match_scipy(stats, capabilities, ndim: int, metric:
     # Also verify with boolean view
     result_ns, result = timed_call(
         simd_kernel,
-        np.packbits(a_bits).view(np.bool_),
-        np.packbits(b_bits).view(np.bool_),
+        np.packbits(a_bits, bitorder="little").view(np.bool_),
+        np.packbits(b_bits, bitorder="little").view(np.bool_),
         capabilities=capabilities,
     )
     result = np.asarray(result)

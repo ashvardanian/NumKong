@@ -286,7 +286,10 @@ def test_cdist_hamming_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
     num_rows_a, num_rows_b = 10, 15
     a_bits = np_rng.integers(2, size=(num_rows_a, ndim)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, ndim)).astype(np.uint8)
-    a_packed_bits, b_packed_bits = np.packbits(a_bits, axis=1), np.packbits(b_bits, axis=1)
+    a_packed_bits, b_packed_bits = (
+        np.packbits(a_bits, axis=1, bitorder="little"),
+        np.packbits(b_bits, axis=1, bitorder="little"),
+    )
 
     if out_dtype is None:
         expected = spd.cdist(a_bits, b_bits, "hamming") * ndim
@@ -331,7 +334,10 @@ def test_cdist_jaccard_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
     num_rows_a, num_rows_b = 10, 15
     a_bits = np_rng.integers(2, size=(num_rows_a, ndim)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, ndim)).astype(np.uint8)
-    a_packed_bits, b_packed_bits = np.packbits(a_bits, axis=1), np.packbits(b_bits, axis=1)
+    a_packed_bits, b_packed_bits = (
+        np.packbits(a_bits, axis=1, bitorder="little"),
+        np.packbits(b_bits, axis=1, bitorder="little"),
+    )
 
     if out_dtype is None:
         expected = spd.cdist(a_bits, b_bits, "jaccard")
