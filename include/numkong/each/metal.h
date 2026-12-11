@@ -56,25 +56,15 @@ typedef struct {
 
 /** The launch record of RMSNorm, laid out as the kernels' record of the same name. It opens with
  *  the GPU addresses of the operands, and @c gamma is 0 when absent, as only the unscaled kernels
- *  take it, which run plain RMS. */
+ *  take it, which run plain RMS. A block-scaled @c y also names its block scales, their row stride
+ *  in bytes, and its tensor scale, 0 when absent. */
 typedef struct {
     nk_u64_t x, gamma, y;
     nk_u64_t x_stride, y_stride;
     nk_u32_t columns;
     nk_f32_t epsilon;
+    nk_u64_t y_scales, y_scales_stride, y_tensor_scale;
 } nk_each_rmsnorm_arguments_metal_t;
-
-/** The launch record of RMSCast into a block-scaled type, laid out as the kernel's record of the
- *  same name: the RMSNorm record, the GPU addresses of the block scales and of the tensor scale,
- *  0 when absent, then the element and scale types, the values of a block and its code bytes. */
-typedef struct {
-    nk_u64_t x, gamma, y;
-    nk_u64_t x_stride, y_stride;
-    nk_u32_t columns;
-    nk_f32_t epsilon;
-    nk_u64_t y_scales, y_tensor_scale;
-    nk_u32_t dtype, scale_dtype, block, block_bytes;
-} nk_each_rmscast_block_scaled_arguments_metal_t;
 
 /** The launch record of an element-wise sum, laid out as the kernels' record of the same name,
  *  opening with the GPU addresses of the operands. */
@@ -84,14 +74,14 @@ typedef struct {
 } nk_each_sum_arguments_metal_t;
 
 nk_static_assert_(sizeof(nk_each_swiglu_arguments_metal_t) == 64, nk_each_swiglu_arguments_metal_must_be_64_bytes);
-nk_static_assert_(sizeof(nk_each_rmsnorm_arguments_metal_t) == 48, nk_each_rmsnorm_arguments_metal_must_be_48_bytes);
-nk_static_assert_(sizeof(nk_each_rmscast_block_scaled_arguments_metal_t) == 80,
-                  nk_each_rmscast_block_scaled_arguments_metal_must_be_80_bytes);
+nk_static_assert_(sizeof(nk_each_rmsnorm_arguments_metal_t) == 72, nk_each_rmsnorm_arguments_metal_must_be_72_bytes);
 nk_static_assert_(sizeof(nk_each_sum_arguments_metal_t) == 32, nk_each_sum_arguments_metal_must_be_32_bytes);
 nk_static_assert_(offsetof(nk_each_swiglu_arguments_metal_t, gate_stride) == 24,
                   nk_each_swiglu_arguments_metal_must_open_with_3_addresses);
 nk_static_assert_(offsetof(nk_each_rmsnorm_arguments_metal_t, x_stride) == 24,
                   nk_each_rmsnorm_arguments_metal_must_open_with_3_addresses);
+nk_static_assert_(offsetof(nk_each_rmsnorm_arguments_metal_t, y_scales) == 48,
+                  nk_each_rmsnorm_arguments_metal_must_follow_the_plain_record_with_the_scales);
 nk_static_assert_(offsetof(nk_each_sum_arguments_metal_t, count) == 24,
                   nk_each_sum_arguments_metal_must_open_with_3_addresses);
 
@@ -173,36 +163,51 @@ NUMKONG_INLINE nk_status_t nk_each_swiglu_launch_metal_(char const *gated_kernel
     return nk_dispatch_metal_(&call, grid, group);
 }
 
-/** Validates the contract and encodes RMSNorm of @p input_bytes values into @p output_bytes ones,
- *  one threadgroup per vector, sized to the 16-byte chunks of its output, through
- *  @p scaled_kernel, or @p unscaled_kernel when @p gamma is NULL. */
+/** Validates the contract and encodes RMSNorm of @p input_bytes values into @p output_bytes for
+ *  every @p block_values outputs, one threadgroup per vector, sized to the 16-byte chunks of its
+ *  output or to its blocks, through @p scaled_kernel, or @p unscaled_kernel when @p gamma is NULL.
+ *  Plain outputs take blocks of one value, and a block-scaled one also its @p y_scales, a row of
+ *  them for every row of codes, and its optional @p y_tensor_scale. */
 NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_metal_(char const *scaled_kernel, char const *unscaled_kernel,
-                                                         nk_size_t input_bytes, nk_size_t output_bytes, void const *x,
-                                                         nk_f32_t const *gamma, void *y, nk_size_t rows,
-                                                         nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
-                                                         nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    if ((((nk_size_t)x) | x_stride) & (input_bytes - 1) || (((nk_size_t)y) | y_stride) & (output_bytes - 1) ||
-        ((nk_size_t)gamma & 3))
+                                                         nk_size_t input_bytes, nk_size_t output_bytes,
+                                                         nk_size_t block_values, void const *x, nk_f32_t const *gamma,
+                                                         void *y, void *y_scales, nk_f32_t *y_tensor_scale,
+                                                         nk_size_t rows, nk_size_t groups, nk_size_t columns,
+                                                         nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
+                                                         nk_stream_t stream) {
+    nk_size_t const y_alignment = block_values == 1 ? output_bytes : 1;
+    if ((((nk_size_t)x) | x_stride) & (input_bytes - 1) || (((nk_size_t)y) | y_stride) & (y_alignment - 1) ||
+        (((nk_size_t)gamma | (nk_size_t)y_tensor_scale) & 3))
         return nk_misaligned_k;
+    if (columns % block_values || y_stride % output_bytes) return nk_unexpected_dimensions_k;
     if (rows == 0 || groups == 0 || columns == 0) return nk_success_k;
-    nk_size_t vector_values, x_row_bytes, y_row_bytes, x_bytes, y_bytes, gamma_bytes;
+    nk_size_t vector_values, x_row_bytes, y_row_bytes, x_bytes, y_bytes, scales_bytes = 0, gamma_bytes;
+    nk_size_t const scales_stride = y_stride / output_bytes;
     if (rows > 0xFFFFFFFFu || groups > 0xFFFFFFFFu / nk_each_threads_metal_k || columns > 0xFFFFFFFFu ||
         !nk_size_mul_checked_(groups, columns, &vector_values) ||
         !nk_size_mul_checked_(vector_values, input_bytes, &x_row_bytes) ||
-        !nk_size_mul_checked_(vector_values, output_bytes, &y_row_bytes) ||
+        !nk_size_mul_checked_(vector_values / block_values, output_bytes, &y_row_bytes) ||
         !nk_size_span_checked_(rows, x_stride, x_row_bytes, &x_bytes) ||
         !nk_size_span_checked_(rows, y_stride, y_row_bytes, &y_bytes) ||
+        (y_scales && !nk_size_span_checked_(rows, scales_stride, vector_values / block_values, &scales_bytes)) ||
         !nk_size_mul_checked_(columns, sizeof(nk_f32_t), &gamma_bytes))
         return nk_unexpected_dimensions_k;
 
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);
     if (status != nk_success_k) return status;
-    nk_size_t x_offset = 0, gamma_offset = 0, y_offset = 0;
+    nk_size_t x_offset = 0, gamma_offset = 0, y_offset = 0, scales_offset = 0, tensor_scale_offset = 0;
     void *const x_buffer = nk_resolve_metal_(&call, x, x_bytes, &x_offset);
     void *const gamma_buffer = gamma ? nk_resolve_metal_(&call, gamma, gamma_bytes, &gamma_offset) : NUMKONG_NULL;
     void *const y_buffer = nk_resolve_metal_(&call, y, y_bytes, &y_offset);
-    if (!x_buffer || (gamma && !gamma_buffer) || !y_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+    void *const scales_buffer = y_scales ? nk_resolve_metal_(&call, y_scales, scales_bytes, &scales_offset)
+                                         : NUMKONG_NULL;
+    void *const tensor_scale_buffer = y_tensor_scale ? nk_resolve_metal_(&call, y_tensor_scale, sizeof(nk_f32_t),
+                                                                         &tensor_scale_offset)
+                                                     : NUMKONG_NULL;
+    if (!x_buffer || (gamma && !gamma_buffer) || !y_buffer || (y_scales && !scales_buffer) ||
+        (y_tensor_scale && !tensor_scale_buffer))
+        return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_,
                                               gamma ? scaled_kernel : unscaled_kernel, NUMKONG_METAL_LANGUAGE_4_0_);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
@@ -214,66 +219,13 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_metal_(char const *scaled_kern
     arguments.y = nk_count_metal_(y_buffer, "gpuAddress") + y_offset;
     arguments.x_stride = x_stride, arguments.y_stride = y_stride;
     arguments.columns = (nk_u32_t)columns, arguments.epsilon = epsilon;
+    arguments.y_scales = y_scales ? nk_count_metal_(scales_buffer, "gpuAddress") + scales_offset : 0;
+    arguments.y_scales_stride = scales_stride;
+    arguments.y_tensor_scale = y_tensor_scale ? nk_count_metal_(tensor_scale_buffer, "gpuAddress") + tensor_scale_offset
+                                              : 0;
     nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
-    nk_size_t const chunks = nk_size_divide_round_up_(columns, 16 / output_bytes);
+    nk_size_t const chunks = nk_size_divide_round_up_(columns, block_values > 1 ? block_values : 16 / output_bytes);
     nk_size_t const threads = chunks < nk_each_threads_metal_k ? nk_size_round_up_to_multiple_(chunks, 32)
-                                                               : nk_each_threads_metal_k;
-    nk_metal_size_t const grid = {groups, rows, 1}, group = {threads, 1, 1};
-    return nk_dispatch_metal_(&call, grid, group);
-}
-
-/** Validates the contract and encodes RMSCast of F32 vectors into the block-scaled @p format,
- *  with @p codes and @p scales, and the optional @p tensor_scale, one threadgroup per vector,
- *  sized to the blocks of its output. */
-NUMKONG_INLINE nk_status_t nk_each_rmscast_block_scaled_launch_metal_(
-    nk_block_scaled_format_t format, nk_f32_t const *x, nk_f32_t const *gamma, void *codes, void *scales,
-    nk_f32_t *tensor_scale, nk_size_t rows, nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
-    nk_f32_t epsilon, nk_stream_t stream) {
-    if (columns % format.block_size || y_stride % format.block_bytes) return nk_unexpected_dimensions_k;
-    if ((((nk_size_t)x) | x_stride | (nk_size_t)gamma | (nk_size_t)tensor_scale) & 3) return nk_misaligned_k;
-    if (rows == 0 || groups == 0 || columns == 0) return nk_success_k;
-    nk_size_t vector_values, x_row_bytes, x_bytes, codes_bytes, scales_bytes, gamma_bytes;
-    nk_size_t const blocks = columns / format.block_size, scale_stride = y_stride / format.block_bytes;
-    if (rows > 0xFFFFFFFFu || groups > 0xFFFFFFFFu / nk_each_threads_metal_k || columns > 0xFFFFFFFFu ||
-        !nk_size_mul_checked_(groups, columns, &vector_values) ||
-        !nk_size_mul_checked_(vector_values, sizeof(nk_f32_t), &x_row_bytes) ||
-        !nk_size_span_checked_(rows, x_stride, x_row_bytes, &x_bytes) ||
-        !nk_size_span_checked_(rows, y_stride, groups * blocks * format.block_bytes, &codes_bytes) ||
-        !nk_size_span_checked_(rows, scale_stride, groups * blocks, &scales_bytes) ||
-        !nk_size_mul_checked_(columns, sizeof(nk_f32_t), &gamma_bytes))
-        return nk_unexpected_dimensions_k;
-
-    nk_metal_call_t call;
-    nk_status_t const status = nk_enter_metal_(stream, &call);
-    if (status != nk_success_k) return status;
-    nk_size_t x_offset = 0, gamma_offset = 0, codes_offset = 0, scales_offset = 0, tensor_scale_offset = 0;
-    void *const x_buffer = nk_resolve_metal_(&call, x, x_bytes, &x_offset);
-    void *const gamma_buffer = gamma ? nk_resolve_metal_(&call, gamma, gamma_bytes, &gamma_offset) : NUMKONG_NULL;
-    void *const codes_buffer = nk_resolve_metal_(&call, codes, codes_bytes, &codes_offset);
-    void *const scales_buffer = nk_resolve_metal_(&call, scales, scales_bytes, &scales_offset);
-    void *const tensor_scale_buffer =
-        tensor_scale ? nk_resolve_metal_(&call, tensor_scale, sizeof(nk_f32_t), &tensor_scale_offset) : NUMKONG_NULL;
-    if (!x_buffer || (gamma && !gamma_buffer) || !codes_buffer || !scales_buffer ||
-        (tensor_scale && !tensor_scale_buffer))
-        return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
-    void *const pipeline = nk_pipeline_metal_(
-        call.context, nk_each_source_metal_, "nk_each_rmscast_block_scaled_metal_kernel_", NUMKONG_METAL_LANGUAGE_4_0_);
-    if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
-    nk_encoder_metal_(&call, pipeline);
-
-    nk_each_rmscast_block_scaled_arguments_metal_t arguments;
-    arguments.x = nk_count_metal_(x_buffer, "gpuAddress") + x_offset;
-    arguments.gamma = gamma ? nk_count_metal_(gamma_buffer, "gpuAddress") + gamma_offset : 0;
-    arguments.y = nk_count_metal_(codes_buffer, "gpuAddress") + codes_offset;
-    arguments.y_scales = nk_count_metal_(scales_buffer, "gpuAddress") + scales_offset;
-    arguments.y_tensor_scale = tensor_scale ? nk_count_metal_(tensor_scale_buffer, "gpuAddress") + tensor_scale_offset
-                                            : 0;
-    arguments.x_stride = x_stride, arguments.y_stride = y_stride;
-    arguments.columns = (nk_u32_t)columns, arguments.epsilon = epsilon;
-    arguments.dtype = format.element_dtype, arguments.scale_dtype = format.scale_dtype;
-    arguments.block = (nk_u32_t)format.block_size, arguments.block_bytes = (nk_u32_t)format.block_bytes;
-    nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
-    nk_size_t const threads = blocks < nk_each_threads_metal_k ? nk_size_round_up_to_multiple_(blocks, 32)
                                                                : nk_each_threads_metal_k;
     nk_metal_size_t const grid = {groups, rows, 1}, group = {threads, 1, 1};
     return nk_dispatch_metal_(&call, grid, group);
@@ -350,9 +302,10 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_metal(nk_e4m3_t const *gate, nk_e4m3
 NUMKONG_API nk_status_t nk_each_rmsnorm_f16_metal(nk_f16_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                   nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                   nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmsnorm_f16_scaled_metal_kernel_", "nk_each_rmsnorm_f16_unscaled_metal_kernel_", sizeof(nk_f16_t),
-        sizeof(nk_f16_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_f16_scaled_metal_kernel_",
+                                         "nk_each_rmsnorm_f16_unscaled_metal_kernel_", sizeof(nk_f16_t),
+                                         sizeof(nk_f16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -361,9 +314,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_metal(nk_bf16_t const *x, nk_f32_t 
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmsnorm_bf16_scaled_metal_kernel_", "nk_each_rmsnorm_bf16_unscaled_metal_kernel_", sizeof(nk_bf16_t),
-        sizeof(nk_bf16_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_bf16_scaled_metal_kernel_",
+                                         "nk_each_rmsnorm_bf16_unscaled_metal_kernel_", sizeof(nk_bf16_t),
+                                         sizeof(nk_bf16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -372,9 +326,10 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_metal(nk_e4m3_t const *x, nk_f32_t 
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmsnorm_e4m3_scaled_metal_kernel_", "nk_each_rmsnorm_e4m3_unscaled_metal_kernel_", sizeof(nk_e4m3_t),
-        sizeof(nk_e4m3_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_e4m3_scaled_metal_kernel_",
+                                         "nk_each_rmsnorm_e4m3_unscaled_metal_kernel_", sizeof(nk_e4m3_t),
+                                         sizeof(nk_e4m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -383,9 +338,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_bf16_scaled_metal_kernel_", "nk_each_rmscast_bf16_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_bf16_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_bf16_scaled_metal_kernel_",
+                                         "nk_each_rmscast_bf16_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_bf16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -393,9 +349,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_metal(nk_f32_t const *x, nk_f32_t c
 NUMKONG_API nk_status_t nk_each_rmscast_f16_metal(nk_f32_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                   nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                   nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_f16_scaled_metal_kernel_", "nk_each_rmscast_f16_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_f16_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_f16_scaled_metal_kernel_",
+                                         "nk_each_rmscast_f16_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_f16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -404,9 +361,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_e4m3_scaled_metal_kernel_", "nk_each_rmscast_e4m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_e4m3_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e4m3_scaled_metal_kernel_",
+                                         "nk_each_rmscast_e4m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_e4m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -415,9 +373,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_e5m2_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_e5m2_scaled_metal_kernel_", "nk_each_rmscast_e5m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_e5m2_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e5m2_scaled_metal_kernel_",
+                                         "nk_each_rmscast_e5m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_e5m2_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -426,9 +385,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_e2m3_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_e2m3_scaled_metal_kernel_", "nk_each_rmscast_e2m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_e2m3_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e2m3_scaled_metal_kernel_",
+                                         "nk_each_rmscast_e2m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_e2m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -437,9 +397,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_e3m2_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_e3m2_scaled_metal_kernel_", "nk_each_rmscast_e3m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
-        sizeof(nk_e3m2_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e3m2_scaled_metal_kernel_",
+                                         "nk_each_rmscast_e3m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
+                                         sizeof(nk_e3m2_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
+                                         columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -449,7 +410,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_i8_metal(nk_i32_t const *x, nk_f32_t con
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_i8_scaled_metal_kernel_",
                                          "nk_each_rmscast_i8_unscaled_metal_kernel_", sizeof(nk_i32_t), sizeof(nk_i8_t),
-                                         x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+                                         1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups, columns, x_stride,
+                                         y_stride, epsilon, stream);
 }
 #endif
 
@@ -459,7 +421,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_u8_metal(nk_u32_t const *x, nk_f32_t con
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_u8_scaled_metal_kernel_",
                                          "nk_each_rmscast_u8_unscaled_metal_kernel_", sizeof(nk_u32_t), sizeof(nk_u8_t),
-                                         x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);
+                                         1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups, columns, x_stride,
+                                         y_stride, epsilon, stream);
 }
 #endif
 #if NUMKONG_DTYPE_NVFP4
@@ -467,8 +430,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_nvfp4_metal(nk_f32_t const *x, nk_f32_t 
                                                     nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_nvfp4(), x, gamma, y->elements, y->scales, y->tensor_scale,
-                                                      rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_nvfp4_scaled_metal_kernel_", "nk_each_rmscast_nvfp4_unscaled_metal_kernel_", sizeof(nk_f32_t),
+        nk_nvfp4().block_bytes, nk_nvfp4().block_size, x, gamma, y->elements, y->scales, y->tensor_scale, rows, groups,
+        columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -477,8 +442,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp4_metal(nk_f32_t const *x, nk_f32_t 
                                                     nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxfp4(), x, gamma, y->elements, y->scales, NUMKONG_NULL, rows,
-                                                      groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxfp4_scaled_metal_kernel_", "nk_each_rmscast_mxfp4_unscaled_metal_kernel_", sizeof(nk_f32_t),
+        nk_mxfp4().block_bytes, nk_mxfp4().block_size, x, gamma, y->elements, y->scales, NUMKONG_NULL, rows, groups,
+        columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -487,8 +454,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e2m3_metal(nk_f32_t const *x, nk_f3
                                                         nk_mxfp6e2m3_ref_t const *y, nk_size_t rows, nk_size_t groups,
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxfp6e2m3(), x, gamma, y->elements, y->scales, NUMKONG_NULL,
-                                                      rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxfp6e2m3_scaled_metal_kernel_", "nk_each_rmscast_mxfp6e2m3_unscaled_metal_kernel_",
+        sizeof(nk_f32_t), nk_mxfp6e2m3().block_bytes, nk_mxfp6e2m3().block_size, x, gamma, y->elements, y->scales,
+        NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -497,8 +466,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e3m2_metal(nk_f32_t const *x, nk_f3
                                                         nk_mxfp6e3m2_ref_t const *y, nk_size_t rows, nk_size_t groups,
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxfp6e3m2(), x, gamma, y->elements, y->scales, NUMKONG_NULL,
-                                                      rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxfp6e3m2_scaled_metal_kernel_", "nk_each_rmscast_mxfp6e3m2_unscaled_metal_kernel_",
+        sizeof(nk_f32_t), nk_mxfp6e3m2().block_bytes, nk_mxfp6e3m2().block_size, x, gamma, y->elements, y->scales,
+        NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -507,8 +478,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e4m3_metal(nk_f32_t const *x, nk_f3
                                                         nk_mxfp8e4m3_ref_t const *y, nk_size_t rows, nk_size_t groups,
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxfp8e4m3(), x, gamma, y->elements, y->scales, NUMKONG_NULL,
-                                                      rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxfp8e4m3_scaled_metal_kernel_", "nk_each_rmscast_mxfp8e4m3_unscaled_metal_kernel_",
+        sizeof(nk_f32_t), nk_mxfp8e4m3().block_bytes, nk_mxfp8e4m3().block_size, x, gamma, y->elements, y->scales,
+        NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -517,8 +490,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e5m2_metal(nk_f32_t const *x, nk_f3
                                                         nk_mxfp8e5m2_ref_t const *y, nk_size_t rows, nk_size_t groups,
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxfp8e5m2(), x, gamma, y->elements, y->scales, NUMKONG_NULL,
-                                                      rows, groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxfp8e5m2_scaled_metal_kernel_", "nk_each_rmscast_mxfp8e5m2_unscaled_metal_kernel_",
+        sizeof(nk_f32_t), nk_mxfp8e5m2().block_bytes, nk_mxfp8e5m2().block_size, x, gamma, y->elements, y->scales,
+        NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 
@@ -527,8 +502,10 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxint8_metal(nk_f32_t const *x, nk_f32_t
                                                      nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
-    return nk_each_rmscast_block_scaled_launch_metal_(nk_mxint8(), x, gamma, y->elements, y->scales, NUMKONG_NULL, rows,
-                                                      groups, columns, x_stride, y_stride, epsilon, stream);
+    return nk_each_rmsnorm_launch_metal_(
+        "nk_each_rmscast_mxint8_scaled_metal_kernel_", "nk_each_rmscast_mxint8_unscaled_metal_kernel_",
+        sizeof(nk_f32_t), nk_mxint8().block_bytes, nk_mxint8().block_size, x, gamma, y->elements, y->scales,
+        NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
 #endif
 #endif // NUMKONG_FAMILY_EACH

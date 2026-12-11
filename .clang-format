@@ -159,6 +159,7 @@ StatementMacros:
   - nk_define_each_sum_metal_
   - nk_define_each_swiglu_metal_
   - nk_define_each_rmsnorm_metal_
+  - nk_define_each_rmscast_block_scaled_metal_
   - nk_define_attention_packed_metal_
   - nk_define_attention_rope_metal_
   - nk_define_attention_pack_metal_

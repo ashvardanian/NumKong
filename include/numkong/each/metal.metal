@@ -33,25 +33,29 @@ struct nk_each_swiglu_arguments_metal_t {
 
 /** The launch record of RMSNorm, laid out as the C launcher's record of the same name. It opens
  *  with the GPU addresses of the operands, and @c gamma is 0 when absent, as only the unscaled
- *  kernels take it, which run plain RMS. */
+ *  kernels take it, which run plain RMS. A block-scaled @c y also names its block scales, their row
+ *  stride in bytes, and its tensor scale, 0 when absent. */
 struct nk_each_rmsnorm_arguments_metal_t {
     ulong x, gamma, y;
     ulong x_stride, y_stride;
     uint columns;
     float epsilon;
+    ulong y_scales, y_scales_stride, y_tensor_scale;
 };
 
-/** The launch record of RMSCast into a block-scaled type, laid out as the C launcher's record of
- *  the same name: the RMSNorm record, the GPU addresses of the block scales and the tensor scale,
- *  0 when absent, then the element and scale types, the values of a block and its code bytes. */
-struct nk_each_rmscast_block_scaled_arguments_metal_t {
-    ulong x, gamma, y;
-    ulong x_stride, y_stride;
-    uint columns;
-    float epsilon;
-    ulong y_scales, y_tensor_scale;
-    uint dtype, scale_dtype, block, block_bytes;
+/** The element and scale types and the values of a block of a block-scaled RMSCast output, as
+ *  @c nk_block_scaled_format_t of the C side names them. */
+struct nk_each_block_format_metal_t {
+    uint element, scale, block;
 };
+
+constant nk_each_block_format_metal_t nk_each_nvfp4_format_metal_k = {nk_e2m1_k, nk_ue4m3_k, 16};
+constant nk_each_block_format_metal_t nk_each_mxfp4_format_metal_k = {nk_e2m1_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_mxfp6e2m3_format_metal_k = {nk_e2m3_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_mxfp6e3m2_format_metal_k = {nk_e3m2_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_mxfp8e4m3_format_metal_k = {nk_e4m3_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_mxfp8e5m2_format_metal_k = {nk_e5m2_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_mxint8_format_metal_k = {nk_i8_k, nk_ue8m0_k, 32};
 
 /** The launch record of a sum, laid out as the C launcher's record of the same name, opening with
  *  the GPU addresses of the operands. */
@@ -61,8 +65,7 @@ struct nk_each_sum_arguments_metal_t {
 };
 
 static_assert(sizeof(nk_each_swiglu_arguments_metal_t) == 64, "mirrors the C record in each/metal.h");
-static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 48, "mirrors the C record in each/metal.h");
-static_assert(sizeof(nk_each_rmscast_block_scaled_arguments_metal_t) == 80, "mirrors the C record in each/metal.h");
+static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 72, "mirrors the C record in each/metal.h");
 static_assert(sizeof(nk_each_sum_arguments_metal_t) == 32, "mirrors the C record in each/metal.h");
 
 /** 2 to the power of @p reduced + @p reduced_low, for |reduced| ≤ ½, as a head and a low tail
@@ -315,6 +318,41 @@ inline float nk_each_add_metal_(float a, float b) {
         }                                                                                                             \
     }
 
+/** Stamps the RMSCast of F32 vectors into the block-scaled @p output_type named @p scaling on the
+ *  Metal capability @p isa_suffix, the sibling of @c nk_define_each_rmsnorm_metal_ that stores per
+ *  block: one threadgroup per vector, whose threads take whole blocks of the output a threadgroup
+ *  apart, scale every value by @p gain, and encode each block through
+ *  @c nk_cast_block_scaled_encode_metal_. */
+#define nk_define_each_rmscast_block_scaled_metal_(output_type, isa_suffix, scaling, gain)                           \
+    kernel void nk_each_rmscast_##output_type##_##scaling##_##isa_suffix##_kernel_(                                  \
+        constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                         \
+        uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                    \
+        uint2 threads [[threads_per_threadgroup]]) {                                                                 \
+        _Pragma("clang fp contract(off) reassociate(off)")                                                           \
+            constant nk_each_block_format_metal_t &format = nk_each_##output_type##_format_metal_k;                  \
+        uint const columns = arguments.columns, block = format.block;                                                \
+        ulong const first = ulong(vector.x) * columns;                                                               \
+        device float const *x = (device float const *)nk_each_rmsnorm_vector_metal_(arguments.x, arguments.x_stride, \
+                                                                                    vector, columns, sizeof(float)); \
+        device float const *gamma = (device float const *)arguments.gamma;                                           \
+        device uchar *codes = (device uchar *)(arguments.y + vector.y * arguments.y_stride);                         \
+        device uchar *scales = (device uchar *)(arguments.y_scales + vector.y * arguments.y_scales_stride);          \
+        uint const tensor_scale = arguments.y_tensor_scale ? *(device uint const *)arguments.y_tensor_scale          \
+                                                           : nk_f32_one_metal_k;                                     \
+        threadgroup float partials[8];                                                                               \
+        float sum = 0;                                                                                               \
+        for (uint column = lane; column < columns; column += threads.x) sum += x[column] * x[column];                \
+        float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads.x,       \
+                                                             partials);                                              \
+        uint values[32];                                                                                             \
+        for (uint start = lane * block; start < columns; start += threads.x * block) {                               \
+            for (uint column = start; column != start + block; ++column)                                             \
+                values[column - start] = as_type<uint>(x[column] * inverse_rms * (gain));                            \
+            nk_cast_block_scaled_encode_metal_(values, block, format.element, format.scale, tensor_scale, codes,     \
+                                               first + start, scales + (first + start) / block);                     \
+        }                                                                                                            \
+    }
+
 nk_define_each_sum_metal_(f32, metal)
 nk_define_each_sum_metal_(f16, metal)
 nk_define_each_sum_metal_(bf16, metal)
@@ -348,33 +386,17 @@ nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, scaled, gamma[column])
 nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, unscaled, 1.0f)
 nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, scaled, gamma[column])
 nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, unscaled, 1.0f)
-
-/** RMSCast of F32 vectors into the block-scaled type its record names, one threadgroup per vector
- *  as @c nk_define_each_rmsnorm_metal_ runs, whose threads take whole blocks of the output a
- *  threadgroup apart and encode each through @c nk_cast_block_scaled_encode_metal_. */
-kernel void nk_each_rmscast_block_scaled_metal_kernel_(
-    constant nk_each_rmscast_block_scaled_arguments_metal_t &arguments [[buffer(0)]],
-    uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],
-    uint2 threads [[threads_per_threadgroup]]) {
-#pragma clang fp contract(off) reassociate(off)
-    uint const columns = arguments.columns, block = arguments.block;
-    ulong const first = ulong(vector.x) * columns;
-    device float const *x = (device float const *)(arguments.x + vector.y * arguments.x_stride) + first;
-    device float const *gamma = (device float const *)arguments.gamma;
-    device uchar *codes = (device uchar *)(arguments.y + vector.y * arguments.y_stride);
-    device uchar *scales = (device uchar *)(arguments.y_scales +
-                                            vector.y * (arguments.y_stride / arguments.block_bytes));
-    uint const tensor_scale = arguments.y_tensor_scale ? *(device uint const *)arguments.y_tensor_scale
-                                                       : nk_f32_one_metal_k;
-    threadgroup float partials[8];
-    float sum = 0;
-    for (uint column = lane; column < columns; column += threads.x) sum += x[column] * x[column];
-    float const inverse_rms = nk_each_inverse_rms_metal_(sum, columns, arguments.epsilon, lane, threads.x, partials);
-    uint values[32];
-    for (uint start = lane * block; start < columns; start += threads.x * block) {
-        for (uint offset = 0; offset != block; ++offset)
-            values[offset] = as_type<uint>(x[start + offset] * inverse_rms * (gamma ? gamma[start + offset] : 1.0f));
-        nk_cast_block_scaled_encode_metal_(values, block, arguments.dtype, arguments.scale_dtype, tensor_scale, codes,
-                                           first + start, scales + (first + start) / block);
-    }
-}
+nk_define_each_rmscast_block_scaled_metal_(nvfp4, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(nvfp4, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp4, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp4, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, metal, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxint8, metal, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxint8, metal, unscaled, 1.0f)
