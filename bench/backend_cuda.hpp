@@ -8,7 +8,7 @@
 #ifndef NUMKONG_BENCH_BACKEND_CUDA_HPP
 #define NUMKONG_BENCH_BACKEND_CUDA_HPP
 
-#include "harness.hpp" // `device_backend_t`, `attention_shape_t`, `loop_t`
+#include "harness.hpp" // `device_backend_t`, `loop_t`
 
 #if NUMKONG_ARCH_CUDA_
 

@@ -281,6 +281,8 @@ struct split_mix_generator_t {
 
 #pragma endregion Shared Settings
 
+#pragma region Reporting
+
 /** Keeps @p value, and every write before it, from being optimized away. */
 template <typename value_type_>
 inline void do_not_optimize(value_type_ &&value) noexcept {
@@ -426,6 +428,17 @@ class loop_t {
     }
 };
 
+/** Whether a kernel's @p status is a success; otherwise skips @p loop, naming the status. */
+inline bool succeeded(loop_t &loop, nk_status_t status) noexcept {
+    if (status == nk_success_k) return true;
+    loop.skip(nk_status_name(status));
+    return false;
+}
+
+#pragma endregion Reporting
+
+#pragma region Capabilities
+
 /** The capabilities this CPU runs, whether or not this binary holds them. */
 inline nk_capability_t capabilities_detected_cpu() noexcept {
     nk_capability_t capabilities = 0;
@@ -438,12 +451,9 @@ inline nk_capability_t capabilities_compiled_cpu() noexcept {
     return nk_capabilities_compiled_cpu(&capabilities) == nk_success_k ? capabilities : nk_cap_serial_k;
 }
 
-/** Whether a kernel's @p status is a success; otherwise skips @p loop, naming the status. */
-inline bool succeeded(loop_t &loop, nk_status_t status) noexcept {
-    if (status == nk_success_k) return true;
-    loop.skip(nk_status_name(status));
-    return false;
-}
+#pragma endregion Capabilities
+
+#pragma region Bench Settings
 
 /** A requested GPU, before checking whether its runtime and ordinal are available. */
 struct device_selection_t {
@@ -610,6 +620,10 @@ inline void print(bench_settings_t const &settings) {
     fmt::println("- Max coord angle: {}", settings.max_coord_angle_degrees);
 }
 
+#pragma endregion Bench Settings
+
+#pragma region Machine
+
 /** The facts this binary and this machine report: the library version, and the capabilities
  *  compiled in and detected. */
 struct machine_t {
@@ -654,24 +668,9 @@ inline void print(machine_t const &machine) {
     fmt::println("- This machine: {}", capability_names_t {machine.detected});
 }
 
-/** One timed attention segment: @c label appends to the row name when set, the rest are per-token
- *  counts, queries at the end of a cache of @c keys with heads grouped over K and V. */
-struct attention_shape_t {
-    char const *label;
-    std::size_t head_count;
-    std::size_t key_value_head_count;
-    std::size_t depth;
-    std::size_t queries;
-    std::size_t keys;
-};
+#pragma endregion Machine
 
-/** The prefill and decode segments every backend times: 32 query heads over 8 key-value heads of
- *  @c NUMWARS_DIMS_WIDTH dimensions, @c NUMWARS_DIMS_DEPTH queries or one, against
- *  @c NUMWARS_DIMS_HEIGHT keys. */
-inline std::vector<attention_shape_t> attention_shapes(bench_settings_t const &env) {
-    std::size_t const depth = env.matrix_width, keys = env.matrix_height;
-    return {{"prefill", 32, 8, depth, env.matrix_depth, keys}, {"decode", 32, 8, depth, 1, keys}};
-}
+#pragma region Devices
 
 struct device_backend_t {
     nk::device_t device;
@@ -696,6 +695,10 @@ struct device_scope {
         if (status == 0) set_device_(caller);
     }
 };
+
+#pragma endregion Devices
+
+#pragma region Runs
 
 /** Prints @p title, and returns whether this machine runs @p capabilities; otherwise prints why
  *  it skips. */
@@ -759,6 +762,10 @@ template <typename type_>
 #endif
     return std::move(result.value);
 }
+
+#pragma endregion Runs
+
+#pragma region Dense Rows
 
 /** Fills @p row with uniform draws; block-scaled rows encode F32 draws through the public cast,
  *  scales included, as the block-scaled cast rows do. */
@@ -836,229 +843,9 @@ void run_dense(bench_settings_t const &env, std::string name,
                   measure_dense<input_dtype_, operand_type_, result_raw_type_>, kernel, env.dense_dimensions);
 }
 
-/** Measures packed Hamming distance computation, used by every bench/cross_*.cpp file. */
-template <nk_dtype_t input_dtype_>
-void measure_hammings_packed(                                                              //
-    loop_t &loop, bench_settings_t const &env,                                             //
-    typename nk::type_for<input_dtype_>::type::hammings_pack_size_kernel_t packed_size_fn, //
-    typename nk::type_for<input_dtype_>::type::hammings_pack_kernel_t pack_fn,             //
-    typename nk::type_for<input_dtype_>::type::hammings_packed_kernel_t kernel,            //
-    std::size_t m, std::size_t n, std::size_t k) {
+#pragma endregion Dense Rows
 
-    using input_t = typename nk::type_for<input_dtype_>::type;
-    using output_t = typename input_t::hamming_result_t;
-    using raw_input_t = typename input_t::raw_t;
-    using raw_output_t = typename output_t::raw_t;
-
-    // Calculate correct strides for binary data (k is in bits)
-    nk_size_t values_per_row = nk::divide_round_up(k, 8);
-    nk_size_t a_stride = values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t b_stride = values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t packed_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(n, k, &packed_bytes))) return;
-
-    // Preallocate as many input sets as `input_sets_count` allows
-    bytes_t const per_set {m * a_stride + n * b_stride + packed_bytes + m * n * sizeof(raw_output_t)};
-    std::size_t const sets_count = input_sets_count(per_set);
-
-    struct hamming_set_t {
-        nk::vector<input_t> a, b;
-        std::vector<char> b_packed;
-        nk::vector<output_t> c;
-    };
-    std::vector<hamming_set_t> sets(sets_count);
-    split_mix_generator_t generator(env.seed);
-    for (auto &s : sets) {
-        s.a = make_vector<input_t>(m * k);
-        s.b = make_vector<input_t>(n * k);
-        s.b_packed.resize(packed_bytes, 0);
-        s.c = make_vector<output_t>(m * n);
-        nk::fill_uniform(generator, s.a.values_data(), s.a.size_values());
-        nk::fill_uniform(generator, s.b.values_data(), s.b.size_values());
-        if (!succeeded(loop, pack_fn(s.b.raw_values_data(), n, k, b_stride, s.b_packed.data(), 0, n, nullptr))) return;
-    }
-
-    for (std::size_t call : loop) {
-        auto &s = sets[call & (sets_count - 1)];
-        do_not_optimize(s.c.raw_values_data());
-        if (!succeeded(loop, kernel(s.a.raw_values_data(), s.b_packed.data(), s.c.raw_values_data(), //
-                                    m, n, k, a_stride, n * sizeof(raw_output_t), nullptr, 0, nullptr)))
-            break;
-    }
-
-    loop.rate("scalar-ops", 1.0 * m * n * k);
-}
-
-/** Measure symmetric Hamming distance matrix computation. */
-template <nk_dtype_t input_dtype_>
-void measure_hammings_symmetric(                                                   //
-    loop_t &loop, bench_settings_t const &env,                                     //
-    typename nk::type_for<input_dtype_>::type::hammings_symmetric_kernel_t kernel, //
-    std::size_t n, std::size_t k) {
-
-    using input_t = typename nk::type_for<input_dtype_>::type;
-    using output_t = typename input_t::hamming_result_t;
-    using raw_input_t = typename input_t::raw_t;
-    using raw_output_t = typename output_t::raw_t;
-
-    // Calculate correct strides for binary data (k is in bits)
-    nk_size_t input_values_per_row = nk::divide_round_up(k, 8);
-    nk_size_t input_stride = input_values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t output_stride = n * sizeof(raw_output_t);
-
-    // Preallocate as many input sets as `input_sets_count` allows
-    bytes_t const per_set {n * input_stride + n * n * sizeof(raw_output_t)};
-    std::size_t const sets_count = input_sets_count(per_set);
-
-    struct hamming_sym_set_t {
-        nk::vector<input_t> a;
-        nk::vector<output_t> c;
-    };
-    std::vector<hamming_sym_set_t> sets(sets_count);
-    split_mix_generator_t generator(env.seed);
-    for (auto &s : sets) {
-        s.a = make_vector<input_t>(n * k);
-        s.c = make_vector<output_t>(n * n);
-        nk::fill_uniform(generator, s.a.values_data(), s.a.size_values());
-    }
-
-    for (std::size_t call : loop) {
-        auto &s = sets[call & (sets_count - 1)];
-        do_not_optimize(s.c.raw_values_data());
-        if (!succeeded(loop, kernel(s.a.raw_values_data(), n, k, input_stride, //
-                                    s.c.raw_values_data(), output_stride, 0, n, nullptr, 0, nullptr)))
-            break;
-    }
-
-    loop.rate("scalar-ops", 1.0 * n * (n + 1) * k / 2);
-}
-
-template <nk_dtype_t input_dtype_>
-void run_hammings_packed(bench_settings_t const &env, std::string name, //
-                         typename nk::type_for<input_dtype_>::type::hammings_pack_size_kernel_t packed_size_fn,
-                         typename nk::type_for<input_dtype_>::type::hammings_pack_kernel_t pack_fn,
-                         typename nk::type_for<input_dtype_>::type::hammings_packed_kernel_t kernel) {
-    std::string const bench_name = fmt::format("{}<{}x{}x{}>", name, env.matrix_height, env.matrix_width,
-                                               env.matrix_depth);
-    run_benchmark(env, bench_name, measure_hammings_packed<input_dtype_>, packed_size_fn, pack_fn, kernel,
-                  env.matrix_height, env.matrix_width, env.matrix_depth);
-}
-
-template <nk_dtype_t input_dtype_>
-void run_hammings_symmetric(bench_settings_t const &env, std::string name, //
-                            typename nk::type_for<input_dtype_>::type::hammings_symmetric_kernel_t kernel) {
-    std::string const bench_name = fmt::format("{}<{}x{}>", name, env.matrix_height, env.matrix_depth);
-    run_benchmark(env, bench_name, measure_hammings_symmetric<input_dtype_>, //
-                  kernel, env.matrix_height, env.matrix_depth);
-}
-
-/** Measure packed Jaccard distance matrix computation. */
-template <nk_dtype_t input_dtype_>
-void measure_jaccards_packed(                                                              //
-    loop_t &loop, bench_settings_t const &env,                                             //
-    typename nk::type_for<input_dtype_>::type::jaccards_pack_size_kernel_t packed_size_fn, //
-    typename nk::type_for<input_dtype_>::type::jaccards_pack_kernel_t pack_fn,             //
-    typename nk::type_for<input_dtype_>::type::jaccards_packed_kernel_t kernel,            //
-    std::size_t m, std::size_t n, std::size_t k) {
-
-    using input_t = typename nk::type_for<input_dtype_>::type;
-    using raw_input_t = typename input_t::raw_t;
-
-    nk_size_t values_per_row = nk::divide_round_up(k, 8);
-    nk_size_t a_stride = values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t b_stride = values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t packed_bytes = 0;
-    if (!succeeded(loop, packed_size_fn(n, k, &packed_bytes))) return;
-
-    bytes_t const per_set {m * a_stride + n * b_stride + packed_bytes + m * n * sizeof(nk_f32_t)};
-    std::size_t const sets_count = input_sets_count(per_set);
-
-    struct jaccards_set_t {
-        nk::vector<input_t> a, b;
-        std::vector<char> b_packed;
-        std::vector<nk_f32_t> c;
-    };
-    std::vector<jaccards_set_t> sets(sets_count);
-    split_mix_generator_t generator(env.seed);
-    for (auto &s : sets) {
-        s.a = make_vector<input_t>(m * k);
-        s.b = make_vector<input_t>(n * k);
-        s.b_packed.resize(packed_bytes, 0);
-        s.c.resize(m * n, 0);
-        nk::fill_uniform(generator, s.a.values_data(), s.a.size_values());
-        nk::fill_uniform(generator, s.b.values_data(), s.b.size_values());
-        if (!succeeded(loop, pack_fn(s.b.raw_values_data(), n, k, b_stride, s.b_packed.data(), 0, n, nullptr))) return;
-    }
-
-    for (std::size_t call : loop) {
-        auto &s = sets[call & (sets_count - 1)];
-        do_not_optimize(s.c.data());
-        if (!succeeded(loop, kernel(s.a.raw_values_data(), s.b_packed.data(), s.c.data(), //
-                                    m, n, k, a_stride, n * sizeof(nk_f32_t), nullptr, 0, nullptr)))
-            break;
-    }
-
-    loop.rate("scalar-ops", 1.0 * m * n * k);
-}
-
-/** Measure symmetric Jaccard distance matrix computation. */
-template <nk_dtype_t input_dtype_>
-void measure_jaccards_symmetric(                                                   //
-    loop_t &loop, bench_settings_t const &env,                                     //
-    typename nk::type_for<input_dtype_>::type::jaccards_symmetric_kernel_t kernel, //
-    std::size_t n, std::size_t k) {
-
-    using input_t = typename nk::type_for<input_dtype_>::type;
-    using raw_input_t = typename input_t::raw_t;
-
-    nk_size_t input_values_per_row = nk::divide_round_up(k, 8);
-    nk_size_t input_stride = input_values_per_row * sizeof(typename input_t::raw_t);
-    nk_size_t output_stride = n * sizeof(nk_f32_t);
-
-    bytes_t const per_set {n * input_stride + n * n * sizeof(nk_f32_t)};
-    std::size_t const sets_count = input_sets_count(per_set);
-
-    struct jaccards_sym_set_t {
-        nk::vector<input_t> a;
-        std::vector<nk_f32_t> c;
-    };
-    std::vector<jaccards_sym_set_t> sets(sets_count);
-    split_mix_generator_t generator(env.seed);
-    for (auto &s : sets) {
-        s.a = make_vector<input_t>(n * k);
-        s.c.resize(n * n, 0);
-        nk::fill_uniform(generator, s.a.values_data(), s.a.size_values());
-    }
-
-    for (std::size_t call : loop) {
-        auto &s = sets[call & (sets_count - 1)];
-        do_not_optimize(s.c.data());
-        if (!succeeded(loop, kernel(s.a.raw_values_data(), n, k, input_stride, //
-                                    s.c.data(), output_stride, 0, n, nullptr, 0, nullptr)))
-            break;
-    }
-
-    loop.rate("scalar-ops", 1.0 * n * (n + 1) * k / 2);
-}
-
-template <nk_dtype_t input_dtype_>
-void run_jaccards_packed(bench_settings_t const &env, std::string name, //
-                         typename nk::type_for<input_dtype_>::type::jaccards_pack_size_kernel_t packed_size_fn,
-                         typename nk::type_for<input_dtype_>::type::jaccards_pack_kernel_t pack_fn,
-                         typename nk::type_for<input_dtype_>::type::jaccards_packed_kernel_t kernel) {
-    std::string const bench_name = fmt::format("{}<{}x{}x{}>", name, env.matrix_height, env.matrix_width,
-                                               env.matrix_depth);
-    run_benchmark(env, bench_name, measure_jaccards_packed<input_dtype_>, packed_size_fn, pack_fn, kernel,
-                  env.matrix_height, env.matrix_width, env.matrix_depth);
-}
-
-template <nk_dtype_t input_dtype_>
-void run_jaccards_symmetric(bench_settings_t const &env, std::string name, //
-                            typename nk::type_for<input_dtype_>::type::jaccards_symmetric_kernel_t kernel) {
-    std::string const bench_name = fmt::format("{}<{}x{}>", name, env.matrix_height, env.matrix_depth);
-    run_benchmark(env, bench_name, measure_jaccards_symmetric<input_dtype_>, //
-                  kernel, env.matrix_height, env.matrix_depth);
-}
+#pragma region Families
 
 /** Benchmark families, defined in separate files. */
 void bench_dot(bench_settings_t const &env);
@@ -1088,6 +875,8 @@ void bench_cross_loongarch64(bench_settings_t const &env);
 nk::status_t bench_cross_cuda(bench_settings_t const &env, device_backend_t const &runtime);
 nk::status_t bench_cross_rocm(bench_settings_t const &env, device_backend_t const &runtime);
 nk::status_t bench_cross_metal(bench_settings_t const &env, device_backend_t const &runtime);
+
+#pragma endregion Families
 
 } // namespace ashvardanian::numkong::bench
 

@@ -201,6 +201,24 @@ inline double euclidean_compensated_f64(double const *first, double const *secon
     return std::sqrt(nk::max_of(0.0, first_norm + second_norm - 2 * dot));
 }
 
+/** Bits set in exactly one of two rows decoded to 0 and 1, as @c nk_hamming_u1 counts them. */
+inline double hamming_f64(double const *first, double const *second, std::size_t count) noexcept {
+    double differing = 0;
+    for (std::size_t index = 0; index != count; ++index) differing += first[index] != second[index];
+    return differing;
+}
+
+/** One minus the intersection over the union of two rows decoded to 0 and 1, and 0 for two empty
+ *  rows, as @c nk_jaccard_u1 defines it. */
+inline double jaccard_f64(double const *first, double const *second, std::size_t count) noexcept {
+    double intersection = 0, either = 0;
+    for (std::size_t index = 0; index != count; ++index) {
+        bool const in_first = first[index] != 0, in_second = second[index] != 0;
+        intersection += in_first && in_second, either += in_first || in_second;
+    }
+    return either != 0 ? 1 - intersection / either : 0;
+}
+
 /** Random A of @p rows and B of @p columns rows of @p depth dimensions under @p seed: A at @p
  *  backend_type_'s row stride and zero past each row's end, B dense. A matrix whose allocation
  *  failed comes back empty. */
@@ -549,9 +567,58 @@ void run_euclideans_symmetric(bench_settings_t const &env, std::string const &na
         env, name, euclidean_compensated_f64, written_entries_t::strict_upper_triangle_k, kernel, backend);
 }
 
+template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename kernel_type_>
+void run_hammings_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
+                         pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_result_t, backend_type_>(
+        env, name, hamming_f64, packed_size_fn, pack_fn, kernel, backend);
+}
+
+template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
+          typename pack_kernel_type_, typename kernel_type_>
+void run_jaccards_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
+                         pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_result_t, backend_type_>(
+        env, name, jaccard_f64, packed_size_fn, pack_fn, kernel, backend);
+}
+
+template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
+void run_hammings_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
+                            backend_type_ backend = {}) {
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_result_t, backend_type_>(
+        env, name, hamming_f64, written_entries_t::upper_triangle_k, kernel, backend);
+}
+
+template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
+void run_jaccards_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
+                            backend_type_ backend = {}) {
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_result_t, backend_type_>(
+        env, name, jaccard_f64, written_entries_t::upper_triangle_k, kernel, backend);
+}
+
 #pragma endregion Matrices
 
 #pragma region Attention
+
+/** One timed attention segment: @c label appends to the row name when set, the rest are per-token
+ *  counts, queries at the end of a cache of @c keys with heads grouped over K and V. */
+struct attention_shape_t {
+    char const *label;
+    std::size_t head_count;
+    std::size_t key_value_head_count;
+    std::size_t depth;
+    std::size_t queries;
+    std::size_t keys;
+};
+
+/** The prefill and decode segments every backend times: 32 query heads over 8 key-value heads of
+ *  @c NUMWARS_DIMS_WIDTH dimensions, @c NUMWARS_DIMS_DEPTH queries or one, against
+ *  @c NUMWARS_DIMS_HEIGHT keys. */
+inline std::vector<attention_shape_t> attention_shapes(bench_settings_t const &env) {
+    std::size_t const depth = env.matrix_width, keys = env.matrix_height;
+    return {{"prefill", 32, 8, depth, env.matrix_depth, keys}, {"decode", 32, 8, depth, 1, keys}};
+}
 
 /** Attention visibility: every key, the keys up to the query's own position, or the last 1024 of
  *  those. */
