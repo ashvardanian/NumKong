@@ -502,6 +502,76 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
             sizeof(nk_##output_type##_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream); \
     }
 
+/** Generates RMSCast from F32 into the block-scaled @p output_type for @p isa_suffix, the sibling
+ *  of @c nk_define_each_rmsnorm_simt_ and its kernel that stores per block, not per element: one
+ *  block of threads per vector sums its squares through the primitives of @p vendor, and each
+ *  thread normalizes whole blocks of the output, encoding each through
+ *  @c nk_cast_block_scaled_chunk_simt_. The entry point reads the block scales and
+ *  @p tensor_scale, a field of @c y or NULL, off the reference it takes. */
+#define nk_define_each_rmscast_block_scaled_simt_(output_type, isa_suffix, vendor, tensor_scale)                       \
+    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
+        nk_each_rmscast_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {                \
+        __shared__ nk_f32_t partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];                              \
+        nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##output_type##_k);                 \
+        unsigned const teams = blockDim.x / nk_each_team_lanes_simt_k;                                                 \
+        nk_size_t const blocks = arguments.columns / format.block_size;                                                \
+        nk_f32_t normalized[32];                                                                                       \
+        nk_cast_block_scaled_arguments_t encoding;                                                                     \
+        encoding.from = (nk_byte_t const *)normalized, encoding.from_scales = NUMKONG_NULL;                            \
+        encoding.from_tensor_scale = NUMKONG_NULL, encoding.to_tensor_scale = arguments.y_tensor_scale;                \
+        encoding.count = format.block_size, encoding.chunks = 1, encoding.phase = nk_cast_block_scaled_chunks_k;       \
+        encoding.from_dtype = nk_f32_k, encoding.from_scale_dtype = nk_dtype_unknown_k, encoding.from_block = 1;       \
+        encoding.to_dtype = format.element_dtype, encoding.to_scale_dtype = format.scale_dtype;                        \
+        encoding.to_block = (unsigned)format.block_size;                                                               \
+        for (nk_size_t vector = blockIdx.x; vector < arguments.vectors; vector += gridDim.x) {                         \
+            nk_size_t const row = vector / arguments.groups, first = vector % arguments.groups * arguments.columns;    \
+            nk_f32_t const *x = (nk_f32_t const *)(arguments.x + row * arguments.x_stride) + first;                    \
+            nk_f32_t sum = 0;                                                                                          \
+            for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x)                     \
+                sum += nk_f32_mul_rn_##vendor##_(x[column], x[column]);                                                \
+            for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                                \
+                sum += nk_shuffle_xor_f32_##vendor##_(sum, offset);                                                    \
+            if (teams > 1) {                                                                                           \
+                if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                      \
+                    partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                           \
+                __syncthreads();                                                                                       \
+                sum = partials[0];                                                                                     \
+                for (unsigned team = 1; team < teams; ++team) sum += partials[team];                                   \
+                __syncthreads();                                                                                       \
+            }                                                                                                          \
+            nk_f32_t scale, factor;                                                                                    \
+            nk_each_inverse_rms_f32_simt_(sum, arguments.columns, arguments.epsilon, &scale, &factor);                 \
+            for (nk_size_t block = threadIdx.x; block < blocks; block += blockDim.x) {                                 \
+                nk_size_t const column = block * format.block_size, value = first + column;                            \
+                for (unsigned offset = 0; offset != format.block_size; ++offset)                                       \
+                    normalized[offset] = x[column + offset] * scale * factor *                                         \
+                                         (arguments.gamma ? arguments.gamma[column + offset] : 1.0f);                  \
+                encoding.to = arguments.y + row * arguments.y_stride +                                                 \
+                              value * nk_dtype_bits(format.element_dtype) / NUMKONG_BITS_PER_BYTE;                     \
+                encoding.to_scales = arguments.y_scales + row * (arguments.y_stride / format.block_bytes) +            \
+                                     value / format.block_size;                                                        \
+                nk_cast_block_scaled_chunk_simt_(&encoding, 0);                                                        \
+            }                                                                                                          \
+        }                                                                                                              \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_##isa_suffix(                                              \
+        nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \
+        nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {             \
+        nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##output_type##_k);                 \
+        if (columns % format.block_size || y_stride % format.block_bytes) return nk_unexpected_dimensions_k;           \
+        if ((((nk_size_t)x) | x_stride | (nk_size_t)gamma) & 3) return nk_misaligned_k;                                \
+        nk_each_rmsnorm_arguments_t arguments;                                                                         \
+        arguments.x = (nk_byte_t const *)x, arguments.gamma = gamma, arguments.y = (nk_byte_t *)y->elements;           \
+        arguments.y_scales = (nk_byte_t *)y->scales, arguments.y_tensor_scale = (tensor_scale);                        \
+        arguments.groups = groups, arguments.columns = columns, arguments.vectors = rows * groups;                     \
+        arguments.x_stride = x_stride, arguments.y_stride = y_stride, arguments.epsilon = epsilon;                     \
+        if (arguments.vectors == 0 || columns == 0) return nk_success_k;                                               \
+        nk_size_t threads = nk_size_round_up_to_multiple_(columns / format.block_size, nk_each_team_lanes_simt_k);     \
+        if (threads > nk_each_threads_simt_k) threads = nk_each_threads_simt_k;                                        \
+        return nk_each_launch_##vendor##_((void const *)&nk_each_rmscast_##output_type##_##isa_suffix##_kernel_,       \
+                                          (unsigned)threads, arguments.vectors, &arguments, stream);                   \
+    }
+
 #if defined(__cplusplus)
 } // extern "C"
 #endif

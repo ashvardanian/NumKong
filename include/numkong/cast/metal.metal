@@ -715,13 +715,54 @@ inline uint nk_cast_to_tensor_scale_metal_(device atomic_uint *tensor_scale,
                 : nk_f32_one_metal_k;
 }
 
+/** Encodes the @p valid F32 values at @p values, one block of @p dtype, as values @p first on of
+ *  @p to, writing its @p scale_dtype byte to @p scale from their abs-max and the tensor scale of
+ *  @p tensor_scale_bits. */
+inline void nk_cast_block_scaled_encode_metal_(thread uint const *values, uint valid, uint dtype, uint scale_dtype,
+                                               uint tensor_scale_bits, device uchar *to, ulong first,
+                                               device uchar *scale) {
+    uint encoded[32];
+    uint const element_max = nk_cast_element_max_metal_(dtype);
+    // The abs-max of the block, or its first NaN, as the serial loop finds it
+    uint block_amax = 0;
+    for (uint offset = 0; offset != valid && !nk_f32_is_nan_metal_(block_amax); ++offset) {
+        uint const value = values[offset];
+        block_amax = nk_f32_is_nan_metal_(value) ? value : max(block_amax, value & 0x7FFFFFFFu);
+    }
+    uint raw;
+    if (scale_dtype == nk_ue8m0_k) {
+        // OCP MX: the floor of log2 amax minus the floor of log2 of the element's largest value
+        uint const amax_magnitude = block_amax & 0x7FFFFFFFu;
+        raw = amax_magnitude > 0x7F800000u    ? 0xFFu
+              : amax_magnitude == 0x7F800000u ? 0xFEu
+              : amax_magnitude < 0x00800000u
+                  ? 0u
+                  : uint(clamp(int(amax_magnitude >> 23) - int(element_max >> 23) + 127, 0, 0xFE));
+    }
+    else
+        raw = nk_f32_to_ue4m3_metal_(
+            nk_f32_divide_metal_(nk_f32_divide_metal_(block_amax, element_max), tensor_scale_bits));
+    *scale = uchar(raw);
+    uint const effective_scale = nk_f32_multiply_metal_(nk_cast_decode_scale_metal_(raw, scale_dtype),
+                                                        tensor_scale_bits);
+    uint const reciprocal = effective_scale && effective_scale <= 0x7F800000u
+                                ? nk_f32_divide_metal_(nk_f32_one_metal_k, effective_scale)
+                                : 0u;
+    for (uint offset = 0; offset != valid; ++offset) {
+        uint const scaled = nk_f32_multiply_metal_(values[offset], reciprocal);
+        bool const clipped = !nk_f32_is_nan_metal_(scaled) && (scaled & 0x7FFFFFFFu) > element_max;
+        encoded[offset] = clipped ? (scaled & 0x80000000u) | element_max : scaled;
+    }
+    nk_cast_encode_f32s_metal_(encoded, valid, to, dtype, first);
+}
+
 /** Converts the chunk at @p chunk_start, a step of @c nk_cast_block_scaled_through_f32_serial_. */
 inline void nk_cast_block_scaled_chunk_metal_(device uchar const *from, device uchar const *from_scales,
                                               device uint const *from_tensor_scale, device uchar *to,
                                               device uchar *to_scales, device atomic_uint *to_tensor_scale,
                                               constant nk_cast_block_scaled_arguments_metal_t &arguments,
                                               ulong chunk_start) {
-    uint scratch[32], encoded[32];
+    uint scratch[32];
     uint const chunk = max(arguments.from_block, arguments.to_block);
     uint const chunk_count = arguments.count - chunk_start < chunk ? uint(arguments.count - chunk_start) : chunk;
     bool const from_plain = arguments.from_scale_dtype == nk_dtype_unknown_k;
@@ -729,7 +770,6 @@ inline void nk_cast_block_scaled_chunk_metal_(device uchar const *from, device u
     uint const from_step = from_plain ? chunk_count : arguments.from_block;
     uint const to_step = to_plain ? chunk_count : arguments.to_block;
     uint const to_tensor_scale_bits = nk_cast_to_tensor_scale_metal_(to_tensor_scale, arguments);
-    uint const element_max = nk_cast_element_max_metal_(arguments.to_dtype);
     for (uint begin = 0; begin < chunk_count; begin += from_step) {
         uint const valid = min(chunk_count - begin, from_step);
         for (uint offset = 0; offset != valid; ++offset)
@@ -747,37 +787,9 @@ inline void nk_cast_block_scaled_chunk_metal_(device uchar const *from, device u
             nk_cast_encode_f32s_metal_(scratch + begin, valid, to, arguments.to_dtype, chunk_start + begin);
             continue;
         }
-        // The abs-max of the block, or its first NaN, as the serial loop finds it
-        uint block_amax = 0;
-        for (uint offset = 0; offset != valid && !nk_f32_is_nan_metal_(block_amax); ++offset) {
-            uint const value = scratch[begin + offset];
-            block_amax = nk_f32_is_nan_metal_(value) ? value : max(block_amax, value & 0x7FFFFFFFu);
-        }
-        uint raw;
-        if (arguments.to_scale_dtype == nk_ue8m0_k) {
-            // OCP MX: the floor of log2 amax minus the floor of log2 of the element's largest value
-            uint const amax_magnitude = block_amax & 0x7FFFFFFFu;
-            raw = amax_magnitude > 0x7F800000u    ? 0xFFu
-                  : amax_magnitude == 0x7F800000u ? 0xFEu
-                  : amax_magnitude < 0x00800000u
-                      ? 0u
-                      : uint(clamp(int(amax_magnitude >> 23) - int(element_max >> 23) + 127, 0, 0xFE));
-        }
-        else
-            raw = nk_f32_to_ue4m3_metal_(
-                nk_f32_divide_metal_(nk_f32_divide_metal_(block_amax, element_max), to_tensor_scale_bits));
-        to_scales[(chunk_start + begin) / arguments.to_block] = uchar(raw);
-        uint const effective_scale = nk_f32_multiply_metal_(nk_cast_decode_scale_metal_(raw, arguments.to_scale_dtype),
-                                                            to_tensor_scale_bits);
-        uint const reciprocal = effective_scale && effective_scale <= 0x7F800000u
-                                    ? nk_f32_divide_metal_(nk_f32_one_metal_k, effective_scale)
-                                    : 0u;
-        for (uint offset = 0; offset != valid; ++offset) {
-            uint const scaled = nk_f32_multiply_metal_(scratch[begin + offset], reciprocal);
-            bool const clipped = !nk_f32_is_nan_metal_(scaled) && (scaled & 0x7FFFFFFFu) > element_max;
-            encoded[offset] = clipped ? (scaled & 0x80000000u) | element_max : scaled;
-        }
-        nk_cast_encode_f32s_metal_(encoded, valid, to, arguments.to_dtype, chunk_start + begin);
+        nk_cast_block_scaled_encode_metal_(scratch + begin, valid, arguments.to_dtype, arguments.to_scale_dtype,
+                                           to_tensor_scale_bits, to, chunk_start + begin,
+                                           to_scales + (chunk_start + begin) / arguments.to_block);
     }
 }
 

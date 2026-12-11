@@ -114,6 +114,20 @@ void run_each_cuda_cases() {
                     nk_each_rmscast_i8_cuda);
     run_kernel_case("nk_each_rmscast_u8_cuda", test_rmsnorm<u8_t, cuda_backend_t, u32_t>, cuda,
                     nk_each_rmscast_u8_cuda);
+    run_kernel_case("nk_each_rmscast_nvfp4_cuda", test_rmsnorm<nvfp4_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_nvfp4_cuda);
+    run_kernel_case("nk_each_rmscast_mxfp4_cuda", test_rmsnorm<mxfp4_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxfp4_cuda);
+    run_kernel_case("nk_each_rmscast_mxfp6e2m3_cuda", test_rmsnorm<mxfp6e2m3_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxfp6e2m3_cuda);
+    run_kernel_case("nk_each_rmscast_mxfp6e3m2_cuda", test_rmsnorm<mxfp6e3m2_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxfp6e3m2_cuda);
+    run_kernel_case("nk_each_rmscast_mxfp8e4m3_cuda", test_rmsnorm<mxfp8e4m3_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxfp8e4m3_cuda);
+    run_kernel_case("nk_each_rmscast_mxfp8e5m2_cuda", test_rmsnorm<mxfp8e5m2_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxfp8e5m2_cuda);
+    run_kernel_case("nk_each_rmscast_mxint8_cuda", test_rmsnorm<mxint8_t, cuda_backend_t, f32_t>, cuda,
+                    nk_each_rmscast_mxint8_cuda);
 #endif // NUMKONG_TARGET_CUDA
 #if NUMKONG_TARGET_AMPERE
     auto const ampere = nk_cap_ampere_k;

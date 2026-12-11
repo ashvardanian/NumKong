@@ -1013,6 +1013,11 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     }
     nk_dtype_t const dtype = py_object_to_nk_dtype(dtype_obj);
     if (dtype == nk_dtype_unknown_k) return NULL;
+    // Block-scaled kernels take a reference to codes and scales, which no output buffer carries
+    if (nk_dtype_is_block_scaled(dtype)) {
+        PyErr_Format(PyExc_TypeError, "rmscast into '%s' takes codes and scales", nk_dtype_python_name(dtype));
+        return NULL;
+    }
 
     nk_size_t groups = 1;
     nk_f32_t epsilon = 1e-6f;

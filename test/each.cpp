@@ -79,6 +79,20 @@ void run_each_cases() {
                     nk_each_rmscast_i8_serial);
     run_kernel_case("nk_each_rmscast_u8_serial", test_rmsnorm<u8_t, host_backend_t, u32_t>, serial,
                     nk_each_rmscast_u8_serial);
+    run_kernel_case("nk_each_rmscast_nvfp4_serial", test_rmsnorm<nvfp4_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_nvfp4_serial);
+    run_kernel_case("nk_each_rmscast_mxfp4_serial", test_rmsnorm<mxfp4_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxfp4_serial);
+    run_kernel_case("nk_each_rmscast_mxfp6e2m3_serial", test_rmsnorm<mxfp6e2m3_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxfp6e2m3_serial);
+    run_kernel_case("nk_each_rmscast_mxfp6e3m2_serial", test_rmsnorm<mxfp6e3m2_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxfp6e3m2_serial);
+    run_kernel_case("nk_each_rmscast_mxfp8e4m3_serial", test_rmsnorm<mxfp8e4m3_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxfp8e4m3_serial);
+    run_kernel_case("nk_each_rmscast_mxfp8e5m2_serial", test_rmsnorm<mxfp8e5m2_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxfp8e5m2_serial);
+    run_kernel_case("nk_each_rmscast_mxint8_serial", test_rmsnorm<mxint8_t, host_backend_t, f32_t>, serial,
+                    nk_each_rmscast_mxint8_serial);
     run_kernel_case("nk_each_sum_f16_serial", test_sum<f16_t>, serial, nk_each_sum_f16_serial);
     run_kernel_case("nk_each_scale_f16_serial", test_scale<f16_t>, serial, nk_each_scale_f16_serial);
     run_kernel_case("nk_each_swiglu_gradients_f32_serial", test_swiglu_gradients<f32_t>, serial,
@@ -158,6 +172,20 @@ void run_each_cases() {
                     cpu_best<nk_each_rmscast_i8_best>);
     run_kernel_case("nk_each_rmscast_u8_best", test_rmsnorm<u8_t, host_backend_t, u32_t>, serial,
                     cpu_best<nk_each_rmscast_u8_best>);
+    run_kernel_case("nk_each_rmscast_nvfp4_best", test_rmsnorm<nvfp4_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_nvfp4_best>);
+    run_kernel_case("nk_each_rmscast_mxfp4_best", test_rmsnorm<mxfp4_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxfp4_best>);
+    run_kernel_case("nk_each_rmscast_mxfp6e2m3_best", test_rmsnorm<mxfp6e2m3_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxfp6e2m3_best>);
+    run_kernel_case("nk_each_rmscast_mxfp6e3m2_best", test_rmsnorm<mxfp6e3m2_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxfp6e3m2_best>);
+    run_kernel_case("nk_each_rmscast_mxfp8e4m3_best", test_rmsnorm<mxfp8e4m3_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxfp8e4m3_best>);
+    run_kernel_case("nk_each_rmscast_mxfp8e5m2_best", test_rmsnorm<mxfp8e5m2_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxfp8e5m2_best>);
+    run_kernel_case("nk_each_rmscast_mxint8_best", test_rmsnorm<mxint8_t, host_backend_t, f32_t>, serial,
+                    cpu_best<nk_each_rmscast_mxint8_best>);
     run_kernel_case("nk_each_sum_f16_best", test_sum<f16_t>, serial, cpu_best<nk_each_sum_f16_best>);
     run_kernel_case("nk_each_scale_f16_best", test_scale<f16_t>, serial, cpu_best<nk_each_scale_f16_best>);
     run_kernel_case("nk_each_sum_e2m3_best", test_sum<e2m3_t>, serial, cpu_best<nk_each_sum_e2m3_best>);

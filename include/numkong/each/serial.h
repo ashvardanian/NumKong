@@ -134,7 +134,7 @@ NUMKONG_INLINE void nk_each_prescale_f32_serial_(nk_f64_t inverse_rms, nk_f32_t 
 
 /** Everything one RMSNorm launch on the SIMT cores shares, passed by value as the kernels' only
  *  argument. Host code fills it, so a caller launching the kernels through its own loader needs no
- *  GPU header to plan one. */
+ *  GPU header to plan one. A block-scaled @c y also names its block scales and tensor scale. */
 typedef struct {
     unsigned char const *x;
     nk_f32_t const *gamma;
@@ -145,6 +145,8 @@ typedef struct {
     nk_size_t x_stride;
     nk_size_t y_stride;
     nk_f32_t epsilon;
+    nk_byte_t *y_scales;
+    nk_f32_t *y_tensor_scale;
 } nk_each_rmsnorm_arguments_t;
 
 /** 2ˣ in F64 for x in [−1022, 1000], through the F32 exponential's polynomial on the fraction and
@@ -784,6 +786,62 @@ nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f32_t, nk_assign_from_to_, nk_f32_t
 nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_to_u8_serial_)
 #endif
 #undef nk_define_each_rmsnorm_
+
+/** Generates RMSCast from F32 into the block-scaled @p output_type, the sibling of
+ *  @c nk_define_each_rmsnorm_ that stores per block: every vector normalizes like it, then encodes
+ *  32 values at a time through the serial cast's encoder of the type, with the codes of each row
+ *  @c y_stride bytes apart, its scales that over the block's code bytes, and @p tensor_scale a
+ *  field of @c y or NULL. */
+#define nk_define_each_rmscast_block_scaled_(output_type, tensor_scale)                                                \
+    NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_serial(                                                    \
+        nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \
+        nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {             \
+        nk_block_scaled_format_t const format = nk_##output_type();                                                    \
+        nk_f32_t const *tensor_scale_pointer = (tensor_scale);                                                         \
+        nk_f32_t const tensor = tensor_scale_pointer ? *tensor_scale_pointer : 1.0f;                                   \
+        nk_f32_t values[32];                                                                                           \
+        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        if (columns % format.block_size || y_stride % format.block_bytes) return nk_unexpected_dimensions_k;           \
+        for (nk_size_t vector = 0; vector != rows * groups; ++vector) {                                                \
+            nk_size_t const row = vector / groups, first = vector % groups * columns;                                  \
+            nk_f32_t const *input = (nk_f32_t const *)((nk_byte_t const *)x + row * x_stride) + first;                 \
+            nk_byte_t *codes = (nk_byte_t *)y->elements + row * y_stride;                                              \
+            nk_u8_t *scales = (nk_u8_t *)y->scales + row * (y_stride / format.block_bytes);                            \
+            nk_f32_t sumsq = 0;                                                                                        \
+            for (nk_size_t c = 0; c != columns; ++c) sumsq += input[c] * input[c];                                     \
+            nk_f32_t const inverse_rms = nk_rsqrt_f32_serial_(sumsq / (nk_f32_t)columns + epsilon);                    \
+            for (nk_size_t start = 0; start < columns; start += 32) {                                                  \
+                nk_size_t const valid = columns - start < 32 ? columns - start : 32;                                   \
+                for (nk_size_t c = 0; c != valid; ++c)                                                                 \
+                    values[c] = input[start + c] * inverse_rms * (gamma ? gamma[start + c] : 1.0f);                    \
+                nk_f32_to_##output_type##_codes_serial_(values, first + start, valid, codes, scales, tensor);          \
+            }                                                                                                          \
+        }                                                                                                              \
+        return nk_success_k;                                                                                           \
+    }
+
+#if NUMKONG_DTYPE_NVFP4
+nk_define_each_rmscast_block_scaled_(nvfp4, y->tensor_scale)
+#endif
+#if NUMKONG_DTYPE_MXFP4
+nk_define_each_rmscast_block_scaled_(mxfp4, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_each_rmscast_block_scaled_(mxfp6e2m3, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_each_rmscast_block_scaled_(mxfp6e3m2, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_each_rmscast_block_scaled_(mxfp8e4m3, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_each_rmscast_block_scaled_(mxfp8e5m2, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXINT8
+nk_define_each_rmscast_block_scaled_(mxint8, NUMKONG_NULL)
+#endif
+#undef nk_define_each_rmscast_block_scaled_
 
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y,
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,

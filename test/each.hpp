@@ -260,7 +260,9 @@ error_stats_t test_sum(typename scalar_type_::sum_kernel_t kernel) {
  *  reference within the bound of the input's tier: ragged vectors with a learned γ as a pre-norm
  *  and without one as a QK-norm over heads, then whole 16-byte chunks as a QK-norm, as a pre-norm,
  *  and past what registers keep, and rows whose squares leave the tier below the reduction's. A
- *  downcast also meets rows whose exact results pin its rounding, saturation and non-finites. */
+ *  downcast also meets rows whose exact results pin its rounding, saturation and non-finites. A
+ *  block-scaled output takes the layouts of whole blocks, each value within two top-binade steps of
+ *  its block's scale, as decoded through the serial cast. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename input_type_ = scalar_type_,
           typename rmsnorm_kernel_type_>
 error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
@@ -276,23 +278,39 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
     std::uniform_real_distribution<float> gain_distribution(0.5f, 1.5f);
     nk_f32_t const epsilon = 1e-6f;
     std::size_t const rows = 33;
+    constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_t::dtype());
+    constexpr bool block_scaled = format.block_size != 0;
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
         for (layout const vectors :
              {layout {1, 99}, layout {3, 16385}, layout {8, 128}, layout {1, 2048}, layout {1, 36864}}) {
             std::size_t const groups = vectors.groups, columns = vectors.columns;
-            std::size_t const row_values = groups * columns + 16;
+            if (block_scaled && columns % format.block_size) continue;
+            std::size_t const row_values = groups * columns + (block_scaled ? format.block_size : 16);
             nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
             auto x = make_vector<input_t>(backend, rows * row_values);
             auto y = make_vector<scalar_t>(backend, rows * row_values);
+            auto decoded = make_vector<f32_t>(block_scaled ? rows * row_values : 1);
             auto gamma = make_vector<f32_t>(backend, columns);
             fill_random(generator, x);
             for (std::size_t col = 0; col < columns; col++) gamma[col] = gain_distribution(generator);
             nk_f32_t const *gains = groups == 1 ? gamma.raw_values_data() : nullptr;
 
-            backend.call(rmsnorm_fn, x.raw_values_data(), gains, y.raw_values_data(), rows, groups, columns,
-                         row_values * sizeof(input_t), row_values * sizeof(scalar_t), epsilon);
+            if constexpr (block_scaled) {
+                typename scalar_t::ref_t const y_ref = y.span().ref();
+                backend.call(rmsnorm_fn, x.raw_values_data(), gains, &y_ref, rows, groups, columns,
+                             row_values * sizeof(input_t),
+                             row_values * nk_dtype_bits(format.element_dtype) / NUMKONG_BITS_PER_BYTE, epsilon);
+            }
+            else
+                backend.call(rmsnorm_fn, x.raw_values_data(), gains, y.raw_values_data(), rows, groups, columns,
+                             row_values * sizeof(input_t), row_values * sizeof(scalar_t), epsilon);
             if (!stats.expect_status(backend.synchronize())) return stats;
+            if constexpr (block_scaled) {
+                typename scalar_t::cref_t const y_cref = y.view().cref();
+                stats.expect_status(nk_cast_best(&y_cref, scalar_t::dtype(), decoded.raw_values_data(), nk_f32_k,
+                                                 rows * row_values, nk::default_capabilities(), nullptr));
+            }
 
             for (std::size_t row = 0; row < rows; row++)
                 for (std::size_t group = 0; group < groups; group++) {
@@ -305,14 +323,29 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                     double const inverse_rms = 1 / std::sqrt(sum_squares / columns + epsilon);
                     for (std::size_t col = 0; col < columns; col++) {
                         double const expected = to_double(x[first + col]) * inverse_rms * (gains ? gains[col] : 1.0f);
-                        stats.accumulate_bounded(y[first + col], expected, bound * std::fabs(expected));
+                        if constexpr (block_scaled) {
+                            // Rounding and clipping each take up to a top-binade step
+                            constexpr double block_step = [] {
+                                if constexpr (requires { scalar_t::mantissa_bits(); })
+                                    return 2.0 / (1u << scalar_t::mantissa_bits());
+                                else return 2.0 / (1u << 6);
+                            }();
+                            std::size_t const start = col / format.block_size * format.block_size;
+                            double block_amax = 0;
+                            for (std::size_t c = start; c != start + format.block_size; c++)
+                                block_amax = nk::max_of(block_amax, std::fabs(to_double(x[first + c]) * inverse_rms *
+                                                                              (gains ? gains[c] : 1.0f)));
+                            stats.accumulate_bounded(decoded[first + col], expected,
+                                                     bound * std::fabs(expected) + block_step * block_amax);
+                        }
+                        else stats.accumulate_bounded(y[first + col], expected, bound * std::fabs(expected));
                     }
                 }
         }
 
     // Values of ±8 give an inverse RMS within the tier bound of 1/8, so outputs are casts of ±γ or,
     // at a tie, of its neighbour: saturation, overflow, a zero row, and rows a NaN or ∞ poisons
-    if constexpr (!std::is_same_v<input_t, scalar_t>) {
+    if constexpr (!std::is_same_v<input_t, scalar_t> && !block_scaled) {
         constexpr float edge_gains[] = {0.5f,        1.5f,        2.5f,           -2.5f,    3.5f,   126.5f,
                                         127.5f,      -128.5f,     254.5f,         255.5f,   300.0f, -300.0f,
                                         1.00390625f, 1.01171875f, 1.00048828125f, 1.0625f,  1.125f, 7.25f,
@@ -357,7 +390,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
     constexpr bool wide_tier = reduction_dtype == nk_f64_k;
     constexpr bool narrow_tier = reduction_dtype == nk_f32_k &&
                                  (std::is_same_v<input_t, bf16_t> || std::is_same_v<input_t, f32_t>);
-    if constexpr (wide_tier || narrow_tier) {
+    if constexpr ((wide_tier || narrow_tier) && !block_scaled) {
         std::vector<double> const magnitudes = std::is_same_v<input_t, f64_t> ? std::vector {1e-160, 1e-170, 1e200}
                                                : wide_tier                    ? std::vector {1e-25, 1e-40, 1e30}
                                                                               : std::vector {0x1p70};

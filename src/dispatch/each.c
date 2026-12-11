@@ -4653,6 +4653,311 @@ NUMKONG_API nk_status_t nk_each_rmscast_u8_best(nk_u32_t const *x, nk_f32_t cons
                   : nk_kernel_miss_(lists);
 }
 
+static nk_capability_kernels_t const *nk_each_rmscast_nvfp4_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_NVFP4 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_nvfp4_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_nvfp4_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_nvfp4_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_nvfp4_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_nvfp4_best(nk_f32_t const *x, nk_f32_t const *gamma, nk_nvfp4_ref_t const *y,
+                                                   nk_size_t rows, nk_size_t groups, nk_size_t columns,
+                                                   nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
+                                                   nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_nvfp4_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxfp4_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXFP4 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp4_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp4_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp4_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp4_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxfp4_best(nk_f32_t const *x, nk_f32_t const *gamma, nk_mxfp4_ref_t const *y,
+                                                   nk_size_t rows, nk_size_t groups, nk_size_t columns,
+                                                   nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
+                                                   nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxfp4_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxfp6e2m3_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXFP6E2M3 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e2m3_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e2m3_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e2m3_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e2m3_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e2m3_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                       nk_mxfp6e2m3_ref_t const *y, nk_size_t rows, nk_size_t groups,
+                                                       nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
+                                                       nk_f32_t epsilon, nk_capability_t capabilities,
+                                                       nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxfp6e2m3_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxfp6e3m2_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXFP6E3M2 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e3m2_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e3m2_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e3m2_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp6e3m2_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e3m2_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                       nk_mxfp6e3m2_ref_t const *y, nk_size_t rows, nk_size_t groups,
+                                                       nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
+                                                       nk_f32_t epsilon, nk_capability_t capabilities,
+                                                       nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxfp6e3m2_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxfp8e4m3_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXFP8E4M3 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e4m3_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e4m3_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e4m3_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e4m3_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e4m3_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                       nk_mxfp8e4m3_ref_t const *y, nk_size_t rows, nk_size_t groups,
+                                                       nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
+                                                       nk_f32_t epsilon, nk_capability_t capabilities,
+                                                       nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxfp8e4m3_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxfp8e5m2_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXFP8E5M2 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e5m2_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e5m2_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e5m2_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxfp8e5m2_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e5m2_best(nk_f32_t const *x, nk_f32_t const *gamma,
+                                                       nk_mxfp8e5m2_ref_t const *y, nk_size_t rows, nk_size_t groups,
+                                                       nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
+                                                       nk_f32_t epsilon, nk_capability_t capabilities,
+                                                       nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxfp8e5m2_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
+static nk_capability_kernels_t const *nk_each_rmscast_mxint8_capabilities(void) {
+    enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_MXINT8 };
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxint8_serial,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxint8_cuda,
+#endif
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxint8_rocm,
+#endif
+    };
+    static nk_kernel_punned_t const metal[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_METAL
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_rmscast_mxint8_metal,
+#endif
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
+        {nk_cap_metal_k * NUMKONG_TARGET_METAL, metal},
+    };
+    return kept_k ? lists : nk_left_out_kernels_;
+}
+
+NUMKONG_API nk_status_t nk_each_rmscast_mxint8_best(nk_f32_t const *x, nk_f32_t const *gamma, nk_mxint8_ref_t const *y,
+                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
+                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
+                                                    nk_capability_t capabilities, nk_stream_t stream) {
+    nk_capability_kernels_t const *lists = nk_each_rmscast_mxint8_capabilities();
+    nk_each_rmsnorm_punned_t const kernel = (nk_each_rmsnorm_punned_t)nk_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(x, gamma, (void *)y, rows, groups, columns, x_stride, y_stride, epsilon, stream)
+                  : nk_kernel_miss_(lists);
+}
+
 static nk_capability_kernels_t const *nk_each_swiglu_gradients_f32_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F32,
@@ -5229,6 +5534,48 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
         case nk_kernel_each_blend_k: lists = nk_each_blend_u8_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_u8_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_u8_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_nvfp4_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_nvfp4_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxfp4_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxfp4_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxfp6e2m3_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxfp6e2m3_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxfp6e3m2_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxfp6e3m2_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxfp8e4m3_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxfp8e4m3_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxfp8e5m2_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxfp8e5m2_capabilities(); break;
+        default: break;
+        }
+        break;
+    case nk_mxint8_k:
+        switch (kind) {
+        case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_mxint8_capabilities(); break;
         default: break;
         }
         break;

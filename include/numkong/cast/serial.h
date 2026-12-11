@@ -2771,7 +2771,8 @@ NUMKONG_INLINE void nk_mxfp4_codes_to_f32_serial_(void const *codes, nk_u8_t con
 }
 
 NUMKONG_INLINE void nk_f32_to_mxfp4_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid, void *codes,
-                                                  nk_u8_t *scales) {
+                                                  nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 6.0f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index + 2 <= valid; index += 2)
@@ -2786,7 +2787,8 @@ NUMKONG_INLINE void nk_mxfp6e2m3_codes_to_f32_serial_(void const *codes, nk_u8_t
 }
 
 NUMKONG_INLINE void nk_f32_to_mxfp6e2m3_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
-                                                      void *codes, nk_u8_t *scales) {
+                                                      void *codes, nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 7.5f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index < valid; ++index)
@@ -2801,7 +2803,8 @@ NUMKONG_INLINE void nk_mxfp6e3m2_codes_to_f32_serial_(void const *codes, nk_u8_t
 }
 
 NUMKONG_INLINE void nk_f32_to_mxfp6e3m2_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
-                                                      void *codes, nk_u8_t *scales) {
+                                                      void *codes, nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 28.0f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index < valid; ++index)
@@ -2816,7 +2819,8 @@ NUMKONG_INLINE void nk_mxfp8e4m3_codes_to_f32_serial_(void const *codes, nk_u8_t
 }
 
 NUMKONG_INLINE void nk_f32_to_mxfp8e4m3_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
-                                                      void *codes, nk_u8_t *scales) {
+                                                      void *codes, nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 448.0f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index < valid; ++index)
@@ -2831,7 +2835,8 @@ NUMKONG_INLINE void nk_mxfp8e5m2_codes_to_f32_serial_(void const *codes, nk_u8_t
 }
 
 NUMKONG_INLINE void nk_f32_to_mxfp8e5m2_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
-                                                      void *codes, nk_u8_t *scales) {
+                                                      void *codes, nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 57344.0f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index < valid; ++index)
@@ -2846,7 +2851,8 @@ NUMKONG_INLINE void nk_mxint8_codes_to_f32_serial_(void const *codes, nk_u8_t co
 }
 
 NUMKONG_INLINE void nk_f32_to_mxint8_codes_serial_(nk_f32_t const *values, nk_size_t start, nk_size_t valid,
-                                                   void *codes, nk_u8_t *scales) {
+                                                   void *codes, nk_u8_t *scales, nk_f32_t tensor_scale) {
+    nk_unused_(tensor_scale);
     nk_f32_t saturated[32];
     nk_f32_to_mx_block_serial_(values, valid, 127.0f, scales + start / 32, saturated);
     for (nk_size_t index = 0; index < valid; ++index)
@@ -2909,20 +2915,24 @@ NUMKONG_API nk_status_t nk_cast_serial(void const *from, nk_dtype_t from_dtype, 
             case nk_nvfp4_k:
                 nk_f32_to_nvfp4_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
                 break;
-            case nk_mxfp4_k: nk_f32_to_mxfp4_codes_serial_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxfp4_k:
+                nk_f32_to_mxfp4_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
             case nk_mxfp6e2m3_k:
-                nk_f32_to_mxfp6e2m3_codes_serial_(values, start, valid, target.codes, target.scales);
+                nk_f32_to_mxfp6e2m3_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
                 break;
             case nk_mxfp6e3m2_k:
-                nk_f32_to_mxfp6e3m2_codes_serial_(values, start, valid, target.codes, target.scales);
+                nk_f32_to_mxfp6e3m2_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
                 break;
             case nk_mxfp8e4m3_k:
-                nk_f32_to_mxfp8e4m3_codes_serial_(values, start, valid, target.codes, target.scales);
+                nk_f32_to_mxfp8e4m3_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
                 break;
             case nk_mxfp8e5m2_k:
-                nk_f32_to_mxfp8e5m2_codes_serial_(values, start, valid, target.codes, target.scales);
+                nk_f32_to_mxfp8e5m2_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
                 break;
-            case nk_mxint8_k: nk_f32_to_mxint8_codes_serial_(values, start, valid, target.codes, target.scales); break;
+            case nk_mxint8_k:
+                nk_f32_to_mxint8_codes_serial_(values, start, valid, target.codes, target.scales, to_tensor_scale);
+                break;
             default:
                 nk_cast_elementwise_serial_(values, nk_f32_k, valid,
                                             (nk_u8_t *)to + start * nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE,

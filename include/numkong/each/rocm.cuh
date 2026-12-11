@@ -265,6 +265,27 @@ nk_define_each_rmsnorm_kernel_simt_(rmscast, i32, i8, rocm, rocm)
 #if NUMKONG_DTYPE_U8
 nk_define_each_rmsnorm_kernel_simt_(rmscast, u32, u8, rocm, rocm)
 #endif
+#if NUMKONG_DTYPE_NVFP4
+nk_define_each_rmscast_block_scaled_simt_(nvfp4, rocm, rocm, y->tensor_scale)
+#endif
+#if NUMKONG_DTYPE_MXFP4
+nk_define_each_rmscast_block_scaled_simt_(mxfp4, rocm, rocm, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_each_rmscast_block_scaled_simt_(mxfp6e2m3, rocm, rocm, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_each_rmscast_block_scaled_simt_(mxfp6e3m2, rocm, rocm, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_each_rmscast_block_scaled_simt_(mxfp8e4m3, rocm, rocm, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_each_rmscast_block_scaled_simt_(mxfp8e5m2, rocm, rocm, NUMKONG_NULL)
+#endif
+#if NUMKONG_DTYPE_MXINT8
+nk_define_each_rmscast_block_scaled_simt_(mxint8, rocm, rocm, NUMKONG_NULL)
+#endif
 #if NUMKONG_DTYPE_F32
 nk_define_each_swiglu_rocm_(f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
 #endif

@@ -44,6 +44,20 @@ void run_each_rocm_cases() {
                     nk_each_rmscast_i8_rocm);
     run_kernel_case("nk_each_rmscast_u8_rocm", test_rmsnorm<u8_t, rocm_backend_t, u32_t>, rocm,
                     nk_each_rmscast_u8_rocm);
+    run_kernel_case("nk_each_rmscast_nvfp4_rocm", test_rmsnorm<nvfp4_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_nvfp4_rocm);
+    run_kernel_case("nk_each_rmscast_mxfp4_rocm", test_rmsnorm<mxfp4_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxfp4_rocm);
+    run_kernel_case("nk_each_rmscast_mxfp6e2m3_rocm", test_rmsnorm<mxfp6e2m3_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxfp6e2m3_rocm);
+    run_kernel_case("nk_each_rmscast_mxfp6e3m2_rocm", test_rmsnorm<mxfp6e3m2_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxfp6e3m2_rocm);
+    run_kernel_case("nk_each_rmscast_mxfp8e4m3_rocm", test_rmsnorm<mxfp8e4m3_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxfp8e4m3_rocm);
+    run_kernel_case("nk_each_rmscast_mxfp8e5m2_rocm", test_rmsnorm<mxfp8e5m2_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxfp8e5m2_rocm);
+    run_kernel_case("nk_each_rmscast_mxint8_rocm", test_rmsnorm<mxint8_t, rocm_backend_t, f32_t>, rocm,
+                    nk_each_rmscast_mxint8_rocm);
 }
 
 #else  // !NUMKONG_ARCH_ROCM_

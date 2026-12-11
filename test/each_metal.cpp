@@ -49,6 +49,20 @@ void run_each_metal_cases() {
                     nk_each_rmscast_i8_metal);
     run_kernel_case("nk_each_rmscast_u8_metal", test_rmsnorm<u8_t, metal_backend_t, u32_t>, metal,
                     nk_each_rmscast_u8_metal);
+    run_kernel_case("nk_each_rmscast_nvfp4_metal", test_rmsnorm<nvfp4_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_nvfp4_metal);
+    run_kernel_case("nk_each_rmscast_mxfp4_metal", test_rmsnorm<mxfp4_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxfp4_metal);
+    run_kernel_case("nk_each_rmscast_mxfp6e2m3_metal", test_rmsnorm<mxfp6e2m3_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxfp6e2m3_metal);
+    run_kernel_case("nk_each_rmscast_mxfp6e3m2_metal", test_rmsnorm<mxfp6e3m2_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxfp6e3m2_metal);
+    run_kernel_case("nk_each_rmscast_mxfp8e4m3_metal", test_rmsnorm<mxfp8e4m3_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxfp8e4m3_metal);
+    run_kernel_case("nk_each_rmscast_mxfp8e5m2_metal", test_rmsnorm<mxfp8e5m2_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxfp8e5m2_metal);
+    run_kernel_case("nk_each_rmscast_mxint8_metal", test_rmsnorm<mxint8_t, metal_backend_t, f32_t>, metal,
+                    nk_each_rmscast_mxint8_metal);
 #endif // NUMKONG_TARGET_METAL
 }
 
