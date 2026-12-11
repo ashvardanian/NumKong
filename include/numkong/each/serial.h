@@ -134,7 +134,8 @@ NUMKONG_INLINE void nk_each_prescale_f32_serial_(nk_f64_t inverse_rms, nk_f32_t 
 
 /** Everything one RMSNorm launch on the SIMT cores shares, passed by value as the kernels' only
  *  argument. Host code fills it, so a caller launching the kernels through its own loader needs no
- *  GPU header to plan one. A block-scaled @c y also names its block scales and tensor scale. */
+ *  GPU header to plan one. A block-scaled @c y also names its block scales, their row stride in
+ *  bytes, and its tensor scale. */
 typedef struct {
     unsigned char const *x;
     nk_f32_t const *gamma;
@@ -146,6 +147,7 @@ typedef struct {
     nk_size_t y_stride;
     nk_f32_t epsilon;
     nk_byte_t *y_scales;
+    nk_size_t y_scales_stride;
     nk_f32_t *y_tensor_scale;
 } nk_each_rmsnorm_arguments_t;
 

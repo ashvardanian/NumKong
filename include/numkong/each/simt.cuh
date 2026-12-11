@@ -506,11 +506,12 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
  *  of @c nk_define_each_rmsnorm_simt_ and its kernel that stores per block, not per element: one
  *  block of threads per vector sums its squares through the primitives of @p vendor, and each
  *  thread normalizes whole blocks of the output, encoding each through
- *  @c nk_cast_block_scaled_chunk_simt_. The entry point reads the block scales and
- *  @p tensor_scale, a field of @c y or NULL, off the reference it takes. */
+ *  @c nk_cast_block_scaled_chunk_simt_, in a device body its kernel calls. The entry point reads
+ *  the block scales and @p tensor_scale, a field of @c y or NULL, off the reference it takes, and
+ *  strides rows of scales as the planar layout does. */
 #define nk_define_each_rmscast_block_scaled_simt_(output_type, isa_suffix, vendor, tensor_scale)                       \
-    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
-        nk_each_rmscast_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {                \
+    NUMKONG_DEVICE void nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(                                       \
+        nk_each_rmsnorm_arguments_t arguments) {                                                                       \
         __shared__ nk_f32_t partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];                              \
         nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##output_type##_k);                 \
         unsigned const teams = blockDim.x / nk_each_team_lanes_simt_k;                                                 \
@@ -548,11 +549,14 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                                          (arguments.gamma ? arguments.gamma[column + offset] : 1.0f);                  \
                 encoding.to = arguments.y + row * arguments.y_stride +                                                 \
                               value * nk_dtype_bits(format.element_dtype) / NUMKONG_BITS_PER_BYTE;                     \
-                encoding.to_scales = arguments.y_scales + row * (arguments.y_stride / format.block_bytes) +            \
-                                     value / format.block_size;                                                        \
+                encoding.to_scales = arguments.y_scales + row * arguments.y_scales_stride + value / format.block_size; \
                 nk_cast_block_scaled_chunk_simt_(&encoding, 0);                                                        \
             }                                                                                                          \
         }                                                                                                              \
+    }                                                                                                                  \
+    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
+        nk_each_rmscast_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {                \
+        nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(arguments);                                            \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_##isa_suffix(                                              \
         nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \
@@ -562,7 +566,8 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
         if ((((nk_size_t)x) | x_stride | (nk_size_t)gamma) & 3) return nk_misaligned_k;                                \
         nk_each_rmsnorm_arguments_t arguments;                                                                         \
         arguments.x = (nk_byte_t const *)x, arguments.gamma = gamma, arguments.y = (nk_byte_t *)y->elements;           \
-        arguments.y_scales = (nk_byte_t *)y->scales, arguments.y_tensor_scale = (tensor_scale);                        \
+        arguments.y_scales = (nk_byte_t *)y->scales, arguments.y_scales_stride = y_stride / format.block_bytes;        \
+        arguments.y_tensor_scale = (tensor_scale);                                                                     \
         arguments.groups = groups, arguments.columns = columns, arguments.vectors = rows * groups;                     \
         arguments.x_stride = x_stride, arguments.y_stride = y_stride, arguments.epsilon = epsilon;                     \
         if (arguments.vectors == 0 || columns == 0) return nk_success_k;                                               \
