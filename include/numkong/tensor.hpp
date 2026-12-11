@@ -21,7 +21,7 @@
  *  - Signed strides (ptrdiff_t) for reversed/transposed views
  *  - Signed indexing (negative = from end)
  *  - Multidimensional @c operator[] for flat or exact access and a trailing @c slice
- *  - Axis iteration (rows_views(), rows_spans(), axis_iterator)
+ *  - Axis iteration (rows(), axis_iterator)
  *  - Conversion to vector_view/vector_span for rank-1 tensors
  */
 
@@ -1446,6 +1446,7 @@ struct tensor {
 
     using view_type = tensor_view<value_type_, max_rank_>;
     using span_type = tensor_span<value_type_, max_rank_>;
+    static constexpr std::size_t max_rank = max_rank_;
 
   private:
     pointer data_ = nullptr;
@@ -1731,30 +1732,10 @@ struct tensor {
     /** Create a mutable span. */
     constexpr span_type span() noexcept { return {reinterpret_cast<char *>(data_), shape_}; }
 
-    /** Range of immutable row views, slicing along the leading dimension. */
-    struct rows_views_t {
-        view_type parent;
-        constexpr axis_iterator<view_type> begin() const noexcept { return {parent, 0}; }
-        constexpr axis_iterator<view_type> end() const noexcept { return {parent, parent.extent(0)}; }
-    };
-
-    /** Range of mutable row spans, slicing along the leading dimension. */
-    struct rows_spans_t {
-        span_type parent;
-        constexpr axis_iterator<span_type> begin() noexcept { return {parent, 0}; }
-        constexpr axis_iterator<span_type> end() noexcept { return {parent, parent.extent(0)}; }
-    };
-
     /** Iterate rows as immutable views. */
-    constexpr rows_views_t rows_views() const noexcept { return {view()}; }
-
-    /** Iterate rows as mutable spans. */
-    constexpr rows_spans_t rows_spans() noexcept { return {span()}; }
-
-    /** Iterate rows as immutable views, a convenience alias for rows_views. */
     constexpr typename view_type::rows_views_t rows() const noexcept { return view().rows(); }
 
-    /** Iterate rows as mutable spans, a convenience alias for rows_spans. */
+    /** Iterate rows as mutable spans. */
     constexpr typename span_type::rows_spans_t rows() noexcept { return span().rows(); }
 
     /** Const element iterator, begin. */
@@ -1778,11 +1759,9 @@ struct tensor {
     /** Mutable dimension-only view. */
     constexpr tensor_dims_view_<tensor_span_iterator_<span_type>> dims() noexcept { return span().dims(); }
 
-    /** Reinterpret as a 2D immutable matrix view. Requires rank >= 2. */
-    constexpr tensor_view<value_type_, 2> as_matrix_view() const noexcept { return view().as_matrix(); }
-
-    /** Reinterpret as a 2D mutable matrix span. Requires rank >= 2. */
-    constexpr tensor_span<value_type_, 2> as_matrix_span() noexcept { return span().as_matrix(); }
+    /** Reinterpret as a 2D matrix view or span. Requires rank >= 2. */
+    constexpr tensor_view<value_type_, 2> as_matrix() const noexcept { return view().as_matrix(); }
+    constexpr tensor_span<value_type_, 2> as_matrix() noexcept { return span().as_matrix(); }
 
     /** Transpose: reverse dimension order, immutable view. */
     constexpr view_type transpose() const noexcept { return view().transpose(); }
@@ -1895,11 +1874,9 @@ struct tensor {
     /** Rank-0 const scalar access. */
     constexpr value_type_ const &scalar() const noexcept { return view().scalar(); }
 
-    /** Convert to vector_view; requires rank == 1. */
-    constexpr vector_view<value_type> as_vector_view() const noexcept { return view().as_vector(); }
-
-    /** Convert to vector_span; requires rank == 1. */
-    constexpr vector_span<value_type> as_vector_span() noexcept { return span().as_vector(); }
+    /** Convert to a vector view or span; requires rank == 1. */
+    constexpr vector_view<value_type> as_vector() const noexcept { return view().as_vector(); }
+    constexpr vector_span<value_type> as_vector() noexcept { return span().as_vector(); }
 
     /** Flatten, immutable view. Requires contiguous layout. */
     template <std::size_t out_rank_ = max_rank_>
@@ -1952,6 +1929,47 @@ template <typename value_type_>
 using matrix_span = tensor_span<value_type_, 2>;
 
 #pragma endregion Matrix Aliases
+
+#pragma region Tensor Concepts
+
+/** Read members every tensor handle offers, views, spans and owners alike, matrices included, so
+ *  callers reach any of them without converting first. */
+template <typename tensor_type_>
+concept a_readable_tensor = requires(tensor_type_ const &tensor, std::size_t axis) {
+    tensor.rank();
+    tensor.extent(axis);
+    tensor.stride_bytes(axis);
+    tensor.numel();
+    tensor.size();
+    tensor.empty();
+    tensor.is_contiguous();
+    tensor.data();
+    tensor.raw_values_data();
+    tensor.values();
+    tensor.as_vector();
+    tensor.as_matrix();
+    tensor.rows();
+    tensor.transpose();
+    tensor.scalar();
+};
+
+/** Write members every mutable tensor handle offers, spans and owners alike. */
+template <typename tensor_type_>
+concept a_writable_tensor = a_readable_tensor<tensor_type_> &&
+                            requires(tensor_type_ &tensor, typename tensor_type_::value_type value,
+                                     tensor_view<typename tensor_type_::value_type, tensor_type_::max_rank> input) {
+                                tensor.fill_zeros();
+                                tensor.fill(value);
+                                tensor.copy_from(input);
+                                tensor.scalar_ref();
+                            };
+
+static_assert(a_readable_tensor<tensor_view<f32_t>> && a_writable_tensor<tensor_span<f32_t>> &&
+                  a_writable_tensor<tensor<f32_t>> && a_readable_tensor<matrix_view<u4x2_t>> &&
+                  a_writable_tensor<matrix_span<u4x2_t>> && a_writable_tensor<matrix<u4x2_t>>,
+              "every tensor handle offers the same members, so callers never convert one to reach a member");
+
+#pragma endregion Tensor Concepts
 
 #pragma region Scaled Tensor
 
@@ -2103,7 +2121,7 @@ struct scaled_tensor_view {
         constexpr row_iterator_t end() const noexcept { return {parent, parent.extent(0)}; }
     };
 
-    constexpr rows_views_t rows_views() const noexcept { return {*this}; }
+    constexpr rows_views_t rows() const noexcept { return {*this}; }
 };
 
 /** Non-owning, mutable span of a block-scaled tensor, a write target for <tt>cast()</tt>. */
@@ -2347,7 +2365,7 @@ struct scaled_tensor {
     constexpr view_type columns(size_type start, size_type stop) const noexcept { return view().columns(start, stop); }
 
     /** Iterate leading-axis rows as immutable views. */
-    constexpr typename view_type::rows_views_t rows_views() const noexcept { return view().rows_views(); }
+    constexpr typename view_type::rows_views_t rows() const noexcept { return view().rows(); }
 };
 
 /**

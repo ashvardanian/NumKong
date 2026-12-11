@@ -507,12 +507,12 @@ error_stats_t test_scaled_tensor() {
 
     // Iterate leading-axis rows.
     std::size_t iterated_rows = 0;
-    for (nk::scaled_tensor_view<nk::nvfp4_t> row_view : quantized.rows_views()) {
+    for (nk::scaled_tensor_view<nk::nvfp4_t> row_view : quantized.rows()) {
         stats.expect_true(row_view.rank() == 1 && row_view.extent(0) == columns, "row view shape mismatch");
         stats.expect_true(row_view.block_scales().extent(0) == columns / 16, "row view block_scales extent mismatch");
         ++iterated_rows;
     }
-    stats.expect_true(iterated_rows == rows, "rows_views() did not visit every row");
+    stats.expect_true(iterated_rows == rows, "rows() did not visit every row");
 
     // The per-tensor scale exists for NVFP4 and is compile-time absent for the MX family.
     static_assert(a_tensor_with_scale_<nk::scaled_tensor<nk::nvfp4_t>>,
@@ -859,7 +859,7 @@ error_stats_t test_rank1_axis_reductions() {
     error_stats_t stats(comparison_family_t::exact_k);
     auto [v, v_status] = nk::tensor<nk::i8_t>::zeros({4});
     stats.expect_true(nk::succeeded(v_status), "rank-1 tensor allocation failed");
-    auto values = v.as_vector_span();
+    auto values = v.as_vector();
     values[0u] = 4;
     values[1u] = -2;
     values[2u] = 7;
@@ -1093,7 +1093,7 @@ error_stats_t test_tensor_symmetric_for_type() {
     using tensor_t = nk::tensor<value_type_>;
     auto [a, a_status] = tensor_t::zeros({4, 8});
     stats.expect_true(nk::succeeded(a_status), "tensor allocation");
-    auto am = a.as_matrix_view();
+    auto am = a.as_matrix();
 
     expect_nonempty(stats, nk::dots_symmetric<value_type_>(am), "dots_symmetric returned empty");
     expect_nonempty(stats, nk::angulars_symmetric<value_type_>(am), "angulars_symmetric returned empty");
@@ -1110,9 +1110,9 @@ error_stats_t test_tensor_packed_for_type() {
     stats.expect_true(nk::succeeded(a_status) && nk::succeeded(b_status), "tensor allocation");
 
     // packed_matrix
-    auto bm = b.as_matrix_view();
+    auto bm = b.as_matrix();
     auto [packed, packed_status] = nk::dots_pack<value_type_, nk::aligned_allocator<char>>(bm);
-    auto am = a.as_matrix_view();
+    auto am = a.as_matrix();
     auto [result, result_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 6});
     stats.expect_true(nk::succeeded(packed_status) && !packed.empty(), "packed matrix empty");
     stats.expect_true(nk::succeeded(result_status) && !result.empty(), "packed result empty");
@@ -1128,8 +1128,8 @@ error_stats_t test_tensor_maxsim_for_type() {
     auto [d, d_status] = tensor_t::zeros({5, 16});
     stats.expect_true(nk::succeeded(q_status) && nk::succeeded(d_status), "tensor allocation");
 
-    auto qm = q.as_matrix_view();
-    auto dm = d.as_matrix_view();
+    auto qm = q.as_matrix();
+    auto dm = d.as_matrix();
 
     auto [pq, pq_status] = nk::maxsim_pack<value_type_>(qm);
     auto [pd, pd_status] = nk::maxsim_pack<value_type_>(dm);
@@ -1270,7 +1270,7 @@ error_stats_t test_custom_allocator_factories() {
     expect_counted(nk::copy(av, counting), 3, "copy ignored the allocator instance");
     expect_counted(nk::sum(av, 0, nk::collapse_dims_k, counting_allocator<nk::f64_t>(counting)), 4,
                    "sum ignored the allocator instance");
-    auto rows = a.as_matrix_view();
+    auto rows = a.as_matrix();
     expect_counted(nk::dots_symmetric<nk::f32_t>(rows, counting_allocator<nk::f64_t>(counting)), 5,
                    "dots_symmetric ignored the allocator instance");
 

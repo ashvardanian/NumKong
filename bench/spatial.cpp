@@ -24,6 +24,12 @@ void bench_spatial(bench_settings_t const &env) {
     constexpr nk_dtype_t e5m2_k = nk_e5m2_k;
     constexpr nk_dtype_t e2m3_k = nk_e2m3_k;
     constexpr nk_dtype_t e3m2_k = nk_e3m2_k;
+    constexpr nk_dtype_t nvfp4_k = nk_nvfp4_k;
+    constexpr nk_dtype_t mxfp4_k = nk_mxfp4_k;
+    constexpr nk_dtype_t mxfp6e2m3_k = nk_mxfp6e2m3_k;
+    constexpr nk_dtype_t mxfp6e3m2_k = nk_mxfp6e3m2_k;
+    constexpr nk_dtype_t mxfp8e4m3_k = nk_mxfp8e4m3_k;
+    constexpr nk_dtype_t mxfp8e5m2_k = nk_mxfp8e5m2_k;
 
 #if NUMKONG_TARGET_NEON
     if (section(env, "Spatial Distances NEON", nk_cap_neon_k)) {
@@ -51,6 +57,24 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_neon", nk_angular_e2m3_neon);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_neon", nk_sqeuclidean_e2m3_neon);
         run_dense<e2m3_k>(env, "euclidean_e2m3_neon", nk_euclidean_e2m3_neon);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_neon", nk_angular_nvfp4_neon);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_neon", nk_euclidean_nvfp4_neon);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_neon", nk_sqeuclidean_nvfp4_neon);
+        run_dense<mxfp4_k>(env, "angular_mxfp4_neon", nk_angular_mxfp4_neon);
+        run_dense<mxfp4_k>(env, "euclidean_mxfp4_neon", nk_euclidean_mxfp4_neon);
+        run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_neon", nk_sqeuclidean_mxfp4_neon);
+        run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_neon", nk_angular_mxfp6e2m3_neon);
+        run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_neon", nk_euclidean_mxfp6e2m3_neon);
+        run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_neon", nk_sqeuclidean_mxfp6e2m3_neon);
+        run_dense<mxfp6e3m2_k>(env, "angular_mxfp6e3m2_neon", nk_angular_mxfp6e3m2_neon);
+        run_dense<mxfp6e3m2_k>(env, "euclidean_mxfp6e3m2_neon", nk_euclidean_mxfp6e3m2_neon);
+        run_dense<mxfp6e3m2_k>(env, "sqeuclidean_mxfp6e3m2_neon", nk_sqeuclidean_mxfp6e3m2_neon);
+        run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_neon", nk_angular_mxfp8e4m3_neon);
+        run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_neon", nk_euclidean_mxfp8e4m3_neon);
+        run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_neon", nk_sqeuclidean_mxfp8e4m3_neon);
+        run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_neon", nk_angular_mxfp8e5m2_neon);
+        run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_neon", nk_euclidean_mxfp8e5m2_neon);
+        run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_neon", nk_sqeuclidean_mxfp8e5m2_neon);
     }
 #endif
 
@@ -68,6 +92,26 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<u4_k>(env, "angular_u4_neonsdot", nk_angular_u4_neonsdot);
         run_dense<u4_k>(env, "sqeuclidean_u4_neonsdot", nk_sqeuclidean_u4_neonsdot);
         run_dense<u4_k>(env, "euclidean_u4_neonsdot", nk_euclidean_u4_neonsdot);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_neonsdot", nk_angular_nvfp4_neonsdot);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_neonsdot", nk_euclidean_nvfp4_neonsdot);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_neonsdot", nk_sqeuclidean_nvfp4_neonsdot);
+        run_dense<mxfp4_k>(env, "angular_mxfp4_neonsdot", nk_angular_mxfp4_neonsdot);
+        run_dense<mxfp4_k>(env, "euclidean_mxfp4_neonsdot", nk_euclidean_mxfp4_neonsdot);
+        run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_neonsdot", nk_sqeuclidean_mxfp4_neonsdot);
+        run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_neonsdot", nk_angular_mxfp6e2m3_neonsdot);
+        run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_neonsdot", nk_euclidean_mxfp6e2m3_neonsdot);
+        run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_neonsdot", nk_sqeuclidean_mxfp6e2m3_neonsdot);
+    }
+#endif
+
+#if NUMKONG_TARGET_NEONFHM
+    if (section(env, "Spatial Distances NEON FHM", nk_cap_neonfhm_k)) {
+        run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_neonfhm", nk_angular_mxfp8e4m3_neonfhm);
+        run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_neonfhm", nk_euclidean_mxfp8e4m3_neonfhm);
+        run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_neonfhm", nk_sqeuclidean_mxfp8e4m3_neonfhm);
+        run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_neonfhm", nk_angular_mxfp8e5m2_neonfhm);
+        run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_neonfhm", nk_euclidean_mxfp8e5m2_neonfhm);
+        run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_neonfhm", nk_sqeuclidean_mxfp8e5m2_neonfhm);
     }
 #endif
 
@@ -160,6 +204,24 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_haswell", nk_angular_e2m3_haswell);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_haswell", nk_sqeuclidean_e2m3_haswell);
         run_dense<e2m3_k>(env, "euclidean_e2m3_haswell", nk_euclidean_e2m3_haswell);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_haswell", nk_angular_nvfp4_haswell);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_haswell", nk_euclidean_nvfp4_haswell);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_haswell", nk_sqeuclidean_nvfp4_haswell);
+        run_dense<mxfp4_k>(env, "angular_mxfp4_haswell", nk_angular_mxfp4_haswell);
+        run_dense<mxfp4_k>(env, "euclidean_mxfp4_haswell", nk_euclidean_mxfp4_haswell);
+        run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_haswell", nk_sqeuclidean_mxfp4_haswell);
+        run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_haswell", nk_angular_mxfp6e2m3_haswell);
+        run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_haswell", nk_euclidean_mxfp6e2m3_haswell);
+        run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_haswell", nk_sqeuclidean_mxfp6e2m3_haswell);
+        run_dense<mxfp6e3m2_k>(env, "angular_mxfp6e3m2_haswell", nk_angular_mxfp6e3m2_haswell);
+        run_dense<mxfp6e3m2_k>(env, "euclidean_mxfp6e3m2_haswell", nk_euclidean_mxfp6e3m2_haswell);
+        run_dense<mxfp6e3m2_k>(env, "sqeuclidean_mxfp6e3m2_haswell", nk_sqeuclidean_mxfp6e3m2_haswell);
+        run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_haswell", nk_angular_mxfp8e4m3_haswell);
+        run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_haswell", nk_euclidean_mxfp8e4m3_haswell);
+        run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_haswell", nk_sqeuclidean_mxfp8e4m3_haswell);
+        run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_haswell", nk_angular_mxfp8e5m2_haswell);
+        run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_haswell", nk_euclidean_mxfp8e5m2_haswell);
+        run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_haswell", nk_sqeuclidean_mxfp8e5m2_haswell);
         run_dense<i8_k>(env, "angular_i8_haswell", nk_angular_i8_haswell);
         run_dense<i8_k>(env, "sqeuclidean_i8_haswell", nk_sqeuclidean_i8_haswell);
         run_dense<i8_k>(env, "euclidean_i8_haswell", nk_euclidean_i8_haswell);
@@ -192,6 +254,9 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_skylake", nk_angular_e2m3_skylake);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_skylake", nk_sqeuclidean_e2m3_skylake);
         run_dense<e2m3_k>(env, "euclidean_e2m3_skylake", nk_euclidean_e2m3_skylake);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_skylake", nk_angular_nvfp4_skylake);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_skylake", nk_euclidean_nvfp4_skylake);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_skylake", nk_sqeuclidean_nvfp4_skylake);
     }
 #endif
 
@@ -217,6 +282,9 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_sierra", nk_angular_e2m3_sierra);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_sierra", nk_sqeuclidean_e2m3_sierra);
         run_dense<e2m3_k>(env, "euclidean_e2m3_sierra", nk_euclidean_e2m3_sierra);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_sierra", nk_angular_nvfp4_sierra);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_sierra", nk_euclidean_nvfp4_sierra);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_sierra", nk_sqeuclidean_nvfp4_sierra);
         run_dense<e3m2_k>(env, "angular_e3m2_sierra", nk_angular_e3m2_sierra);
         run_dense<e3m2_k>(env, "sqeuclidean_e3m2_sierra", nk_sqeuclidean_e3m2_sierra);
         run_dense<e3m2_k>(env, "euclidean_e3m2_sierra", nk_euclidean_e3m2_sierra);
@@ -249,6 +317,9 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_icelake", nk_angular_e2m3_icelake);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_icelake", nk_sqeuclidean_e2m3_icelake);
         run_dense<e2m3_k>(env, "euclidean_e2m3_icelake", nk_euclidean_e2m3_icelake);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_icelake", nk_angular_nvfp4_icelake);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_icelake", nk_euclidean_nvfp4_icelake);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_icelake", nk_sqeuclidean_nvfp4_icelake);
         run_dense<e3m2_k>(env, "angular_e3m2_icelake", nk_angular_e3m2_icelake);
         run_dense<e3m2_k>(env, "sqeuclidean_e3m2_icelake", nk_sqeuclidean_e3m2_icelake);
         run_dense<e3m2_k>(env, "euclidean_e3m2_icelake", nk_euclidean_e3m2_icelake);
@@ -274,6 +345,9 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e5m2_k>(env, "angular_e5m2_diamond", nk_angular_e5m2_diamond);
         run_dense<e5m2_k>(env, "sqeuclidean_e5m2_diamond", nk_sqeuclidean_e5m2_diamond);
         run_dense<e5m2_k>(env, "euclidean_e5m2_diamond", nk_euclidean_e5m2_diamond);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_diamond", nk_angular_nvfp4_diamond);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_diamond", nk_euclidean_nvfp4_diamond);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_diamond", nk_sqeuclidean_nvfp4_diamond);
     }
 #endif
 
@@ -283,6 +357,24 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<f64_k>(env, "sqeuclidean_f64_rvv", nk_sqeuclidean_f64_rvv);
         run_dense<f32_k>(env, "angular_f32_rvv", nk_angular_f32_rvv);
         run_dense<f32_k>(env, "sqeuclidean_f32_rvv", nk_sqeuclidean_f32_rvv);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_rvv", nk_angular_nvfp4_rvv);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_rvv", nk_euclidean_nvfp4_rvv);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_rvv", nk_sqeuclidean_nvfp4_rvv);
+        run_dense<mxfp4_k>(env, "angular_mxfp4_rvv", nk_angular_mxfp4_rvv);
+        run_dense<mxfp4_k>(env, "euclidean_mxfp4_rvv", nk_euclidean_mxfp4_rvv);
+        run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_rvv", nk_sqeuclidean_mxfp4_rvv);
+        run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_rvv", nk_angular_mxfp6e2m3_rvv);
+        run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_rvv", nk_euclidean_mxfp6e2m3_rvv);
+        run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_rvv", nk_sqeuclidean_mxfp6e2m3_rvv);
+        run_dense<mxfp6e3m2_k>(env, "angular_mxfp6e3m2_rvv", nk_angular_mxfp6e3m2_rvv);
+        run_dense<mxfp6e3m2_k>(env, "euclidean_mxfp6e3m2_rvv", nk_euclidean_mxfp6e3m2_rvv);
+        run_dense<mxfp6e3m2_k>(env, "sqeuclidean_mxfp6e3m2_rvv", nk_sqeuclidean_mxfp6e3m2_rvv);
+        run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_rvv", nk_angular_mxfp8e4m3_rvv);
+        run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_rvv", nk_euclidean_mxfp8e4m3_rvv);
+        run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_rvv", nk_sqeuclidean_mxfp8e4m3_rvv);
+        run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_rvv", nk_angular_mxfp8e5m2_rvv);
+        run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_rvv", nk_euclidean_mxfp8e5m2_rvv);
+        run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_rvv", nk_sqeuclidean_mxfp8e5m2_rvv);
     }
 #endif
 
@@ -315,6 +407,24 @@ void bench_spatial(bench_settings_t const &env) {
         run_dense<e2m3_k>(env, "angular_e2m3_v128relaxed", nk_angular_e2m3_v128relaxed);
         run_dense<e2m3_k>(env, "sqeuclidean_e2m3_v128relaxed", nk_sqeuclidean_e2m3_v128relaxed);
         run_dense<e2m3_k>(env, "euclidean_e2m3_v128relaxed", nk_euclidean_e2m3_v128relaxed);
+        run_dense<nvfp4_k>(env, "angular_nvfp4_v128relaxed", nk_angular_nvfp4_v128relaxed);
+        run_dense<nvfp4_k>(env, "euclidean_nvfp4_v128relaxed", nk_euclidean_nvfp4_v128relaxed);
+        run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_v128relaxed", nk_sqeuclidean_nvfp4_v128relaxed);
+        run_dense<mxfp4_k>(env, "angular_mxfp4_v128relaxed", nk_angular_mxfp4_v128relaxed);
+        run_dense<mxfp4_k>(env, "euclidean_mxfp4_v128relaxed", nk_euclidean_mxfp4_v128relaxed);
+        run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_v128relaxed", nk_sqeuclidean_mxfp4_v128relaxed);
+        run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_v128relaxed", nk_angular_mxfp6e2m3_v128relaxed);
+        run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_v128relaxed", nk_euclidean_mxfp6e2m3_v128relaxed);
+        run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_v128relaxed", nk_sqeuclidean_mxfp6e2m3_v128relaxed);
+        run_dense<mxfp6e3m2_k>(env, "angular_mxfp6e3m2_v128relaxed", nk_angular_mxfp6e3m2_v128relaxed);
+        run_dense<mxfp6e3m2_k>(env, "euclidean_mxfp6e3m2_v128relaxed", nk_euclidean_mxfp6e3m2_v128relaxed);
+        run_dense<mxfp6e3m2_k>(env, "sqeuclidean_mxfp6e3m2_v128relaxed", nk_sqeuclidean_mxfp6e3m2_v128relaxed);
+        run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_v128relaxed", nk_angular_mxfp8e4m3_v128relaxed);
+        run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_v128relaxed", nk_euclidean_mxfp8e4m3_v128relaxed);
+        run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_v128relaxed", nk_sqeuclidean_mxfp8e4m3_v128relaxed);
+        run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_v128relaxed", nk_angular_mxfp8e5m2_v128relaxed);
+        run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_v128relaxed", nk_euclidean_mxfp8e5m2_v128relaxed);
+        run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_v128relaxed", nk_sqeuclidean_mxfp8e5m2_v128relaxed);
         run_dense<e3m2_k>(env, "angular_e3m2_v128relaxed", nk_angular_e3m2_v128relaxed);
         run_dense<e3m2_k>(env, "sqeuclidean_e3m2_v128relaxed", nk_sqeuclidean_e3m2_v128relaxed);
         run_dense<e3m2_k>(env, "euclidean_e3m2_v128relaxed", nk_euclidean_e3m2_v128relaxed);
@@ -381,6 +491,24 @@ void bench_spatial(bench_settings_t const &env) {
     run_dense<e2m3_k>(env, "angular_e2m3_serial", nk_angular_e2m3_serial);
     run_dense<e2m3_k>(env, "sqeuclidean_e2m3_serial", nk_sqeuclidean_e2m3_serial);
     run_dense<e2m3_k>(env, "euclidean_e2m3_serial", nk_euclidean_e2m3_serial);
+    run_dense<nvfp4_k>(env, "angular_nvfp4_serial", nk_angular_nvfp4_serial);
+    run_dense<nvfp4_k>(env, "euclidean_nvfp4_serial", nk_euclidean_nvfp4_serial);
+    run_dense<nvfp4_k>(env, "sqeuclidean_nvfp4_serial", nk_sqeuclidean_nvfp4_serial);
+    run_dense<mxfp4_k>(env, "angular_mxfp4_serial", nk_angular_mxfp4_serial);
+    run_dense<mxfp4_k>(env, "euclidean_mxfp4_serial", nk_euclidean_mxfp4_serial);
+    run_dense<mxfp4_k>(env, "sqeuclidean_mxfp4_serial", nk_sqeuclidean_mxfp4_serial);
+    run_dense<mxfp6e2m3_k>(env, "angular_mxfp6e2m3_serial", nk_angular_mxfp6e2m3_serial);
+    run_dense<mxfp6e2m3_k>(env, "euclidean_mxfp6e2m3_serial", nk_euclidean_mxfp6e2m3_serial);
+    run_dense<mxfp6e2m3_k>(env, "sqeuclidean_mxfp6e2m3_serial", nk_sqeuclidean_mxfp6e2m3_serial);
+    run_dense<mxfp6e3m2_k>(env, "angular_mxfp6e3m2_serial", nk_angular_mxfp6e3m2_serial);
+    run_dense<mxfp6e3m2_k>(env, "euclidean_mxfp6e3m2_serial", nk_euclidean_mxfp6e3m2_serial);
+    run_dense<mxfp6e3m2_k>(env, "sqeuclidean_mxfp6e3m2_serial", nk_sqeuclidean_mxfp6e3m2_serial);
+    run_dense<mxfp8e4m3_k>(env, "angular_mxfp8e4m3_serial", nk_angular_mxfp8e4m3_serial);
+    run_dense<mxfp8e4m3_k>(env, "euclidean_mxfp8e4m3_serial", nk_euclidean_mxfp8e4m3_serial);
+    run_dense<mxfp8e4m3_k>(env, "sqeuclidean_mxfp8e4m3_serial", nk_sqeuclidean_mxfp8e4m3_serial);
+    run_dense<mxfp8e5m2_k>(env, "angular_mxfp8e5m2_serial", nk_angular_mxfp8e5m2_serial);
+    run_dense<mxfp8e5m2_k>(env, "euclidean_mxfp8e5m2_serial", nk_euclidean_mxfp8e5m2_serial);
+    run_dense<mxfp8e5m2_k>(env, "sqeuclidean_mxfp8e5m2_serial", nk_sqeuclidean_mxfp8e5m2_serial);
     run_dense<i8_k>(env, "angular_i8_serial", nk_angular_i8_serial);
     run_dense<i8_k>(env, "sqeuclidean_i8_serial", nk_sqeuclidean_i8_serial);
     run_dense<i8_k>(env, "euclidean_i8_serial", nk_euclidean_i8_serial);

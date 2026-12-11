@@ -253,13 +253,13 @@ namespace nk = ashvardanian::numkong;
 auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
 auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
 if (nk::failed(a_status) || nk::failed(b_status)) return nk::failed(a_status) ? a_status : b_status;
-auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix_view());
+auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix());
 if (nk::failed(packed_status)) return packed_status;
 
 // Dot products, angular distances, and Euclidean distances all reuse the same packed B
-auto [dots, dots_status] = nk::dots_packed<nk::f32_t>(a.as_matrix_view(), packed); // nk::matrix<nk::f64_t>
-auto [angulars, angulars_status] = nk::angulars_packed<nk::f32_t>(a.as_matrix_view(), packed);
-auto [euclideans, euclideans_status] = nk::euclideans_packed<nk::f32_t>(a.as_matrix_view(), packed);
+auto [dots, dots_status] = nk::dots_packed<nk::f32_t>(a.as_matrix(), packed); // nk::matrix<nk::f64_t>
+auto [angulars, angulars_status] = nk::angulars_packed<nk::f32_t>(a.as_matrix(), packed);
+auto [euclideans, euclideans_status] = nk::euclideans_packed<nk::f32_t>(a.as_matrix(), packed);
 ```
 
 Owned `packed_matrix` storage uses its allocator.
@@ -274,9 +274,9 @@ They compute self-similarity or self-distance without paying for both triangles 
 ```cpp
 auto [vectors, vectors_status] = nk::tensor<nk::f32_t>::full({100, 768}, nk::f32_t {1});
 if (nk::failed(vectors_status)) return vectors_status;
-auto [gram, gram_status] = nk::dots_symmetric<nk::f32_t>(vectors.as_matrix_view()); // nk::matrix<nk::f64_t>
-auto [angular_dists, angular_status] = nk::angulars_symmetric<nk::f32_t>(vectors.as_matrix_view());
-auto [euclidean_dists, euclidean_status] = nk::euclideans_symmetric<nk::f32_t>(vectors.as_matrix_view());
+auto [gram, gram_status] = nk::dots_symmetric<nk::f32_t>(vectors.as_matrix()); // nk::matrix<nk::f64_t>
+auto [angular_dists, angular_status] = nk::angulars_symmetric<nk::f32_t>(vectors.as_matrix());
+auto [euclidean_dists, euclidean_status] = nk::euclideans_symmetric<nk::f32_t>(vectors.as_matrix());
 ```
 
 This is SYRK-like in the sense that the output is square and symmetric.
@@ -329,8 +329,8 @@ auto [queries, queries_status] = nk::tensor<nk::bf16_t>::full({32, 128}, nk::bf1
 auto [docs, docs_status] = nk::tensor<nk::bf16_t>::full({192, 128}, nk::bf16_t::one());
 if (nk::failed(queries_status) || nk::failed(docs_status)) return nk::failed(queries_status) ? queries_status : docs_status;
 
-auto [q, q_status] = nk::maxsim_pack<nk::bf16_t>(queries.as_matrix_view());
-auto [d, d_status] = nk::maxsim_pack<nk::bf16_t>(docs.as_matrix_view());
+auto [q, q_status] = nk::maxsim_pack<nk::bf16_t>(queries.as_matrix());
+auto [d, d_status] = nk::maxsim_pack<nk::bf16_t>(docs.as_matrix());
 if (nk::failed(q_status) || nk::failed(d_status)) return nk::failed(q_status) ? q_status : d_status;
 auto [score, score_status] = nk::maxsim(q, d);
 ```
@@ -392,9 +392,9 @@ SYRK-like symmetric work is partitioned by output row windows on one matrix:
 fork_union.parallel_for(0, worker_count, [&](std::size_t t) {
     auto start = t * rows_per_worker;
     auto count = std::min(rows_per_worker, total_rows - start);
-    statuses[t] = nk::dots_symmetric<value_type_>(vectors.as_matrix_view(), gram.as_matrix_span(), start, start + count);
+    statuses[t] = nk::dots_symmetric<value_type_>(vectors.as_matrix(), gram.as_matrix(), start, start + count);
     if (nk::succeeded(statuses[t]))
-        statuses[t] = nk::angulars_symmetric<value_type_>(vectors.as_matrix_view(), angular_dists.as_matrix_span(), start,
+        statuses[t] = nk::angulars_symmetric<value_type_>(vectors.as_matrix(), angular_dists.as_matrix(), start,
                                                           start + count);
 });
 ```

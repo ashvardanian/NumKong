@@ -709,9 +709,13 @@ inline bool section(bench_settings_t const &, std::string_view title, nk_capabil
     return false;
 }
 
-/** Bytes in @p count elements of @p dtype, rounding sub-byte types up to whole bytes. */
+/** Bytes in @p count elements of @p dtype, rounding sub-byte types up to whole bytes; block-scaled
+ *  dtypes report their bits per block, so they count whole blocks. */
 inline bytes_t dtype_bytes(nk_dtype_t dtype, std::size_t count) {
-    return {nk::divide_round_up(count * nk_dtype_bits(dtype), std::size_t(NUMKONG_BITS_PER_BYTE))};
+    std::size_t const bits = nk_dtype_is_block_scaled(dtype)
+                                 ? count / nk_dimensions_per_value(dtype) * nk_dtype_bits(dtype)
+                                 : count * nk_dtype_bits(dtype);
+    return {nk::divide_round_up(bits, std::size_t(NUMKONG_BITS_PER_BYTE))};
 }
 
 /** The most input sets a benchmark rotates through, a power of two so the ring index is a mask. */
@@ -756,12 +760,22 @@ template <typename type_>
     return std::move(result.value);
 }
 
-/** A kernel over a pair of @p input_dtype_ vectors writing one @p result_raw_type_, the shape of
- *  every dense alias of the input's type, such as @c f32_t::angular_kernel_t . */
-template <nk_dtype_t input_dtype_, typename result_raw_type_>
-using dense_kernel_t = nk_status_t (*)(typename nk::type_for<input_dtype_>::type::raw_t const *,
-                                       typename nk::type_for<input_dtype_>::type::raw_t const *, nk_size_t,
-                                       result_raw_type_ *, nk_stream_t);
+/** Fills @p row with uniform draws; block-scaled rows encode F32 draws through the public cast,
+ *  scales included, as the block-scaled cast rows do. */
+template <typename value_type_>
+nk_status_t fill_uniform_row(split_mix_generator_t &generator, nk::vector_span<value_type_> row) {
+    if constexpr (nk::a_block_scaled_dtype<value_type_>) {
+        nk::vector<nk::f32_t> drawn = make_vector<nk::f32_t>(row.size());
+        nk::fill_uniform(generator, drawn.data(), drawn.size());
+        typename value_type_::ref_t reference = row.ref();
+        return nk_cast_best(drawn.raw_values_data(), nk_f32_k, &reference, value_type_::dtype(), row.size(),
+                            capabilities_detected_cpu(), nullptr);
+    }
+    else {
+        nk::fill_uniform(generator, row.data(), row.size_values());
+        return nk_success_k;
+    }
+}
 
 /**
  *  @brief Measures the performance of a @b dense kernel function.
@@ -772,12 +786,15 @@ using dense_kernel_t = nk_status_t (*)(typename nk::type_for<input_dtype_>::type
  *  @param[in] kernel The kernel function to benchmark, whose output type is the result type.
  *  @param[in] dimensions The number of dimensions in the vectors.
  */
-template <nk_dtype_t input_dtype_, typename result_raw_type_>
-void measure_dense(loop_t &loop, bench_settings_t const &env, dense_kernel_t<input_dtype_, result_raw_type_> kernel,
+template <nk_dtype_t input_dtype_, typename operand_type_, typename result_raw_type_>
+void measure_dense(loop_t &loop, bench_settings_t const &env,
+                   nk_status_t (*kernel)(operand_type_ const *, operand_type_ const *, nk_size_t, result_raw_type_ *,
+                                         nk_stream_t),
                    std::size_t dimensions) {
 
     using input_t = typename nk::type_for<input_dtype_>::type;
     using input_vector_t = nk::vector<input_t>;
+    if (dimensions % nk_dimensions_per_value(input_dtype_) != 0) return loop.skip("dimensions not in whole values");
 
     // Preallocate inputs: as many vector pairs as `input_sets_count` allows
     std::size_t const vector_count = input_sets_count(dtype_bytes(input_dtype_, 2 * dimensions));
@@ -786,29 +803,37 @@ void measure_dense(loop_t &loop, bench_settings_t const &env, dense_kernel_t<inp
     for (std::size_t index = 0; index != vector_count; ++index) {
         first_vectors[index] = make_vector<input_t>(dimensions);
         second_vectors[index] = make_vector<input_t>(dimensions);
-        nk::fill_uniform(generator, first_vectors[index].values_data(), first_vectors[index].size_values());
-        nk::fill_uniform(generator, second_vectors[index].values_data(), second_vectors[index].size_values());
+        if (!succeeded(loop, fill_uniform_row(generator, first_vectors[index].span())) ||
+            !succeeded(loop, fill_uniform_row(generator, second_vectors[index].span())))
+            return;
     }
 
     // Benchmark loop
     for (std::size_t call : loop) {
         result_raw_type_ output;
-        std::size_t const index = call & (vector_count - 1);
-        if (!succeeded(loop, kernel(first_vectors[index].raw_values_data(), second_vectors[index].raw_values_data(),
-                                    dimensions, &output, nullptr)))
-            break;
+        input_vector_t const &first = first_vectors[call & (vector_count - 1)];
+        input_vector_t const &second = second_vectors[call & (vector_count - 1)];
+        nk_status_t status;
+        if constexpr (nk::a_block_scaled_dtype<input_t>) {
+            operand_type_ const first_operand = first.cref(), second_operand = second.cref();
+            status = kernel(&first_operand, &second_operand, dimensions, &output, nullptr);
+        }
+        else status = kernel(first.raw_values_data(), second.raw_values_data(), dimensions, &output, nullptr);
+        if (!succeeded(loop, status)) break;
         do_not_optimize(output);
     }
 
     loop.byte_rate(2.0 * first_vectors[0].size_bytes());
 }
 
-/** Runs @p kernel over @p input_dtype_ vectors of the configured length, its result type read off
- *  the kernel, so a row cannot name a result type the kernel does not write. */
-template <nk_dtype_t input_dtype_, typename result_raw_type_>
-void run_dense(bench_settings_t const &env, std::string name, dense_kernel_t<input_dtype_, result_raw_type_> kernel) {
-    run_benchmark(env, fmt::format("{}<{}>", name, env.dense_dimensions), measure_dense<input_dtype_, result_raw_type_>,
-                  kernel, env.dense_dimensions);
+/** Runs @p kernel over @p input_dtype_ rows of the configured length, its operand and result types
+ *  read off the kernel, so a row cannot name types the kernel does not take. */
+template <nk_dtype_t input_dtype_, typename operand_type_, typename result_raw_type_>
+void run_dense(bench_settings_t const &env, std::string name,
+               nk_status_t (*kernel)(operand_type_ const *, operand_type_ const *, nk_size_t, result_raw_type_ *,
+                                     nk_stream_t)) {
+    run_benchmark(env, fmt::format("{}<{}>", name, env.dense_dimensions),
+                  measure_dense<input_dtype_, operand_type_, result_raw_type_>, kernel, env.dense_dimensions);
 }
 
 /** Measures packed Hamming distance computation, used by every bench/cross_*.cpp file. */

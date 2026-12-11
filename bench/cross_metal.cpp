@@ -118,8 +118,13 @@ nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
 
         run_dots_symmetric<nk_bf16_k>(env, "dots_symmetric_bf16_metal", nk_dots_symmetric_bf16_metal, backend);
         run_dots_symmetric<nk_f16_k>(env, "dots_symmetric_f16_metal", nk_dots_symmetric_f16_metal, backend);
+        run_dots_symmetric<nk_e5m2_k>(env, "dots_symmetric_e5m2_metal", nk_dots_symmetric_e5m2_metal, backend);
         run_dots_symmetric<nk_e4m3_k>(env, "dots_symmetric_e4m3_metal", nk_dots_symmetric_e4m3_metal, backend);
+        run_dots_symmetric<nk_e3m2_k>(env, "dots_symmetric_e3m2_metal", nk_dots_symmetric_e3m2_metal, backend);
+        run_dots_symmetric<nk_e2m3_k>(env, "dots_symmetric_e2m3_metal", nk_dots_symmetric_e2m3_metal, backend);
+        run_dots_symmetric<nk_e2m1_k>(env, "dots_symmetric_e2m1_metal", nk_dots_symmetric_e2m1_metal, backend);
         run_dots_symmetric<nk_i8_k>(env, "dots_symmetric_i8_metal", nk_dots_symmetric_i8_metal, backend);
+        run_dots_symmetric<nk_u8_k>(env, "dots_symmetric_u8_metal", nk_dots_symmetric_u8_metal, backend);
         run_angulars_packed<nk_i8_k>(env, "angulars_packed_i8_metal", nk_dots_pack_size_i8_metal, nk_dots_pack_i8_metal,
                                      nk_angulars_packed_i8_metal, backend);
         run_angulars_symmetric<nk_i8_k>(env, "angulars_symmetric_i8_metal", nk_angulars_symmetric_i8_metal, backend);
@@ -345,7 +350,11 @@ nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
 
         run_dots_symmetric<nk_bf16_k>(env, "dots_symmetric_bf16_apple9", nk_dots_symmetric_bf16_apple9, backend);
         run_dots_symmetric<nk_f16_k>(env, "dots_symmetric_f16_apple9", nk_dots_symmetric_f16_apple9, backend);
+        run_dots_symmetric<nk_e5m2_k>(env, "dots_symmetric_e5m2_apple9", nk_dots_symmetric_e5m2_apple9, backend);
         run_dots_symmetric<nk_e4m3_k>(env, "dots_symmetric_e4m3_apple9", nk_dots_symmetric_e4m3_apple9, backend);
+        run_dots_symmetric<nk_e3m2_k>(env, "dots_symmetric_e3m2_apple9", nk_dots_symmetric_e3m2_apple9, backend);
+        run_dots_symmetric<nk_e2m3_k>(env, "dots_symmetric_e2m3_apple9", nk_dots_symmetric_e2m3_apple9, backend);
+        run_dots_symmetric<nk_e2m1_k>(env, "dots_symmetric_e2m1_apple9", nk_dots_symmetric_e2m1_apple9, backend);
         run_angulars_packed<nk_f16_k>(env, "angulars_packed_f16_apple9", nk_dots_pack_size_f16_apple9,
                                       nk_dots_pack_f16_apple9, nk_angulars_packed_f16_apple9, backend);
         run_angulars_symmetric<nk_f16_k>(env, "angulars_symmetric_f16_apple9", nk_angulars_symmetric_f16_apple9,
@@ -552,8 +561,13 @@ nk::status_t bench_cross_metal([[maybe_unused]] bench_settings_t const &env,
 
     run_dots_symmetric<nk_bf16_k>(env, "dots_symmetric_bf16_apple10", nk_dots_symmetric_bf16_apple10, backend);
     run_dots_symmetric<nk_f16_k>(env, "dots_symmetric_f16_apple10", nk_dots_symmetric_f16_apple10, backend);
+    run_dots_symmetric<nk_e5m2_k>(env, "dots_symmetric_e5m2_apple10", nk_dots_symmetric_e5m2_apple10, backend);
     run_dots_symmetric<nk_e4m3_k>(env, "dots_symmetric_e4m3_apple10", nk_dots_symmetric_e4m3_apple10, backend);
+    run_dots_symmetric<nk_e3m2_k>(env, "dots_symmetric_e3m2_apple10", nk_dots_symmetric_e3m2_apple10, backend);
+    run_dots_symmetric<nk_e2m3_k>(env, "dots_symmetric_e2m3_apple10", nk_dots_symmetric_e2m3_apple10, backend);
+    run_dots_symmetric<nk_e2m1_k>(env, "dots_symmetric_e2m1_apple10", nk_dots_symmetric_e2m1_apple10, backend);
     run_dots_symmetric<nk_i8_k>(env, "dots_symmetric_i8_apple10", nk_dots_symmetric_i8_apple10, backend);
+    run_dots_symmetric<nk_u8_k>(env, "dots_symmetric_u8_apple10", nk_dots_symmetric_u8_apple10, backend);
     run_angulars_packed<nk_i8_k>(env, "angulars_packed_i8_apple10", nk_dots_pack_size_i8_apple10,
                                  nk_dots_pack_i8_apple10, nk_angulars_packed_i8_apple10, backend);
     run_angulars_symmetric<nk_i8_k>(env, "angulars_symmetric_i8_apple10", nk_angulars_symmetric_i8_apple10, backend);

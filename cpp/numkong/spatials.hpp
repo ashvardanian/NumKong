@@ -857,7 +857,7 @@ expected<matrix<typename value_type_::angular_result_t, allocator_type_>> angula
     auto c = uninitialized_with_workspace_<out_t>({a.extent(0), packed_b.rows()}, scratch.fastest_bytes, alloc,
                                                   workspace);
     if (!c) return c;
-    if (status_t status = angulars_packed<value_type_>(a, packed_b, c.value.as_matrix_span(), workspace, capabilities,
+    if (status_t status = angulars_packed<value_type_>(a, packed_b, c.value.as_matrix(), workspace, capabilities,
                                                        stream);
         failed(status))
         return {out_t(alloc), status};
@@ -903,7 +903,7 @@ expected<matrix<typename value_type_::euclidean_result_t, allocator_type_>> eucl
     auto c = uninitialized_with_workspace_<out_t>({a.extent(0), packed_b.rows()}, scratch.fastest_bytes, alloc,
                                                   workspace);
     if (!c) return c;
-    if (status_t status = euclideans_packed<value_type_>(a, packed_b, c.value.as_matrix_span(), workspace, capabilities,
+    if (status_t status = euclideans_packed<value_type_>(a, packed_b, c.value.as_matrix(), workspace, capabilities,
                                                          stream);
         failed(status))
         return {out_t(alloc), status};

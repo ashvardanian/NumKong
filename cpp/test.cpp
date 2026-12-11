@@ -121,11 +121,11 @@ static void test_dots_pack() noexcept {
     auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
     auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
     if (!expect_true(nk::succeeded(a_status) && nk::succeeded(b_status))) return;
-    auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix_view());
+    auto [packed, packed_status] = nk::dots_pack<nk::f32_t>(b.as_matrix());
     if (!expect_true(nk::succeeded(packed_status))) return;
     expect_true(packed.rows() == 3 && packed.depth() == 4);
 
-    auto [products, products_status] = nk::dots_packed<nk::f32_t>(a.as_matrix_view(), packed);
+    auto [products, products_status] = nk::dots_packed<nk::f32_t>(a.as_matrix(), packed);
     if (!expect_true(nk::succeeded(products_status))) return;
     expect_true(products.extent(0) == 2 && products.extent(1) == 3);
     for (std::size_t row = 0; row != 2; ++row)

@@ -19,21 +19,30 @@ void measure_reduce_moments(loop_t &loop, bench_settings_t const &env, kernel_ty
     using input_t = typename nk::type_for<input_dtype_>::type;
     using output_t = typename input_t::reduce_moments_sum_t;
     using sumsq_t = typename input_t::reduce_moments_sumsq_t;
+    // Block-scaled rows step by their code bytes per block, as `nk_reduce_moments_nvfp4` documents
+    constexpr std::size_t stride = nk::a_block_scaled_dtype<input_t>
+                                       ? nk_block_scaled_format_of_dtype(input_dtype_).block_bytes
+                                       : sizeof(typename input_t::raw_t);
+    if (dimensions % nk_dimensions_per_value(input_dtype_) != 0) return loop.skip("dimensions not in whole values");
 
     std::size_t const vector_count = input_sets_count(dtype_bytes(input_dtype_, dimensions));
     auto [vectors, vectors_status] = nk::tensor<input_t>::zeros({vector_count, dimensions});
     if (nk::failed(vectors_status)) return loop.skip("vector allocation failed");
     split_mix_generator_t generator(env.seed);
-    std::span<input_t> const values = vectors.span().values().value;
-    nk::fill_uniform(generator, values.data(), values.size());
+    for (std::size_t index = 0; index != vector_count; ++index)
+        if (!succeeded(loop, fill_uniform_row(generator, vectors[index, nk::slice].as_vector()))) return;
 
     for (std::size_t call : loop) {
         typename output_t::raw_t sum;
         typename sumsq_t::raw_t sumsq;
-        auto const v = vectors[call & (vector_count - 1), nk::slice];
-        if (!succeeded(loop,
-                       kernel(v.raw_values_data(), dimensions, sizeof(typename input_t::raw_t), &sum, &sumsq, nullptr)))
-            break;
+        auto const row = vectors[call & (vector_count - 1), nk::slice].as_vector();
+        nk_status_t status;
+        if constexpr (nk::a_block_scaled_dtype<input_t>) {
+            typename input_t::cref_t const operand = row.cref();
+            status = kernel(&operand, dimensions, stride, &sum, &sumsq, nullptr);
+        }
+        else status = kernel(row.raw_values_data(), dimensions, stride, &sum, &sumsq, nullptr);
+        if (!succeeded(loop, status)) break;
         do_not_optimize(sum);
         do_not_optimize(sumsq);
     }
@@ -82,6 +91,7 @@ void run_reduce_minmax(bench_settings_t const &env, std::string name, kernel_typ
 
 void bench_reduce(bench_settings_t const &env) {
     constexpr nk_dtype_t f32_k = nk_f32_k;
+    constexpr nk_dtype_t nvfp4_k = nk_nvfp4_k;
     constexpr nk_dtype_t f64_k = nk_f64_k;
     constexpr nk_dtype_t i8_k = nk_i8_k;
     constexpr nk_dtype_t u8_k = nk_u8_k;
@@ -120,6 +130,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_neon", nk_reduce_moments_e2m3_neon);
         run_reduce_moments<e3m2_k>(env, "reduce_moments_e3m2_neon", nk_reduce_moments_e3m2_neon);
         run_reduce_moments<u1_k>(env, "reduce_moments_u1_neon", nk_reduce_moments_u1_neon);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_neon", nk_reduce_moments_nvfp4_neon);
         run_reduce_minmax<f64_k>(env, "reduce_minmax_f64_neon", nk_reduce_minmax_f64_neon);
         run_reduce_minmax<f32_k>(env, "reduce_minmax_f32_neon", nk_reduce_minmax_f32_neon);
         run_reduce_minmax<i8_k>(env, "reduce_minmax_i8_neon", nk_reduce_minmax_i8_neon);
@@ -152,6 +163,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<i4_k>(env, "reduce_moments_i4_neonsdot", nk_reduce_moments_i4_neonsdot);
         run_reduce_moments<u4_k>(env, "reduce_moments_u4_neonsdot", nk_reduce_moments_u4_neonsdot);
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_neonsdot", nk_reduce_moments_e2m3_neonsdot);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_neonsdot", nk_reduce_moments_nvfp4_neonsdot);
     }
 #endif
 
@@ -183,6 +195,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<u1_k>(env, "reduce_moments_u1_haswell", nk_reduce_moments_u1_haswell);
         run_reduce_moments<bf16_k>(env, "reduce_moments_bf16_haswell", nk_reduce_moments_bf16_haswell);
         run_reduce_moments<f16_k>(env, "reduce_moments_f16_haswell", nk_reduce_moments_f16_haswell);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_haswell", nk_reduce_moments_nvfp4_haswell);
         run_reduce_minmax<f32_k>(env, "reduce_minmax_f32_haswell", nk_reduce_minmax_f32_haswell);
         run_reduce_minmax<f64_k>(env, "reduce_minmax_f64_haswell", nk_reduce_minmax_f64_haswell);
         run_reduce_minmax<i8_k>(env, "reduce_minmax_i8_haswell", nk_reduce_minmax_i8_haswell);
@@ -238,6 +251,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<bf16_k>(env, "reduce_moments_bf16_skylake", nk_reduce_moments_bf16_skylake);
         run_reduce_minmax<bf16_k>(env, "reduce_minmax_bf16_skylake", nk_reduce_minmax_bf16_skylake);
         run_reduce_moments<f16_k>(env, "reduce_moments_f16_skylake", nk_reduce_moments_f16_skylake);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_skylake", nk_reduce_moments_nvfp4_skylake);
         run_reduce_minmax<f16_k>(env, "reduce_minmax_f16_skylake", nk_reduce_minmax_f16_skylake);
     }
 #endif
@@ -249,6 +263,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<i16_k>(env, "reduce_moments_i16_icelake", nk_reduce_moments_i16_icelake);
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_icelake", nk_reduce_moments_e2m3_icelake);
         run_reduce_moments<e3m2_k>(env, "reduce_moments_e3m2_icelake", nk_reduce_moments_e3m2_icelake);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_icelake", nk_reduce_moments_nvfp4_icelake);
     }
 #endif
 
@@ -274,6 +289,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<i8_k>(env, "reduce_moments_i8_sierra", nk_reduce_moments_i8_sierra);
         run_reduce_moments<u8_k>(env, "reduce_moments_u8_sierra", nk_reduce_moments_u8_sierra);
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_sierra", nk_reduce_moments_e2m3_sierra);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_sierra", nk_reduce_moments_nvfp4_sierra);
     }
 #endif
 
@@ -295,6 +311,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<e5m2_k>(env, "reduce_moments_e5m2_rvv", nk_reduce_moments_e5m2_rvv);
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_rvv", nk_reduce_moments_e2m3_rvv);
         run_reduce_moments<e3m2_k>(env, "reduce_moments_e3m2_rvv", nk_reduce_moments_e3m2_rvv);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_rvv", nk_reduce_moments_nvfp4_rvv);
         run_reduce_minmax<f32_k>(env, "reduce_minmax_f32_rvv", nk_reduce_minmax_f32_rvv);
         run_reduce_minmax<f64_k>(env, "reduce_minmax_f64_rvv", nk_reduce_minmax_f64_rvv);
         run_reduce_minmax<i8_k>(env, "reduce_minmax_i8_rvv", nk_reduce_minmax_i8_rvv);
@@ -324,6 +341,7 @@ void bench_reduce(bench_settings_t const &env) {
         run_reduce_moments<e2m3_k>(env, "reduce_moments_e2m3_v128relaxed", nk_reduce_moments_e2m3_v128relaxed);
         run_reduce_moments<e3m2_k>(env, "reduce_moments_e3m2_v128relaxed", nk_reduce_moments_e3m2_v128relaxed);
         run_reduce_moments<f16_k>(env, "reduce_moments_f16_v128relaxed", nk_reduce_moments_f16_v128relaxed);
+        run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_v128relaxed", nk_reduce_moments_nvfp4_v128relaxed);
         run_reduce_minmax<f32_k>(env, "reduce_minmax_f32_v128relaxed", nk_reduce_minmax_f32_v128relaxed);
         run_reduce_minmax<f64_k>(env, "reduce_minmax_f64_v128relaxed", nk_reduce_minmax_f64_v128relaxed);
         run_reduce_minmax<i8_k>(env, "reduce_minmax_i8_v128relaxed", nk_reduce_minmax_i8_v128relaxed);
@@ -376,6 +394,7 @@ void bench_reduce(bench_settings_t const &env) {
     run_reduce_moments<i4_k>(env, "reduce_moments_i4_serial", nk_reduce_moments_i4_serial);
     run_reduce_moments<u4_k>(env, "reduce_moments_u4_serial", nk_reduce_moments_u4_serial);
     run_reduce_moments<u1_k>(env, "reduce_moments_u1_serial", nk_reduce_moments_u1_serial);
+    run_reduce_moments<nvfp4_k>(env, "reduce_moments_nvfp4_serial", nk_reduce_moments_nvfp4_serial);
     run_reduce_minmax<f32_k>(env, "reduce_minmax_f32_serial", nk_reduce_minmax_f32_serial);
     run_reduce_minmax<f64_k>(env, "reduce_minmax_f64_serial", nk_reduce_minmax_f64_serial);
     run_reduce_minmax<i8_k>(env, "reduce_minmax_i8_serial", nk_reduce_minmax_i8_serial);

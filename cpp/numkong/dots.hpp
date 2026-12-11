@@ -886,8 +886,7 @@ expected<matrix<typename value_type_::dot_result_t, allocator_type_>> dots_packe
     auto c = uninitialized_with_workspace_<out_t>({a.extent(0), packed_b.rows()}, scratch.fastest_bytes, alloc,
                                                   workspace);
     if (!c) return c;
-    if (status_t status = dots_packed<value_type_>(a, packed_b, c.value.as_matrix_span(), workspace, capabilities,
-                                                   stream);
+    if (status_t status = dots_packed<value_type_>(a, packed_b, c.value.as_matrix(), workspace, capabilities, stream);
         failed(status))
         return {out_t(alloc), status};
     return c;
@@ -932,7 +931,7 @@ expected<matrix<typename value_type_::hamming_result_t, allocator_type_>> hammin
     auto c = uninitialized_with_workspace_<out_t>({a.extent(0), packed_b.rows()}, scratch.fastest_bytes, alloc,
                                                   workspace);
     if (!c) return c;
-    if (status_t status = hammings_packed<value_type_>(a, packed_b, c.value.as_matrix_span(), workspace, capabilities,
+    if (status_t status = hammings_packed<value_type_>(a, packed_b, c.value.as_matrix(), workspace, capabilities,
                                                        stream);
         failed(status))
         return {out_t(alloc), status};
@@ -978,7 +977,7 @@ expected<matrix<typename value_type_::jaccard_result_t, allocator_type_>> jaccar
     auto c = uninitialized_with_workspace_<out_t>({a.extent(0), packed_b.rows()}, scratch.fastest_bytes, alloc,
                                                   workspace);
     if (!c) return c;
-    if (status_t status = jaccards_packed<value_type_>(a, packed_b, c.value.as_matrix_span(), workspace, capabilities,
+    if (status_t status = jaccards_packed<value_type_>(a, packed_b, c.value.as_matrix(), workspace, capabilities,
                                                        stream);
         failed(status))
         return {out_t(alloc), status};

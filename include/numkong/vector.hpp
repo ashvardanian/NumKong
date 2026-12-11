@@ -305,6 +305,12 @@ struct vector_view {
     /** Number of logical dimensions. */
     constexpr size_type size() const noexcept { return dimensions_; }
 
+    /** Number of whole storage values. */
+    constexpr size_type size_values() const noexcept { return dimensions_ / dimensions_per_value<value_type>(); }
+
+    /** Bytes in those storage values. */
+    constexpr size_type size_bytes() const noexcept { return size_values() * sizeof(value_type); }
+
     /** Check if empty. */
     constexpr bool empty() const noexcept { return dimensions_ == 0; }
 
@@ -342,8 +348,7 @@ struct vector_view {
     /** The planar row of a block-scaled view, as its kernels read it: the codes from the start,
      *  the scales right after all of them, and for NVFP4 a null tensor scale, reading as 1. The
      *  view must be contiguous and hold whole storage units. */
-    template <typename block_scaled_type_ = value_type>
-        requires requires { typename block_scaled_type_::cref_t; }
+    template <a_block_scaled_dtype block_scaled_type_ = value_type>
     constexpr typename block_scaled_type_::cref_t cref() const noexcept {
         using elements_t = typename block_scaled_type_::element_t::raw_t;
         using scales_t = typename block_scaled_type_::scale_t::raw_t;
@@ -443,6 +448,12 @@ struct vector_span {
     /** Number of logical dimensions. */
     constexpr size_type size() const noexcept { return dimensions_; }
 
+    /** Number of whole storage values. */
+    constexpr size_type size_values() const noexcept { return dimensions_ / dimensions_per_value<value_type>(); }
+
+    /** Bytes in those storage values. */
+    constexpr size_type size_bytes() const noexcept { return size_values() * sizeof(value_type); }
+
     /** Check if empty. */
     constexpr bool empty() const noexcept { return dimensions_ == 0; }
 
@@ -480,9 +491,14 @@ struct vector_span {
         return {static_cast<char const *>(data_), dimensions_, stride_};
     }
 
+    /** The planar row of a block-scaled span, as @ref vector_view::cref reads it. */
+    template <a_block_scaled_dtype block_scaled_type_ = value_type>
+    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
+        return vector_view<value_type>(*this).template cref<block_scaled_type_>();
+    }
+
     /** The writable twin of @ref vector_view::cref. */
-    template <typename block_scaled_type_ = value_type>
-        requires requires { typename block_scaled_type_::ref_t; }
+    template <a_block_scaled_dtype block_scaled_type_ = value_type>
     constexpr typename block_scaled_type_::ref_t ref() const noexcept {
         using elements_t = typename block_scaled_type_::element_t::raw_t;
         using scales_t = typename block_scaled_type_::scale_t::raw_t;
@@ -513,6 +529,12 @@ struct vector_span {
 
     /** Select all elements. */
     constexpr vector_span operator[](all_t) const noexcept { return *this; }
+
+    /** A reversed span, as @ref vector_view::rev. */
+    constexpr vector_span rev() const noexcept {
+        if (dimensions_ == 0) return *this;
+        return {data_ + static_cast<difference_type>(dimensions_ - 1) * stride_, dimensions_, -stride_};
+    }
 
     /** Dimension iterator to beginning. The handle is shallow-const, so iteration yields mutable
      *  refs. */
@@ -914,6 +936,32 @@ struct vector {
         return reinterpret_cast<raw_value_type const *>(data_);
     }
 
+    /** Stride in bytes between consecutive elements. */
+    constexpr difference_type stride_bytes() const noexcept { return view().stride_bytes(); }
+
+    /** True if elements are stored contiguously, which an owned vector always is. */
+    constexpr bool is_contiguous() const noexcept { return view().is_contiguous(); }
+
+    /** Storage values as a contiguous span; @c unexpected_dimensions_k when ending mid-value. */
+    constexpr expected<std::span<value_type const>> values() const noexcept { return view().values(); }
+    constexpr expected<std::span<value_type>> values() noexcept { return span().values(); }
+
+    /** The planar row of a block-scaled vector, as its kernels read it. */
+    template <a_block_scaled_dtype block_scaled_type_ = value_type>
+    constexpr typename block_scaled_type_::cref_t cref() const noexcept {
+        return view().template cref<block_scaled_type_>();
+    }
+
+    /** The writable twin of @ref cref. */
+    template <a_block_scaled_dtype block_scaled_type_ = value_type>
+    constexpr typename block_scaled_type_::ref_t ref() noexcept {
+        return span().template ref<block_scaled_type_>();
+    }
+
+    /** A reversed view or span. */
+    constexpr vector_view<value_type> rev() const noexcept { return view().rev(); }
+    constexpr vector_span<value_type> rev() noexcept { return span().rev(); }
+
     /** Get a copy of the allocator. */
     constexpr allocator_type get_allocator() const noexcept { return alloc_; }
 
@@ -998,6 +1046,47 @@ constexpr void swap(vector<value_type_, allocator_type_> &a, vector<value_type_,
 }
 
 #pragma endregion Vector
+
+#pragma region Vector Concepts
+
+/** Read members every vector handle offers, views, spans and owners alike, so callers reach any
+ *  of them without converting first. */
+template <typename vector_type_>
+concept a_readable_vector = requires(vector_type_ const &vector) {
+    vector.size();
+    vector.size_values();
+    vector.size_bytes();
+    vector.empty();
+    vector.stride_bytes();
+    vector.is_contiguous();
+    vector.data();
+    vector.raw_values_data();
+    vector.values();
+    vector.rev();
+} && (!a_block_scaled_dtype<typename vector_type_::value_type> || requires(vector_type_ const &vector) {
+                                vector.cref();
+                            });
+
+/** Write members every mutable vector handle offers, spans and owners alike. */
+template <typename vector_type_>
+concept a_writable_vector = a_readable_vector<vector_type_> &&
+                            requires(vector_type_ &vector, typename vector_type_::value_type value,
+                                     vector_view<typename vector_type_::value_type> input) {
+                                vector.fill_zeros();
+                                vector.fill(value);
+                                vector.copy_from(input);
+                            } &&
+                            (!a_block_scaled_dtype<typename vector_type_::value_type> ||
+                             requires(vector_type_ &vector) { vector.ref(); });
+
+static_assert(a_readable_vector<vector_view<f32_t>> && a_writable_vector<vector_span<f32_t>> &&
+                  a_writable_vector<vector<f32_t>> && a_readable_vector<vector_view<u4x2_t>> &&
+                  a_writable_vector<vector_span<u4x2_t>> && a_writable_vector<vector<u4x2_t>> &&
+                  a_readable_vector<vector_view<nvfp4_t>> && a_writable_vector<vector_span<nvfp4_t>> &&
+                  a_writable_vector<vector<nvfp4_t>>,
+              "every vector handle offers the same members, so callers never convert one to reach a member");
+
+#pragma endregion Vector Concepts
 
 } // namespace ashvardanian::numkong
 

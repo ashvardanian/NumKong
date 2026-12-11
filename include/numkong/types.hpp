@@ -260,6 +260,11 @@ concept a_numeric_dtype = requires {
 template <typename scalar_type_>
 concept a_nan_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has_nan();
 
+/** A block-scaled NumKong dtype, like NVFP4 and the MX formats, whose rows kernels take as a
+ *  reference to their codes and scales. */
+template <typename scalar_type_>
+concept a_block_scaled_dtype = a_numeric_dtype<scalar_type_> && (nk_dtype_is_block_scaled(scalar_type_::dtype()) != 0);
+
 /** A NumKong dtype that can hold both infinities. */
 template <typename scalar_type_>
 concept an_infinity_capable_dtype = a_numeric_dtype<scalar_type_> && scalar_type_::has_infinity();
@@ -5531,8 +5536,12 @@ struct nvfp4_t {
     using scale_t = ue4m3_t;
     using tensor_scale_t = f32_t;
 
-    /** Output of @c nk_dots_packed_nvfp4. */
+    /** Output of @c nk_dots_packed_nvfp4 and @c nk_dot_nvfp4. */
     using dot_result_t = f32_t;
+
+    /** Outputs of @c nk_reduce_moments_nvfp4. */
+    using reduce_moments_sum_t = f32_t;
+    using reduce_moments_sumsq_t = f32_t;
 
     /** Output of @c nk_angulars_packed_nvfp4. */
     using angular_result_t = f32_t;

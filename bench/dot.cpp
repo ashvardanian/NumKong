@@ -89,6 +89,12 @@ void bench_dot(bench_settings_t const &env) {
     constexpr nk_dtype_t e5m2_k = nk_e5m2_k;
     constexpr nk_dtype_t e4m3_k = nk_e4m3_k;
     constexpr nk_dtype_t e3m2_k = nk_e3m2_k;
+    constexpr nk_dtype_t nvfp4_k = nk_nvfp4_k;
+    constexpr nk_dtype_t mxfp4_k = nk_mxfp4_k;
+    constexpr nk_dtype_t mxfp6e2m3_k = nk_mxfp6e2m3_k;
+    constexpr nk_dtype_t mxfp6e3m2_k = nk_mxfp6e3m2_k;
+    constexpr nk_dtype_t mxfp8e4m3_k = nk_mxfp8e4m3_k;
+    constexpr nk_dtype_t mxfp8e5m2_k = nk_mxfp8e5m2_k;
     constexpr nk_dtype_t e2m3_k = nk_e2m3_k;
     constexpr nk_dtype_t e2m1_k = nk_e2m1_k;
     constexpr nk_dtype_t i8_k = nk_i8_k;
@@ -125,6 +131,12 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e4m3_k>(env, "dot_e4m3_neon", nk_dot_e4m3_neon);
         run_dense<e3m2_k>(env, "dot_e3m2_neon", nk_dot_e3m2_neon);
         run_dense<e2m3_k>(env, "dot_e2m3_neon", nk_dot_e2m3_neon);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_neon", nk_dot_nvfp4_neon);
+        run_dense<mxfp4_k>(env, "dot_mxfp4_neon", nk_dot_mxfp4_neon);
+        run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_neon", nk_dot_mxfp6e2m3_neon);
+        run_dense<mxfp6e3m2_k>(env, "dot_mxfp6e3m2_neon", nk_dot_mxfp6e3m2_neon);
+        run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_neon", nk_dot_mxfp8e4m3_neon);
+        run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_neon", nk_dot_mxfp8e5m2_neon);
         run_dense<f16c_k>(env, "dot_f16c_neon", nk_dot_f16c_neon);
         run_dense<f16c_k>(env, "vdot_f16c_neon", nk_vdot_f16c_neon);
         run_dense<u1_k>(env, "dot_u1_neon", nk_dot_u1_neon);
@@ -136,6 +148,9 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e3m2_k>(env, "dot_e3m2_neonsdot", nk_dot_e3m2_neonsdot);
         run_dense<e2m3_k>(env, "dot_e2m3_neonsdot", nk_dot_e2m3_neonsdot);
         run_dense<e2m1_k>(env, "dot_e2m1_neonsdot", nk_dot_e2m1_neonsdot);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_neonsdot", nk_dot_nvfp4_neonsdot);
+        run_dense<mxfp4_k>(env, "dot_mxfp4_neonsdot", nk_dot_mxfp4_neonsdot);
+        run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_neonsdot", nk_dot_mxfp6e2m3_neonsdot);
         run_dense<i8_k>(env, "dot_i8_neonsdot", nk_dot_i8_neonsdot);
         run_dense<i4_k>(env, "dot_i4_neonsdot", nk_dot_i4_neonsdot);
         run_dense<u8_k>(env, "dot_u8_neonsdot", nk_dot_u8_neonsdot);
@@ -150,6 +165,8 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<f16_k>(env, "dot_f16_neonfhm", nk_dot_f16_neonfhm);
         run_dense<e5m2_k>(env, "dot_e5m2_neonfhm", nk_dot_e5m2_neonfhm);
         run_dense<e4m3_k>(env, "dot_e4m3_neonfhm", nk_dot_e4m3_neonfhm);
+        run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_neonfhm", nk_dot_mxfp8e4m3_neonfhm);
+        run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_neonfhm", nk_dot_mxfp8e5m2_neonfhm);
     }
 #endif
 
@@ -223,6 +240,12 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e3m2_k>(env, "dot_e3m2_haswell", nk_dot_e3m2_haswell);
         run_dense<e2m3_k>(env, "dot_e2m3_haswell", nk_dot_e2m3_haswell);
         run_dense<e2m1_k>(env, "dot_e2m1_haswell", nk_dot_e2m1_haswell);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_haswell", nk_dot_nvfp4_haswell);
+        run_dense<mxfp4_k>(env, "dot_mxfp4_haswell", nk_dot_mxfp4_haswell);
+        run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_haswell", nk_dot_mxfp6e2m3_haswell);
+        run_dense<mxfp6e3m2_k>(env, "dot_mxfp6e3m2_haswell", nk_dot_mxfp6e3m2_haswell);
+        run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_haswell", nk_dot_mxfp8e4m3_haswell);
+        run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_haswell", nk_dot_mxfp8e5m2_haswell);
         run_dense<i8_k>(env, "dot_i8_haswell", nk_dot_i8_haswell);
         run_dense<i4_k>(env, "dot_i4_haswell", nk_dot_i4_haswell);
         run_dense<u8_k>(env, "dot_u8_haswell", nk_dot_u8_haswell);
@@ -246,6 +269,7 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e3m2_k>(env, "dot_e3m2_skylake", nk_dot_e3m2_skylake);
         run_dense<e2m3_k>(env, "dot_e2m3_skylake", nk_dot_e2m3_skylake);
         run_dense<e2m1_k>(env, "dot_e2m1_skylake", nk_dot_e2m1_skylake);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_skylake", nk_dot_nvfp4_skylake);
         run_dense<i8_k>(env, "dot_i8_skylake", nk_dot_i8_skylake);
         run_dense<u8_k>(env, "dot_u8_skylake", nk_dot_u8_skylake);
     }
@@ -256,6 +280,7 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e4m3_k>(env, "dot_e4m3_icelake", nk_dot_e4m3_icelake);
         run_dense<e3m2_k>(env, "dot_e3m2_icelake", nk_dot_e3m2_icelake);
         run_dense<e2m3_k>(env, "dot_e2m3_icelake", nk_dot_e2m3_icelake);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_icelake", nk_dot_nvfp4_icelake);
         run_dense<i8_k>(env, "dot_i8_icelake", nk_dot_i8_icelake);
         run_dense<i4_k>(env, "dot_i4_icelake", nk_dot_i4_icelake);
         run_dense<u8_k>(env, "dot_u8_icelake", nk_dot_u8_icelake);
@@ -277,6 +302,7 @@ void bench_dot(bench_settings_t const &env) {
     if (section(env, "Dot Products Sierra", nk_cap_sierra_k)) {
         run_dense<e2m3_k>(env, "dot_e2m3_sierra", nk_dot_e2m3_sierra);
         run_dense<e2m1_k>(env, "dot_e2m1_sierra", nk_dot_e2m1_sierra);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_sierra", nk_dot_nvfp4_sierra);
         run_dense<i8_k>(env, "dot_i8_sierra", nk_dot_i8_sierra);
         run_dense<u8_k>(env, "dot_u8_sierra", nk_dot_u8_sierra);
     }
@@ -296,6 +322,7 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<f16_k>(env, "dot_f16_diamond", nk_dot_f16_diamond);
         run_dense<e5m2_k>(env, "dot_e5m2_diamond", nk_dot_e5m2_diamond);
         run_dense<e4m3_k>(env, "dot_e4m3_diamond", nk_dot_e4m3_diamond);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_diamond", nk_dot_nvfp4_diamond);
     }
 #endif
 
@@ -305,6 +332,12 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<f32_k>(env, "dot_f32_rvv", nk_dot_f32_rvv);
         run_dense<i8_k>(env, "dot_i8_rvv", nk_dot_i8_rvv);
         run_dense<u8_k>(env, "dot_u8_rvv", nk_dot_u8_rvv);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_rvv", nk_dot_nvfp4_rvv);
+        run_dense<mxfp4_k>(env, "dot_mxfp4_rvv", nk_dot_mxfp4_rvv);
+        run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_rvv", nk_dot_mxfp6e2m3_rvv);
+        run_dense<mxfp6e3m2_k>(env, "dot_mxfp6e3m2_rvv", nk_dot_mxfp6e3m2_rvv);
+        run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_rvv", nk_dot_mxfp8e4m3_rvv);
+        run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_rvv", nk_dot_mxfp8e5m2_rvv);
         run_dense<u1_k>(env, "dot_u1_rvv", nk_dot_u1_rvv);
     }
 #endif
@@ -324,6 +357,12 @@ void bench_dot(bench_settings_t const &env) {
         run_dense<e3m2_k>(env, "dot_e3m2_v128relaxed", nk_dot_e3m2_v128relaxed);
         run_dense<e2m3_k>(env, "dot_e2m3_v128relaxed", nk_dot_e2m3_v128relaxed);
         run_dense<e2m1_k>(env, "dot_e2m1_v128relaxed", nk_dot_e2m1_v128relaxed);
+        run_dense<nvfp4_k>(env, "dot_nvfp4_v128relaxed", nk_dot_nvfp4_v128relaxed);
+        run_dense<mxfp4_k>(env, "dot_mxfp4_v128relaxed", nk_dot_mxfp4_v128relaxed);
+        run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_v128relaxed", nk_dot_mxfp6e2m3_v128relaxed);
+        run_dense<mxfp6e3m2_k>(env, "dot_mxfp6e3m2_v128relaxed", nk_dot_mxfp6e3m2_v128relaxed);
+        run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_v128relaxed", nk_dot_mxfp8e4m3_v128relaxed);
+        run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_v128relaxed", nk_dot_mxfp8e5m2_v128relaxed);
         run_dense<i8_k>(env, "dot_i8_v128relaxed", nk_dot_i8_v128relaxed);
         run_dense<i4_k>(env, "dot_i4_v128relaxed", nk_dot_i4_v128relaxed);
         run_dense<u8_k>(env, "dot_u8_v128relaxed", nk_dot_u8_v128relaxed);
@@ -369,6 +408,12 @@ void bench_dot(bench_settings_t const &env) {
     run_dense<e3m2_k>(env, "dot_e3m2_serial", nk_dot_e3m2_serial);
     run_dense<e2m3_k>(env, "dot_e2m3_serial", nk_dot_e2m3_serial);
     run_dense<e2m1_k>(env, "dot_e2m1_serial", nk_dot_e2m1_serial);
+    run_dense<nvfp4_k>(env, "dot_nvfp4_serial", nk_dot_nvfp4_serial);
+    run_dense<mxfp4_k>(env, "dot_mxfp4_serial", nk_dot_mxfp4_serial);
+    run_dense<mxfp6e2m3_k>(env, "dot_mxfp6e2m3_serial", nk_dot_mxfp6e2m3_serial);
+    run_dense<mxfp6e3m2_k>(env, "dot_mxfp6e3m2_serial", nk_dot_mxfp6e3m2_serial);
+    run_dense<mxfp8e4m3_k>(env, "dot_mxfp8e4m3_serial", nk_dot_mxfp8e4m3_serial);
+    run_dense<mxfp8e5m2_k>(env, "dot_mxfp8e5m2_serial", nk_dot_mxfp8e5m2_serial);
     run_dense<i8_k>(env, "dot_i8_serial", nk_dot_i8_serial);
     run_dense<i4_k>(env, "dot_i4_serial", nk_dot_i4_serial);
     run_dense<u8_k>(env, "dot_u8_serial", nk_dot_u8_serial);
