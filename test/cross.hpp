@@ -1535,8 +1535,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             std::span<nk_f32_t> const block_values(values_view.row(owner).data() + sentinel_block * block_size,
                                                    block_size);
             for (nk_f32_t &value : block_values) value *= 4;
-            stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
-                                             enabled_capabilities(), nullptr));
+            block_scaled_encode_reference<scalar_type_>(values.data(), values.numel(), target.elements, target.scales,
+                                                        nullptr);
             for (nk_f32_t &value : block_values) value *= 0.25f;
             typename scalar_type_::cref_t const sentinel_row = operands.row(owner);
             stats.expect_true(to_double(scale_t::from_raw(sentinel_row.scales[sentinel_block])) ==
@@ -1567,8 +1567,8 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, block_size);
         std::fill_n(values_view.row(0).data(), block_size, 6.0f);
         std::fill_n(values_view.row(1).data(), block_size, 6.0f * 256);
-        stats.expect_status(nk_cast_best(values.data(), nk_f32_k, &target, scalar_type_::dtype(), values.numel(),
-                                         enabled_capabilities(), nullptr));
+        block_scaled_encode_reference<scalar_type_>(values.data(), values.numel(), target.elements, target.scales,
+                                                    nullptr);
         scales[0] = scale_t::zero();
         nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
                                                              2,

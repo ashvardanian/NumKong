@@ -262,7 +262,7 @@ error_stats_t test_sum(typename scalar_type_::sum_kernel_t kernel) {
  *  and past what registers keep, and rows whose squares leave the tier below the reduction's. A
  *  downcast also meets rows whose exact results pin its rounding, saturation and non-finites. A
  *  block-scaled output takes the layouts of whole blocks, each value within two top-binade steps of
- *  its block's scale, as decoded through the serial cast. */
+ *  its block's scale, as its block-scaled reference decodes it. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename input_type_ = scalar_type_,
           typename rmsnorm_kernel_type_>
 error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
@@ -291,7 +291,6 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
             nk_f64_t const bound = nk_each_rmsnorm_error_bound(input_t::dtype(), scalar_t::dtype(), columns).relative;
             auto x = make_vector<input_t>(backend, rows * row_values);
             auto y = make_vector<scalar_t>(backend, rows * row_values);
-            auto decoded = make_vector<f32_t>(block_scaled ? rows * row_values : 1);
             auto gamma = make_vector<f32_t>(backend, columns);
             fill_random(generator, x);
             for (std::size_t col = 0; col < columns; col++) gamma[col] = gain_distribution(generator);
@@ -307,12 +306,6 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                 backend.call(rmsnorm_fn, x.raw_values_data(), gains, y.raw_values_data(), rows, groups, columns,
                              row_values * sizeof(input_t), row_values * sizeof(scalar_t), epsilon);
             if (!stats.expect_status(backend.synchronize())) return stats;
-            if constexpr (block_scaled) {
-                typename scalar_t::cref_t const y_cref = y.view().cref();
-                stats.expect_status(nk_cast_best(&y_cref, scalar_t::dtype(), decoded.raw_values_data(), nk_f32_k,
-                                                 rows * row_values, nk::default_capabilities(), nullptr));
-            }
-
             for (std::size_t row = 0; row < rows; row++)
                 for (std::size_t group = 0; group < groups; group++) {
                     std::size_t const first = row * row_values + group * columns;
@@ -327,6 +320,7 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                     };
                     if constexpr (block_scaled) {
                         using element_t = typename scalar_t::element_t;
+                        typename scalar_t::cref_t const y_cref = y.cref();
                         // Rounding and clipping each take up to a top-binade step
                         constexpr double block_step = 2.0 / (1u << (nk::numeric_limits_of<element_t>::digits - 1));
                         for (std::size_t start = 0; start < columns; start += block_size) {
@@ -337,7 +331,9 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
                                 largest = nk::max_of(largest, std::fabs(expected[index]));
                             }
                             for (std::size_t index = 0; index < block_size; ++index)
-                                stats.accumulate_bounded(decoded[first + start + index], expected[index],
+                                stats.accumulate_bounded(f32_t(static_cast<float>(block_scaled_value_at<scalar_t>(
+                                                             y_cref, first + start + index))),
+                                                         expected[index],
                                                          bound * std::fabs(expected[index]) + block_step * largest);
                         }
                     }
@@ -377,10 +373,10 @@ error_stats_t test_rmsnorm(rmsnorm_kernel_type_ rmsnorm_fn) {
             nk_f32_t const products[3] = {(nk_f32_t)(signed_gain * (1 - bound)), (nk_f32_t)(signed_gain * (1 + bound)),
                                           0.0f * gain};
             scalar_t expected[3], normalized = y[col], zero = y[columns + col];
-            stats.expect_status(nk_cast_serial(products, nk_f32_k, expected, scalar_t::dtype(), 3, nullptr));
+            for (std::size_t i = 0; i != 3; ++i) expected[i] = narrow<scalar_t>(products[i]);
             stats.expect_true(std::memcmp(&expected[0], &normalized, sizeof(scalar_t)) == 0 ||
                                   std::memcmp(&expected[1], &normalized, sizeof(scalar_t)) == 0,
-                              "±γ rounds like the serial cast of either bound around it");
+                              "±γ rounds like either bound around it");
             stats.expect_true(std::memcmp(&expected[2], &zero, sizeof(scalar_t)) == 0,
                               "a zero row stays a signed zero");
             if constexpr (non_finite)

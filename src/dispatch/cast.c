@@ -427,6 +427,44 @@ NUMKONG_API void nk_f32_to_ue4m3_best(nk_f32_t const *src, nk_ue4m3_t *dest, nk_
                                             nk_f32_to_ue4m3_capabilities()))(src, dest);
 }
 
+static nk_capability_kernels_t const *nk_e2m1x2_to_f32x2_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_e2m1x2_to_f32x2_serial,
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API void nk_e2m1x2_to_f32x2_best(nk_e2m1x2_t const *src, nk_f32_t *dest, nk_capability_t capabilities) {
+    ((nk_u8_to_f32_punned_t)nk_kernel_pick_((capabilities & nk_cap_cpus_k) | nk_cap_serial_k,
+                                            nk_e2m1x2_to_f32x2_capabilities()))(src, dest);
+}
+
+static nk_capability_kernels_t const *nk_f32x2_to_e2m1x2_capabilities(void) {
+    static nk_kernel_punned_t const cpu[] = {
+        NUMKONG_NULL,
+        (nk_kernel_punned_t)&nk_f32x2_to_e2m1x2_serial,
+    };
+    static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
+        {nk_cap_serial_k, cpu},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+        {0, nk_no_kernels_},
+    };
+    return lists;
+}
+
+NUMKONG_API void nk_f32x2_to_e2m1x2_best(nk_f32_t const *src, nk_e2m1x2_t *dest, nk_capability_t capabilities) {
+    ((nk_f32_to_u8_punned_t)nk_kernel_pick_((capabilities & nk_cap_cpus_k) | nk_cap_serial_k,
+                                            nk_f32x2_to_e2m1x2_capabilities()))(src, dest);
+}
+
 static nk_capability_kernels_t const *nk_nvfp4_to_f32x16_capabilities(void) {
     enum {
         best_k = NUMKONG_MULTIVERSIONED       ? 0

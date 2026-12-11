@@ -504,29 +504,33 @@ void decode_values(scalar_type_ const *values, std::size_t count, double *decode
     constexpr std::size_t per_value = nk::dimensions_per_value<scalar_type_>();
     for (std::size_t i = 0; i != count; ++i) {
         if constexpr (per_value == 1) decoded[i] = to_double(values[i]);
-        else {
-            scalar_type_ value = values[i / per_value];
-            decoded[i] = to_double(value[static_cast<unsigned>(i % per_value)].get());
-        }
+        else decoded[i] = to_double(values[i / per_value][static_cast<unsigned>(i % per_value)]);
     }
 }
 
+/** The E2M1 code of @p value through its scalar conversion export, as the other narrow floats take
+ *  theirs. */
+inline std::uint8_t e2m1_code_reference(double value) noexcept {
+    float const pair[2] = {static_cast<float>(value), 0.0f};
+    nk_e2m1x2_t packed;
+    nk_f32x2_to_e2m1x2_best(pair, &packed, enabled_capabilities());
+    return static_cast<std::uint8_t>(packed & 0x0F);
+}
+
 /** Encodes @p count dimensions of @p decoded into @p values, rounding as @c narrow does; a bit or
- *  an integer nibble takes its nearest integer, and an E2M1 nibble its nearest code. */
+ *  an integer nibble takes its nearest integer, and an E2M1 nibble its @c e2m1_code_reference. */
 template <typename scalar_type_>
 void encode_values(double const *decoded, std::size_t count, scalar_type_ *values) noexcept {
     constexpr std::size_t per_value = nk::dimensions_per_value<scalar_type_>();
     for (std::size_t i = 0; i != count; ++i) {
         if constexpr (per_value == 1) values[i] = narrow<scalar_type_>(decoded[i]);
-        else if constexpr (std::is_same_v<scalar_type_, e2m1x2_t>) {
-            std::uint8_t nearest = 0;
-            for (std::uint8_t code = 1; code != 16; ++code)
-                if (std::fabs(e2m1x2_t::nibble_to_f32(code) - decoded[i]) <
-                    std::fabs(e2m1x2_t::nibble_to_f32(nearest) - decoded[i]))
-                    nearest = code;
-            values[i / per_value][static_cast<unsigned>(i % per_value)] = nearest;
-        }
-        else values[i / per_value][static_cast<unsigned>(i % per_value)] = static_cast<int>(std::nearbyint(decoded[i]));
+        else if constexpr (std::is_same_v<scalar_type_, e2m1x2_t>)
+            values[i / per_value][static_cast<unsigned>(i % per_value)] = e2m1_code_reference(decoded[i]);
+        else if constexpr (std::is_same_v<scalar_type_, u1x8_t>)
+            values[i / per_value][static_cast<unsigned>(i % per_value)] = decoded[i] != 0;
+        else
+            values[i / per_value][static_cast<unsigned>(i % per_value)] =
+                std::isnan(decoded[i]) ? 0 : static_cast<int>(std::nearbyint(decoded[i]));
     }
 }
 
@@ -1885,15 +1889,28 @@ double block_scaled_code_value(nk_u8_t code) noexcept {
     return value;
 }
 
-/** Dimension @p index of a planar block-scaled row: its code times its block's scale. */
+/** Dimension @p index of a planar block-scaled row in @p codes_bytes and @p scales_bytes: its code
+ *  times its block scale and @p tensor_scale, whose product rounds to F32 as the formats do. */
+template <typename scalar_type_>
+double block_scaled_value_at(void const *codes_bytes, void const *scales_bytes, float tensor_scale,
+                             std::size_t index) noexcept {
+    nk_u8_t const *const codes = static_cast<nk_u8_t const *>(codes_bytes);
+    nk_u8_t const code = scalar_type_::bits_per_dimension() == 4
+                             ? static_cast<nk_u8_t>((codes[index / 2] >> (index & 1 ? 4 : 0)) & 0x0F)
+                             : codes[index];
+    nk_u8_t const *const scales = static_cast<nk_u8_t const *>(scales_bytes);
+    std::size_t const block = index / scalar_type_::dimensions_per_value();
+    double const block_scale = to_double(scalar_type_::scale_t::from_raw(scales[block]));
+    return block_scaled_code_value<scalar_type_>(code) * static_cast<float>(block_scale * tensor_scale);
+}
+
+/** Dimension @p index of a planar block-scaled @p row, under its tensor scale where it has one. */
 template <typename scalar_type_>
 double block_scaled_value_at(typename scalar_type_::cref_t row, std::size_t index) noexcept {
-    nk_u8_t const *const codes = reinterpret_cast<nk_u8_t const *>(row.elements);
-    nk_u8_t const code = scalar_type_::bits_per_dimension() == 4
-                             ? static_cast<nk_u8_t>(codes[index / 2] >> (index & 1 ? 4 : 0))
-                             : codes[index];
-    return block_scaled_code_value<scalar_type_>(code) *
-           to_double(scalar_type_::scale_t::from_raw(row.scales[index / scalar_type_::dimensions_per_value()]));
+    float tensor_scale = 1;
+    if constexpr (std::is_same_v<typename scalar_type_::tensor_scale_t, f32_t>)
+        if (row.tensor_scale) tensor_scale = *row.tensor_scale;
+    return block_scaled_value_at<scalar_type_>(row.elements, row.scales, tensor_scale, index);
 }
 
 /** Sets element @p index of a planar block-scaled row's @p codes to @p code. */
@@ -1904,6 +1921,79 @@ void set_block_scaled_code(nk_u8_t *codes, std::size_t index, nk_u8_t code) noex
         codes[index / 2] = static_cast<nk_u8_t>((codes[index / 2] & ~(0x0F << shift)) | code << shift);
     }
     else codes[index] = code;
+}
+
+/** The OCP MX shared scale of a block of largest magnitude @p largest, whose elements reach
+ *  @p element_max: 2 to the difference of their binary exponents, 0xFF for a NaN block, 0xFE for
+ *  an infinite one, and 0 for a block of zeros and subnormals. */
+inline nk_u8_t mx_scale_reference(float largest, float element_max) noexcept {
+    if (std::isnan(largest)) return 0xFF;
+    if (std::isinf(largest)) return 0xFE;
+    if (largest < (std::numeric_limits<float>::min)()) return 0;
+    return static_cast<nk_u8_t>(std::clamp(std::ilogb(largest) - std::ilogb(element_max) + 127, 0, 0xFE));
+}
+
+/** The code an element of @p element_type_ takes for @p value, which its block scale already
+ *  divided and clamped: E2M1 through @c e2m1_code_reference, the rest by their scalar casts. */
+template <typename element_type_>
+nk_u8_t element_code_reference(float value) noexcept {
+    if constexpr (std::is_same_v<element_type_, e2m1x2_t>) return e2m1_code_reference(value);
+    else if constexpr (std::is_same_v<element_type_, i8_t>)
+        return static_cast<nk_u8_t>(std::isnan(value) ? 0 : narrow<i8_t>(value).raw_);
+    else return static_cast<nk_u8_t>(narrow<element_type_>(value).raw_);
+}
+
+/** Encodes @p count F32 @p values into a planar block-scaled row as its format specifies, element
+ *  by element through the scalar conversions: each block's scale from its largest magnitude, then
+ *  each element over that scale, clamped to the element's largest finite magnitude. A zero NVFP4
+ *  tensor scale is first derived as the largest finite magnitude over 6 × 448, a null one as 1. */
+template <typename scalar_type_>
+void block_scaled_encode_reference(float const *values, std::size_t count, void *codes_bytes, void *scales_bytes,
+                                   float *tensor_scale) noexcept {
+    using element_t = typename scalar_type_::element_t;
+    using scale_t = typename scalar_type_::scale_t;
+    constexpr std::size_t block = scalar_type_::dimensions_per_value();
+    constexpr bool scaled_by_tensor = std::is_same_v<scale_t, ue4m3_t>;
+    float const element_max = static_cast<float>(
+        std::is_same_v<element_t, e2m1x2_t> ? 6.0 : to_double(element_t::finite_max()));
+    auto *const codes = static_cast<nk_u8_t *>(codes_bytes);
+    auto *const scales = static_cast<nk_u8_t *>(scales_bytes);
+    float multiplier_scale = 1.0f;
+    if constexpr (scaled_by_tensor) {
+        if (tensor_scale && *tensor_scale == 0.0f) {
+            float largest = 0.0f;
+            for (std::size_t index = 0; index != count; ++index) largest = std::fmax(largest, std::fabs(values[index]));
+            *tensor_scale = largest > 0.0f ? largest / (6.0f * 448.0f) : 1.0f;
+        }
+        multiplier_scale = tensor_scale ? *tensor_scale : 1.0f;
+    }
+    for (std::size_t first = 0; first < count; first += block) {
+        float largest = 0.0f;
+        for (std::size_t index = first; index != first + block; ++index) {
+            float const magnitude = std::fabs(values[index]);
+            if (std::isnan(magnitude)) {
+                largest = magnitude;
+                break;
+            }
+            largest = std::fmax(largest, magnitude);
+        }
+        float effective = 0.0f;
+        if constexpr (scaled_by_tensor) {
+            scale_t const scale = narrow<scale_t>(largest / 6.0f / multiplier_scale);
+            scales[first / block] = scale.raw_;
+            effective = static_cast<float>(to_double(scale)) * multiplier_scale;
+        }
+        else {
+            scales[first / block] = mx_scale_reference(largest, element_max);
+            effective = static_cast<float>(to_double(scale_t::from_raw(scales[first / block])));
+        }
+        float const multiplier = effective > 0.0f ? 1.0f / effective : 0.0f;
+        for (std::size_t index = first; index != first + block; ++index) {
+            float scaled = values[index] * multiplier;
+            if (!std::isinf(scaled)) scaled = std::clamp(scaled, -element_max, element_max);
+            set_block_scaled_code<scalar_type_>(codes, index, element_code_reference<element_t>(scaled));
+        }
+    }
 }
 
 /** Codes for a narrow float's largest finite value, smallest positive value, and one. */

@@ -5,7 +5,7 @@
  *  @brief Backend-neutral conversion scenarios, run on the host and on devices alike.
  *
  *  Every scenario is a template over a backend owning where the operands live and when results
- *  become readable, @c host_backend_t by default, and checks its kernel against the serial one.
+ *  become readable, @c host_backend_t by default, and judges its kernel by elementwise references.
  */
 #pragma once
 #ifndef NUMKONG_TEST_CAST_HPP
@@ -15,7 +15,7 @@
 
 #include <numeric> // `std::lcm`
 
-#include "numkong/cast.h" // `nk_cast_serial`
+#include "numkong/cast.h" // `nk_block_scaled_elements_size`, `nk_block_scaled_scales_size`
 
 #include "harness.hpp"
 
@@ -86,10 +86,68 @@ struct cast_operand {
     }
 };
 
-/** Tests a cast kernel against the serial kernel, byte for byte for block-scaled results and per
+/** Dimension @p index of a buffer of @p scalar_type_, exact in the harness's complex wide type: a
+ *  real dimension carries a zero imaginary part. */
+template <typename scalar_type_>
+f118c_t wide_dimension_reference(void const *buffer, std::size_t index) noexcept {
+    auto const *const values = static_cast<scalar_type_ const *>(buffer);
+    constexpr std::size_t per_value = nk::dimensions_per_value<scalar_type_>();
+    if constexpr (scalar_type_::is_complex())
+        return f118c_t(widen<f118_t>(values[index].real()), widen<f118_t>(values[index].imag()));
+    else if constexpr (per_value > 1) {
+        double decoded[per_value];
+        decode_values(values + index / per_value, per_value, decoded);
+        return f118c_t(decoded[index % per_value]);
+    }
+    else return f118c_t(widen<f118_t>(values[index]));
+}
+
+/** Writes @p value into dimension @p index of a buffer of @p scalar_type_, rounding as @c narrow
+ *  and @c encode_values do, a real destination keeping the real part. */
+template <typename scalar_type_>
+void store_wide_reference(void *buffer, std::size_t index, f118c_t value) noexcept {
+    auto *const values = static_cast<scalar_type_ *>(buffer);
+    constexpr std::size_t per_value = nk::dimensions_per_value<scalar_type_>();
+    if constexpr (scalar_type_::is_complex()) {
+        using component_t = typename scalar_type_::component_t;
+        values[index] = scalar_type_(narrow<component_t>(value.real()), narrow<component_t>(value.imag()));
+    }
+    else if constexpr (per_value > 1) {
+        double decoded[per_value];
+        decode_values(values + index / per_value, per_value, decoded);
+        decoded[index % per_value] = static_cast<double>(value.real());
+        encode_values(decoded, per_value, values + index / per_value);
+    }
+    else values[index] = narrow<scalar_type_>(value.real());
+}
+
+/** Casts @p count dimensions of @p source into @p target element by element through the scalar
+ *  conversions, plain sides through the wide type and block-scaled ones through F32: the
+ *  reference cast kernels are judged by. */
+template <typename from_type_, typename to_type_, typename source_type_, typename target_type_>
+void cast_reference(source_type_ &source, target_type_ &target, std::size_t count) {
+    auto const read = [&](std::size_t index) {
+        if constexpr (source_type_::scaled)
+            return f118c_t(block_scaled_value_at<from_type_>(
+                source.elements.raw_values_data(), source.scales.raw_values_data(),
+                source_type_::has_tensor_scale ? source.tensor_scale_value() : 1.0f, index));
+        else return wide_dimension_reference<from_type_>(source.elements.raw_values_data(), index);
+    };
+    if constexpr (target_type_::scaled) {
+        std::vector<float> floats(count);
+        for (std::size_t index = 0; index != count; ++index) floats[index] = static_cast<float>(read(index).real());
+        block_scaled_encode_reference<to_type_>(floats.data(), count, target.elements.raw_values_data(),
+                                                target.scales.raw_values_data(), &target.tensor_scale_value());
+    }
+    else
+        for (std::size_t index = 0; index != count; ++index)
+            store_wide_reference<to_type_>(target.elements.raw_values_data(), index, read(index));
+}
+
+/** Tests a cast kernel against @c cast_reference, byte for byte for block-scaled results and per
  *  logical element for plain ones. Either side may be plain or block-scaled: a block-scaled source
- *  is the serial encoding of random F32, a block-scaled destination with a tensor scale runs with a
- *  given scale and with one the kernel derives. */
+ *  is the reference encoding of random F32, a block-scaled destination with a tensor scale runs
+ *  with a given scale and with one the kernel derives. */
 template <typename from_type_, typename to_type_, typename backend_type_ = host_backend_t>
 error_stats_t test_cast(cast_t kernel) {
     using source_t = cast_operand<from_type_, backend_type_>;
@@ -107,10 +165,9 @@ error_stats_t test_cast(cast_t kernel) {
     target_t target(dimensions, backend), reference(dimensions, backend);
     auto source_floats = make_vector<f32_t>(backend, dimensions);
     typename source_t::reference_t source_reference = source.reference();
-    typename target_t::reference_t target_reference = target.reference(), reference_reference = reference.reference();
+    typename target_t::reference_t target_reference = target.reference();
     void *source_operand = source.operand(source_reference);
     void *target_operand = target.operand(target_reference);
-    void *reference_operand = reference.operand(reference_reference);
 
     auto compare_bytes = [&](auto &target_bytes, auto &reference_bytes) {
         for (std::size_t i = 0; i < target_bytes.size_bytes(); ++i)
@@ -138,8 +195,9 @@ error_stats_t test_cast(cast_t kernel) {
         if constexpr (source_t::scaled) {
             fill_random(generator, source_floats);
             source.tensor_scale_value() = 0.0f;
-            stats.expect_status(nk_cast_serial(source_floats.raw_values_data(), nk_f32_k, source_operand,
-                                               from_type_::dtype(), dimensions, nullptr));
+            block_scaled_encode_reference<from_type_>(source_floats.raw_values_data(), dimensions,
+                                                      source.elements.raw_values_data(),
+                                                      source.scales.raw_values_data(), &source.tensor_scale_value());
         }
         else if constexpr (target_t::scaled) fill_random(generator, source.elements);
         else fill_random_bits(generator, source.elements);
@@ -147,17 +205,17 @@ error_stats_t test_cast(cast_t kernel) {
         if constexpr (from_type_::dtype() == nk_f32_k && !target_t::scaled)
             for (std::size_t i = 0; i < source.elements.size(); i += 2) {
                 typename to_type_::raw_t const code = typename to_type_::raw_t(generator());
-                typename to_type_::raw_t const codes[2] = {code, typename to_type_::raw_t(code + 1)};
-                nk_f32_t neighbours[2];
-                stats.expect_status(nk_cast_serial(codes, to_type_::dtype(), neighbours, nk_f32_k, 2, nullptr));
-                source.elements[i].raw_ = (neighbours[0] + neighbours[1]) / 2;
+                to_type_ const codes[2] = {to_type_::from_raw(code),
+                                           to_type_::from_raw(typename to_type_::raw_t(code + 1))};
+                double neighbours[2];
+                decode_values(codes, 2, neighbours);
+                source.elements[i].raw_ = static_cast<nk_f32_t>((neighbours[0] + neighbours[1]) / 2);
             }
 
         for (float const tensor_scale : {1.0f, 0.0f}) {
             if (tensor_scale == 0.0f && !target_t::has_tensor_scale) continue;
             target.tensor_scale_value() = reference.tensor_scale_value() = tensor_scale;
-            stats.expect_status(nk_cast_serial(source_operand, from_type_::dtype(), reference_operand,
-                                               to_type_::dtype(), dimensions, nullptr));
+            cast_reference<from_type_, to_type_>(source, reference, dimensions);
             backend.call(kernel, static_cast<void const *>(source_operand), from_type_::dtype(), target_operand,
                          to_type_::dtype(), static_cast<nk_size_t>(dimensions));
             if (!stats.expect_status(backend.synchronize())) return stats;
@@ -175,15 +233,44 @@ error_stats_t test_cast(cast_t kernel) {
     return stats;
 }
 
-/** Casts random bits between every pair of scalar types through @p kernel, matching the serial
- *  output byte for byte, NaN payloads included. U1 into signed integers is left out, as the serial
- *  I64 hub reads no U1 and converts whatever its buffers held. */
+/** How the pairs test reads and writes one dtype through the wide type. */
+struct wide_codec_reference_t {
+    nk_dtype_t dtype;
+    f118c_t (*read)(void const *, std::size_t) noexcept;
+    void (*write)(void *, std::size_t, f118c_t) noexcept;
+};
+
+template <typename scalar_type_>
+constexpr wide_codec_reference_t wide_codec_reference() noexcept {
+    return {scalar_type_::dtype(), &wide_dimension_reference<scalar_type_>, &store_wide_reference<scalar_type_>};
+}
+
+/** Whether @p actual and @p expected hold the same value with the same signs in both parts, any NaN
+ *  matching a NaN of its sign, so NaN payloads may differ. */
+inline bool same_dimension_reference(f118c_t actual, f118c_t expected) noexcept {
+    auto const same_part = [](f118_t got, f118_t wanted) noexcept {
+        double const got_double = static_cast<double>(got), wanted_double = static_cast<double>(wanted);
+        bool const same_value = std::isnan(wanted_double) ? std::isnan(got_double) : got_double == wanted_double;
+        return same_value && std::signbit(got_double) == std::signbit(wanted_double);
+    };
+    return same_part(actual.real(), expected.real()) && same_part(actual.imag(), expected.imag());
+}
+
+/** Casts random bits between every pair of scalar types through @p kernel, matching the wide
+ *  references byte for byte, except that a NaN only keeps its sign. U1 into signed integers is
+ *  left out, as the serial I64 hub reads no U1 and converts whatever its buffers held. */
 template <typename backend_type_ = host_backend_t>
 error_stats_t test_cast_pairs(cast_t kernel) {
-    nk_dtype_t const dtypes[] = {nk_f64_k,   nk_f32_k,  nk_f16_k,   nk_bf16_k,  nk_e4m3_k, nk_e5m2_k, nk_e2m3_k,
-                                 nk_e3m2_k,  nk_e2m1_k, nk_ue8m0_k, nk_ue4m3_k, nk_f64c_k, nk_f32c_k, nk_f16c_k,
-                                 nk_bf16c_k, nk_i64_k,  nk_i32_k,   nk_i16_k,   nk_i8_k,   nk_i4_k,   nk_u64_k,
-                                 nk_u32_k,   nk_u16_k,  nk_u8_k,    nk_u4_k,    nk_u1_k};
+    wide_codec_reference_t const codecs[] = {
+        wide_codec_reference<f64_t>(),   wide_codec_reference<f32_t>(),   wide_codec_reference<f16_t>(),
+        wide_codec_reference<bf16_t>(),  wide_codec_reference<e4m3_t>(),  wide_codec_reference<e5m2_t>(),
+        wide_codec_reference<e2m3_t>(),  wide_codec_reference<e3m2_t>(),  wide_codec_reference<e2m1x2_t>(),
+        wide_codec_reference<ue8m0_t>(), wide_codec_reference<ue4m3_t>(), wide_codec_reference<f64c_t>(),
+        wide_codec_reference<f32c_t>(),  wide_codec_reference<f16c_t>(),  wide_codec_reference<bf16c_t>(),
+        wide_codec_reference<i64_t>(),   wide_codec_reference<i32_t>(),   wide_codec_reference<i16_t>(),
+        wide_codec_reference<i8_t>(),    wide_codec_reference<i4x2_t>(),  wide_codec_reference<u64_t>(),
+        wide_codec_reference<u32_t>(),   wide_codec_reference<u16_t>(),   wide_codec_reference<u8_t>(),
+        wide_codec_reference<u4x2_t>(),  wide_codec_reference<u1x8_t>()};
     backend_type_ backend = make_backend<backend_type_>();
     error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
@@ -192,24 +279,19 @@ error_stats_t test_cast_pairs(cast_t kernel) {
     auto reference = make_vector<u8_t>(capacity);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
-        for (nk_dtype_t const from_type : dtypes) {
+        for (wide_codec_reference_t const &from : codecs) {
             fill_random_bits(generator, source);
-            // Signaling NaNs, seldom drawn at random, keep payloads wherever serial does
-            if (from_type == nk_bf16_k || from_type == nk_bf16c_k) {
-                nk_u16_t const signaling[2] = {0x7F81, 0xFFBF};
-                std::memcpy(source.raw_values_data(), signaling, sizeof(signaling));
-            }
-            for (nk_dtype_t const to_type : dtypes) {
-                if (from_type == nk_u1_k && nk_dtype_family(to_type) == nk_dtype_family_int_k) continue;
-                std::memset(target.raw_values_data(), 0, capacity);
-                std::memset(reference.raw_values_data(), 0, capacity);
-                stats.expect_status(nk_cast_serial(source.raw_values_data(), from_type, reference.raw_values_data(),
-                                                   to_type, count, nullptr));
-                backend.call(kernel, static_cast<void const *>(source.raw_values_data()), from_type,
-                             static_cast<void *>(target.raw_values_data()), to_type, count);
+            for (wide_codec_reference_t const &to : codecs) {
+                if (from.dtype == nk_u1_k && nk_dtype_family(to.dtype) == nk_dtype_family_int_k) continue;
+                for (std::size_t index = 0; index != count; ++index)
+                    to.write(reference.raw_values_data(), index, from.read(source.raw_values_data(), index));
+                backend.call(kernel, static_cast<void const *>(source.raw_values_data()), from.dtype,
+                             static_cast<void *>(target.raw_values_data()), to.dtype, count);
                 if (!stats.expect_status(backend.synchronize())) return stats;
-                std::size_t const to_bytes = count * nk_dtype_bits(to_type) / NUMKONG_BITS_PER_BYTE;
-                for (std::size_t i = 0; i < to_bytes; ++i) stats.accumulate(target[i], reference[i]);
+                for (std::size_t index = 0; index != count; ++index)
+                    stats.expect_true(same_dimension_reference(to.read(target.raw_values_data(), index),
+                                                               to.read(reference.raw_values_data(), index)),
+                                      "a cast differs from its wide reference");
             }
         }
 

@@ -211,6 +211,202 @@ error_stats_t test_scaled_tensor_degenerate() {
     return stats;
 }
 
+/** Detects whether a @c scaled_tensor lookalike has the per-tensor @c tensor_scale accessor. */
+template <typename scaled_type_>
+concept a_tensor_with_scale_ = requires(scaled_type_ const &t) { t.tensor_scale(); };
+
+/**
+ *  @brief End-to-end test of the @c scaled_tensor family: encode via @c cast, inspect the SoA
+ *      components, slice rows / block-aligned column tiles, materialize back to dense, and verify
+ *      the per-tensor scale is exposed for NVFP4 but compile-time absent for the MX family.
+ *
+ *  Every numeric path is checked byte-for-byte against the cast references, which encode and decode
+ *  element by element through the scalar conversions.
+ */
+error_stats_t test_scaled_tensor() {
+    error_stats_t stats(comparison_family_t::exact_k);
+    using nk::f32_t;
+    using nk::u8_t;
+
+    // 4 rows × 64 columns. 64 is a multiple of both the NVFP4 (16) and MX (32) block sizes.
+    constexpr std::size_t rows = 4, columns = 64;
+    auto [weights, weights_status] = nk::tensor<f32_t>::uninitialized({rows, columns});
+    stats.expect_true(nk::succeeded(weights_status), "weights allocation failed");
+    {
+        auto writable = weights.span();
+        for (std::size_t r = 0; r < rows; ++r)
+            for (std::size_t c = 0; c < columns; ++c)
+                writable[r, c] = f32_t(static_cast<float>(static_cast<int>((r * 7 + c * 3) % 17) - 8) * 0.6f);
+    }
+
+    // Encode (quantize) to NVFP4 into a preallocated scaled_tensor.
+    auto [quantized, quantized_status] = nk::scaled_tensor<nk::nvfp4_t>::uninitialized({rows, columns});
+    stats.expect_true(nk::succeeded(quantized_status), "quantized allocation failed");
+    stats.expect_status(nk::cast(weights.view(), quantized.span()));
+    stats.expect_true(!quantized.empty(), "encode produced an empty scaled_tensor");
+    stats.expect_true(quantized.rank() == 2 && quantized.extent(0) == rows && quantized.extent(1) == columns,
+                      "encoded shape mismatch");
+    // elements() keeps the logical shape; block_scales() divides the last axis by block_size (16).
+    stats.expect_true(quantized.elements().extent(0) == rows && quantized.elements().extent(1) == columns,
+                      "elements() shape mismatch");
+    stats.expect_true(quantized.block_scales().extent(0) == rows && quantized.block_scales().extent(1) == columns / 16,
+                      "block_scales() shape mismatch");
+
+    // Byte-identical to the serial C reference.
+    nk_block_scaled_format_t const nvfp4_format = nk_nvfp4();
+    auto reference_elements = make_vector<u8_t>(nk_block_scaled_elements_size(rows * columns, nvfp4_format));
+    auto reference_scales = make_vector<u8_t>(nk_block_scaled_scales_size(rows * columns, nvfp4_format));
+    nk_f32_t reference_tensor_scale = 0; // zero → derive, matching the C++ factory
+    block_scaled_encode_reference<nk::nvfp4_t>(reinterpret_cast<float const *>(weights.data()), rows * columns,
+                                               reference_elements.raw_values_data(), reference_scales.raw_values_data(),
+                                               &reference_tensor_scale);
+
+    auto const *encoded_elements = reinterpret_cast<unsigned char const *>(quantized.elements().byte_data());
+    for (std::size_t i = 0; i < reference_elements.size_values(); ++i)
+        stats.expect_true(encoded_elements[i] == reference_elements[i].raw(), "NVFP4 elements differ from reference");
+    auto const *encoded_scales = reinterpret_cast<unsigned char const *>(quantized.block_scales().byte_data());
+    for (std::size_t i = 0; i < reference_scales.size_values(); ++i)
+        stats.expect_true(encoded_scales[i] == reference_scales[i].raw(), "NVFP4 scales differ from reference");
+    stats.expect_true(quantized.tensor_scale().raw_ == reference_tensor_scale,
+                      "derived tensor_scale differs from reference");
+
+    std::size_t const row_element_bytes = nk_block_scaled_elements_size(columns, nvfp4_format); // 32
+    std::size_t const row_scale_bytes = nk_block_scaled_scales_size(columns, nvfp4_format);     // 4
+
+    // Slice one row and materialize it to a dense f32 vector.
+    auto restored_row = make_vector<f32_t>(columns);
+    stats.expect_status(nk::cast<nk::nvfp4_t>(quantized.row(1), restored_row.span()));
+    {
+        auto reference_row = make_vector<f32_t>(columns);
+        nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
+        nk_nvfp4_cref_t const row_reference = {
+            reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + 1 * row_element_bytes),
+            reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + 1 * row_scale_bytes),
+            &tensor_scale};
+        for (std::size_t c = 0; c < columns; ++c)
+            reference_row[c] = f32_t(
+                block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
+        for (std::size_t c = 0; c < columns; ++c)
+            stats.expect_true(restored_row[c].raw() == reference_row[c].raw(),
+                              "row materialization differs from reference");
+    }
+
+    // Block-aligned column tile of the first two NVFP4 blocks, then materialize it.
+    auto column_tile = quantized.columns(0, 32);
+    stats.expect_true(column_tile.extent(0) == rows && column_tile.extent(1) == 32, "column tile shape mismatch");
+    stats.expect_true(column_tile.block_scales().extent(1) == 32 / 16, "column tile block_scales extent mismatch");
+    // A sub-block (non-aligned) range is rejected, not silently truncated.
+    stats.expect_true(quantized.columns(0, 24).empty(), "sub-block column ranges must be rejected");
+    auto [restored_tile, restored_tile_status] = nk::tensor<f32_t>::uninitialized({rows, std::size_t {32}});
+    stats.expect_true(nk::succeeded(restored_tile_status), "restored tile allocation failed");
+    stats.expect_status(nk::cast<nk::nvfp4_t>(column_tile, restored_tile.span()));
+    {
+        auto const *tile_raw = reinterpret_cast<float const *>(restored_tile.data());
+        auto reference_tile_row = make_vector<f32_t>(32);
+        for (std::size_t r = 0; r < rows; ++r) {
+            nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
+            nk_nvfp4_cref_t const row_reference = {
+                reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + r * row_element_bytes),
+                reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + r * row_scale_bytes),
+                &tensor_scale};
+            for (std::size_t c = 0; c < 32; ++c)
+                reference_tile_row[c] = f32_t(
+                    block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
+            for (std::size_t c = 0; c < 32; ++c)
+                stats.expect_true(tile_raw[r * 32 + c] == reference_tile_row[c].raw(),
+                                  "column-tile materialization differs from reference");
+        }
+    }
+
+    // Iterate leading-axis rows.
+    std::size_t iterated_rows = 0;
+    for (nk::scaled_tensor_view<nk::nvfp4_t> row_view : quantized.rows()) {
+        stats.expect_true(row_view.rank() == 1 && row_view.extent(0) == columns, "row view shape mismatch");
+        stats.expect_true(row_view.block_scales().extent(0) == columns / 16, "row view block_scales extent mismatch");
+        ++iterated_rows;
+    }
+    stats.expect_true(iterated_rows == rows, "rows() did not visit every row");
+
+    // The per-tensor scale exists for NVFP4 and is compile-time absent for the MX family.
+    static_assert(a_tensor_with_scale_<nk::scaled_tensor<nk::nvfp4_t>>,
+                  "NVFP4 scales a whole tensor on top of its blocks, so its tensors carry that scale");
+    static_assert(!a_tensor_with_scale_<nk::scaled_tensor<nk::mxfp8e4m3_t>>,
+                  "MX formats scale by block alone, so their tensors carry no per-tensor scale");
+
+    // Block-aligned column tile at a non-zero start exercises the element and scale byte offsets.
+    {
+        auto mid_tile = quantized.columns(16, 48); // two NVFP4 blocks starting at column 16
+        stats.expect_true(mid_tile.extent(1) == 32 && mid_tile.block_scales().extent(1) == 32 / 16,
+                          "mid tile shape mismatch");
+        auto [restored_mid, restored_mid_status] = nk::tensor<f32_t>::uninitialized({rows, std::size_t {32}});
+        stats.expect_true(nk::succeeded(restored_mid_status), "restored mid allocation failed");
+        stats.expect_status(nk::cast<nk::nvfp4_t>(mid_tile, restored_mid.span()));
+        auto const *mid_raw = reinterpret_cast<float const *>(restored_mid.data());
+        auto reference_mid = make_vector<f32_t>(32);
+        for (std::size_t r = 0; r < rows; ++r) {
+            nk_f32_t tensor_scale = quantized.tensor_scale().raw_;
+            nk_nvfp4_cref_t const row_reference = {
+                reinterpret_cast<nk_e2m1x2_t const *>(reference_elements.raw_values_data() + r * row_element_bytes +
+                                                      16 / 2), // column 16 → byte 8
+                reinterpret_cast<nk_ue4m3_t const *>(reference_scales.raw_values_data() + r * row_scale_bytes +
+                                                     16 / 16), // block 1
+                &tensor_scale};
+            for (std::size_t c = 0; c < 32; ++c)
+                reference_mid[c] = f32_t(
+                    block_scaled_value_at<nk::nvfp4_t>(row_reference.elements, row_reference.scales, tensor_scale, c));
+            for (std::size_t c = 0; c < 32; ++c)
+                stats.expect_true(mid_raw[r * 32 + c] == reference_mid[c].raw(),
+                                  "non-zero-start column tile differs from reference");
+        }
+    }
+
+    // MXFP8 whole-tensor decode equals the serial reference byte-for-byte.
+    auto [mx, mx_status] = nk::scaled_tensor<nk::mxfp8e4m3_t>::uninitialized({rows, columns});
+    stats.expect_true(nk::succeeded(mx_status), "MXFP8 allocation failed");
+    stats.expect_status(nk::cast(weights.view(), mx.span()));
+    stats.expect_true(!mx.empty() && mx.block_scales().extent(0) == rows && mx.block_scales().extent(1) == columns / 32,
+                      "MXFP8 encode shape mismatch");
+    {
+        auto [mx_restored, mx_restored_status] = nk::tensor<f32_t>::uninitialized({rows, columns});
+        stats.expect_true(nk::succeeded(mx_restored_status), "MXFP8 restore allocation failed");
+        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(mx.view(), mx_restored.span()));
+        // Reference: decode the same bytes element by element and require bit-identical output
+        nk_mxfp8e4m3_cref_t const mx_reference = {reinterpret_cast<nk_e4m3_t const *>(mx.elements().byte_data()),
+                                                  reinterpret_cast<nk_ue8m0_t const *>(mx.block_scales().byte_data())};
+        auto reference_restored = make_vector<f32_t>(rows * columns);
+        for (std::size_t i = 0; i < rows * columns; ++i)
+            reference_restored[i] = f32_t(
+                block_scaled_value_at<nk::mxfp8e4m3_t>(mx_reference.elements, mx_reference.scales, 1.0f, i));
+        auto const *restored_raw = reinterpret_cast<float const *>(mx_restored.data());
+        for (std::size_t i = 0; i < rows * columns; ++i)
+            stats.expect_true(restored_raw[i] == reference_restored[i].raw(),
+                              "MXFP8 whole-tensor decode differs from serial reference");
+    }
+
+    // Transcode MXFP8 E4M3 to NVFP4 (block-scaled to block-scaled).
+    {
+        auto [transcoded, transcoded_status] = nk::scaled_tensor<nk::nvfp4_t>::uninitialized({rows, columns});
+        stats.expect_true(nk::succeeded(transcoded_status), "transcode allocation failed");
+        auto destination = transcoded.span();
+        stats.expect_status(nk::cast(mx.view(), destination));
+        // The transcode result must match decoding MXFP8 → dense then re-encoding to NVFP4
+        auto [dense, dense_status] = nk::tensor<f32_t>::uninitialized({rows, columns});
+        stats.expect_true(nk::succeeded(dense_status), "dense allocation failed");
+        stats.expect_status(nk::cast<nk::mxfp8e4m3_t>(mx.view(), dense.span()));
+        auto [reference_nvfp4, reference_nvfp4_status] = nk::scaled_tensor<nk::nvfp4_t>::uninitialized({rows, columns});
+        stats.expect_true(nk::succeeded(reference_nvfp4_status), "reference allocation failed");
+        stats.expect_status(nk::cast(dense.view(), reference_nvfp4.span()));
+        auto const *transcoded_elements = reinterpret_cast<unsigned char const *>(transcoded.elements().byte_data());
+        auto const *reference_nvfp4_elements = reinterpret_cast<unsigned char const *>(
+            reference_nvfp4.elements().byte_data());
+        std::size_t transcoded_byte_count = nk_block_scaled_elements_size(rows * columns, nvfp4_format);
+        for (std::size_t i = 0; i < transcoded_byte_count; ++i)
+            stats.expect_true(transcoded_elements[i] == reference_nvfp4_elements[i],
+                              "transcode elements differ from decode-then-encode");
+    }
+    return stats;
+}
+
 void run_cast_cases() {
     auto const serial = nk_cap_serial_k;
 
@@ -540,6 +736,7 @@ void run_cast_cases() {
     run_kernel_case("test_block_scaled_dimension_access<nk::mxint8_t>",
                     test_block_scaled_dimension_access<nk::mxint8_t>, serial);
     run_kernel_case("test_mxfp8e5m2_extremes", test_mxfp8e5m2_extremes, serial);
+    run_kernel_case("test_scaled_tensor", test_scaled_tensor, serial);
     run_kernel_case("test_scaled_tensor_degenerate", test_scaled_tensor_degenerate, serial);
 
     // Per-element resolution = 2^-mantissa_bits (E2M1:1, E3M2/E5M2:2, E2M3/E4M3:3 mantissa bits);
