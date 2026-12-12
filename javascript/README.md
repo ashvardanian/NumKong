@@ -33,15 +33,15 @@ This binding stays centered on the vector families it actually exports.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                      | [mathjs][mathjs]                 | [tensorflow.js][tensorflow-js]  |
-| :--------------------------- | :--------------------------- | :------------------------------- | :------------------------------ |
-| Operation families           | dots, distances and more¹    | arithmetic, matrices, statistics | matmul, elementwise, reductions |
-| Precision                    | sub-byte to Float64²         | Float64 only                     | Float32 mostly³                 |
-| Runtime SIMD dispatch        | per thread⁴                  | none, pure JS                    | fixed at build time⁵            |
-| Packed matrix, GEMM-like     | `dotsPack` and `dotsPacked`⁶ | `math.multiply`, no packing      | `tf.matMul`, no packing         |
-| Symmetric kernels, SYRK-like | `dotsSymmetric`⁷             | no duplicate-pair skipping       | no duplicate-pair skipping      |
-| WASM fallback                | runs in browsers⁸            | pure JS, no native code          | also WebGL and WebGPU           |
-| Bundle size                  | small                        | moderate                         | large                           |
+| Feature                      | NumKong                       | [mathjs][mathjs]                 | [tensorflow.js][tensorflow-js]  |
+| :--------------------------- | :---------------------------- | :------------------------------- | :------------------------------ |
+| Operation families           | dots, distances and more ¹    | arithmetic, matrices, statistics | matmul, elementwise, reductions |
+| Precision                    | sub-byte to Float64 ²         | Float64 only                     | Float32 mostly ³                |
+| Runtime SIMD dispatch        | per thread ⁴                  | none, pure JS                    | fixed at build time ⁵           |
+| Packed matrix, GEMM-like     | `dotsPack` and `dotsPacked` ⁶ | `math.multiply`, no packing      | `tf.matMul`, no packing         |
+| Symmetric kernels, SYRK-like | `dotsSymmetric` ⁷             | no duplicate-pair skipping       | no duplicate-pair skipping      |
+| WASM fallback                | runs in browsers ⁸            | pure JS, no native code          | also WebGL and WebGPU           |
+| Bundle size                  | small                         | moderate                         | large                           |
 
 > ¹ Dots, distances, binary, probability, casts, and packed and symmetric kernels.
 > ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.

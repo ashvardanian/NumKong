@@ -3,6 +3,7 @@
 NumKong implements single-pass horizontal reductions over dense vectors: statistical moments (sum + sum-of-squares) and extrema (min + max with argmin + argmax).
 Both reductions traverse the input once, producing scalar outputs, and moments accumulate one tier wider than their input.
 The only module with full stride support — `stride` controls the byte distance between consecutive logical elements, enabling column extraction from row-major matrices and strided array views without copying.
+
 Used internally by packing routines for norm precomputation and by distance kernels for normalization.
 
 Moments:
@@ -148,7 +149,6 @@ The final horizontal reduction across lanes uses pairwise `VSHUFPS` + `VMINPS` c
 The tables below follow the [benchmark methodology](../../../bench/README.md#methodology).
 The input size is controlled by the `NUMWARS_BATCH_PER_CORE` environment variable and set to 256, 1024, and 4096 elements.
 The throughput is measured in GB/s as the number of input bytes per second.
-On the Apple M5, the `nvfp4` rows ran for 2 to 20 seconds each rather than 20.
 
 ### Intel Xeon 6 with B300
 
@@ -464,9 +464,9 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_reduce_moments_e2m3_neonsdot`  |         27.4 gb/s, 0 ulp |         27.3 gb/s, 0 ulp |         22.7 gb/s, 0 ulp |
 | `nk_reduce_minmax_e2m3_neon`       |         15.8 gb/s, 0 ulp |         18.0 gb/s, 0 ulp |         18.3 gb/s, 0 ulp |
 | __nvfp4__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_reduce_moments_nvfp4_serial`   |     0.861 gb/s, 0.24 ulp |     0.882 gb/s, 0.56 ulp |      0.875 gb/s, 1.8 ulp |
-| `nk_reduce_moments_nvfp4_neon`     |      12.5 gb/s, 0.18 ulp |      13.5 gb/s, 0.22 ulp |       13.8 gb/s, 0.5 ulp |
-| `nk_reduce_moments_nvfp4_neonsdot` |      18.6 gb/s, 0.18 ulp |      20.6 gb/s, 0.22 ulp |       21.2 gb/s, 0.5 ulp |
+| `nk_reduce_moments_nvfp4_serial`   |     0.835 gb/s, 0.24 ulp |     0.863 gb/s, 0.56 ulp |      0.859 gb/s, 1.8 ulp |
+| `nk_reduce_moments_nvfp4_neon`     |      11.4 gb/s, 0.18 ulp |      13.2 gb/s, 0.22 ulp |       13.6 gb/s, 0.5 ulp |
+| `nk_reduce_moments_nvfp4_neonsdot` |      16.2 gb/s, 0.18 ulp |      20.1 gb/s, 0.22 ulp |       20.9 gb/s, 0.5 ulp |
 | __i8__                             | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_reduce_moments_i8_serial`      |                2.79 gb/s |                3.26 gb/s |                2.99 gb/s |
 | `nk_reduce_minmax_i8_serial`       |                1.69 gb/s |                1.81 gb/s |                1.76 gb/s |
@@ -518,6 +518,8 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_reduce_minmax_u64_serial`      |                12.5 gb/s |                13.1 gb/s |                12.9 gb/s |
 | `nk_reduce_moments_u64_neon`       |                27.1 gb/s |                21.0 gb/s |                20.7 gb/s |
 | `nk_reduce_minmax_u64_neon`        |                17.0 gb/s |                15.6 gb/s |                15.0 gb/s |
+
+> December 11, 2026
 
 #### WASM
 

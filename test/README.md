@@ -188,8 +188,8 @@ Run the crate tests from the repository root, with or without its optional featu
 
 ```sh
 cargo test -p numkong
-cargo test -p numkong -- --nocapture    # with output
-cargo test -p numkong --all-features    # all optional features
+cargo test -p numkong -- --nocapture          # with output
+cargo test -p numkong --all-features          # all optional features
 cargo check -p numkong --no-default-features  # no-std compatibility
 ```
 

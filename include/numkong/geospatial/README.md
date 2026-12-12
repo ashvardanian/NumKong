@@ -105,7 +105,7 @@ The input size is controlled by the `NUMKONG_MAX_COORD_ANGLE` environment variab
 The larger the angular separation between pairs, the longer the algorithm may take to converge and the higher the error.
 The throughput is measured in MP/s as the number of Millions of pairwise point distances computed per second, over a `NUMWARS_DIMS_HEIGHT` × `NUMWARS_DIMS_WIDTH` matrix, 1024 × 128 by default.
 Current `numkong_cpu_test` output reports geospatial accuracy in two forms: mean/max absolute error in meters against the same formula computed at double-double (f118) precision, and mean/max ULP against the matching high-precision implementation of the same formula.
-Every row reads `?` until the many-to-many kernels are remeasured.
+Rows other than the Apple M5 ones read `?` until the many-to-many kernels are remeasured.
 
 ### Intel Xeon 6 with B300
 
@@ -147,22 +147,24 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_sqeuclideans3d_i32_serial`         |                        ? |                        ? |                        ? |
 | `nk_sqeuclideans3d_i32_v128relaxed`    |                        ? |                        ? |                        ? |
 
-### Apple M4
+### Apple M5
 
 #### Native
 
 | Kernel                            |                      ≤1° |                     ≤30° |                    ≤180° |
 | :-------------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f64__                           | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_haversines_packed_f64_serial` |                        ? |                        ? |                        ? |
-| `nk_vincentys_packed_f64_serial`  |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_f64_serial`    |                        ? |                        ? |                        ? |
-| `nk_haversines_packed_f64_neon`   |                        ? |                        ? |                        ? |
-| `nk_vincentys_packed_f64_neon`    |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_f64_neon`      |                        ? |                        ? |                        ? |
+| `nk_haversines_packed_f64_serial` |                11.5 mp/s |                11.5 mp/s |                11.5 mp/s |
+| `nk_vincentys_packed_f64_serial`  |                1.27 mp/s |                1.27 mp/s |                1.27 mp/s |
+| `nk_sqeuclideans3d_f64_serial`    |                 223 mp/s |                 223 mp/s |                 224 mp/s |
+| `nk_haversines_packed_f64_neon`   |                 248 mp/s |                 250 mp/s |                 251 mp/s |
+| `nk_vincentys_packed_f64_neon`    |                14.8 mp/s |                14.8 mp/s |                14.8 mp/s |
+| `nk_sqeuclideans3d_f64_neon`      |               1,040 mp/s |               1,044 mp/s |               1,043 mp/s |
 | __i32__                           | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sqeuclideans3d_i32_serial`    |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_i32_neon`      |                        ? |                        ? |                        ? |
+| `nk_sqeuclideans3d_i32_serial`    |               2,346 mp/s |               2,349 mp/s |               2,350 mp/s |
+| `nk_sqeuclideans3d_i32_neon`      |               5,382 mp/s |               5,057 mp/s |               5,067 mp/s |
+
+> December 11, 2026
 
 #### WASM
 
@@ -171,12 +173,14 @@ Measured with Wasmtime v43 (Cranelift backend).
 | Kernel                                 |                      ≤1° |                     ≤30° |                    ≤180° |
 | :------------------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f64__                                | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_haversines_packed_f64_serial`      |                        ? |                        ? |                        ? |
-| `nk_vincentys_packed_f64_serial`       |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_f64_serial`         |                        ? |                        ? |                        ? |
-| `nk_haversines_packed_f64_v128relaxed` |                        ? |                        ? |                        ? |
-| `nk_vincentys_packed_f64_v128relaxed`  |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_f64_v128relaxed`    |                        ? |                        ? |                        ? |
+| `nk_haversines_packed_f64_serial`      |                19.5 mp/s |                19.5 mp/s |                19.5 mp/s |
+| `nk_vincentys_packed_f64_serial`       |                1.23 mp/s |                1.23 mp/s |                1.23 mp/s |
+| `nk_sqeuclideans3d_f64_serial`         |                 356 mp/s |                 356 mp/s |                 357 mp/s |
+| `nk_haversines_packed_f64_v128relaxed` |                 152 mp/s |                 153 mp/s |                 153 mp/s |
+| `nk_vincentys_packed_f64_v128relaxed`  |                11.7 mp/s |                11.7 mp/s |                11.6 mp/s |
+| `nk_sqeuclideans3d_f64_v128relaxed`    |                 540 mp/s |                 542 mp/s |                 543 mp/s |
 | __i32__                                | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sqeuclideans3d_i32_serial`         |                        ? |                        ? |                        ? |
-| `nk_sqeuclideans3d_i32_v128relaxed`    |                        ? |                        ? |                        ? |
+| `nk_sqeuclideans3d_i32_serial`         |               1,691 mp/s |               1,694 mp/s |               1,697 mp/s |
+| `nk_sqeuclideans3d_i32_v128relaxed`    |               3,042 mp/s |               3,042 mp/s |               3,099 mp/s |
+
+> December 11, 2026

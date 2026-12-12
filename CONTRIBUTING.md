@@ -106,14 +106,14 @@ Units calling capability kernels link `numkong::cpu_capabilities_compiled`, the 
 Each CPU capability's flags for a unit compiled whole for it are cached as `numkong_target_<capability>_flags`, and each GPU capability's architectures as `numkong_target_<capability>_architectures`.
 Six words name what the build and the runtime know of a capability:
 
-| Word       | Question                                                      | When       | Scope                         |
-| :--------- | :------------------------------------------------------------ | :--------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure¹ | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile²   | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile³   | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴   | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime⁵   | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime⁶   | The device                    |
+| Word       | Question                                                      | When        | Scope                         |
+| :--------- | :------------------------------------------------------------ | :---------- | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure ¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile ²   | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile ³   | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime ⁴   | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime ⁵   | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime ⁶   | The device                    |
 
 > ¹ As CMake compiles `probes/<capability>.c`.
 > ² As `NUMKONG_TARGET_<CAPABILITY>`.
@@ -124,14 +124,14 @@ Six words name what the build and the runtime know of a capability:
 
 Each binding hands CMake its options its own way:
 
-| Binding | Builds                                            | Passing another option                                           |
-| :------ | :------------------------------------------------ | :--------------------------------------------------------------- |
-| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_MARCH=native`             |
-| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` or `metal`              |
-| Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`               |
-| Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static`  |
-| Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                   |
-| WASM    | the `wasm*_emscripten` and `wasm32_wasi*` presets | `cmake --preset wasm32_wasi -D NUMKONG_MARCH=v128relaxed`        |
+| Binding | Builds                                            | Passing another option                                          |
+| :------ | :------------------------------------------------ | :-------------------------------------------------------------- |
+| Python  | `NUMKONG_BUILD_PYTHON`, from `pyproject.toml`     | `pip install . -C cmake.define.NUMKONG_MARCH=native`            |
+| Rust    | `numkong_static`, from `build.rs`                 | `cargo build --features cuda`, or `rocm` or `metal`             |
+| Node    | `NUMKONG_BUILD_NODE`, from `package.json`         | `npm run build-native -- --CDNUMKONG_MARCH=native`              |
+| Go      | `numkong_static`, built by hand for `cgo`         | `cmake -D NUMKONG_MARCH=native`, then `--target numkong_static` |
+| Swift   | `NUMKONG_BUILD_SWIFT`, from the `swift` preset    | `cmake --preset swift -D NUMKONG_MARCH=native`                  |
+| WASM    | the `wasm*_emscripten` and `wasm32_wasi*` presets | `cmake --preset wasm32_wasi -D NUMKONG_MARCH=v128relaxed`       |
 
 A Python CUDA build that names its architecture in the environment, as `NUMKONG_CUDA_ARCH=all pip install .`, selects CMake 4.4 by itself.
 Passed as a config setting instead, the architecture needs that floor named beside it: `pip install . -C cmake.define.NUMKONG_CUDA_ARCH=all -C 'cmake.version=>=4.4'`.
@@ -197,21 +197,21 @@ NumKong ships its toolchain files in `cmake/`, each named `toolchain-<name>.cmak
 Tests and benchmarks run transparently under QEMU via `CMAKE_CROSSCOMPILING_EMULATOR`.
 Targets with a `qemu-*` emulator additionally require `qemu-user`.
 
-| Target                  | Toolchain             | Emulator                      | Prerequisites                                |
-| :---------------------- | :-------------------- | :---------------------------- | :------------------------------------------- |
-| ARM64 Linux LLVM        | `aarch64-llvm`        | `qemu-aarch64 -cpu max`       | Clang 22+, `gcc-aarch64-linux-gnu`           |
-| ARM64 Linux GCC         | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
-| ARMv7 Linux GCC         | `armv7-gnu`           | …                             | `gcc-arm-linux-gnueabihf`                    |
-| RISC-V 64 LLVM          | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 22+, `gcc-riscv64-linux-gnu`           |
-| RISC-V 64 GCC           | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
-| ppc64le Linux           | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |
-| LoongArch 64            | `loongarch64-gnu`     | `qemu-loongarch64 -cpu la464` | `gcc-loongarch64-linux-gnu`                  |
-| Android ARM64           | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
-| Android ARMv7           | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
-| WASM32 Emscripten       | `wasm32-emscripten`   | Node.js                       | Emscripten 3.1.27+, `v128` by default        |
-| WASM64 Emscripten       | `wasm64-emscripten`   | Node.js 24+                   | Emscripten 3.1.35+, `v128relaxed` by default |
-| WASI                    | `wasm32-wasi`         | Wasmtime / Wasmer             | WASI SDK 24+, `v128` by default              |
-| WASI threads            | `wasm32-wasi-threads` | Wasmtime with threads         | WASI SDK 24+, `v128relaxed` by default       |
+| Target            | Toolchain             | Emulator                      | Prerequisites                                |
+| :---------------- | :-------------------- | :---------------------------- | :------------------------------------------- |
+| ARM64 Linux LLVM  | `aarch64-llvm`        | `qemu-aarch64 -cpu max`       | Clang 22+, `gcc-aarch64-linux-gnu`           |
+| ARM64 Linux GCC   | `aarch64-gnu`         | `qemu-aarch64 -cpu max`       | `gcc-aarch64-linux-gnu`                      |
+| ARMv7 Linux GCC   | `armv7-gnu`           | …                             | `gcc-arm-linux-gnueabihf`                    |
+| RISC-V 64 LLVM    | `riscv64-llvm`        | `qemu-riscv64 -cpu max`       | Clang 22+, `gcc-riscv64-linux-gnu`           |
+| RISC-V 64 GCC     | `riscv64-gnu`         | `qemu-riscv64 -cpu max`       | GCC 16+, `gcc-riscv64-linux-gnu`             |
+| ppc64le Linux     | `ppc64le-gnu`         | `qemu-ppc64le -cpu power10`   | `gcc-powerpc64le-linux-gnu`                  |
+| LoongArch 64      | `loongarch64-gnu`     | `qemu-loongarch64 -cpu la464` | `gcc-loongarch64-linux-gnu`                  |
+| Android ARM64     | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
+| Android ARMv7     | the NDK's own         | …                             | `ANDROID_NDK_ROOT`                           |
+| WASM32 Emscripten | `wasm32-emscripten`   | Node.js                       | Emscripten 3.1.27+, `v128` by default        |
+| WASM64 Emscripten | `wasm64-emscripten`   | Node.js 24+                   | Emscripten 3.1.35+, `v128relaxed` by default |
+| WASI              | `wasm32-wasi`         | Wasmtime / Wasmer             | WASI SDK 24+, `v128` by default              |
+| WASI threads      | `wasm32-wasi-threads` | Wasmtime with threads         | WASI SDK 24+, `v128relaxed` by default       |
 
 Each QEMU toolchain names its emulated core in `<ARCH>_QEMU_CPU`, the richest by default so the tests run every compiled capability.
 A baseline leg passes the baseline core instead, which runs the library without any capability: `-D AARCH64_QEMU_CPU=cortex-a53`, `-D RISCV_QEMU_CPU=rv64`, `-D PPC_QEMU_CPU=power8`, or `-D LOONGARCH_QEMU_CPU=la464,lsx=off,lasx=off`.
@@ -452,20 +452,20 @@ Each setting is an environment variable, and in the C++ runner a `--name` flag o
 | Variable                      | Flag                    | Default     | Meaning                                                                         |
 | :---------------------------- | :---------------------- | :---------- | :------------------------------------------------------------------------------ |
 | `NUMKONG_SEED`                | `--seed`                | `42`        | Any unsigned 64-bit seed, or `random` to draw one, which a run prints           |
-| `NUMKONG_SCALE`               | `--scale`               | `1`         | Multiplier for the work of every randomized case¹                               |
+| `NUMKONG_SCALE`               | `--scale`               | `1`         | Multiplier for the work of every randomized case ¹                              |
 | `NUMKONG_FILTER`              | `--filter`              | unset       | C++ only: regex searched in case labels and benchmark rows                      |
 | `NUMKONG_DEVICES`             | `--devices`             | auto        | C++ only: comma-separated `backend:ordinal` devices, like `cuda:0,rocm:1`       |
-| `NUMKONG_TRAP_ON_FAILURE`     | `--trap-on-failure`     | `0`         | C++ only: raises `SIGTRAP` at the first failed check²                           |
-| `NUMKONG_NO_SKIPS`            | `--no-skips`            | `0`         | C++ only: exits with 3 when any case skipped³                                   |
+| `NUMKONG_TRAP_ON_FAILURE`     | `--trap-on-failure`     | `0`         | C++ only: raises `SIGTRAP` at the first failed check ²                          |
+| `NUMKONG_NO_SKIPS`            | `--no-skips`            | `0`         | C++ only: exits with 3 when any case skipped ³                                  |
 | `NUMKONG_TIME_LIMIT`          | `--time-limit`          | `1s`        | C++ only: randomized trials per case, like `200ms`, `1s` or `2m`                |
 | `NUMKONG_ASSERT`              | `--assert`              | `1`         | C++ only: `0` reports a case's statistics without failing it                    |
-| `NUMKONG_DIMS`                | `--dims`                | `1536`      | Vector dimensions for dot and spatial tests⁴                                    |
-| `NUMKONG_CURVED_DIMS`         | `--curved-dims`         | `64`        | Vector dimensions for curved tests⁵                                             |
+| `NUMKONG_DIMS`                | `--dims`                | `1536`      | Vector dimensions for dot and spatial tests ⁴                                   |
+| `NUMKONG_CURVED_DIMS`         | `--curved-dims`         | `64`        | Vector dimensions for curved tests ⁵                                            |
 | `NUMKONG_SPARSE_DIMS`         | `--sparse-dims`         | `256`       | Universe size for sparse tests                                                  |
 | `NUMKONG_SHAPE_POINTS`        | `--shape-points`        | `32`        | Points per cloud for shape tests                                                |
-| `NUMKONG_DIMS_HEIGHT`         | `--dims-height`         | `1024`      | GEMM M dimensions⁶                                                              |
-| `NUMKONG_DIMS_WIDTH`          | `--dims-width`          | `128`       | GEMM N dimensions⁶                                                              |
-| `NUMKONG_DIMS_DEPTH`          | `--dims-depth`          | `1536`      | GEMM K dimensions⁶                                                              |
+| `NUMKONG_DIMS_HEIGHT`         | `--dims-height`         | `1024`      | GEMM M dimensions ⁶                                                             |
+| `NUMKONG_DIMS_WIDTH`          | `--dims-width`          | `128`       | GEMM N dimensions ⁶                                                             |
+| `NUMKONG_DIMS_DEPTH`          | `--dims-depth`          | `1536`      | GEMM K dimensions ⁶                                                             |
 | `NUMKONG_MAX_COORD_ANGLE`     | `--max-coord-angle`     | `180`       | Maximum angle in degrees between geospatial points                              |
 | `NUMKONG_IN_QEMU`             | `--in-qemu`             | `0`         | Shrinks shapes for emulation, and Python's default scale to `0.3`               |
 | `NUMKONG_ULP_THRESHOLD_F32`   | `--ulp-threshold-f32`   | `4`         | C++ only: max ULP distance for f32                                              |
@@ -491,7 +491,7 @@ A case's inputs therefore never depend on which cases ran before it, so `NUMKONG
 
 ```sh
 NUMKONG_SEED=random build_debug/numkong_cpu_test                                   # A fresh seed, which the run prints
-NUMKONG_FILTER='^nk_dots_packed_' build_debug/numkong_cpu_test                    # One family across every capability
+NUMKONG_FILTER='^nk_dots_packed_' build_debug/numkong_cpu_test                     # One family across every capability
 NUMKONG_FILTER='_haswell$' NUMKONG_TIME_LIMIT=5s build_debug/numkong_cpu_test      # One capability, longer per case
 NUMKONG_SCALE=0.1 python -X faulthandler -m pytest -x -k dot                       # pytest selects through -k
 ```
@@ -641,7 +641,7 @@ Test the crate from the repository root, and tune a build to the host only for l
 
 ```sh
 cargo test -p numkong
-cargo test -p numkong -- --nocapture      # to see the output
+cargo test -p numkong -- --nocapture         # to see the output
 NUMKONG_MARCH=native cargo build --release   # for host-tuned local builds
 ```
 
@@ -737,7 +737,7 @@ sudo docker run --rm -v "$PWD:/workspace" -w /workspace swift:6.4 /bin/bash -cl 
 Test the module and run its benchmarks from the repository root:
 
 ```sh
-go test ./golang/ # To test
+go test ./golang/                                  # To test
 go test -run=^$ -bench=. -benchmem ./bench/golang/ # To benchmark
 ```
 
@@ -872,30 +872,30 @@ Regardless of the intrinsic name used to produce a value, the variable name shou
 
 > A good example is naming upcasted register halves.
 > With `svunpklo` & `svunpkhi` in SVE, `vget_low` & `vget_high` in NEON, or `_mm256_extractf128` in x86, the values are contiguous halves of the register — so we call them `low` and `high`:
->
-> ```c
-> svfloat32_t values_low_f32x  = svreinterpret_f32_u32(svlsl_n_u32_x(p, svunpklo_u32(raw), 16));
-> svfloat32_t values_high_f32x = svreinterpret_f32_u32(svlsl_n_u32_x(p, svunpkhi_u32(raw), 16));
-> ```
->
-> But `svcvt` & `svcvtlt` in SVE select interleaved even/odd elements, not contiguous halves.
-> Using `low` & `high` here would mislead reviewers into assuming a different control flow.
-> So we compensate the non-expressive intrinsic name with a more accurate variable name:
->
-> ```c
-> svfloat32_t values_even_f32x = svcvt_f32_f16_x(pred_even_b32x, values_f16x);   // elements 0,2,4,...
-> svfloat32_t values_odd_f32x  = svcvtlt_f32_f16_x(pred_odd_b32x, values_f16x);  // elements 1,3,5,...
-> ```
->
-> Similarly, in AMX tile-based GEMMs, the A matrix is split into a top half and a bottom half, while B tiles cover left and right halfs.
-> Using `high` & `low` would suggest register halves; `top` & `bottom` reflects the spatial role in the matrix multiplication:
->
-> ```c
-> _tile_loadd(0, a_tile_top, a_stride);         // A top rows
-> _tile_loadd(1, a_tile_bottom, a_stride);      // A bottom rows
-> _tile_loadd(2, b_tile_left, 64);                    // B left columns
-> _tile_loadd(3, b_tile_right, 64);                   // B right columns
-> ```
+
+```c
+svfloat32_t values_low_f32x  = svreinterpret_f32_u32(svlsl_n_u32_x(p, svunpklo_u32(raw), 16));
+svfloat32_t values_high_f32x = svreinterpret_f32_u32(svlsl_n_u32_x(p, svunpkhi_u32(raw), 16));
+```
+
+But `svcvt` & `svcvtlt` in SVE select interleaved even/odd elements, not contiguous halves.
+Using `low` & `high` here would mislead reviewers into assuming a different control flow.
+So we compensate the non-expressive intrinsic name with a more accurate variable name:
+
+```c
+svfloat32_t values_even_f32x = svcvt_f32_f16_x(pred_even_b32x, values_f16x);   // elements 0,2,4,...
+svfloat32_t values_odd_f32x  = svcvtlt_f32_f16_x(pred_odd_b32x, values_f16x);  // elements 1,3,5,...
+```
+
+Similarly, in AMX tile-based GEMMs, the A matrix is split into a top half and a bottom half, while B tiles cover left and right halfs.
+Using `high` & `low` would suggest register halves; `top` & `bottom` reflects the spatial role in the matrix multiplication:
+
+```c
+_tile_loadd(0, a_tile_top, a_stride);         // A top rows
+_tile_loadd(1, a_tile_bottom, a_stride);      // A bottom rows
+_tile_loadd(2, b_tile_left, 64);              // B left columns
+_tile_loadd(3, b_tile_right, 64);             // B right columns
+```
 
 For the `<dtype>` part, values like `u8`, `bf16`, `f64c`, `i4`, and `e3m2` are used — except where the type doesn't matter, such as predicate masks, loads, and stores.
 Those use `b32` or `b8`, reflecting the number of bits in each mask element.
@@ -959,13 +959,13 @@ Each of these words has one meaning across the library:
 
 | Word                                             | Meaning                                                      | Appears as                                                       |
 | :----------------------------------------------- | :----------------------------------------------------------- | :--------------------------------------------------------------- |
-| `cpu`, `cuda`, `rocm`, `metal`                   | A capability group and its baseline bit                      | Suffixes¹, `src/capabilities/<group>.*`                          |
+| `cpu`, `cuda`, `rocm`, `metal`                   | A capability group and its baseline bit                      | Suffixes ¹, `src/capabilities/<group>.*`                         |
 | `simt`                                           | The portable C source CUDA and HIP both compile              | `<family>/simt.cuh`, suffixes like `_simt_`                      |
 | `metal`, as a layer                              | What every Metal tier shares                                 | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_` |
 | `gpu`                                            | Adjective for every GPU group                                | `nk_cap_gpus_k`, `nk_missing_gpu_k`                              |
 | `device`                                         | A processor kernels run on, which a stream belongs to        | `nk_count_devices_cuda`, `nk_device_current_simt_`               |
 | `ordinal`                                        | A device's index within its group, as its runtime numbers it | Producer parameters only                                         |
-| `stream`                                         | A vendor queue², which names its device                      | The trailing `nk_stream_t stream` of every consumer              |
+| `stream`                                         | A vendor queue ², which names its device                     | The trailing `nk_stream_t stream` of every consumer              |
 | `unified`                                        | Memory both the host and the stream's device address         | `nk_memory_allocate_unified_best`                                |
 | A capability, like `hopper`, `cdna4` or `apple9` | One bit of a mask                                            | The last token before the role suffix                            |
 | `kernel`                                         | A GPU entry point                                            | `_kernel_`, right after the capability                           |
@@ -1007,7 +1007,7 @@ __Partial depths are named constants.__
 The doc comment names the hardware property the depth trades.
 
 ```c
-#pragma unroll 16                    // Before
+#pragma unroll 16                     // Before
 #pragma unroll band_loads_in_flight_k // After, documented as the loads kept ahead of the ordered sum
 ```
 
@@ -1045,17 +1045,17 @@ Every all-caps name starts with the full project name, `NUMKONG_`.
 A trailing `_` marks a name as internal: it may change in any release, and nothing outside this repository may define or test it.
 A name without it is a public contract, either a switch you may set or a value you may read.
 
-| Family                                      | Form                             | Example                                   |
-| :------------------------------------------ | :------------------------------- | :---------------------------------------- |
-| Capability whose kernels this unit has      | `NUMKONG_TARGET_<NAME>`          | `NUMKONG_TARGET_HASWELL`                  |
-| Capability whose code compiles              | `NUMKONG_ARCH_<ARCH>_<NAME>_`    | `NUMKONG_ARCH_X8664_HASWELL_`             |
-| Header-only build, without runtime dispatch | `NUMKONG_HEADER_ONLY`            |                                           |
-| Debug-only checks                           | `NUMKONG_DEBUG`                  |                                           |
-| Optional facility                           | `NUMKONG_WITH_[<OS>_]<FACILITY>` |                                           |
-| Permission for a liberty                    | `NUMKONG_ALLOW_<LIBERTY>`        | `NUMKONG_ALLOW_ISA_REDIRECT`              |
-| Architecture or GPU runtime                 | `NUMKONG_ARCH_<ARCH>_`           | `NUMKONG_ARCH_X8664_`                     |
-| Operating-system fact                       | `NUMKONG_OS_<OS>_`               | `NUMKONG_OS_LINUX_`                       |
-| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         |                                           |
+| Family                                      | Form                             | Example                       |
+| :------------------------------------------ | :------------------------------- | :---------------------------- |
+| Capability whose kernels this unit has      | `NUMKONG_TARGET_<NAME>`          | `NUMKONG_TARGET_HASWELL`      |
+| Capability whose code compiles              | `NUMKONG_ARCH_<ARCH>_<NAME>_`    | `NUMKONG_ARCH_X8664_HASWELL_` |
+| Header-only build, without runtime dispatch | `NUMKONG_HEADER_ONLY`            |                               |
+| Debug-only checks                           | `NUMKONG_DEBUG`                  |                               |
+| Optional facility                           | `NUMKONG_WITH_[<OS>_]<FACILITY>` |                               |
+| Permission for a liberty                    | `NUMKONG_ALLOW_<LIBERTY>`        | `NUMKONG_ALLOW_ISA_REDIRECT`  |
+| Architecture or GPU runtime                 | `NUMKONG_ARCH_<ARCH>_`           | `NUMKONG_ARCH_X8664_`         |
+| Operating-system fact                       | `NUMKONG_OS_<OS>_`               | `NUMKONG_OS_LINUX_`           |
+| Toolchain fact                              | `NUMKONG_HAS_<FEATURE>_`         |                               |
 
 Architectures are spelled as one token each, `X8664`, `X8632`, `ARM64`, `RISCV64`, `PPC64`, `LOONGARCH64`, `S390X` and `WASM`, and GPU architectures `CUDA` and `ROCM`.
 A GPU architecture holds beside the host's architecture in both compiler passes, so it never follows a CPU architecture in an `#elif` chain.

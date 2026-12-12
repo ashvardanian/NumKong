@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "ffb989aa6f512a828fae90806e0c7990cfeb3e1eaa05097c273f59420cf9bdbe",
+    shared_sha256 = "b23b303a32223c54ba5581b2176886a5a52fbed37f68bfd8bdeb9631a6e9402b",
     project_name = "NumKong",
     project_namespace = "ashvardanian::numkong",
     project_include_prefix = "numkong",
@@ -463,6 +463,30 @@ example(accepts = "kernels_call_no_public_kernels", path = "include/numkong/prob
 """))
 
 RUNTIME_DTYPE = r"(^|[^A-Za-z0-9_])nk_dtype_t\s+(const\s+)?[A-Za-z_][A-Za-z0-9_]*\s*[,)]"
+
+def _isa_kernels_avoid_copy_bytes(c):
+    if _capability(c) == "serial":
+        return []
+    calls = ["+" + text for number, text in _hit_texts(c, "copy", "added").items() if not c.has("comment", number)]
+    if not calls:
+        return []
+    return [c.deny(calls, "%s moves bytes with nk_copy_bytes_ in an ISA kernel;\n" % c.path() +
+                          "            ISA kernels use their own masked or partial loads and stores, as the nk_partial_load_* and nk_partial_store_* helpers do:")]
+
+check("isa_kernels_avoid_copy_bytes", _isa_kernels_avoid_copy_bytes, paths = ["include/numkong/*/*.h", "include/numkong/*/*.cuh", "include/numkong/*/*.metal"],
+      view = "raw", unless = ["comment"], patterns = {"copy": r"\bnk_copy_bytes_\s*\(", "comment": r"^\s*(\*|/\*|//)"})
+example(rejects = "isa_kernels_avoid_copy_bytes", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE void nk_probe_load_haswell_(nk_f32_t const *from, nk_size_t count, nk_b256_vec_t *tail) {
+    nk_copy_bytes_(tail, from, count * sizeof(nk_f32_t));
+}
+"""))
+example(accepts = "isa_kernels_avoid_copy_bytes", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE void nk_probe_load_haswell_(nk_f32_t const *from, nk_size_t count, nk_b256_vec_t *tail) {
+    nk_partial_load_b32x8_haswell_(from, count, tail);
+}
+"""))
+example(accepts = "isa_kernels_avoid_copy_bytes", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE void nk_probe_load_serial_(nk_f32_t const *from, nk_size_t count, nk_f32_t *to) {
+    nk_copy_bytes_(to, from, count * sizeof(nk_f32_t));
+}
+"""))
 
 def _runtime_dtype_signatures(lines, c):
     """Lists `[name, report]` per signature carrying a runtime `nk_dtype_t` parameter."""

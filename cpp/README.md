@@ -3,6 +3,7 @@
 The C++ SDK is a thin, typed layer over the C ABI of [`c/numkong/`](../c/README.md): every verb forwards to the dispatch point of a C kernel, which runs the best capability a mask allows, over the owning containers and views of `numkong::types`, without hiding the dispatch model or the mixed-precision policy.
 Results take each input's own type alias, and the wider references that check the kernels live in [`test/`](../test/README.md), never here.
 It stays allocator-aware and close enough to inline through, in two layers.
+
 The containers live in `include/numkong/`: `types.hpp`, `memory.hpp`, `vector.hpp`, `tensor.hpp`, `matrix.hpp` and `packed.hpp` hold the vocabulary of scalars, allocators, vectors, tensors and packed owners, need only the C headers, and link nothing.
 The verbs live in `cpp/numkong/` and link the library: `devices.hpp`, `scalar.hpp`, `cast.hpp` and `random.hpp`, and one header per kernel family wrapping its C header.
 `numkong/numkong.hpp` includes them all except `numkong/attention.hpp`, and everything lives in `ashvardanian::numkong`.
@@ -109,10 +110,10 @@ That covers converting a narrow float to or from `float`, comparing and ordering
 
 namespace nk = ashvardanian::numkong;
 
-nk::f16_t half = nk::cast<nk::f32_t, nk::f16_t>(1.5f);    // was nk::f16_t(1.5f)
-float wide = nk::to_f32(half);                             // was float(half)
-int sign = nk::order(half, nk::f16_t::zero());             // was half > nk::f16_t::zero()
-nk::f32_t root = nk::sqrt(nk::f32_t {2.0f});               // was nk::f32_t {2.0f}.sqrt()
+nk::f16_t half = nk::cast<nk::f32_t, nk::f16_t>(1.5f);                 // was nk::f16_t(1.5f)
+float wide = nk::to_f32(half);                                         // was float(half)
+int sign = nk::order(half, nk::f16_t::zero());                         // was half > nk::f16_t::zero()
+nk::f32_t root = nk::sqrt(nk::f32_t {2.0f});                           // was nk::f32_t {2.0f}.sqrt()
 nk::i8_t clamped = nk::saturating_add(nk::i8_t {100}, nk::i8_t {100}); // 127
 auto [narrow, status] = nk::cast<nk::f32_t, nk::e4m3_t>(wide, nk::default_capabilities(), nullptr);
 ```
@@ -177,7 +178,7 @@ You can also use a more traditional syntax with member functions, also leveragin
 Similar to NumPy, but statically typed:
 
 ```cpp
-tensor_view<f32_t> second_column = t[all, 1, slice]; // strided column view → {2, 5, 8}
+tensor_view<f32_t> second_column = t[all, 1, slice];             // strided column view → {2, 5, 8}
 auto [minimum_index, argmin_status] = nk::argmin(second_column); // index of the minimum in the second column
 ```
 

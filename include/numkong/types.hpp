@@ -6293,7 +6293,7 @@ struct dimension_copy_<value_type_> {
     using type = std::conditional_t<value_type_::bits_per_dimension() == 1, bool, typename value_type_::component_t>;
 };
 
-/** One dimension of a value read by copy, the immutable twin of @ref dimension_ref: what its
+/** One dimension of a value read by copy, the immutable twin of @c dimension_ref: what its
  *  @c dimension_proxy reads, a bit as @c bool and a nibble as its component. A block-scaled type
  *  names itself, as its containers hold planar rows that no element access addresses. */
 template <typename value_type_>

@@ -3,6 +3,7 @@
 NumKong's Rust crate keeps most of the native kernel surface while expressing it in Rust-native terms.
 Rust is a natural fit for NumKong when you want static typing, explicit ownership, and strong container APIs without giving up mixed precision.
 Traits cover scalar metric families.
+
 `Tensor`, `Vector`, and packed matrix types cover the higher-level workflows.
 Custom allocators, low-precision storage wrappers, and explicit row-contiguity checks stay visible instead of being hidden behind a dynamic runtime.
 The crate makes the storage policy and result promotion visible.
@@ -46,13 +47,13 @@ The `parallel` feature is the intended native orchestration layer.
 
 | Feature                      | NumKong                         | [nalgebra][nalgebra]           | [ndarray][ndarray]                |
 | :--------------------------- | :------------------------------ | :----------------------------- | :-------------------------------- |
-| Operation families           | beyond linear algebra¹          | linear algebra, decompositions | n-dimensional arithmetic          |
-| Precision                    | sub-byte to Float64²            | Float32 and Float64 only³      | Float32 and Float64 only³         |
-| Runtime SIMD dispatch        | per call⁴                       | none                           | none                              |
+| Operation families           | beyond linear algebra ¹         | linear algebra, decompositions | n-dimensional arithmetic          |
+| Precision                    | sub-byte to Float64 ²           | Float32 and Float64 only ³     | Float32 and Float64 only ³        |
+| Runtime SIMD dispatch        | per call ⁴                      | none                           | none                              |
 | Packed matrix, GEMM-like     | pack once, reuse across batches | matmul, no packing             | `dot`, no packing                 |
-| Symmetric kernels, SYRK-like | skips duplicate pairs⁵          | no duplicate-pair skipping     | no duplicate-pair skipping        |
-| Memory model                 | caller-owned⁶                   | heap matrices, custom storage  | heap arrays, no custom allocators |
-| Host-side parallelism        | reusable `ThreadPool`⁷          | Rayon, optionally              | Rayon, optionally                 |
+| Symmetric kernels, SYRK-like | skips duplicate pairs ⁵         | no duplicate-pair skipping     | no duplicate-pair skipping        |
+| Memory model                 | caller-owned ⁶                  | heap matrices, custom storage  | heap arrays, no custom allocators |
+| Host-side parallelism        | reusable `ThreadPool` ⁷         | Rayon, optionally              | Rayon, optionally                 |
 
 > ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, reductions, casts and trigonometry.
 > ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.

@@ -200,30 +200,32 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_trig_cos_f16_serial`       |    0.0732 gb/s, 11.8 ulp |    0.0734 gb/s, 11.8 ulp |    0.0731 gb/s, 11.8 ulp |
 | `nk_trig_atan_f16_serial`      |     0.0832 gb/s, 6.5 ulp |     0.0824 gb/s, 6.5 ulp |     0.0823 gb/s, 6.5 ulp |
 
-### Apple M4
+### Apple M5
 
 #### Native
 
 | Kernel                    |                      256 |                     1024 |                     4096 |
 | :------------------------ | -----------------------: | -----------------------: | -----------------------: |
 | __f64__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_trig_sin_f64_serial`  |      0.584 gb/s, 0.2 ulp |      0.590 gb/s, 0.2 ulp |      0.595 gb/s, 0.2 ulp |
-| `nk_trig_cos_f64_serial`  |      0.578 gb/s, 0.3 ulp |      0.589 gb/s, 0.3 ulp |      0.576 gb/s, 0.3 ulp |
-| `nk_trig_atan_f64_serial` |      0.142 gb/s, 0.3 ulp |      0.143 gb/s, 0.3 ulp |      0.142 gb/s, 0.3 ulp |
-| `nk_trig_sin_f64_neon`    |       5.53 gb/s, 0.2 ulp |       5.36 gb/s, 0.2 ulp |       5.42 gb/s, 0.2 ulp |
-| `nk_trig_cos_f64_neon`    |       4.80 gb/s, 0.3 ulp |       4.99 gb/s, 0.3 ulp |       5.00 gb/s, 0.3 ulp |
-| `nk_trig_atan_f64_neon`   |       3.29 gb/s, 0.3 ulp |       3.26 gb/s, 0.3 ulp |       3.26 gb/s, 0.3 ulp |
+| `nk_trig_sin_f64_serial`  |      0.561 gb/s, 0.2 ulp |      0.559 gb/s, 0.2 ulp |      0.555 gb/s, 0.2 ulp |
+| `nk_trig_cos_f64_serial`  |      0.561 gb/s, 0.3 ulp |      0.559 gb/s, 0.3 ulp |      0.556 gb/s, 0.3 ulp |
+| `nk_trig_atan_f64_serial` |      0.137 gb/s, 0.3 ulp |      0.137 gb/s, 0.3 ulp |      0.137 gb/s, 0.3 ulp |
+| `nk_trig_sin_f64_neon`    |       10.2 gb/s, 0.2 ulp |       10.2 gb/s, 0.2 ulp |       9.98 gb/s, 0.2 ulp |
+| `nk_trig_cos_f64_neon`    |       9.52 gb/s, 0.3 ulp |       9.49 gb/s, 0.3 ulp |       9.29 gb/s, 0.3 ulp |
+| `nk_trig_atan_f64_neon`   |       6.34 gb/s, 0.3 ulp |       6.38 gb/s, 0.3 ulp |       6.22 gb/s, 0.3 ulp |
 | __f32__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_trig_sin_f32_serial`  |       7.39 gb/s, 4.9 ulp |       7.39 gb/s, 4.9 ulp |       6.73 gb/s, 4.9 ulp |
-| `nk_trig_cos_f32_serial`  |        6.76 gb/s, 14 ulp |        5.97 gb/s, 14 ulp |        6.07 gb/s, 14 ulp |
-| `nk_trig_atan_f32_serial` |      0.119 gb/s, 0.4 ulp |      0.120 gb/s, 0.4 ulp |      0.117 gb/s, 0.4 ulp |
-| `nk_trig_sin_f32_neon`    |       9.08 gb/s, 4.9 ulp |       8.79 gb/s, 4.9 ulp |       7.57 gb/s, 4.9 ulp |
-| `nk_trig_cos_f32_neon`    |        8.08 gb/s, 18 ulp |        7.24 gb/s, 18 ulp |        7.30 gb/s, 18 ulp |
-| `nk_trig_atan_f32_neon`   |       5.19 gb/s, 0.4 ulp |       4.66 gb/s, 0.4 ulp |       4.75 gb/s, 0.4 ulp |
+| `nk_trig_sin_f32_serial`  |       3.20 gb/s, 4.9 ulp |       3.21 gb/s, 4.9 ulp |       3.19 gb/s, 4.9 ulp |
+| `nk_trig_cos_f32_serial`  |        3.21 gb/s, 14 ulp |        3.21 gb/s, 14 ulp |        3.20 gb/s, 14 ulp |
+| `nk_trig_atan_f32_serial` |       2.81 gb/s, 0.4 ulp |       2.82 gb/s, 0.4 ulp |       2.80 gb/s, 0.4 ulp |
+| `nk_trig_sin_f32_neon`    |       15.7 gb/s, 4.9 ulp |       15.6 gb/s, 4.9 ulp |       15.4 gb/s, 4.9 ulp |
+| `nk_trig_cos_f32_neon`    |        13.9 gb/s, 18 ulp |        13.9 gb/s, 18 ulp |        13.8 gb/s, 18 ulp |
+| `nk_trig_atan_f32_neon`   |       9.96 gb/s, 0.4 ulp |       9.96 gb/s, 0.4 ulp |       9.93 gb/s, 0.4 ulp |
 | __f16__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_trig_sin_f16_serial`  |       3.41 gb/s, 1.3 ulp |       3.46 gb/s, 1.3 ulp |       3.15 gb/s, 1.3 ulp |
-| `nk_trig_cos_f16_serial`  |        3.05 gb/s, 12 ulp |        3.06 gb/s, 12 ulp |        2.93 gb/s, 12 ulp |
-| `nk_trig_atan_f16_serial` |     0.0595 gb/s, 6.5 ulp |     0.0583 gb/s, 6.5 ulp |     0.0584 gb/s, 6.5 ulp |
+| `nk_trig_sin_f16_serial`  |      0.222 gb/s, 1.3 ulp |      0.204 gb/s, 1.3 ulp |      0.202 gb/s, 1.3 ulp |
+| `nk_trig_cos_f16_serial`  |       0.203 gb/s, 12 ulp |       0.199 gb/s, 12 ulp |       0.199 gb/s, 12 ulp |
+| `nk_trig_atan_f16_serial` |      0.204 gb/s, 6.5 ulp |      0.200 gb/s, 6.5 ulp |      0.199 gb/s, 6.5 ulp |
+
+> December 11, 2026
 
 #### WASM
 
@@ -232,16 +234,18 @@ Measured with Wasmtime v43 (Cranelift backend).
 | Kernel                         |                      256 |                     1024 |                     4096 |
 | :----------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f64__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_trig_sin_f64_serial`       |      0.718 gb/s, 0.2 ulp |      0.683 gb/s, 0.2 ulp |      0.743 gb/s, 0.2 ulp |
-| `nk_trig_sin_f64_v128relaxed`  |       8.06 gb/s, 0.2 ulp |       7.82 gb/s, 0.2 ulp |       8.80 gb/s, 0.2 ulp |
-| `nk_trig_cos_f64_serial`       |      0.695 gb/s, 0.3 ulp |      0.655 gb/s, 0.3 ulp |      0.685 gb/s, 0.3 ulp |
-| `nk_trig_cos_f64_v128relaxed`  |       8.45 gb/s, 0.3 ulp |       8.20 gb/s, 0.3 ulp |       8.92 gb/s, 0.3 ulp |
-| `nk_trig_atan_f64_serial`      |      0.230 gb/s, 0.3 ulp |      0.218 gb/s, 0.3 ulp |      0.216 gb/s, 0.3 ulp |
-| `nk_trig_atan_f64_v128relaxed` |       5.13 gb/s, 0.3 ulp |       4.85 gb/s, 0.3 ulp |       5.55 gb/s, 0.3 ulp |
+| `nk_trig_sin_f64_serial`       |      0.985 gb/s, 0.2 ulp |      0.989 gb/s, 0.2 ulp |      0.984 gb/s, 0.2 ulp |
+| `nk_trig_sin_f64_v128relaxed`  |       9.43 gb/s, 0.2 ulp |       9.46 gb/s, 0.2 ulp |       9.49 gb/s, 0.2 ulp |
+| `nk_trig_cos_f64_serial`       |      0.957 gb/s, 0.3 ulp |      0.958 gb/s, 0.3 ulp |      0.957 gb/s, 0.3 ulp |
+| `nk_trig_cos_f64_v128relaxed`  |       9.65 gb/s, 0.3 ulp |       9.67 gb/s, 0.3 ulp |       9.72 gb/s, 0.3 ulp |
+| `nk_trig_atan_f64_serial`      |      0.267 gb/s, 0.3 ulp |      0.267 gb/s, 0.3 ulp |      0.266 gb/s, 0.3 ulp |
+| `nk_trig_atan_f64_v128relaxed` |       6.45 gb/s, 0.3 ulp |       6.48 gb/s, 0.3 ulp |       6.50 gb/s, 0.3 ulp |
 | __f32__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_trig_sin_f32_serial`       |       9.26 gb/s, 4.9 ulp |       8.79 gb/s, 4.9 ulp |       9.50 gb/s, 4.9 ulp |
-| `nk_trig_sin_f32_v128relaxed`  |        16.6 gb/s, 20 ulp |        16.3 gb/s, 20 ulp |        16.7 gb/s, 20 ulp |
-| `nk_trig_cos_f32_serial`       |        8.50 gb/s, 14 ulp |        8.34 gb/s, 14 ulp |        8.89 gb/s, 14 ulp |
-| `nk_trig_cos_f32_v128relaxed`  |        15.6 gb/s, 21 ulp |        13.7 gb/s, 21 ulp |        15.7 gb/s, 21 ulp |
-| `nk_trig_atan_f32_serial`      |      0.178 gb/s, 0.4 ulp |      0.172 gb/s, 0.4 ulp |      0.185 gb/s, 0.4 ulp |
-| `nk_trig_atan_f32_v128relaxed` |       10.4 gb/s, 0.4 ulp |       9.97 gb/s, 0.4 ulp |       10.8 gb/s, 0.4 ulp |
+| `nk_trig_sin_f32_serial`       |       12.2 gb/s, 4.9 ulp |       12.0 gb/s, 4.9 ulp |       12.0 gb/s, 4.9 ulp |
+| `nk_trig_sin_f32_v128relaxed`  |        14.7 gb/s, 20 ulp |        14.6 gb/s, 20 ulp |        14.6 gb/s, 20 ulp |
+| `nk_trig_cos_f32_serial`       |        11.6 gb/s, 14 ulp |        11.5 gb/s, 14 ulp |        11.4 gb/s, 14 ulp |
+| `nk_trig_cos_f32_v128relaxed`  |        13.9 gb/s, 21 ulp |        13.8 gb/s, 21 ulp |        13.8 gb/s, 21 ulp |
+| `nk_trig_atan_f32_serial`      |      0.127 gb/s, 0.4 ulp |      0.127 gb/s, 0.4 ulp |      0.127 gb/s, 0.4 ulp |
+| `nk_trig_atan_f32_v128relaxed` |       11.8 gb/s, 0.4 ulp |       11.7 gb/s, 0.4 ulp |       11.7 gb/s, 0.4 ulp |
+
+> December 11, 2026

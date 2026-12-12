@@ -159,24 +159,26 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_maxsim_packed_f16_serial`       |               4.04 gso/s |               3.97 gso/s |               1.77 gso/s |
 | `nk_maxsim_packed_f16_v128relaxed`  |               15.7 gso/s |               9.18 gso/s |               2.13 gso/s |
 
-### Apple M4
+### Apple M5
 
 #### Native
 
 | Kernel                           |                     256³ |                    1024³ |                    4096³ |
 | :------------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f32__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_f32_serial`    |      124 gso/s, 166K ulp |      136 gso/s, 104K ulp |     130 gso/s, 55.1K ulp |
-| `nk_maxsim_packed_f32_neonsdot`  |      170 gso/s, 167K ulp |      240 gso/s, 104K ulp |     167 gso/s, 55.1K ulp |
-| `nk_maxsim_packed_f32_sme`       |      291 gso/s, 200K ulp |   1,800 gso/s, 64.6K ulp |           ? gso/s, ? ulp |
+| `nk_maxsim_packed_f32_serial`    |     13.5 gso/s, 166K ulp |     13.9 gso/s, 104K ulp |    13.3 gso/s, 55.1K ulp |
+| `nk_maxsim_packed_f32_neonsdot`  |      176 gso/s, 167K ulp |      241 gso/s, 104K ulp |     210 gso/s, 55.1K ulp |
+| `nk_maxsim_packed_f32_sme`       |     72.4 gso/s, 200K ulp |     278 gso/s, 64.6K ulp |         373 gso/s, ? ulp |
 | __bf16__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_bf16_serial`   |      135 gso/s, 167K ulp |      139 gso/s, 105K ulp |     132 gso/s, 54.8K ulp |
-| `nk_maxsim_packed_bf16_neonsdot` |      192 gso/s, 167K ulp |      257 gso/s, 105K ulp |     161 gso/s, 54.8K ulp |
-| `nk_maxsim_packed_bf16_sme`      |     580 gso/s, 16.1K ulp |     1,620 gso/s, 735 ulp |           ? gso/s, ? ulp |
+| `nk_maxsim_packed_bf16_serial`   |     13.4 gso/s, 167K ulp |     13.7 gso/s, 105K ulp |    13.0 gso/s, 54.8K ulp |
+| `nk_maxsim_packed_bf16_neonsdot` |      194 gso/s, 167K ulp |      294 gso/s, 105K ulp |     279 gso/s, 54.8K ulp |
+| `nk_maxsim_packed_bf16_sme`      |   1,289 gso/s, 16.1K ulp |     1,947 gso/s, 735 ulp |       1,796 gso/s, ? ulp |
 | __f16__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_f16_serial`    |      136 gso/s, 169K ulp |      140 gso/s, 104K ulp |     134 gso/s, 55.1K ulp |
-| `nk_maxsim_packed_f16_neonsdot`  |      193 gso/s, 166K ulp |      255 gso/s, 104K ulp |     172 gso/s, 55.1K ulp |
-| `nk_maxsim_packed_f16_sme`       |     573 gso/s, 16.0K ulp |     1,620 gso/s, 725 ulp |           ? gso/s, ? ulp |
+| `nk_maxsim_packed_f16_serial`    |     13.2 gso/s, 169K ulp |     13.7 gso/s, 104K ulp |    13.0 gso/s, 55.1K ulp |
+| `nk_maxsim_packed_f16_neonsdot`  |      195 gso/s, 166K ulp |      294 gso/s, 104K ulp |     277 gso/s, 55.1K ulp |
+| `nk_maxsim_packed_f16_sme`       |   1,288 gso/s, 16.0K ulp |     1,946 gso/s, 725 ulp |       1,795 gso/s, ? ulp |
+
+> December 11, 2026
 
 #### WASM
 
@@ -185,11 +187,13 @@ Measured with Wasmtime v43 (Cranelift backend).
 | Kernel                              |                     256³ |                    1024³ |                    4096³ |
 | :---------------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f32__                             | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_f32_serial`       |    33.7 gso/s, 46.8K ulp |    35.0 gso/s, 46.8K ulp |    35.8 gso/s, 46.8K ulp |
-| `nk_maxsim_packed_f32_v128relaxed`  |    88.5 gso/s, 46.0K ulp |    98.1 gso/s, 46.0K ulp |    82.7 gso/s, 46.0K ulp |
+| `nk_maxsim_packed_f32_serial`       |    28.8 gso/s, 46.8K ulp |    30.5 gso/s, 46.8K ulp |    29.2 gso/s, 46.8K ulp |
+| `nk_maxsim_packed_f32_v128relaxed`  |    38.4 gso/s, 46.0K ulp |    44.4 gso/s, 46.0K ulp |    28.1 gso/s, 46.0K ulp |
 | __bf16__                            | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_bf16_serial`      |    34.4 gso/s, 49.2K ulp |    35.1 gso/s, 49.2K ulp |    35.7 gso/s, 49.2K ulp |
-| `nk_maxsim_packed_bf16_v128relaxed` |    92.3 gso/s, 49.4K ulp |     100 gso/s, 49.4K ulp |    83.2 gso/s, 49.4K ulp |
+| `nk_maxsim_packed_bf16_serial`      |    29.1 gso/s, 49.2K ulp |    30.7 gso/s, 49.2K ulp |    29.0 gso/s, 49.2K ulp |
+| `nk_maxsim_packed_bf16_v128relaxed` |    55.9 gso/s, 49.4K ulp |    61.1 gso/s, 49.4K ulp |    42.0 gso/s, 49.4K ulp |
 | __f16__                             | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_maxsim_packed_f16_serial`       |    33.8 gso/s, 49.5K ulp |    35.0 gso/s, 49.5K ulp |    35.7 gso/s, 49.5K ulp |
-| `nk_maxsim_packed_f16_v128relaxed`  |    87.0 gso/s, 49.3K ulp |    95.8 gso/s, 49.3K ulp |    82.3 gso/s, 49.3K ulp |
+| `nk_maxsim_packed_f16_serial`       |    25.7 gso/s, 49.5K ulp |    27.1 gso/s, 49.5K ulp |    24.4 gso/s, 49.5K ulp |
+| `nk_maxsim_packed_f16_v128relaxed`  |    44.9 gso/s, 49.3K ulp |    47.1 gso/s, 49.3K ulp |    29.2 gso/s, 49.3K ulp |
+
+> December 11, 2026

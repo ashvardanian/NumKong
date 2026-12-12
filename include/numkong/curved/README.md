@@ -164,41 +164,43 @@ Measured with wasmtime 49.0.2, Cranelift.
 | `nk_bilinear_f16_serial`     |      0.800 gso/s, 74 ulp |      0.760 gso/s, 74 ulp |      0.775 gso/s, 74 ulp |
 | `nk_mahalanobis_f16_serial`  |              0.476 gso/s |              0.554 gso/s |              0.552 gso/s |
 
-### Apple M4
+### Apple M5
 
 #### Native
 
 | Kernel                          |                     256² |                    1024² |                    4096² |
 | :------------------------------ | -----------------------: | -----------------------: | -----------------------: |
 | __f64c__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f64c_serial`       |     0.368 gso/s, 2.2 ulp |     0.371 gso/s, 2.2 ulp |     0.367 gso/s, 2.2 ulp |
+| `nk_bilinear_f64c_serial`       |     0.334 gso/s, 2.2 ulp |     0.333 gso/s, 2.2 ulp |     0.334 gso/s, 2.2 ulp |
 | __f32c__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f32c_serial`       |        2.33 gso/s, 0 ulp |        2.27 gso/s, 0 ulp |        2.28 gso/s, 0 ulp |
-| `nk_bilinear_f32c_neon`         |        2.11 gso/s, 0 ulp |        1.89 gso/s, 0 ulp |        1.85 gso/s, 0 ulp |
+| `nk_bilinear_f32c_serial`       |        3.44 gso/s, 0 ulp |        3.13 gso/s, 0 ulp |        3.01 gso/s, 0 ulp |
+| `nk_bilinear_f32c_neon`         |        5.16 gso/s, 0 ulp |        4.67 gso/s, 0 ulp |        4.62 gso/s, 0 ulp |
 | __bf16c__                       | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_bf16c_serial`      |     2.83 gso/s, 33.0 ulp |     2.54 gso/s, 34.5 ulp |     2.49 gso/s, 34.5 ulp |
-| `nk_bilinear_bf16c_neonbfdot`   |     5.05 gso/s, 17.0 ulp |     4.20 gso/s, 17.0 ulp |     4.04 gso/s, 17.0 ulp |
+| `nk_bilinear_bf16c_serial`      |     3.19 gso/s, 33.0 ulp |     3.18 gso/s, 34.5 ulp |     3.16 gso/s, 34.5 ulp |
+| `nk_bilinear_bf16c_neonbfdot`   |     7.88 gso/s, 17.0 ulp |     5.59 gso/s, 17.0 ulp |     5.25 gso/s, 17.0 ulp |
 | __f16c__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f16c_serial`       |     2.81 gso/s, 51.8 ulp |     2.54 gso/s, 51.8 ulp |     2.48 gso/s, 51.8 ulp |
-| `nk_bilinear_f16c_neon`         |     5.00 gso/s, 17.3 ulp |     4.16 gso/s, 17.3 ulp |     4.00 gso/s, 16.4 ulp |
+| `nk_bilinear_f16c_serial`       |     1.03 gso/s, 51.8 ulp |     1.03 gso/s, 51.8 ulp |     1.03 gso/s, 51.8 ulp |
+| `nk_bilinear_f16c_neon`         |     8.29 gso/s, 17.3 ulp |     5.75 gso/s, 17.3 ulp |     5.42 gso/s, 16.4 ulp |
 | __f64__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f64_serial`        |     0.717 gso/s, 0.4 ulp |     0.711 gso/s, 0.4 ulp |     0.721 gso/s, 0.4 ulp |
-| `nk_mahalanobis_f64_serial`     |     0.664 gso/s, 0.5 ulp |     0.667 gso/s, 0.5 ulp |     0.672 gso/s, 0.5 ulp |
+| `nk_bilinear_f64_serial`        |      1.15 gso/s, 0.4 ulp |      1.15 gso/s, 0.4 ulp |      1.15 gso/s, 0.4 ulp |
+| `nk_mahalanobis_f64_serial`     |      1.12 gso/s, 0.5 ulp |      1.11 gso/s, 0.5 ulp |      1.11 gso/s, 0.5 ulp |
 | __f32__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f32_serial`        |        3.92 gso/s, 0 ulp |        3.05 gso/s, 0 ulp |        2.87 gso/s, 0 ulp |
-| `nk_mahalanobis_f32_serial`     |        3.42 gso/s, 0 ulp |        2.88 gso/s, 0 ulp |        2.74 gso/s, 0 ulp |
-| `nk_bilinear_f32_neon`          |        4.90 gso/s, 0 ulp |        3.82 gso/s, 0 ulp |        3.49 gso/s, 0 ulp |
-| `nk_mahalanobis_f32_neon`       |        4.68 gso/s, 0 ulp |        3.71 gso/s, 0 ulp |        3.48 gso/s, 0 ulp |
+| `nk_bilinear_f32_serial`        |        4.05 gso/s, 0 ulp |        2.84 gso/s, 0 ulp |        2.64 gso/s, 0 ulp |
+| `nk_mahalanobis_f32_serial`     |        3.79 gso/s, 0 ulp |        2.58 gso/s, 0 ulp |        2.39 gso/s, 0 ulp |
+| `nk_bilinear_f32_neon`          |        14.7 gso/s, 0 ulp |        10.4 gso/s, 0 ulp |        9.58 gso/s, 0 ulp |
+| `nk_mahalanobis_f32_neon`       |        12.3 gso/s, 0 ulp |        9.86 gso/s, 0 ulp |        9.33 gso/s, 0 ulp |
 | __bf16__                        | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_bf16_serial`       |     4.17 gso/s, 20.7 ulp |     3.19 gso/s, 21.2 ulp |     2.94 gso/s, 20.7 ulp |
-| `nk_mahalanobis_bf16_serial`    |      3.86 gso/s, 2.1 ulp |      2.98 gso/s, 2.2 ulp |      2.79 gso/s, 2.1 ulp |
-| `nk_bilinear_bf16_neonbfdot`    |     28.0 gso/s, 28.0 ulp |     23.5 gso/s, 41.2 ulp |     20.4 gso/s, 41.1 ulp |
-| `nk_mahalanobis_bf16_neonbfdot` |      9.14 gso/s, 2.2 ulp |      7.93 gso/s, 2.2 ulp |      7.43 gso/s, 2.2 ulp |
+| `nk_bilinear_bf16_serial`       |     4.08 gso/s, 20.7 ulp |     2.89 gso/s, 21.2 ulp |     2.68 gso/s, 20.7 ulp |
+| `nk_mahalanobis_bf16_serial`    |      3.31 gso/s, 2.1 ulp |      2.65 gso/s, 2.2 ulp |      2.52 gso/s, 2.1 ulp |
+| `nk_bilinear_bf16_neonbfdot`    |     49.9 gso/s, 28.0 ulp |     36.7 gso/s, 41.2 ulp |     27.9 gso/s, 41.1 ulp |
+| `nk_mahalanobis_bf16_neonbfdot` |      15.4 gso/s, 2.2 ulp |      11.4 gso/s, 2.2 ulp |      10.0 gso/s, 2.2 ulp |
 | __f16__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f16_serial`        |           ? gso/s, ? ulp |           ? gso/s, ? ulp |           ? gso/s, ? ulp |
-| `nk_mahalanobis_f16_serial`     |           ? gso/s, ? ulp |           ? gso/s, ? ulp |           ? gso/s, ? ulp |
-| `nk_bilinear_f16_neon`          |           ? gso/s, ? ulp |           ? gso/s, ? ulp |           ? gso/s, ? ulp |
-| `nk_mahalanobis_f16_neon`       |           ? gso/s, ? ulp |           ? gso/s, ? ulp |           ? gso/s, ? ulp |
+| `nk_bilinear_f16_serial`        |        2.26 gso/s, ? ulp |        2.33 gso/s, ? ulp |        2.35 gso/s, ? ulp |
+| `nk_mahalanobis_f16_serial`     |        1.05 gso/s, ? ulp |        1.04 gso/s, ? ulp |        1.06 gso/s, ? ulp |
+| `nk_bilinear_f16_neon`          |        35.4 gso/s, ? ulp |        25.4 gso/s, ? ulp |        19.8 gso/s, ? ulp |
+| `nk_mahalanobis_f16_neon`       |        26.5 gso/s, ? ulp |        21.9 gso/s, ? ulp |        19.3 gso/s, ? ulp |
+
+> December 11, 2026
 
 #### WASM
 
@@ -207,18 +209,20 @@ Measured with Wasmtime v43 (Cranelift backend).
 | Kernel                     |                     256² |                    1024² |                    4096² |
 | :------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __f64c__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f64c_serial`  |       0.445 gso/s, ? ulp |       0.445 gso/s, ? ulp |       0.445 gso/s, ? ulp |
+| `nk_bilinear_f64c_serial`  |       0.293 gso/s, ? ulp |       0.292 gso/s, ? ulp |       0.292 gso/s, ? ulp |
 | __f32c__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f32c_serial`  |        2.83 gso/s, ? ulp |        2.83 gso/s, ? ulp |        2.84 gso/s, ? ulp |
+| `nk_bilinear_f32c_serial`  |        2.90 gso/s, ? ulp |        2.89 gso/s, ? ulp |        2.89 gso/s, ? ulp |
 | __bf16c__                  | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_bf16c_serial` |        3.05 gso/s, ? ulp |        3.02 gso/s, ? ulp |        3.03 gso/s, ? ulp |
+| `nk_bilinear_bf16c_serial` |        3.14 gso/s, ? ulp |        3.14 gso/s, ? ulp |        3.11 gso/s, ? ulp |
 | __f16c__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f16c_serial`  |       0.984 gso/s, ? ulp |       0.992 gso/s, ? ulp |       0.995 gso/s, ? ulp |
+| `nk_bilinear_f16c_serial`  |        1.01 gso/s, ? ulp |        1.01 gso/s, ? ulp |        1.02 gso/s, ? ulp |
 | __f64__                    | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f64_serial`   |       0.998 gso/s, ? ulp |       0.999 gso/s, ? ulp |       0.999 gso/s, ? ulp |
+| `nk_bilinear_f64_serial`   |        1.03 gso/s, ? ulp |        1.03 gso/s, ? ulp |        1.02 gso/s, ? ulp |
 | __f32__                    | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f32_serial`   |        5.00 gso/s, ? ulp |        3.73 gso/s, ? ulp |        3.49 gso/s, ? ulp |
+| `nk_bilinear_f32_serial`   |        5.36 gso/s, ? ulp |        4.02 gso/s, ? ulp |        3.77 gso/s, ? ulp |
 | __bf16__                   | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_bf16_serial`  |        4.84 gso/s, ? ulp |        3.83 gso/s, ? ulp |        3.60 gso/s, ? ulp |
+| `nk_bilinear_bf16_serial`  |        5.13 gso/s, ? ulp |        4.10 gso/s, ? ulp |        3.89 gso/s, ? ulp |
 | __f16__                    | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_bilinear_f16_serial`   |        1.90 gso/s, ? ulp |        1.75 gso/s, ? ulp |        1.93 gso/s, ? ulp |
+| `nk_bilinear_f16_serial`   |        1.91 gso/s, ? ulp |        1.91 gso/s, ? ulp |        1.80 gso/s, ? ulp |
+
+> December 11, 2026

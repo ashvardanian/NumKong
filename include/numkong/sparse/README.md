@@ -3,6 +3,7 @@
 NumKong implements set intersection and weighted dot products for sparse vectors stored as sorted arrays of unique indices with optional associated weights.
 Set intersection counts common elements between two sorted index arrays; sparse dot product sums the products of weights at matching indices.
 Used in inverted-index search, sparse feature matching, and graph intersection queries.
+
 The separate index/weight stream design makes these primitives composable into batched sparse operations and future sparse GEMM workloads.
 
 Set intersection:
@@ -135,22 +136,24 @@ Measured with wasmtime 49.0.2, Cranelift.
 | __bf16__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
 | `nk_sparse_dot_u16bf16_serial`   |        0.783 gb/s, 0 ulp |        0.622 gb/s, 0 ulp |        0.803 gb/s, 0 ulp |
 
-### Apple M4
+### Apple M5
 
 #### Native
 
 | Kernel                           |                       1% |                      50% |                      95% |
 | :------------------------------- | -----------------------: | -----------------------: | -----------------------: |
 | __u64__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sparse_intersect_u64_serial` |                3.48 gb/s |                3.69 gb/s |                3.88 gb/s |
-| `nk_sparse_intersect_u64_neon`   |                4.57 gb/s |                4.29 gb/s |                4.15 gb/s |
+| `nk_sparse_intersect_u64_serial` |                4.44 gb/s |                5.82 gb/s |                7.63 gb/s |
+| `nk_sparse_intersect_u64_neon`   |                2.80 gb/s |                3.23 gb/s |                3.85 gb/s |
 | __u32__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sparse_intersect_u32_serial` |                1.75 gb/s |                1.84 gb/s |                1.95 gb/s |
-| `nk_sparse_intersect_u32_neon`   |                2.62 gb/s |                2.42 gb/s |                2.29 gb/s |
+| `nk_sparse_intersect_u32_serial` |                2.24 gb/s |                2.96 gb/s |                3.85 gb/s |
+| `nk_sparse_intersect_u32_neon`   |                2.92 gb/s |                3.27 gb/s |                3.55 gb/s |
 | __u16__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sparse_intersect_u16_serial` |               0.886 gb/s |               0.927 gb/s |               0.978 gb/s |
-| `nk_sparse_intersect_u16_neon`   |                1.73 gb/s |                1.72 gb/s |                1.72 gb/s |
+| `nk_sparse_intersect_u16_serial` |                1.19 gb/s |                1.46 gb/s |                1.90 gb/s |
+| `nk_sparse_intersect_u16_neon`   |                3.18 gb/s |                3.48 gb/s |                3.55 gb/s |
 | __f32__                          | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sparse_dot_u32f32_serial`    |       3.47 gb/s, 7.1 ulp |       3.48 gb/s, 7.1 ulp |       3.53 gb/s, 7.0 ulp |
+| `nk_sparse_dot_u32f32_serial`    |       4.55 gb/s, 7.1 ulp |       4.46 gb/s, 7.1 ulp |       4.27 gb/s, 7.0 ulp |
 | __bf16__                         | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ | ░░░░░░░░░░░░░░░░░░░░░░░░ |
-| `nk_sparse_dot_u16bf16_serial`   |         1.61 gb/s, 0 ulp |         1.60 gb/s, 0 ulp |         1.60 gb/s, 0 ulp |
+| `nk_sparse_dot_u16bf16_serial`   |         2.16 gb/s, 0 ulp |         2.15 gb/s, 0 ulp |         2.04 gb/s, 0 ulp |
+
+> December 11, 2026

@@ -3,6 +3,7 @@
 NumKong implements FlashAttention-style scaled-dot-product attention __(SDPA)__ over ragged batches with a pre-packed KV-cache, as the fused core of Transformer inference on CPUs.
 Every backend shares one packing pair, `pack_size` to size the cache and `pack` to rearrange K/V into a backend-opaque layout, and one compute kernel over the same pack, `packed`, with `packed_gradients` for training.
 Each takes a half-open `[tasks_begin, tasks_end)` window over its task grid for embarrassingly parallel execution, and windows run in any order.
+
 Packing tasks are segments × key-value heads; the window starting at task 0 also writes the header and directory, which no other window reads.
 Attention tasks are query tokens × heads, task `t · head_count + h` being head `h` of query token `t`, the index of its log-sum-exp, so a window may split a segment or a head group.
 Bindings cut that grid into a few windows of equal cost per thread, a row costing the keys it sees, so a single decode token still spreads over its heads.
@@ -403,13 +404,13 @@ Cells marked `✗` are shapes the library rejects: cuDNN returns `CUDNN_STATUS_N
 | bidirectional `nk_attention_packed_i8_metal`               |   219 gflop/s |   222 gflop/s |             ⋯ |
 | bidirectional `nk_attention_packed_i8_apple10`             | 1,610 gflop/s | 1,360 gflop/s | 1,330 gflop/s |
 | __nvfp4__                                                  | ░░░░░░░░░░░░░ | ░░░░░░░░░░░░░ | ░░░░░░░░░░░░░ |
-| bidirectional `nk_attention_packed_nvfp4_serial`           |   1.5 gflop/s |             ⋯ |             ⋯ |
-| bidirectional `nk_attention_packed_nvfp4_neon`             |    41 gflop/s |    44 gflop/s |             ⋯ |
-| bidirectional `nk_attention_packed_nvfp4_neonfhm`          |    51 gflop/s |    51 gflop/s |             ⋯ |
-| bidirectional `nk_attention_packed_nvfp4_sme`              |   780 gflop/s |   803 gflop/s |   812 gflop/s |
-| bidirectional `nk_attention_packed_nvfp4_metal`            |   239 gflop/s |   233 gflop/s |             ⋯ |
-| bidirectional `nk_attention_packed_nvfp4_apple9`           | 2,010 gflop/s | 1,712 gflop/s | 1,484 gflop/s |
-| bidirectional `nk_attention_packed_nvfp4_apple10`          | 2,199 gflop/s | 1,828 gflop/s | 1,574 gflop/s |
+| bidirectional `nk_attention_packed_nvfp4_serial`           |   1.3 gflop/s |             ⋯ |             ⋯ |
+| bidirectional `nk_attention_packed_nvfp4_neon`             |    51 gflop/s |    51 gflop/s |             ⋯ |
+| bidirectional `nk_attention_packed_nvfp4_neonfhm`          |    71 gflop/s |    72 gflop/s |             ⋯ |
+| bidirectional `nk_attention_packed_nvfp4_sme`              |   698 gflop/s |   756 gflop/s |   748 gflop/s |
+| bidirectional `nk_attention_packed_nvfp4_metal`            |   191 gflop/s |   179 gflop/s |             ⋯ |
+| bidirectional `nk_attention_packed_nvfp4_apple9`           | 3,288 gflop/s | 3,616 gflop/s | 3,687 gflop/s |
+| bidirectional `nk_attention_packed_nvfp4_apple10`          | 4,066 gflop/s | 4,595 gflop/s | 4,692 gflop/s |
 | __mxfp4__                                                  | ░░░░░░░░░░░░░ | ░░░░░░░░░░░░░ | ░░░░░░░░░░░░░ |
 | bidirectional `nk_attention_packed_mxfp4_serial`           |   3.2 gflop/s |             ⋯ |             ⋯ |
 | bidirectional `nk_attention_packed_mxfp4_neon`             |    40 gflop/s |    44 gflop/s |             ⋯ |
@@ -450,3 +451,5 @@ Cells marked `✗` are shapes the library rejects: cuDNN returns `CUDNN_STATUS_N
 | bidirectional `nk_attention_packed_mxfp8e5m2_metal`        |   240 gflop/s |   238 gflop/s |             ⋯ |
 | bidirectional `nk_attention_packed_mxfp8e5m2_apple9`       | 1,979 gflop/s | 1,723 gflop/s | 1,524 gflop/s |
 | bidirectional `nk_attention_packed_mxfp8e5m2_apple10`      | 2,100 gflop/s | 1,828 gflop/s | 1,664 gflop/s |
+
+> December 11, 2026

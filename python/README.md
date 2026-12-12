@@ -3,6 +3,7 @@
 NumKong for Python is the main high-level SDK in the project.
 It targets the gap between `numpy` and low-level native kernels: you keep buffer-protocol interoperability and shape-aware outputs, but you stop giving up mixed precision, widened accumulators, packed reuse, and backend-specific optimizations every time you leave `float64`.
 It combines NumPy-friendly buffers with native mixed-precision kernels, zero-copy tensor views, packed and symmetric matrix operations, sparse helpers, many-to-many shape distances, and MaxSim.
+
 The API feels NumPy-shaped with familiar scalar, batched, and all-pairs entrypoints, while `Tensor` keeps shape, dtype, and strides visible through a memoryview-backed container.
 Low-precision dtypes (BFloat16, Float8, Float6, packed bits) flow through the same API, and dense, packed, and symmetric kernels release the GIL around native work.
 
@@ -10,12 +11,12 @@ Low-precision dtypes (BFloat16, Float8, Float6, packed bits) flow through the sa
 
 | Feature                         | NumKong                               | [NumPy][numpy]/[SciPy][scipy]      | [PyTorch][pytorch]                               |
 | :------------------------------ | :------------------------------------ | :--------------------------------- | :----------------------------------------------- |
-| Operation families              | beyond linear algebra¹                | dots, distances and more²          | dots, distances, elementwise, reductions         |
-| Precision                       | sub-byte to Float64³                  | Float16, partial BFloat16          | Float16, BFloat16, partial Float8⁴               |
-| Runtime SIMD dispatch           | per call⁵                             | runtime, among compiled targets    | compile-time on CPUs, runtime on CUDA            |
+| Operation families              | beyond linear algebra ¹               | dots, distances and more ²         | dots, distances, elementwise, reductions         |
+| Precision                       | sub-byte to Float64 ³                 | Float16, partial BFloat16          | Float16, BFloat16, partial Float8 ⁴              |
+| Runtime SIMD dispatch           | per call ⁵                            | runtime, among compiled targets    | compile-time on CPUs, runtime on CUDA            |
 | Packed matrix, GEMM-like        | pack once, reuse across batches       | `np.dot` or `@`, no packing        | `torch.mm`, no packing                           |
-| Symmetric kernels, SYRK-like    | skips duplicate pairs⁶                | `pdist` one triangle, `cdist` both | `X @ X.T`, both triangles                        |
-| Output parameter `out=`         | every major entry point               | most `ufunc`s⁷                     | `torch.mm` and `torch.matmul`, not `torch.cdist` |
+| Symmetric kernels, SYRK-like    | skips duplicate pairs ⁶               | `pdist` one triangle, `cdist` both | `X @ X.T`, both triangles                        |
+| Output parameter `out=`         | every major entry point               | most `ufunc`s ⁷                    | `torch.mm` and `torch.matmul`, not `torch.cdist` |
 | Fast CPython calling convention | direct `METH_FASTCALL`                | `vectorcall` in 2.0+               | no, tensor dispatch overhead                     |
 | GIL release                     | batched, packed and symmetric kernels | some operations                    | most operations                                  |
 
@@ -217,9 +218,9 @@ Integer set Jaccard works on sorted ascending arrays of integer identifiers.
 Both inputs must be sorted in ascending order for correct results.
 
 ```python
-set_a = np.array([1, 3, 5, 7, 9], dtype=np.uint32)  # must be sorted ascending
+set_a = np.array([1, 3, 5, 7, 9], dtype=np.uint32)   # must be sorted ascending
 set_b = np.array([3, 5, 8, 9, 10], dtype=np.uint32)  # must be sorted ascending
-jaccard_sets = nk.jaccard(set_a, set_b) # |A ∩ B| / |A ∪ B|
+jaccard_sets = nk.jaccard(set_a, set_b)              # |A ∩ B| / |A ∪ B|
 assert 0.0 < jaccard_sets < 1.0, "|A ∩ B| / |A ∪ B| should be in (0, 1)"
 ```
 
@@ -260,7 +261,7 @@ sphere = nk.haversines_pack(latitudes, longitudes)
 assert len(sphere) == sphere.points == 3 and sphere.shape == (3, 2)
 
 vincentys = np.asarray(nk.vincentys_packed(ellipsoid, ellipsoid))  # Liberty → Big Ben ≈ 5,589,857 m on WGS-84
-haversines = np.asarray(nk.haversines_packed(sphere, sphere))  # Liberty → Big Ben ≈ 5,574,848 m on the mean sphere
+haversines = np.asarray(nk.haversines_packed(sphere, sphere))      # Liberty → Big Ben ≈ 5,574,848 m on the mean sphere
 assert vincentys.shape == haversines.shape == (3, 3)
 
 # Earth-fixed centimetres square exactly in 64 bits
@@ -420,7 +421,7 @@ assert qm.tensor_scale is None and qm.block_size == 32
 
 # Block-aligned slicing returns a ScaledTensor view sharing storage; both children slice in lockstep.
 X = numkong.Tensor(np.random.randn(3, 64).astype(np.float32)).astype("nvfp4")
-row = X[1]            # → ScaledTensor of shape (64,)
+row = X[1]             # → ScaledTensor of shape (64,)
 columns = X[:, 16:48]  # → ScaledTensor of shape (3, 32); start/stop must be block-aligned
 materialized = row.astype("float32")
 ```
@@ -470,14 +471,14 @@ The important layout rules are:
 
 ### Memory Layout Requirements
 
-| API family                                  | Input requirement       | Output requirement                        |
-| :------------------------------------------ | :---------------------- | :---------------------------------------- |
-| Dense distances, like `dot` or `euclidean`  | contiguous rows¹        | `out=` with a contiguous inner dimension² |
-| `cdist`                                     | as dense distances      | `out=` of rank 2, `(a.count, b.count)`    |
-| Elementwise, like `scale`, `blend` or `fma` | any strides             | `out=` of the input shape, strides kept   |
-| Packed matrix, like `dots_packed`           | left operand of rank 2³ | C-contiguous, of the expected dtype       |
-| Symmetric, like `dots_symmetric`            | contiguous rows         | `out=` as a C-contiguous square matrix    |
-| Tensor reductions, like `sum` or `argmin`   | any strides             | a scalar or a reduced tensor              |
+| API family                                  | Input requirement        | Output requirement                         |
+| :------------------------------------------ | :----------------------- | :----------------------------------------- |
+| Dense distances, like `dot` or `euclidean`  | contiguous rows ¹        | `out=` with a contiguous inner dimension ² |
+| `cdist`                                     | as dense distances       | `out=` of rank 2, `(a.count, b.count)`     |
+| Elementwise, like `scale`, `blend` or `fma` | any strides              | `out=` of the input shape, strides kept    |
+| Packed matrix, like `dots_packed`           | left operand of rank 2 ³ | C-contiguous, of the expected dtype        |
+| Symmetric, like `dots_symmetric`            | contiguous rows          | `out=` as a C-contiguous square matrix     |
+| Tensor reductions, like `sum` or `argmin`   | any strides              | a scalar or a reduced tensor               |
 
 > ¹ `strides[last] <= itemsize`, so strided rows, like sliced columns, are rejected.
 > ² Any stride along the first dimension.
@@ -537,8 +538,8 @@ import numkong as nk
 x = np.full(4096, 255, dtype=np.uint8)
 
 nk_sum, nk_sumsq = nk.moments(nk.Tensor(x))
-naive_sum = np.sum(x, dtype=np.uint8)      # overflows immediately
-naive_sumsq = np.sum(x * x, dtype=np.uint8) # also overflows
+naive_sum = np.sum(x, dtype=np.uint8)        # overflows immediately
+naive_sumsq = np.sum(x * x, dtype=np.uint8)  # also overflows
 
 print(nk_sum, nk_sumsq, naive_sum, naive_sumsq)
 assert nk_sum > int(naive_sum)
@@ -765,8 +766,8 @@ Keep the output and its operands alive through synchronization, then read or reu
 import numpy as np
 import numkong as nk
 
-a = np.random.randn(5, 3)  # the moving chain
-b = np.random.randn(7, 3)  # the target chain
+a = np.random.randn(5, 3)                                     # the moving chain
+b = np.random.randn(7, 3)                                     # the target chain
 distances = np.linalg.norm(a[:, None] - b[None, :], axis=-1)  # 5 × 7
 
 pairs, score = nk.alignment(2.0 - distances, gap_open=1.0, gap_extend=0.5)

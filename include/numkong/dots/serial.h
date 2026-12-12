@@ -1224,9 +1224,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
  *  The loop structure, in Python-like pseudocode:
  *
  *  @code{.py}
- *  for column_block in columns:        # step varies based on available columns
- *      for row_block in rows:          # step varies based on available rows
- *          for row_tile in row_block:      # step 4 or 1 depending on variant
+ *  for column_block in columns:                  # step varies based on available columns
+ *      for row_block in rows:                    # step varies based on available rows
+ *          for row_tile in row_block:            # step 4 or 1 depending on variant
  *              for column_tile in column_block:  # step 4 or 8 depending on variant
  *                  accumulator_tiles[row_tile][column_tile] = init_accumulator_fn()
  *                  for depth_index in depth:     # step depth_simd_dimensions

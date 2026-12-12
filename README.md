@@ -5,7 +5,7 @@
   <img alt="NumKong banner" src="https://github.com/ashvardanian/ashvardanian/blob/master/repositories/NumKong-v8.jpg?raw=true">
 </picture>
 
-Portable mixed-precision math, linear-algebra, & retrieval library with 4'000+ kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, leveraging rare algebraic transforms with both 1D & 2D registers like AMX & SME, covering numeric types from 4-bit integers & floats to 128-bit complex numbers, validated against 118-bit extended-precision baselines with saturation, casting, & rounding edge-case coverage, in a 5-100x smaller binary than other BLAS-like alternatives, co-designed with Tensor abstractions in C++, Python, Rust, JavaScript, GoLang, & Swift.
+Portable mixed-precision math, linear-algebra, & retrieval library with thousands of kernel symbols for x86, Arm, RISC-V, LoongArch, Power, & WebAssembly, leveraging rare algebraic transforms with both 1D & 2D registers like AMX & SME, covering numeric types from 4-bit integers & floats to 128-bit complex numbers, validated against 118-bit extended-precision baselines with saturation, casting, & rounding edge-case coverage, in a 5-100x smaller binary than other BLAS-like alternatives, co-designed with Tensor abstractions in C++, Python, Rust, JavaScript, GoLang, & Swift.
 Its documentation lives at [www.unum.cloud/docs/numkong](https://www.unum.cloud/docs/numkong).
 
 ## Performance
@@ -26,8 +26,9 @@ NumKong promotes to wider accumulators — Float16 → Float32, BFloat16 → Flo
 
 > Single 2048-d dot product on Intel Sapphire Rapids, single-threaded.
 > Each cell shows __gso/s, mean relative error__ vs higher-precision reference.
-> gso/s = Giga Scalar Operations per Second — a more suitable name than GFLOP/s when counting both integer and floating-point work.
-> NumPy 2.4, PyTorch 2.10, JAX 0.9.
+
+gso/s = Giga Scalar Operations per Second — a more suitable name than GFLOP/s when counting both integer and floating-point work.
+NumPy 2.4, PyTorch 2.10, JAX 0.9.
 
 A fair objection: PyTorch and JAX are designed for throughput, not single-call latency.
 They lower execution graphs through [XLA](https://openxla.org/) or vendored BLAS libraries like [Intel MKL](https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html) and Nvidia [cuBLAS](https://developer.nvidia.com/cublas).
@@ -44,8 +45,9 @@ So here's the same comparison on a throughput-oriented workload — matrix multi
 | `i8`   |   0.4 gso/s, overflow |  50.0 gso/s, overflow |   ~0.0 gso/s, overflow |   1279 gso/s, 0% err |
 
 > Matrix multiplication (2048 × 2048) × (2048 × 2048) on Intel Sapphire Rapids, single-threaded.
-> gso/s = Giga Scalar Operations per Second, same format.
-> NumPy 2.4, PyTorch 2.10, JAX 0.9, same versions.
+
+gso/s = Giga Scalar Operations per Second, same format.
+NumPy 2.4, PyTorch 2.10, JAX 0.9, same versions.
 
 For `f64`, compensated "Dot2" summation reduces error by 10–50× compared to naive Float64 accumulation, depending on vector length.
 For `f32`, widening to Float64 gives 5–10× lower error.
@@ -269,7 +271,7 @@ NumKong's `nk_dots_pack_*` family performs five transformations beyond simple re
 import numkong as nk, numpy as np
 
 right_matrix = np.random.randn(1000, 768).astype(np.float16)
-right_packed = nk.dots_pack(right_matrix, dtype=nk.float16)                        # pack once
+right_packed = nk.dots_pack(right_matrix, dtype=nk.float16)                       # pack once
 for query_batch in stream: results = nk.dots_packed(query_batch, right_packed)    # reuse many times
 ```
 
@@ -419,14 +421,14 @@ Monoversioned builds are for high-velocity environments of identical machines.
 They compile one version of each operation, the best that machine runs, so builds are much shorter and binaries much smaller, but the binary runs only on that kind of machine and refuses cleanly elsewhere.
 `NUMKONG_MULTIVERSIONED=OFF` with a `NUMKONG_MARCH` floor switches to it, as the `xeon4_hopper`, `xeon6_blackwell`, `grace_hopper`, `vera_rubin` and `venice_mi450` presets do.
 
-| Word       | Question                                                      | When                     | Scope                         |
-| :--------- | :------------------------------------------------------------ | :----------------------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure, then compile¹ | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile²                 | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile³                 | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴                 | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime⁵                 | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime⁶                 | The device                    |
+| Word       | Question                                                      | When                      | Scope                         |
+| :--------- | :------------------------------------------------------------ | :------------------------ | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure, then compile ¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile ²                 | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile ³                 | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime ⁴                 | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime ⁵                 | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime ⁶                 | The device                    |
 
 > ¹ As CMake compiles `probes/<capability>.c`, then as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_`.
 > ² As `NUMKONG_TARGET_<CAPABILITY>`.
@@ -500,11 +502,12 @@ On Arm, ARMv8.4-A adds __FMLAL/FMLAL2__ instructions for fused Float16 → Float
 
 > BFloat16 shares Float32's 8-bit exponent, so upcasting is a 16-bit left shift (`SLLI` on x86, `SHLL` on Arm) that zero-pads the truncated mantissa — essentially free.
 > Float16 has a different exponent width (5 vs 8 bits), requiring a dedicated convert: `VCVTPH2PS` (x86 F16C) or `FCVTL` (Arm NEON).
-> Widening dot products (`VDPBF16PS`, `BFDOT`, `FMLAL`) fuse the conversion and multiply-accumulate into one instruction.
-> Sapphire Rapids has native `VFMADDPH` for Float16 arithmetic, but NumKong does not use it for general dot products — Float16 accumulation loses precision.
-> It is only used for mini-float (E2M3/E3M2) paths where periodic flush-to-Float32 windows keep error bounded.
-> The table above covers only vector dot-product paths - GEMMs also leverage Arm SME, Intel AMX and IBM Power MMA instructions.
-> Beyond x86, Arm, and RISC-V, NumKong also ships LoongArch and PowerPC backends, and two WebAssembly capabilities — strict SIMD128 as `v128` and Relaxed SIMD as `v128relaxed` — all excluded from the table.
+
+Widening dot products (`VDPBF16PS`, `BFDOT`, `FMLAL`) fuse the conversion and multiply-accumulate into one instruction.
+Sapphire Rapids has native `VFMADDPH` for Float16 arithmetic, but NumKong does not use it for general dot products — Float16 accumulation loses precision.
+It is only used for mini-float (E2M3/E3M2) paths where periodic flush-to-Float32 windows keep error bounded.
+The table above covers only vector dot-product paths - GEMMs also leverage Arm SME, Intel AMX and IBM Power MMA instructions.
+Beyond x86, Arm, and RISC-V, NumKong also ships LoongArch and PowerPC backends, and two WebAssembly capabilities — strict SIMD128 as `v128` and Relaxed SIMD as `v128relaxed` — all excluded from the table.
 
 ### Mini-Floats
 
@@ -520,14 +523,18 @@ On Arm, ARMv8.4-A adds __FMLAL/FMLAL2__ instructions for fused Float16 → Float
 
 > __Block scaling.__
 > NumKong's kernels treat each element independently, so E2M1, E3M2, and E2M3 inputs carry no block scale into dot products or distances.
-> Block scaling couples elements through a shared exponent per block, introducing structural bias into a fundamentally uniform operation.
-> `nk_cast_best` converts between plain buffers and the MXFP4, MXFP6, MXFP8, MXINT8, and NVFP4 layouts, deriving or applying the scales.
-> Block-scaled sides pass a composite dtype like `nk_nvfp4_k` and a pointer to an `nk_nvfp4_cref_t` source or `nk_nvfp4_ref_t` destination holding the codes, the scale bytes, and for NVFP4 a per-tensor `nk_f32_t`.
+
+Block scaling couples elements through a shared exponent per block, introducing structural bias into a fundamentally uniform operation.
+
+`nk_cast_best` converts between plain buffers and the MXFP4, MXFP6, MXFP8, MXINT8, and NVFP4 layouts, deriving or applying the scales.
+Block-scaled sides pass a composite dtype like `nk_nvfp4_k` and a pointer to an `nk_nvfp4_cref_t` source or `nk_nvfp4_ref_t` destination holding the codes, the scale bytes, and for NVFP4 a per-tensor `nk_f32_t`.
 
 > __FNUZ variants.__
 > AMD MI300 (CDNA 3) uses FNUZ encoding (negative-zero-is-NaN) rather than the OCP standard.
-> MI350+ and NVIDIA H100/B200 both use OCP-standard E4M3FN/E5M2FN.
-> NumKong follows the OCP convention; FNUZ inputs require conversion before processing.
+
+MI350+ and NVIDIA H100/B200 both use OCP-standard E4M3FN/E5M2FN.
+
+NumKong follows the OCP convention; FNUZ inputs require conversion before processing.
 
 __8-bit floats (E4M3 & E5M2)__ follow the [OCP FP8 standard](https://www.opencompute.org/documents/ocp-8-bit-floating-point-specification-ofp8-revision-1-0-2023-12-01-pdf-1).
 E4M3FN (no infinities, NaN only) is preferred for __training__ where precision near zero matters; E5M2FN (with infinities) provides wider dynamic range for __inference__.
@@ -575,26 +582,28 @@ On Arm, NEON FHM extensions bring widening `FMLAL` dot-products for Float16 — 
 | RVV                | I16 gather LUT + `VWMACC` | 4–32 | U8 gather LUT + `VWMACC` | 4–32 |
 
 > E3M2/E2M3 values map to exact integers via 32-entry LUTs (magnitudes up to 448 for E3M2, 120 for E2M3), enabling integer accumulation with no rounding error.
-> On NEON+FP8DOT, E3M2 is first promoted to E5M2 and E2M3 to E4M3 before the hardware `FDOT` instruction.
-> Sierra Forest and Alder Lake use native `VPDPBSSD` (signed×signed) and `VPDPBUSD` (unsigned×signed) respectively for E2M3.
+
+On NEON+FP8DOT, E3M2 is first promoted to E5M2 and E2M3 to E4M3 before the hardware `FDOT` instruction.
+Sierra Forest and Alder Lake use native `VPDPBSSD` (signed×signed) and `VPDPBUSD` (unsigned×signed) respectively for E2M3.
 
 E4M3 and E5M2 cannot use the same 32-entry LUT integer path.
 E4M3 scaled by 16 reaches 7,168 — too large for Int8, barely fitting Int16 with a 128-entry table.
 E5M2's range (±57,344) makes the scaled product exceed Int32 entirely.
 Without the integer path, E5M2 falls back to Float32 accumulation — where its [2-bit mantissa (only 4 values per binade)](https://developer.nvidia.com/blog/floating-point-8-an-introduction-to-efficient-lower-precision-ai-training/) creates a [catastrophic cancellation risk](https://www.ac.uma.es/arith2024/papers/Fused%20FP8%204-Way%20Dot%20Product%20with%20Scaling%20and%20FP32%20Accumulation.pdf) that E2M3's integer path avoids completely:
 
-|         |  _i_ = 0 | _i_ = 1 |  _i_ = 2 |   _i_ = 3 |  _i_ = 4 |  _i_ = 5 |  _i_ = 6 |
-| :------ | -------: | ------: | -------: | --------: | -------: | -------: | -------: |
-| _aᵢ_    |  0.00122 |   20480 | −0.00122 |       1.5 |    −3072 |     −640 |  0.00146 |
-| _bᵢ_    |      −40 |     320 |    −1280 |  −7.63e⁻⁵ | 0.000427 |    10240 | −4.58e⁻⁵ |
-| _aᵢ·bᵢ_ | −0.04883 | 6553600 |   1.5625 | −0.000114 |  −1.3125 | −6553600 |      ≈ 0 |
+|         |  _i_ = 0 | _i_ = 1 |  _i_ = 2 |   _i_ = 3 |  _i_ = 4 |  _i_ = 5 |   _i_ = 6 |
+| :------ | -------: | ------: | -------: | --------: | -------: | -------: | --------: |
+| _aᵢ_    |  0.00122 |   20480 | −0.00122 |       1.5 |    −3072 |     −640 |   0.00146 |
+| _bᵢ_    |      −40 |     320 |    −1280 | −7.63e⁻ ⁵ | 0.000427 |    10240 | −4.58e⁻ ⁵ |
+| _aᵢ·bᵢ_ | −0.04883 | 6553600 |   1.5625 | −0.000114 |  −1.3125 | −6553600 |       ≈ 0 |
 
 > __Why Float32 accumulation fails here.__
 > The accurate sum of these 7 products is ≈ 0.201.
-> A `vfmaq_f32` call accumulates 4 lanes at a time; the first batch already carries values around ±6.5 M.
-> At that magnitude the Float32 ULP is 0.5 — so the small meaningful terms (−0.049, 1.563, −1.313, −0.0001) are all below one ULP and get absorbed during lane reduction.
-> The large terms then cancel exactly to zero, and the information is gone.
-> Final Float32 result: __0.0__ instead of __0.201__.
+
+A `vfmaq_f32` call accumulates 4 lanes at a time; the first batch already carries values around ±6.5 M.
+At that magnitude the Float32 ULP is 0.5 — so the small meaningful terms (−0.049, 1.563, −1.313, −0.0001) are all below one ULP and get absorbed during lane reduction.
+The large terms then cancel exactly to zero, and the information is gone.
+Final Float32 result: __0.0__ instead of __0.201__.
 
 __4-bit floats (E2M1)__ are the elements of the OCP MXFP4 and NVIDIA NVFP4 formats, stored two per byte as `nk_e2m1x2_t`.
 Doubled, every E2M1 value is an integer in [−12, 12], so dot products take an integer path like E2M3's, accumulate in Int32 without rounding, and scale the sum by ¼ once at the end.
@@ -635,7 +644,7 @@ For complex dot products, NumKong defers sign flips until after the accumulation
 This avoids execution port contention between FMA and FMS, letting dual FMA units stay occupied.
 
 ```c
-for (...) { // Complex multiply optimization: XOR sign flip after the loop
+for (...) {                           // Complex multiply optimization: XOR sign flip after the loop
     sum_real = fma(a, b, sum_real);   // No sign flip in loop
     sum_imag = fma(a, b_swapped, sum_imag);
 }

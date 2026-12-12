@@ -47,13 +47,13 @@ Packing handles internal layout itself.
 
 | Feature                      | NumKong                      | Accelerate/vDSP                   | [MLX][mlx]                           |
 | :--------------------------- | :--------------------------- | :-------------------------------- | :----------------------------------- |
-| Operation families           | dots, distances and more¹    | dots, distances, FFT, some BLAS   | matmul, elementwise, reductions, FFT |
-| Precision                    | sub-byte to Float64²         | Float32, Float64, limited Float16 | Float16, BFloat16 and Float32³       |
-| Runtime SIMD dispatch        | per call⁴                    | Apple-only, no ISA selection      | GPU dispatch only                    |
-| Packed matrix, GEMM-like     | `PackedMatrix`⁵              | BLAS GEMM                         | GEMM in a graph, cached              |
-| Symmetric kernels, SYRK-like | skips duplicate pairs⁶       | `cblas_ssyrk`, rank-k updates     | no duplicate-pair skipping           |
+| Operation families           | dots, distances and more ¹   | dots, distances, FFT, some BLAS   | matmul, elementwise, reductions, FFT |
+| Precision                    | sub-byte to Float64 ²        | Float32, Float64, limited Float16 | Float16, BFloat16 and Float32 ³      |
+| Runtime SIMD dispatch        | per call ⁴                   | Apple-only, no ISA selection      | GPU dispatch only                    |
+| Packed matrix, GEMM-like     | `PackedMatrix` ⁵             | BLAS GEMM                         | GEMM in a graph, cached              |
+| Symmetric kernels, SYRK-like | skips duplicate pairs ⁶      | `cblas_ssyrk`, rank-k updates     | no duplicate-pair skipping           |
 | Collection-based API         | any `RandomAccessCollection` | pointer-based vDSP                | `MLXArray`-based                     |
-| Memory model                 | caller-owned buffers⁷        | `UnsafePointer`, caller-managed   | graph-managed, cached                |
+| Memory model                 | caller-owned buffers ⁷       | `UnsafePointer`, caller-managed   | graph-managed, cached                |
 
 > ¹ Dots, distances, binary, geospatial and MaxSim.
 > ² Float8, Float6 and packed bits widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.

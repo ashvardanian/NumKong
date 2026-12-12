@@ -67,11 +67,11 @@ Each benchmark prints one line: its name, calls per second, and its counters.
 | Variable                       | Flag                     | Default | Description                                                       |
 | :----------------------------- | :----------------------- | ------: | :---------------------------------------------------------------- |
 | `NUMWARS_DEVICES`              | `--devices`              |    auto | Comma-separated vendor-local devices, for example `cuda:0,rocm:1` |
-| `NUMWARS_FILTER`               | `--filter`               |   unset | ECMAScript regex searched in benchmark names¹                     |
+| `NUMWARS_FILTER`               | `--filter`               |   unset | ECMAScript regex searched in benchmark names ¹                    |
 | `NUMWARS_SEED`                 | `--seed`                 |    `42` | RNG seed for reproducible inputs, or `random` to draw one         |
 | `NUMWARS_WARMUP`               | `--warmup`               |    `1s` | Untimed run per benchmark, `<int>ms` or `<int>s`                  |
 | `NUMWARS_TIME_LIMIT`           | `--time-limit`           |   `10s` | Timed run per benchmark, `<int>ms` or `<int>s`                    |
-| `NUMWARS_BATCH_PER_CORE`       | `--batch-per-core`       |  `2048` | Elements, pairs or points per call²                               |
+| `NUMWARS_BATCH_PER_CORE`       | `--batch-per-core`       |  `2048` | Elements, pairs or points per call ²                              |
 | `NUMWARS_DIMS`                 | `--dims`                 |  `1536` | Vector dimension for dot/spatial benchmarks                       |
 | `NUMWARS_DIMS_HEIGHT`          | `--dims-height`          |  `1024` | GEMM M dimension, dataset size in kNN                             |
 | `NUMWARS_DIMS_WIDTH`           | `--dims-width`           |   `128` | GEMM N dimension, query count in kNN                              |
@@ -122,11 +122,11 @@ For symmetric GEMM: `N * (N + 1) * K` per call.
 Each npm script runs the suite under one JavaScript runtime, and the same variables configure every one:
 
 ```sh
-npm run bench:native                            # Node.js native addon
-npm run bench:emscripten                        # Emscripten WASM with SIMD
-npm run bench:wasi                              # WASI portable execution
-npm run bench:browser                           # Chromium via Playwright
-npm run bench:all                               # all runtimes
+npm run bench:native                                          # Node.js native addon
+npm run bench:emscripten                                      # Emscripten WASM with SIMD
+npm run bench:wasi                                            # WASI portable execution
+npm run bench:browser                                         # Chromium via Playwright
+npm run bench:all                                             # all runtimes
 NUMWARS_DIMS=768 NUMWARS_FILTER="dot" npm run bench:native    # custom config
 ```
 

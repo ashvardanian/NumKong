@@ -3,6 +3,7 @@
 NumKong's native SDK is the reference surface for the project.
 The plain C ABI exposes every kernel family directly: dot products, dense distances, binary metrics, probability divergences, geospatial solvers, curved-space kernels, sparse intersections, many-to-many shape distances, alignments of ordered chains, packed matrix multiplication, symmetric self-similarity, late-interaction scoring, attention, elementwise arithmetic, training gradients, reductions, type conversions, scalar math, and trigonometry.
 The ABI is stable, versioned, and callable from any language that can load a shared library.
+
 There is no runtime overhead: no hidden thread pool, no implicit allocation, no garbage collector interaction.
 The [C++ SDK](../cpp/README.md) is a typed layer over this ABI, adding result promotion over the owning containers of `numkong::types`.
 
@@ -47,14 +48,14 @@ Packing handles internal layout itself and does not require caller-side alignmen
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                | [OpenBLAS][openblas]   | [Eigen][eigen]                 |
-| :--------------------------- | :--------------------- | :--------------------- | :----------------------------- |
-| Operation families           | beyond linear algebra¹ | dense linear algebra   | dense linear algebra and more² |
-| Precision                    | sub-byte to Float64³   | Float32 and Float64⁴   | partial Float16 and BFloat16⁵  |
-| Runtime SIMD dispatch        | per call⁶              | once, at load time     | at compile time                |
-| Packed matrix, GEMM-like     | `nk_dots_pack_*`⁷      | opaque, inside a call  | none                           |
-| Symmetric kernels, SYRK-like | skips duplicate pairs⁸ | `SSYRK` and `DSYRK`    | `.selfadjointView`             |
-| Memory model                 | caller-owned buffers⁹  | caller-managed buffers | expression templates¹⁰         |
+| Feature                      | NumKong                 | [OpenBLAS][openblas]   | [Eigen][eigen]                  |
+| :--------------------------- | :---------------------- | :--------------------- | :------------------------------ |
+| Operation families           | beyond linear algebra ¹ | dense linear algebra   | dense linear algebra and more ² |
+| Precision                    | sub-byte to Float64 ³   | Float32 and Float64 ⁴  | partial Float16 and BFloat16 ⁵  |
+| Runtime SIMD dispatch        | per call ⁶              | once, at load time     | at compile time                 |
+| Packed matrix, GEMM-like     | `nk_dots_pack_*` ⁷      | opaque, inside a call  | none                            |
+| Symmetric kernels, SYRK-like | skips duplicate pairs ⁸ | `SSYRK` and `DSYRK`    | `.selfadjointView`              |
+| Memory model                 | caller-owned buffers ⁹  | caller-managed buffers | expression templates ¹⁰         |
 
 > ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, gradients, reductions, casts and trigonometry.
 > ² Some reductions and elementwise operations.
@@ -152,7 +153,7 @@ The scalar types in `c/numkong/types.h` are storage-first: each is the raw bits 
 | Type          | Layout           | Bytes |           Range | Inf | NaN |
 | :------------ | :--------------- | ----: | --------------: | :-: | :-: |
 | `nk_f16_t`    | 1+5+10           |     2 |          ±65504 | yes | yes |
-| `nk_bf16_t`   | 1+8+7            |     2 |       ±3.4×10³⁸ | yes | yes |
+| `nk_bf16_t`   | 1+8+7            |     2 |      ±3.4×10 ³⁸ | yes | yes |
 | `nk_e4m3_t`   | 1+4+3            |     1 |            ±448 | no  | yes |
 | `nk_e5m2_t`   | 1+5+2            |     1 |          ±57344 | yes | yes |
 | `nk_e2m3_t`   | 1+2+3            |     1 |            ±7.5 | no  | no  |
@@ -458,14 +459,14 @@ Ask for `enabled` unless you specifically mean one of the raw axes.
 The two axes are independent, and conflating them fails quietly rather than loudly: a binary whose ISA probes failed still reports this machine's full `detected` mask while containing no SIMD kernels at all.
 To dispatch over fewer capabilities, pass a narrower mask to the call itself; there is no process-wide setting to change.
 
-| Word       | Question                                                      | When                     | Scope                         |
-| :--------- | :------------------------------------------------------------ | :----------------------- | :---------------------------- |
-| `probe`    | Can the toolchain build this capability?                      | Configure, then compile¹ | The build                     |
-| `target`   | Is this capability's unit in the build?                       | Compile²                 | The build                     |
-| `implied`  | What do the floor's flags already guarantee?                  | Compile³                 | The build                     |
-| `compiled` | Does the binary carry this capability's code for this device? | Runtime⁴                 | The build, or each GPU's code |
-| `detected` | Does this device offer the capability?                        | Runtime⁵                 | The device                    |
-| `enabled`  | What may dispatch pick?                                       | Runtime⁶                 | The device                    |
+| Word       | Question                                                      | When                      | Scope                         |
+| :--------- | :------------------------------------------------------------ | :------------------------ | :---------------------------- |
+| `probe`    | Can the toolchain build this capability?                      | Configure, then compile ¹ | The build                     |
+| `target`   | Is this capability's unit in the build?                       | Compile ²                 | The build                     |
+| `implied`  | What do the floor's flags already guarantee?                  | Compile ³                 | The build                     |
+| `compiled` | Does the binary carry this capability's code for this device? | Runtime ⁴                 | The build, or each GPU's code |
+| `detected` | Does this device offer the capability?                        | Runtime ⁵                 | The device                    |
+| `enabled`  | What may dispatch pick?                                       | Runtime ⁶                 | The device                    |
 
 > ¹ As CMake compiles `probes/<capability>.c`, then as `NUMKONG_ARCH_<ARCH>_<CAPABILITY>_`.
 > ² As `NUMKONG_TARGET_<CAPABILITY>`.

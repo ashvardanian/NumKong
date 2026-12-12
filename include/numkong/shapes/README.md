@@ -3,6 +3,7 @@
 NumKong compares 3D point clouds of any size, with no correspondence between their points, scoring every cloud of one list against every cloud of another.
 The uses are shape search over molecules and conformers, protein structures, and scanned or sampled surfaces.
 Warping-Procrustes compares ordered chains instead, like protein backbones or trajectories, and finds their correspondence itself by warping one chain onto the other.
+
 Every kind is invariant to rotation and translation, the unordered kinds to reflection too, and between normalized packs to scale as well.
 
 Chamfer charges every point the distance to its nearest partner in the other cloud, in both directions, and Hausdorff keeps the worst of those charges:
