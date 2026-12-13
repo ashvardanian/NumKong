@@ -195,14 +195,54 @@ expected<packed_attention<value_type_, allocator_type_>> attention_pack(
                                                                 pack_size, pack);
 }
 
+/** Locates the slot boundaries and key counts of @p pack through its dtype's shape verb on the
+ *  default capabilities, leaving them null for an empty pack or one another capability packed. */
+template <a_numeric_dtype value_type_, typename allocator_type_>
+void attention_packed_locators_(packed_attention<value_type_, allocator_type_> const &pack,
+                                std::uint32_t const **offsets, std::uint32_t const **lengths) noexcept {
+    if (pack.empty()) return;
+    nk_size_t heads = 0, depth = 0, segments = 0;
+    nk_capability_t const capabilities = default_capabilities();
+    if constexpr (std::is_same_v<value_type_, bf16_t>)
+        nk_attention_packed_shape_bf16_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                            nullptr);
+    else if constexpr (std::is_same_v<value_type_, f16_t>)
+        nk_attention_packed_shape_f16_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                           nullptr);
+    else if constexpr (std::is_same_v<value_type_, e4m3_t>)
+        nk_attention_packed_shape_e4m3_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                            nullptr);
+    else if constexpr (std::is_same_v<value_type_, i8_t>)
+        nk_attention_packed_shape_i8_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                          nullptr);
+    else if constexpr (std::is_same_v<value_type_, nvfp4_t>)
+        nk_attention_packed_shape_nvfp4_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                             nullptr);
+    else if constexpr (std::is_same_v<value_type_, mxfp4_t>)
+        nk_attention_packed_shape_mxfp4_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                             nullptr);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>)
+        nk_attention_packed_shape_mxfp6e2m3_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                                 nullptr);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>)
+        nk_attention_packed_shape_mxfp6e3m2_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                                 nullptr);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>)
+        nk_attention_packed_shape_mxfp8e4m3_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                                 nullptr);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>)
+        nk_attention_packed_shape_mxfp8e5m2_best(pack.data(), &heads, &depth, &segments, offsets, lengths, capabilities,
+                                                 nullptr);
+    else static_assert(false, "nk_attention_packed_shape has no kernel for this dtype");
+}
+
 /** The slot boundaries @p pack was packed with, which the view overloads take as the query offsets;
  *  empty for an empty pack. */
 template <a_numeric_dtype value_type_, typename allocator_type_>
 vector_view<std::uint32_t> attention_key_offsets(packed_attention<value_type_, allocator_type_> const &pack) noexcept {
     std::uint32_t const *offsets = nullptr, *lengths = nullptr;
-    if (pack.empty() || failed(static_cast<status_t>(
-                            nk_attention_packed_segments(pack.data(), pack.segment_count(), &offsets, &lengths))))
-        return {};
+    attention_packed_locators_(pack, &offsets, &lengths);
+    if (!offsets) return {};
     return {offsets, pack.segment_count() + 1};
 }
 
@@ -210,9 +250,8 @@ vector_view<std::uint32_t> attention_key_offsets(packed_attention<value_type_, a
 template <a_numeric_dtype value_type_, typename allocator_type_>
 vector_view<std::uint32_t> attention_key_lengths(packed_attention<value_type_, allocator_type_> const &pack) noexcept {
     std::uint32_t const *offsets = nullptr, *lengths = nullptr;
-    if (pack.empty() || failed(static_cast<status_t>(
-                            nk_attention_packed_segments(pack.data(), pack.segment_count(), &offsets, &lengths))))
-        return {};
+    attention_packed_locators_(pack, &offsets, &lengths);
+    if (!lengths) return {};
     return {lengths, pack.segment_count()};
 }
 

@@ -1111,8 +1111,8 @@ error_stats_t test_tensor_attention() {
                       "packed attention shape mismatch");
     nk::vector_view<nk_u32_t> const packed_offsets = nk::attention_key_offsets(packed.value),
                                     packed_lengths = nk::attention_key_lengths(packed.value);
-    stats.expect_true(packed_offsets.size() == 3 && packed_offsets[1] == offsets[1] && packed_lengths.size() == 2 &&
-                          packed_lengths[1] == lengths[1],
+    stats.expect_true(packed_offsets.size() == 3 && std::equal(offsets, offsets + 3, packed_offsets.data()) &&
+                          packed_lengths.size() == 2 && std::equal(lengths, lengths + 2, packed_lengths.data()),
                       "packed attention must report the slots it was packed with");
 
     auto packed_bytes = nk::attention_pack_size<value_type_>(key_value_heads, depth, tokens, 2);

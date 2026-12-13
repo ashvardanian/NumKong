@@ -277,6 +277,8 @@ unsafe extern "C" {
         key_value_head_count: *mut nk_size_t,
         depth: *mut nk_size_t,
         segments: *mut nk_size_t,
+        key_offsets: *mut *const u32,
+        key_lengths: *mut *const u32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -285,6 +287,8 @@ unsafe extern "C" {
         key_value_head_count: *mut nk_size_t,
         depth: *mut nk_size_t,
         segments: *mut nk_size_t,
+        key_offsets: *mut *const u32,
+        key_lengths: *mut *const u32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -293,6 +297,8 @@ unsafe extern "C" {
         key_value_head_count: *mut nk_size_t,
         depth: *mut nk_size_t,
         segments: *mut nk_size_t,
+        key_offsets: *mut *const u32,
+        key_lengths: *mut *const u32,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -301,15 +307,10 @@ unsafe extern "C" {
         key_value_head_count: *mut nk_size_t,
         depth: *mut nk_size_t,
         segments: *mut nk_size_t,
-        capabilities: nk_capability_t,
-        stream: *mut c_void,
-    ) -> nk_status_t;
-    #[cfg(feature = "parallel")]
-    fn nk_attention_packed_segments(
-        key_value_packed: *const u8,
-        segment_count: nk_size_t,
         key_offsets: *mut *const u32,
         key_lengths: *mut *const u32,
+        capabilities: nk_capability_t,
+        stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_attention_rope_f32_best(
         x: *const f32,
@@ -356,6 +357,21 @@ unsafe extern "C" {
 
 // region: Attention trait
 
+/// A packed KV-cache's geometry and the locators of its slot boundaries and key counts, which
+/// point into the blob.
+pub struct AttentionPackedShape {
+    /// K/V heads the blob was packed with.
+    pub heads: usize,
+    /// Head dimension the blob was packed with.
+    pub depth: usize,
+    /// Segments packed together.
+    pub segments: usize,
+    /// The `segments + 1` slot boundaries, inside the blob.
+    pub key_offsets: *const u32,
+    /// The `segments` stored key counts, inside the blob.
+    pub key_lengths: *const u32,
+}
+
 /// Trait abstracting ragged-attention pack/compute operations per scalar type.
 ///
 /// # Errors
@@ -371,10 +387,11 @@ pub trait Attention: StorageElement + Clone {
         segment_count: usize,
     ) -> Result<usize, Error>;
 
-    /// Reads the KV-cache geometry — heads, depth, segments — from the packed header.
+    /// Reads the KV-cache geometry — heads, depth, segments — from the packed header, and locates
+    /// the slot boundaries and key counts inside the blob.
     /// # Safety
     /// `packed` must point to a buffer produced by `attention_pack`.
-    unsafe fn attention_packed_shape(packed: *const u8) -> Result<(usize, usize, usize), Error>;
+    unsafe fn attention_packed_shape(packed: *const u8) -> Result<AttentionPackedShape, Error>;
 
     /// Pack a window of the `(segment, kv_head)` task grid into the KV-cache blob.
     /// # Safety
@@ -459,19 +476,22 @@ impl Attention for bf16 {
         Ok(bytes)
     }
 
-    unsafe fn attention_packed_shape(packed: *const u8) -> Result<(usize, usize, usize), Error> {
+    unsafe fn attention_packed_shape(packed: *const u8) -> Result<AttentionPackedShape, Error> {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
+            let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
             nk_attention_packed_shape_bf16_best(
                 packed,
                 &mut heads,
                 &mut depth,
                 &mut segments,
+                &mut key_offsets,
+                &mut key_lengths,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
             .check()?;
-            Ok((heads, depth, segments))
+            Ok(AttentionPackedShape { heads, depth, segments, key_offsets, key_lengths })
         }
     }
 
@@ -653,19 +673,22 @@ impl Attention for f16 {
         Ok(bytes)
     }
 
-    unsafe fn attention_packed_shape(packed: *const u8) -> Result<(usize, usize, usize), Error> {
+    unsafe fn attention_packed_shape(packed: *const u8) -> Result<AttentionPackedShape, Error> {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
+            let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
             nk_attention_packed_shape_f16_best(
                 packed,
                 &mut heads,
                 &mut depth,
                 &mut segments,
+                &mut key_offsets,
+                &mut key_lengths,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
             .check()?;
-            Ok((heads, depth, segments))
+            Ok(AttentionPackedShape { heads, depth, segments, key_offsets, key_lengths })
         }
     }
 
@@ -772,19 +795,22 @@ impl Attention for e4m3 {
         Ok(bytes)
     }
 
-    unsafe fn attention_packed_shape(packed: *const u8) -> Result<(usize, usize, usize), Error> {
+    unsafe fn attention_packed_shape(packed: *const u8) -> Result<AttentionPackedShape, Error> {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
+            let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
             nk_attention_packed_shape_e4m3_best(
                 packed,
                 &mut heads,
                 &mut depth,
                 &mut segments,
+                &mut key_offsets,
+                &mut key_lengths,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
             .check()?;
-            Ok((heads, depth, segments))
+            Ok(AttentionPackedShape { heads, depth, segments, key_offsets, key_lengths })
         }
     }
 
@@ -891,19 +917,22 @@ impl Attention for i8 {
         Ok(bytes)
     }
 
-    unsafe fn attention_packed_shape(packed: *const u8) -> Result<(usize, usize, usize), Error> {
+    unsafe fn attention_packed_shape(packed: *const u8) -> Result<AttentionPackedShape, Error> {
         unsafe {
             let (mut heads, mut depth, mut segments) = (0usize, 0usize, 0usize);
+            let (mut key_offsets, mut key_lengths) = (core::ptr::null(), core::ptr::null());
             nk_attention_packed_shape_i8_best(
                 packed,
                 &mut heads,
                 &mut depth,
                 &mut segments,
+                &mut key_offsets,
+                &mut key_lengths,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
             .check()?;
-            Ok((heads, depth, segments))
+            Ok(AttentionPackedShape { heads, depth, segments, key_offsets, key_lengths })
         }
     }
 
@@ -1294,7 +1323,8 @@ impl<Scalar: Attention, Alloc: Allocator + Clone> AttentionPackedMatrix<Scalar, 
             });
         }
         // Safety: the length check guarantees the header prefix the accessor reads is present.
-        unsafe { Scalar::attention_packed_shape(packed.as_ptr()) }
+        let shape = unsafe { Scalar::attention_packed_shape(packed.as_ptr()) }?;
+        Ok((shape.heads, shape.depth, shape.segments))
     }
 
     /// Adopt an externally-produced packed KV blob by copying `bytes` into a container-owned
@@ -1550,15 +1580,14 @@ fn attention_windows(
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 impl<Scalar: Attention, Alloc: Allocator> AttentionPackedMatrix<Scalar, Alloc> {
-    /// Key counts of the packed segments, located by the C accessor so that blobs adopted from
+    /// Key counts of the packed segments, located by the shape accessor so that blobs adopted from
     /// bytes read the same as ones packed here.
     fn packed_lengths(&self) -> &[u32] {
-        let (mut offsets, mut lengths) = (core::ptr::null(), core::ptr::null());
-        unsafe {
-            let status =
-                nk_attention_packed_segments(self.buffer.as_ptr(), self.segment_count, &mut offsets, &mut lengths);
-            debug_assert!(status.check().is_ok());
-            core::slice::from_raw_parts(lengths, self.segment_count)
+        let shape = unsafe { Scalar::attention_packed_shape(self.buffer.as_ptr()) };
+        debug_assert!(shape.is_ok());
+        match shape {
+            Ok(shape) => unsafe { core::slice::from_raw_parts(shape.key_lengths, self.segment_count) },
+            Err(_) => &[],
         }
     }
 

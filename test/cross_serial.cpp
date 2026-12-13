@@ -382,31 +382,35 @@ void run_cross_serial_cases() {
                     with_workspace(nk_euclideans_symmetric_u4_serial, nk_euclideans_symmetric_workspace_u4_serial));
 
     run_kernel_case("nk_attention_append_bf16_serial", test_attention_append<bf16_t>, serial,
-                    nk_attention_pack_size_bf16_serial, nk_attention_pack_bf16_serial, nk_attention_append_bf16_serial);
+                    nk_attention_pack_size_bf16_serial, nk_attention_packed_shape_bf16_serial,
+                    nk_attention_pack_bf16_serial, nk_attention_append_bf16_serial);
     run_kernel_case("nk_attention_append_f16_serial", test_attention_append<f16_t>, serial,
-                    nk_attention_pack_size_f16_serial, nk_attention_pack_f16_serial, nk_attention_append_f16_serial);
+                    nk_attention_pack_size_f16_serial, nk_attention_packed_shape_f16_serial,
+                    nk_attention_pack_f16_serial, nk_attention_append_f16_serial);
     run_kernel_case("nk_attention_append_e4m3_serial", test_attention_append<e4m3_t>, serial,
-                    nk_attention_pack_size_e4m3_serial, nk_attention_pack_e4m3_serial, nk_attention_append_e4m3_serial);
+                    nk_attention_pack_size_e4m3_serial, nk_attention_packed_shape_e4m3_serial,
+                    nk_attention_pack_e4m3_serial, nk_attention_append_e4m3_serial);
     run_kernel_case("nk_attention_append_i8_serial", test_attention_append<i8_t>, serial,
-                    nk_attention_pack_size_i8_serial, nk_attention_pack_i8_serial, nk_attention_append_i8_serial);
+                    nk_attention_pack_size_i8_serial, nk_attention_packed_shape_i8_serial, nk_attention_pack_i8_serial,
+                    nk_attention_append_i8_serial);
     run_kernel_case("nk_attention_append_nvfp4_serial", test_attention_append<nvfp4_t>, serial,
-                    nk_attention_pack_size_nvfp4_serial, nk_attention_pack_nvfp4_serial,
-                    nk_attention_append_nvfp4_serial);
+                    nk_attention_pack_size_nvfp4_serial, nk_attention_packed_shape_nvfp4_serial,
+                    nk_attention_pack_nvfp4_serial, nk_attention_append_nvfp4_serial);
     run_kernel_case("nk_attention_append_mxfp4_serial", test_attention_append<mxfp4_t>, serial,
-                    nk_attention_pack_size_mxfp4_serial, nk_attention_pack_mxfp4_serial,
-                    nk_attention_append_mxfp4_serial);
+                    nk_attention_pack_size_mxfp4_serial, nk_attention_packed_shape_mxfp4_serial,
+                    nk_attention_pack_mxfp4_serial, nk_attention_append_mxfp4_serial);
     run_kernel_case("nk_attention_append_mxfp6e2m3_serial", test_attention_append<mxfp6e2m3_t>, serial,
-                    nk_attention_pack_size_mxfp6e2m3_serial, nk_attention_pack_mxfp6e2m3_serial,
-                    nk_attention_append_mxfp6e2m3_serial);
+                    nk_attention_pack_size_mxfp6e2m3_serial, nk_attention_packed_shape_mxfp6e2m3_serial,
+                    nk_attention_pack_mxfp6e2m3_serial, nk_attention_append_mxfp6e2m3_serial);
     run_kernel_case("nk_attention_append_mxfp6e3m2_serial", test_attention_append<mxfp6e3m2_t>, serial,
-                    nk_attention_pack_size_mxfp6e3m2_serial, nk_attention_pack_mxfp6e3m2_serial,
-                    nk_attention_append_mxfp6e3m2_serial);
+                    nk_attention_pack_size_mxfp6e3m2_serial, nk_attention_packed_shape_mxfp6e3m2_serial,
+                    nk_attention_pack_mxfp6e3m2_serial, nk_attention_append_mxfp6e3m2_serial);
     run_kernel_case("nk_attention_append_mxfp8e4m3_serial", test_attention_append<mxfp8e4m3_t>, serial,
-                    nk_attention_pack_size_mxfp8e4m3_serial, nk_attention_pack_mxfp8e4m3_serial,
-                    nk_attention_append_mxfp8e4m3_serial);
+                    nk_attention_pack_size_mxfp8e4m3_serial, nk_attention_packed_shape_mxfp8e4m3_serial,
+                    nk_attention_pack_mxfp8e4m3_serial, nk_attention_append_mxfp8e4m3_serial);
     run_kernel_case("nk_attention_append_mxfp8e5m2_serial", test_attention_append<mxfp8e5m2_t>, serial,
-                    nk_attention_pack_size_mxfp8e5m2_serial, nk_attention_pack_mxfp8e5m2_serial,
-                    nk_attention_append_mxfp8e5m2_serial);
+                    nk_attention_pack_size_mxfp8e5m2_serial, nk_attention_packed_shape_mxfp8e5m2_serial,
+                    nk_attention_pack_mxfp8e5m2_serial, nk_attention_append_mxfp8e5m2_serial);
     run_kernel_case("nk_attention_packed_bf16_serial", test_attention_packed<bf16_t>, serial,
                     nk_attention_pack_size_bf16_serial, nk_attention_pack_bf16_serial,
                     with_workspace(nk_attention_packed_bf16_serial, nk_attention_packed_workspace_bf16_serial));

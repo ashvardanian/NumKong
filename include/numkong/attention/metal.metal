@@ -82,8 +82,8 @@ nk_define_attention_rope_metal_(e4m3, metal, nk_e4m3_load_f32_metal_, nk::e4m3_t
 struct nk_attention_packed_header_metal_t {
     uint key_value_head_count, depth, segments;
     float key_tensor_scale, value_tensor_scale;
-    uint overflowed, append_ticket;
-    uint reserved[7];
+    uint overflowed, append_ticket, mismatched, append_refused;
+    uint reserved[5];
     ulong capability;
 };
 
@@ -525,10 +525,11 @@ struct nk_attention_scaled_query_metal_t {
     bool exact;
 };
 
-/** The factor of @p query over its weight @p sum, or 0 for a row without keys. */
+/** The inverse of @p query's weight @p sum, or 0 for a row without keys. Its factor waits for the
+ *  output, so the partition divides first and a tensor scale near F32's smallest keeps outputs. */
 inline float nk_attention_scaled_normalization_metal_(thread nk_attention_scaled_query_metal_t const &query,
                                                       float sum) {
-    return sum > 0 ? precise::divide(query.factor, sum) : 0;
+    return sum > 0 ? precise::divide(1.0f, sum) : 0;
 }
 
 /** Query row @p row of head @p head of a block-scaled launch, @p dimensions_per_value codes to a
@@ -935,10 +936,10 @@ inline float nk_attention_normalization_ue8m0_metal_(thread nk_attention_scaled_
 
 inline float nk_attention_output_plain_metal_(device uchar const *, float value) { return value; }
 inline float nk_attention_output_ue4m3_metal_(thread nk_attention_scaled_query_metal_t const &query, float value) {
-    return ldexp(value, query.exponent);
+    return ldexp(value * query.factor, query.exponent);
 }
 inline float nk_attention_output_ue8m0_metal_(thread nk_attention_scaled_query_metal_t const &query, float value) {
-    return ldexp(value, query.exponent);
+    return ldexp(value * query.factor, query.exponent);
 }
 
 /*  How each kind of softmax weights forms, as the stamps below paste its name: @c f32 weights
@@ -1170,7 +1171,7 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
         }                                                                                                              \
         float const normalization = nk_attention_scaled_normalization_metal_(query, weights_sum);                      \
         for (uint channel = lane; channel < depth; channel = depth - channel <= 32 ? depth : channel + 32)             \
-            result[channel] = ldexp(result[channel] * normalization, raw ? 0 : query.exponent);                        \
+            result[channel] = ldexp(result[channel] * normalization * query.factor, raw ? 0 : query.exponent);         \
         if (!lane)                                                                                                     \
             nk_attention_store_log_sum_exp_metal_(log_sum_exp, a, row, head,                                           \
                                                   nk_attention_log_sum_exp_metal_(maximum, weights_sum, 1));           \

@@ -358,6 +358,84 @@ NUMKONG_DEVICE void nk_attention_fallback_i8_rocm_(nk_attention_arguments_t cons
     }
 }
 
+/** The dot product of NVFP4 @p query_row and @p key_row, each its E2M1 codes then its blocks'
+ *  UE4M3 scales, shared by @p lanes lanes and returned in each: F32 FMAs of exact products. */
+NUMKONG_DEVICE nk_f32_t nk_attention_score_nvfp4_rocm_(nk_byte_t const *query_row, nk_byte_t const *query_scales,
+                                                       nk_byte_t const *key_row, nk_size_t depth, unsigned lane,
+                                                       unsigned lanes) {
+    nk_f32_t sum = 0;
+    for (nk_size_t element = lane; element < depth; element += lanes)
+        sum = fmaf(nk_attention_decode_nvfp4_simt_(query_row, query_scales, element),
+                   nk_attention_decode_nvfp4_simt_(key_row, key_row + depth / 2, element), sum);
+    for (unsigned offset = lanes / 2; offset != 0; offset >>= 1) sum += nk_shuffle_xor_f32_rocm_(sum, offset);
+    return sum;
+}
+
+/** The whole NVFP4 kernel of every ROCm capability: one wavefront per row attending to its keys in
+ *  the serial backend's two sweeps, the largest score first, then the weighted V elements summed
+ *  into the output row, every element decoded exactly to F32. The query and key tensor scales
+ *  enter the scores as an F32 mantissa product and a power of two, and the value tensor scale
+ *  multiplies each output once the partition divides it. */
+NUMKONG_DEVICE void nk_attention_fallback_nvfp4_rocm_(nk_attention_arguments_t const *arguments) {
+    __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
+    __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
+    unsigned const lanes = nk_warp_lanes_rocm_(), lane = threadIdx.x % lanes, group = threadIdx.x / lanes;
+    unsigned const groups = nk_attention_threads_k / lanes;
+    nk_size_t const depth = arguments->depth, row_bytes = nk_attention_row_bytes_simt_(nk_nvfp4_k, depth);
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
+    nk_f32_t const query_tensor_scale = arguments->query_tensor_scale ? *arguments->query_tensor_scale : 1.0f;
+    nk_i32_t query_exponent, key_exponent;
+    nk_f32_t const query_mantissa = nk_f32_split_simt_(query_tensor_scale, &query_exponent);
+    nk_f32_t const scale2 = arguments->scale2 * query_mantissa *
+                            nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
+    nk_i32_t const exponent = query_exponent + key_exponent;
+    nk_f32_t const value_tensor_scale = header->value_tensor_scale;
+    nk_attention_schedule_t schedule;
+    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    nk_attention_work_t work;
+    for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
+         item += gridDim.x) {
+        nk_size_t length, plane_bytes;
+        nk_byte_t const *keys_plane = nk_attention_keys_plane_simt_(arguments, &work, row_bytes, &length, &plane_bytes);
+        nk_byte_t const *values_plane = keys_plane + arguments->key_value_head_count * plane_bytes;
+        nk_size_t const positions_padded = plane_bytes / row_bytes;
+        for (nk_size_t local = group; local < work.row_count; local += groups) {
+            nk_size_t const row = work.row_first + local;
+            nk_size_t const token = work.query_first + row / work.heads_selected;
+            nk_size_t const head = work.head_first + row % work.heads_selected;
+            nk_byte_t const *query_row = arguments->queries + token * arguments->query_stride + head * depth / 2;
+            nk_byte_t const *query_scales = arguments->query_scales + token * arguments->query_scales_stride +
+                                            head * depth / 16;
+            nk_f32_t *output_row = nk_attention_output_row_simt_(arguments, &work, local);
+            nk_size_t key_begin, key_end;
+            nk_diagonal_band_row_range_simt_(arguments->band, nk_attention_row_position_simt_(&work, local, length),
+                                             length, &key_begin, &key_end);
+            nk_f32_t row_max = nk_attention_negative_infinity_simt_(), weights_sum = 0;
+            for (nk_size_t position = key_begin; position < key_end; ++position) {
+                nk_f32_t const score = nk_attention_score_nvfp4_rocm_(
+                    query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
+                row_max = fmaxf(row_max, nk_f32_scale_simt_(score * scale2, exponent));
+            }
+            for (nk_size_t element = lane; element < depth; element += lanes) output_row[element] = 0;
+            for (nk_size_t position = key_begin; position < key_end; ++position) {
+                nk_f32_t const score = nk_attention_score_nvfp4_rocm_(
+                    query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
+                nk_f32_t const weight = exp2f(nk_f32_scale_simt_(score * scale2, exponent) - row_max);
+                weights_sum += weight;
+                nk_attention_add_values_nvfp4_simt_(output_row, weight, values_plane, positions_padded, depth, position,
+                                                    lane, lanes);
+            }
+            // The partition divides first, so a tensor scale near F32's smallest keeps its outputs
+            nk_f32_t const inverse = weights_sum > 0 ? 1.0f / weights_sum : 0.0f;
+            for (nk_size_t element = lane; element < depth; element += lanes)
+                output_row[element] = output_row[element] * inverse * value_tensor_scale;
+            nk_f32_t *const log_sum_exp_slot = nk_attention_log_sum_exp_slot_simt_(arguments, &work, local);
+            if (log_sum_exp_slot && lane == 0)
+                *log_sum_exp_slot = nk_attention_log_sum_exp_simt_(row_max, weights_sum, 1.0f);
+        }
+    }
+}
+
 #pragma endregion Tile
 
 #pragma region Backward
@@ -487,26 +565,29 @@ NUMKONG_DEVICE void nk_attention_backward_queries_bf16_rocm_(nk_attention_backwa
 #pragma region Launchers
 
 /** Whether the device of @p stream reaches the @p query_token_count rows of @p queries, each of
- *  @p head_count × @p depth elements of @p element_bytes, the F32 rows of @p output and any
+ *  @p query_bytes of codes and @p query_blocks block scales, the F32 rows of @p output and any
  *  @p log_sum_exp, and the first query offset and pack byte, as only the pack's device header
  *  knows the segment count and the pack's extent. */
 NUMKONG_INLINE nk_status_t nk_attention_accessible_rocm_(nk_size_t head_count, nk_size_t depth,
                                                          nk_u32_t const *query_offsets, nk_size_t query_token_count,
-                                                         void const *queries, nk_size_t query_stride,
-                                                         nk_size_t element_bytes, void const *key_value_packed,
-                                                         void const *output, nk_size_t output_stride,
-                                                         void const *log_sum_exp, nk_stream_t stream) {
+                                                         nk_cross_operand_t const *queries, nk_size_t query_stride,
+                                                         nk_size_t query_bytes, nk_size_t query_blocks,
+                                                         void const *key_value_packed, void const *output,
+                                                         nk_size_t output_stride, void const *log_sum_exp,
+                                                         nk_stream_t stream) {
     if (!query_token_count) return nk_success_k;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
     if (entered != nk_success_k) return entered;
     nk_size_t const row_values = head_count * depth, last_row = query_token_count - 1;
-    int const reached = nk_memory_accessible_rocm_(queries, last_row * query_stride + row_values * element_bytes) &&
-                        nk_memory_accessible_rocm_(output, last_row * output_stride + row_values * sizeof(nk_f32_t)) &&
-                        nk_memory_accessible_rocm_(
-                            log_sum_exp, log_sum_exp ? query_token_count * head_count * sizeof(nk_f32_t) : 0) &&
-                        nk_memory_accessible_rocm_(query_offsets, sizeof(nk_u32_t)) &&
-                        nk_memory_accessible_rocm_(key_value_packed, 1);
+    int const reached =
+        nk_memory_accessible_rocm_(queries->elements, last_row * query_stride + query_bytes) &&
+        nk_memory_accessible_rocm_(queries->scales,
+                                   query_blocks ? last_row * queries->scales_stride + query_blocks : 0) &&
+        nk_memory_accessible_rocm_(queries->tensor_scale, queries->tensor_scale ? sizeof(nk_f32_t) : 0) &&
+        nk_memory_accessible_rocm_(output, last_row * output_stride + row_values * sizeof(nk_f32_t)) &&
+        nk_memory_accessible_rocm_(log_sum_exp, log_sum_exp ? query_token_count * head_count * sizeof(nk_f32_t) : 0) &&
+        nk_memory_accessible_rocm_(query_offsets, sizeof(nk_u32_t)) && nk_memory_accessible_rocm_(key_value_packed, 1);
     nk_device_leave_rocm_(caller);
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
 }
@@ -542,19 +623,19 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_accessible_rocm_(nk_attention_b
 }
 
 /** Validates the contract and launches @p kernel with as many blocks as stay resident. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_rocm_(void const *kernel, void const *queries, void const *packed,
-                                                     nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count,
-                                                     nk_size_t key_value_head_count, nk_size_t depth,
-                                                     nk_u32_t const *query_offsets, nk_size_t query_token_count,
-                                                     nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale,
-                                                     nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-                                                     nk_size_t tasks_end, nk_stream_t stream) {
+NUMKONG_INLINE nk_status_t nk_attention_launch_rocm_(
+    void const *kernel, nk_cross_operand_t const *queries, void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp,
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
+    nk_size_t query_token_count, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before,
+    nk_size_t keys_after, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
     if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
     if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
     nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
-        queries, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
+        queries->elements, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
+        query_token_count, query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
+    arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
+    arguments.query_tensor_scale = queries->tensor_scale;
     return nk_launch_resident_rocm_(kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
@@ -617,45 +698,50 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
 
 #pragma region Attention Macros
 
-/** Generates a shape accessor that copies a device pack's header back and checks its capability. */
-#define nk_define_attention_packed_shape_rocm_(input_type_name, isa_suffix)                                      \
-    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                          \
-        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments,    \
-        nk_stream_t stream) {                                                                                    \
-        nk_attention_packed_header_t header;                                                                     \
-        nk_status_t const status = nk_read_rocm_(&header, key_value_packed, sizeof(header), stream);             \
-        if (status != nk_success_k) return status;                                                               \
-        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                             \
-        *key_value_head_count = header.key_value_head_count, *depth = header.depth, *segments = header.segments; \
-        return nk_success_k;                                                                                     \
+/** Generates a shape accessor that copies a device pack's header back, checks its capability and
+ *  reports its flags, and locates the slots and key counts in device memory. */
+#define nk_define_attention_packed_shape_rocm_(input_type_name, isa_suffix)                                        \
+    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                            \
+        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments,      \
+        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                          \
+        nk_attention_packed_header_t header;                                                                       \
+        nk_status_t const status = nk_read_rocm_(&header, key_value_packed, sizeof(header), stream);               \
+        if (status != nk_success_k) return status;                                                                 \
+        if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                               \
+        return nk_attention_packed_shape_serial_(&header, key_value_packed, key_value_head_count, depth, segments, \
+                                                 key_offsets, key_lengths);                                        \
     }
 
 /**
  *  @brief Generates a device pack: the kernel, one block per task, and the entry point, which
  *      writes the directory, recording the packing @p isa_suffix, when the window starts at task 0.
  *
- *  V keeps position rows for BF16 and takes σ-ordered depth rows for 1-byte dtypes.
+ *  V keeps position rows for BF16 and takes σ-ordered depth rows for 1-byte dtypes and NVFP4.
  */
-#define nk_define_attention_pack_rocm_(input_type_name, isa_suffix, input_value_type)                                \
-    static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                         \
-        nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_(                                                \
-            unsigned char const *keys, unsigned char const *values, nk_size_t key_value_head_count, nk_size_t depth, \
-            nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride, \
-            nk_size_t value_stride, unsigned char *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {             \
-        nk_attention_pack_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth, key_offsets, \
-                                                             key_lengths, segment_count, key_stride, value_stride,   \
-                                                             packed, tasks_begin, tasks_end);                        \
-    }                                                                                                                \
-    NUMKONG_API nk_status_t nk_attention_pack_##input_type_name##_##isa_suffix(                                      \
-        nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,   \
-        nk_size_t segment_count, nk_##input_value_type##_t const *keys, nk_size_t key_stride,                        \
-        nk_##input_value_type##_t const *values, nk_size_t value_stride, void *key_value_packed,                     \
-        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                            \
-        return nk_attention_pack_launch_rocm_(                                                                       \
-            (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                        \
-            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,     \
-            sizeof(nk_##input_value_type##_t), keys, values, key_value_head_count, depth, key_offsets, key_lengths,  \
-            segment_count, key_stride, value_stride, key_value_packed, tasks_begin, tasks_end, stream);              \
+#define nk_define_attention_pack_rocm_(input_type_name, isa_suffix, input_value_type)                                 \
+    static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                          \
+        nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_(                                                 \
+            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,      \
+            nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,  \
+            nk_size_t value_stride, nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                  \
+        nk_attention_pack_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth, key_offsets,  \
+                                                             key_lengths, segment_count, key_stride, value_stride,    \
+                                                             packed, tasks_begin, tasks_end);                         \
+    }                                                                                                                 \
+    NUMKONG_API nk_status_t nk_attention_pack_##input_type_name##_##isa_suffix(                                       \
+        nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,    \
+        nk_size_t segment_count, nk_cross_##input_type_name##_operand_t const *keys, nk_size_t key_stride,            \
+        nk_cross_##input_type_name##_operand_t const *values, nk_size_t value_stride, void *key_value_packed,         \
+        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                             \
+        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;       \
+        nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);          \
+        nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);    \
+        return nk_attention_pack_launch_rocm_(                                                                        \
+            (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                         \
+            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,      \
+            nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth), &key, &value, key_value_head_count, depth, \
+            key_offsets, key_lengths, segment_count, key_stride, value_stride, key_value_packed, tasks_begin,         \
+            tasks_end, stream);                                                                                       \
     }
 
 /** Generates a device append: the kernel, one block per task, whose last block to finish advances
@@ -664,7 +750,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
 #define nk_define_attention_append_rocm_(input_type_name, isa_suffix, input_value_type)                                \
     static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                           \
         nk_attention_append_##input_type_name##_##isa_suffix##_kernel_(                                                \
-            nk_byte_t const *keys, nk_byte_t const *values, nk_size_t key_value_head_count, nk_size_t depth,           \
+            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,       \
             nk_u32_t const *append_counts, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride,      \
             nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                                           \
         nk_attention_append_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth,              \
@@ -675,25 +761,28 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_attention_append_##input_type_name##_##isa_suffix(                                      \
         nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *append_counts, nk_size_t segment_count,       \
-        nk_##input_value_type##_t const *keys, nk_size_t key_stride, nk_##input_value_type##_t const *values,          \
-        nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end,                    \
-        nk_stream_t stream) {                                                                                          \
+        nk_cross_##input_type_name##_operand_t const *keys, nk_size_t key_stride,                                      \
+        nk_cross_##input_type_name##_operand_t const *values, nk_size_t value_stride, void *key_value_packed,          \
+        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                              \
+        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;        \
+        nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);           \
+        nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);     \
         return nk_attention_append_launch_rocm_(                                                                       \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, keys, values,                \
+            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,                \
             key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed,     \
             tasks_begin, tasks_end, stream);                                                                           \
     }
 
 /**
- *  @brief Generates every attention entry of one dtype on the ROCm baseline @p isa_suffix, with its
- *      own pack, and the public attention entry point over the fallback kernel, which the vendor
- *      baselines run for every query.
+ *  @brief Generates every attention entry of one dtype on @p isa_suffix, with its own pack, and the
+ *      public attention entry point over the fallback kernel, which the vendor baselines run for
+ *      every dtype and the other capabilities for NVFP4.
  *
  *  The pack must come from the same capability's pack kernel: the host can't read its device header
  *  without waiting on the stream, so the entry point trusts it.
  */
-#define nk_define_attention_baseline_rocm_(input_type_name, isa_suffix, input_value_type, element_bytes)              \
-    nk_define_attention_pack_size_simt_(input_type_name, isa_suffix, element_bytes)                                   \
+#define nk_define_attention_baseline_rocm_(input_type_name, isa_suffix, input_value_type)                             \
+    nk_define_attention_pack_size_simt_(input_type_name, isa_suffix)                                                  \
     nk_define_attention_packed_shape_rocm_(input_type_name, isa_suffix)                                               \
     nk_define_attention_pack_rocm_(input_type_name, isa_suffix, input_value_type)                                     \
     nk_define_attention_append_rocm_(input_type_name, isa_suffix, input_value_type)                                   \
@@ -712,16 +801,20 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_rocm_(void const *kernel, nk
     NUMKONG_API nk_status_t nk_attention_packed_##input_type_name##_##isa_suffix(                                     \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,         \
         nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                     \
-        nk_##input_value_type##_t const *queries, nk_size_t query_stride, void const *key_value_packed,               \
+        nk_cross_##input_type_name##_operand_t const *queries, nk_size_t query_stride, void const *key_value_packed,  \
         nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                             \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
+        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;       \
+        nk_cross_operand_t const query = nk_cross_operand_serial_(nk_##input_type_name##_k, queries, query_stride);   \
         nk_status_t const reached = nk_attention_accessible_rocm_(                                                    \
-            head_count, depth, query_offsets, query_token_count, queries, query_stride,                               \
-            sizeof(nk_##input_value_type##_t), key_value_packed, output, output_stride, log_sum_exp, stream);         \
+            head_count, depth, query_offsets, query_token_count, &query, query_stride,                                \
+            nk_attention_codes_bytes_simt_(nk_##input_type_name##_k, head_count * depth),                             \
+            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, head_count * depth), key_value_packed, output,    \
+            output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
         return nk_attention_launch_rocm_(                                                                             \
-            (void const *)nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_, queries, key_value_packed,  \
+            (void const *)nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_, &query, key_value_packed,   \
             output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,           \
             query_stride, output_stride, scale, keys_before, keys_after, tasks_begin, tasks_end, stream);             \
     }
@@ -826,7 +919,7 @@ NUMKONG_DEVICE void nk_attention_pack_directory_rocm_(unsigned char *packed, nk_
         header->depth = (nk_u32_t)depth;
         header->segments = (nk_u32_t)segment_count;
         header->key_tensor_scale = 0, header->value_tensor_scale = 0;
-        header->overflowed = 0, header->append_ticket = 0;
+        header->overflowed = 0, header->append_ticket = 0, header->mismatched = 0, header->append_refused = 0;
         header->capability = capability;
         for (unsigned reserved_index = 0; reserved_index < sizeof(header->reserved) / sizeof(header->reserved[0]);
              ++reserved_index)
@@ -859,14 +952,26 @@ NUMKONG_DEVICE void nk_attention_pack_directory_rocm_(unsigned char *packed, nk_
         packed[sizeof(nk_attention_packed_header_t) + byte] = 0;
 }
 
+/** Whether the current device reaches the first codes, block scales and tensor scales of @p keys
+ *  and @p values, as only the device arrays give their extents; nothing for no segments. */
+NUMKONG_INLINE int nk_attention_operands_accessible_rocm_(nk_cross_operand_t const *keys,
+                                                          nk_cross_operand_t const *values, nk_size_t segment_count) {
+    nk_size_t const first = segment_count ? 1 : 0;
+    return nk_memory_accessible_rocm_(keys->elements, first) && nk_memory_accessible_rocm_(values->elements, first) &&
+           nk_memory_accessible_rocm_(keys->scales, keys->scales ? first : 0) &&
+           nk_memory_accessible_rocm_(values->scales, values->scales ? first : 0) &&
+           nk_memory_accessible_rocm_(keys->tensor_scale, keys->tensor_scale ? sizeof(nk_f32_t) : 0) &&
+           nk_memory_accessible_rocm_(values->tensor_scale, values->tensor_scale ? sizeof(nk_f32_t) : 0);
+}
+
 /** Launches the directory writer, recording the packing @p capability, for a window starting at
  *  task 0, then @p payload_kernel over the window; @p directory_kernel is the tier's own
  *  @ref nk_attention_pack_directory_rocm_ . */
 NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
-    void const *directory_kernel, void const *payload_kernel, nk_capability_t capability, nk_size_t element_bytes,
-    void const *keys, void const *values, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets,
-    nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride, void *packed,
-    nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
+    void const *directory_kernel, void const *payload_kernel, nk_capability_t capability, nk_size_t row_bytes,
+    nk_cross_operand_t const *keys, nk_cross_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth,
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,
+    nk_size_t value_stride, void *packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
     if (key_value_head_count > NUMKONG_U32_MAX || depth > NUMKONG_U32_MAX || segment_count > NUMKONG_U32_MAX)
         return nk_unexpected_dimensions_k;
@@ -876,12 +981,10 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
     // Token counts live in device memory, so the keys, values and pack reach by their first bytes
     int const reached = nk_memory_accessible_rocm_(key_offsets, (segment_count + 1) * sizeof(nk_u32_t)) &&
                         nk_memory_accessible_rocm_(key_lengths, key_lengths ? segment_count * sizeof(nk_u32_t) : 0) &&
-                        nk_memory_accessible_rocm_(keys, segment_count ? 1 : 0) &&
-                        nk_memory_accessible_rocm_(values, segment_count ? 1 : 0) &&
+                        nk_attention_operands_accessible_rocm_(keys, values, segment_count) &&
                         nk_memory_accessible_rocm_(packed, 1);
     nk_device_leave_rocm_(caller);
     if (!reached) return nk_device_memory_mismatch_k;
-    nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     // Zero the gap between the directory and the payload, so the pack depends on its inputs alone
     nk_size_t const directory_bytes = nk_attention_payload_offset_simt_(segment_count, row_bytes) -
                                       sizeof(nk_attention_packed_header_t);
@@ -901,18 +1004,24 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_rocm_(
     }
     nk_size_t const total_tasks = segment_count * key_value_head_count;
     nk_size_t const end = tasks_end < total_tasks ? tasks_end : total_tasks;
-    if (tasks_begin >= end) return nk_success_k;
-    void *payload_arguments[12] = {(void *)&keys, (void *)&values, &key_value_head_count, &depth,
-                                   &key_offsets,  &key_lengths,    &segment_count,        &key_stride,
-                                   &value_stride, &packed,         &tasks_begin,          (void *)&end};
-    return nk_launch_rocm_(payload_kernel, end - tasks_begin < 65535 ? end - tasks_begin : 65535,
+    // A block-scaled window from task 0 runs even without tasks, as it writes the tensor scales
+    if (tasks_begin >= end && (tasks_begin != 0 || !keys->scales)) return nk_success_k;
+    void *payload_arguments[12] = {(void *)keys,  (void *)values, &key_value_head_count, &depth,
+                                   &key_offsets,  &key_lengths,   &segment_count,        &key_stride,
+                                   &value_stride, &packed,        &tasks_begin,          (void *)&end};
+    nk_size_t const tasks = end > tasks_begin ? end - tasks_begin : 0;
+    return nk_launch_rocm_(payload_kernel,
+                           tasks == 0      ? 1
+                           : tasks < 65535 ? tasks
+                                           : 65535,
                            nk_attention_pack_threads_k, payload_arguments, 0, stream);
 }
 
 /** Launches @p kernel over an append's window of whole segments, a block per task up to 65535, the
  *  block count its @ref nk_attention_append_finish_simt_ counts tickets to. Appends into one pack
  *  share the header's ticket, so they run one after another on a stream. */
-NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, void const *keys, void const *values,
+NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, nk_cross_operand_t const *keys,
+                                                            nk_cross_operand_t const *values,
                                                             nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_u32_t const *append_counts, nk_size_t segment_count,
                                                             nk_size_t key_stride, nk_size_t value_stride, void *packed,
@@ -926,8 +1035,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, 
     nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
     if (entered != nk_success_k) return entered;
     int const reached = nk_memory_accessible_rocm_(append_counts, segment_count * sizeof(nk_u32_t)) &&
-                        nk_memory_accessible_rocm_(keys, segment_count ? 1 : 0) &&
-                        nk_memory_accessible_rocm_(values, segment_count ? 1 : 0) &&
+                        nk_attention_operands_accessible_rocm_(keys, values, segment_count) &&
                         nk_memory_accessible_rocm_(packed, 1);
     nk_device_leave_rocm_(caller);
     if (!reached) return nk_device_memory_mismatch_k;
@@ -937,9 +1045,9 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_rocm_(void const *kernel, 
         return nk_unexpected_dimensions_k;
     nk_size_t const end = tasks_end < total_tasks ? tasks_end : total_tasks;
     if (tasks_begin >= end) return nk_success_k;
-    void *kernel_arguments[11] = {(void *)&keys,  (void *)&values, &key_value_head_count, &depth,
-                                  &append_counts, &segment_count,  &key_stride,           &value_stride,
-                                  &packed,        &tasks_begin,    (void *)&end};
+    void *kernel_arguments[11] = {(void *)keys,   (void *)values, &key_value_head_count, &depth,
+                                  &append_counts, &segment_count, &key_stride,           &value_stride,
+                                  &packed,        &tasks_begin,   (void *)&end};
     return nk_launch_rocm_(kernel, end - tasks_begin < 65535 ? end - tasks_begin : 65535, nk_attention_pack_threads_k,
                            kernel_arguments, 0, stream);
 }
@@ -961,16 +1069,19 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
                                       row_bytes, directory_bytes, capability);
 }
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_baseline_rocm_(bf16, rocm, bf16, 2)
+nk_define_attention_baseline_rocm_(bf16, rocm, bf16)
 #endif
 #if NUMKONG_DTYPE_BF16
 nk_define_attention_backward_rocm_(bf16, rocm, bf16)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_baseline_rocm_(e4m3, rocm, e4m3, 1)
+nk_define_attention_baseline_rocm_(e4m3, rocm, e4m3)
+#endif
+#if NUMKONG_DTYPE_NVFP4
+nk_define_attention_baseline_rocm_(nvfp4, rocm, nvfp4)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_attention_baseline_rocm_(i8, rocm, i8, 1)
+nk_define_attention_baseline_rocm_(i8, rocm, i8)
 #endif
 #if NUMKONG_DTYPE_F32
 nk_define_attention_rope_rocm_(f32, rocm, nk_assign_from_to_, nk_assign_from_to_)

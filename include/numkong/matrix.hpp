@@ -349,10 +349,10 @@ class packed_attention {
     void const *data() const noexcept { return data_; }
     std::size_t size_bytes() const noexcept { return size_bytes_; }
 
-    /** Read through @c nk::attention_key_offsets, a library export. */
+    /** Read through @c nk::attention_key_offsets, which calls the dtype's shape verb. */
     vector_view<std::uint32_t> key_offsets() const = delete;
 
-    /** Read through @c nk::attention_key_lengths. */
+    /** Read through @c nk::attention_key_lengths, which calls the dtype's shape verb. */
     vector_view<std::uint32_t> key_lengths() const = delete;
 };
 

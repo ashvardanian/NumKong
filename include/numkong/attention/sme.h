@@ -814,12 +814,14 @@ NUMKONG_INLINE void nk_attention_finish_block_sme_streaming_(                   
     nk_size_t const channel_tiles = nk_size_divide_round_up_(depth, tile_dimension);
     svbool_t const predicate_all_b32x = svptrue_b32();
     svint32_t const value_exponent_i32x = svdup_s32(value_exponent);
+    svfloat32_t const value_scale_f32x = svdup_f32(value_scale);
+    // The partition divides first, so a tensor scale near F32's smallest keeps its outputs
     svfloat32_t const inverse_sum_low_f32x = svsel_f32(
         svcmpgt_n_f32(predicate_all_b32x, running_sum_low_f32x, 0.0f),
-        svdiv_f32_x(predicate_all_b32x, svdup_f32(value_scale), running_sum_low_f32x), svdup_f32(0.0f));
+        svdiv_f32_x(predicate_all_b32x, svdup_f32(1.0f), running_sum_low_f32x), svdup_f32(0.0f));
     svfloat32_t const inverse_sum_high_f32x = svsel_f32(
         svcmpgt_n_f32(predicate_all_b32x, running_sum_high_f32x, 0.0f),
-        svdiv_f32_x(predicate_all_b32x, svdup_f32(value_scale), running_sum_high_f32x), svdup_f32(0.0f));
+        svdiv_f32_x(predicate_all_b32x, svdup_f32(1.0f), running_sum_high_f32x), svdup_f32(0.0f));
     for (nk_size_t row_tile_idx = 0; row_tile_idx < 2; row_tile_idx++) {
         nk_size_t const tile_row_start = row_tile_idx * tile_dimension;
         if (tile_row_start >= block_rows) break;
@@ -849,7 +851,9 @@ NUMKONG_INLINE void nk_attention_finish_block_sme_streaming_(                   
                                         tile_row_start));
                 // Scaling the product rounds once, where the power of two alone may be subnormal
                 svfloat32_t const normalized_f32x = svscale_f32_x(
-                    predicate_all_b32x, svmul_f32_x(predicate_all_b32x, accumulated_f32x, inverse_sum_f32x),
+                    predicate_all_b32x,
+                    svmul_f32_x(predicate_all_b32x, svmul_f32_x(predicate_all_b32x, accumulated_f32x, inverse_sum_f32x),
+                                value_scale_f32x),
                     value_exponent_i32x);
                 svwrite_hor_za32_f32_m(0, (uint32_t)channel_in_tile, predicate_all_b32x, normalized_f32x);
             }
@@ -5304,12 +5308,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_bf16_sme(nk_size_t key_value_head
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_sme(void const *key_value_packed,
                                                            nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                           nk_size_t *segments, nk_stream_t stream) {
+                                                           nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                           nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_bf16_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5412,12 +5417,14 @@ NUMKONG_API nk_status_t nk_attention_pack_size_f16_sme(nk_size_t key_value_head_
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_sme(void const *key_value_packed, nk_size_t *key_value_head_count,
-                                                          nk_size_t *depth, nk_size_t *segments, nk_stream_t stream) {
+                                                          nk_size_t *depth, nk_size_t *segments,
+                                                          nk_u32_t const **key_offsets, nk_u32_t const **key_lengths,
+                                                          nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_f16_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5520,12 +5527,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_sme(nk_size_t key_value_head
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_sme(void const *key_value_packed,
                                                            nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                           nk_size_t *segments, nk_stream_t stream) {
+                                                           nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                           nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_e4m3_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5627,12 +5635,14 @@ NUMKONG_API nk_status_t nk_attention_pack_size_i8_sme(nk_size_t key_value_head_c
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_i8_sme(void const *key_value_packed, nk_size_t *key_value_head_count,
-                                                         nk_size_t *depth, nk_size_t *segments, nk_stream_t stream) {
+                                                         nk_size_t *depth, nk_size_t *segments,
+                                                         nk_u32_t const **key_offsets, nk_u32_t const **key_lengths,
+                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_i8_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5734,12 +5744,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_sme(nk_size_t key_value_hea
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_sme(void const *key_value_packed,
                                                             nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                            nk_size_t *segments, nk_stream_t stream) {
+                                                            nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                            nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_nvfp4_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5857,12 +5868,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_sme(nk_size_t key_value_hea
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_sme(void const *key_value_packed,
                                                             nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                            nk_size_t *segments, nk_stream_t stream) {
+                                                            nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                            nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp4_sme(nk_size_t key_value_head_count, nk_size_t depth,
@@ -5975,12 +5987,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_sme(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_sme(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_sme(
@@ -6121,12 +6134,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_sme(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_sme(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_sme(
@@ -6267,12 +6281,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_sme(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_sme(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_sme(
@@ -6413,12 +6428,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_sme(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_sme(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_sme_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_sme(

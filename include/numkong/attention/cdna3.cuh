@@ -826,7 +826,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region Instantiations
 
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_pack_size_simt_(bf16, cdna3, 2)
+nk_define_attention_pack_size_simt_(bf16, cdna3)
 nk_define_attention_packed_shape_rocm_(bf16, cdna3)
 nk_define_attention_pack_rocm_(bf16, cdna3, bf16)
 nk_define_attention_append_rocm_(bf16, cdna3, bf16)
@@ -835,11 +835,14 @@ nk_define_attention_backward_rocm_(bf16, cdna3, bf16)
 #endif
 
 #if NUMKONG_DTYPE_I8
-nk_define_attention_pack_size_simt_(i8, cdna3, 1)
+nk_define_attention_pack_size_simt_(i8, cdna3)
 nk_define_attention_packed_shape_rocm_(i8, cdna3)
 nk_define_attention_pack_rocm_(i8, cdna3, i8)
 nk_define_attention_append_rocm_(i8, cdna3, i8)
 nk_define_attention_packed_simt_(i8, cdna3, rocm)
+#endif
+#if NUMKONG_DTYPE_NVFP4
+nk_define_attention_baseline_rocm_(nvfp4, cdna3, nvfp4)
 #endif
 
 #pragma endregion Instantiations

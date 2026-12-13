@@ -93,6 +93,10 @@ NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m1_sierra_(nk_e2m1x2_t const *dat
 
 #pragma endregion Norms
 
+/*  Block-scaled operands on the Haswell kit, with VPDPBSSD multiplying signed by signed: MXFP4
+ *  steps of four blocks and E2M3 blocks. */
+#if NUMKONG_TARGET_SIERRA
+
 NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_update_sierra_(nk_dot_nvfp4x128_state_haswell_t *state,
                                                            nk_dot_nvfp4x128_operand_haswell_t a,
                                                            nk_dot_nvfp4x128_operand_haswell_t b) {
@@ -109,7 +113,6 @@ NUMKONG_INLINE void nk_dot_scaled_e2m3x32_update_sierra_(nk_dot_through_f32_stat
     state->sum_f32x8 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(sums_i32x8), scales_f32x8, state->sum_f32x8);
 }
 
-#if NUMKONG_TARGET_SIERRA
 #if NUMKONG_FAMILY_DOTS
 #if NUMKONG_DTYPE_I8
 /* I8 GEMM: depth_simd_dimensions=32 (32 i8s = 32 bytes = AVX2 register width) */

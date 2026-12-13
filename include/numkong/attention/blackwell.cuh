@@ -2992,40 +2992,42 @@ NUMKONG_DEVICE void nk_attention_pack_rows_i8_blackwell_(unsigned char const *ke
 
 /** Appends BF16 rows as @c nk_define_attention_pack_blackwell_ packs them: both planes
  *  position-major at every depth, as the @c cuda layout keeps them. */
-NUMKONG_DEVICE void nk_attention_append_payload_bf16_blackwell_(nk_byte_t const *keys, nk_byte_t const *values,
+NUMKONG_DEVICE void nk_attention_append_payload_bf16_blackwell_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                                                 nk_size_t key_value_head_count, nk_size_t depth,
                                                                 nk_u32_t const *append_counts, nk_size_t segment_count,
                                                                 nk_size_t key_stride, nk_size_t value_stride,
                                                                 nk_byte_t *packed, nk_size_t tasks_begin,
                                                                 nk_size_t tasks_end) {
-    nk_attention_append_payload_b16_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
-                                          key_stride, value_stride, packed, tasks_begin, tasks_end);
+    nk_attention_append_payload_b16_simt_((nk_byte_t const *)keys.elements, (nk_byte_t const *)values.elements,
+                                          key_value_head_count, depth, append_counts, segment_count, key_stride,
+                                          value_stride, packed, tasks_begin, tasks_end);
 }
 
 /** Appends F16 rows as @c nk_define_attention_pack_blackwell_ packs them: both planes
  *  position-major at every depth, as the @c cuda layout keeps them. */
-NUMKONG_DEVICE void nk_attention_append_payload_f16_blackwell_(nk_byte_t const *keys, nk_byte_t const *values,
+NUMKONG_DEVICE void nk_attention_append_payload_f16_blackwell_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                                                nk_size_t key_value_head_count, nk_size_t depth,
                                                                nk_u32_t const *append_counts, nk_size_t segment_count,
                                                                nk_size_t key_stride, nk_size_t value_stride,
                                                                nk_byte_t *packed, nk_size_t tasks_begin,
                                                                nk_size_t tasks_end) {
-    nk_attention_append_payload_b16_simt_(keys, values, key_value_head_count, depth, append_counts, segment_count,
-                                          key_stride, value_stride, packed, tasks_begin, tasks_end);
+    nk_attention_append_payload_b16_simt_((nk_byte_t const *)keys.elements, (nk_byte_t const *)values.elements,
+                                          key_value_head_count, depth, append_counts, segment_count, key_stride,
+                                          value_stride, packed, tasks_begin, tasks_end);
 }
 
 /** Appends E4M3 rows as @c nk_define_attention_pack_blackwell_ packs them: both planes
  *  position-major for the tile's depths, the @c cuda layout past them. */
-NUMKONG_DEVICE void nk_attention_append_payload_e4m3_blackwell_(nk_byte_t const *keys, nk_byte_t const *values,
+NUMKONG_DEVICE void nk_attention_append_payload_e4m3_blackwell_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                                                 nk_size_t key_value_head_count, nk_size_t depth,
                                                                 nk_u32_t const *append_counts, nk_size_t segment_count,
                                                                 nk_size_t key_stride, nk_size_t value_stride,
                                                                 nk_byte_t *packed, nk_size_t tasks_begin,
                                                                 nk_size_t tasks_end) {
-    nk_attention_append_planes_simt_(keys, values, key_value_head_count, depth,
-                                     nk_size_round_up_to_multiple_(depth, nk_attention_step_bytes_k),
-                                     depth > nk_attention_wide_depth_blackwell_k, append_counts, segment_count,
-                                     key_stride, value_stride, packed, tasks_begin, tasks_end);
+    nk_attention_append_planes_simt_(
+        (nk_byte_t const *)keys.elements, (nk_byte_t const *)values.elements, key_value_head_count, depth,
+        nk_size_round_up_to_multiple_(depth, nk_attention_step_bytes_k), depth > nk_attention_wide_depth_blackwell_k,
+        append_counts, segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
 }
 
 /** Bytes per element of an I8 pack's rows: 2 where the tile reads F16, 1 where the fallback reads
@@ -3036,15 +3038,16 @@ NUMKONG_CONSTEXPR nk_size_t nk_attention_pack_element_bytes_i8_blackwell_(nk_siz
 
 /** Writes an I8 pack's payload: F16 rows for the tile's depths, the @c cuda layout of codes past
  *  them for the fallback kernel. */
-NUMKONG_DEVICE void nk_attention_pack_payload_i8_blackwell_(unsigned char const *keys, unsigned char const *values,
+NUMKONG_DEVICE void nk_attention_pack_payload_i8_blackwell_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                                             nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
                                                             nk_size_t segment_count, nk_size_t key_stride,
                                                             nk_size_t value_stride, unsigned char *packed,
                                                             nk_size_t tasks_begin, nk_size_t tasks_end) {
     if (depth <= nk_attention_wide_depth_blackwell_k)
-        nk_attention_pack_rows_i8_blackwell_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
-                                             segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
+        nk_attention_pack_rows_i8_blackwell_((nk_byte_t const *)keys.elements, (nk_byte_t const *)values.elements,
+                                             key_value_head_count, depth, key_offsets, key_lengths, segment_count,
+                                             key_stride, value_stride, packed, tasks_begin, tasks_end);
     else
         nk_attention_pack_payload_i8_simt_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
                                            segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
@@ -3052,7 +3055,7 @@ NUMKONG_DEVICE void nk_attention_pack_payload_i8_blackwell_(unsigned char const 
 
 /** Appends I8 rows as @c nk_attention_pack_payload_i8_blackwell_ packs them: F16 rows of the codes
  *  for the tile's depths, the @c cuda layout past them. */
-NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *keys, nk_byte_t const *values,
+NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                                               nk_size_t key_value_head_count, nk_size_t depth,
                                                               nk_u32_t const *append_counts, nk_size_t segment_count,
                                                               nk_size_t key_stride, nk_size_t value_stride,
@@ -3079,8 +3082,10 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *k
             nk_size_t const plane_bytes = nk_size_round_up_to_multiple_(slot, nk_attention_panel_k) * row_bytes;
             __half *const keys_halves = (__half *)(payload + payload_offsets[segment] + head * plane_bytes);
             __half *const values_halves = keys_halves + key_value_head_count * plane_bytes / 2;
-            nk_i8_t const *const keys_codes = (nk_i8_t const *)(keys + cursor_row * key_stride + head * depth);
-            nk_i8_t const *const values_codes = (nk_i8_t const *)(values + cursor_row * value_stride + head * depth);
+            nk_i8_t const *const keys_codes = (nk_i8_t const *)((nk_byte_t const *)keys.elements +
+                                                                cursor_row * key_stride + head * depth);
+            nk_i8_t const *const values_codes = (nk_i8_t const *)((nk_byte_t const *)values.elements +
+                                                                  cursor_row * value_stride + head * depth);
 #pragma unroll 1 // Codes of the rows this task appends, as many as the caller asks.
             for (nk_size_t index = threadIdx.x; index < rows * depth; index += blockDim.x) {
                 nk_size_t const row = index / depth, element = index % depth;
@@ -3101,13 +3106,14 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *k
 #define nk_define_attention_pack_blackwell_(input_type_name, isa_suffix, input_value_type)                            \
     static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                          \
         nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_(                                                 \
-            unsigned char const *keys, unsigned char const *values, nk_size_t key_value_head_count, nk_size_t depth,  \
+            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,      \
             nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,  \
-            nk_size_t value_stride, unsigned char *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {              \
+            nk_size_t value_stride, nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                  \
         if (depth <= nk_attention_wide_depth_blackwell_k)                                                             \
-            nk_attention_pack_rows_blackwell_(sizeof(nk_##input_value_type##_t), keys, values, key_value_head_count,  \
-                                              depth, key_offsets, key_lengths, segment_count, key_stride,             \
-                                              value_stride, packed, tasks_begin, tasks_end);                          \
+            nk_attention_pack_rows_blackwell_(sizeof(nk_##input_value_type##_t), (nk_byte_t const *)keys.elements,    \
+                                              (nk_byte_t const *)values.elements, key_value_head_count, depth,        \
+                                              key_offsets, key_lengths, segment_count, key_stride, value_stride,      \
+                                              packed, tasks_begin, tasks_end);                                        \
         else                                                                                                          \
             nk_attention_pack_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth,           \
                                                                  key_offsets, key_lengths, segment_count, key_stride, \
@@ -3118,11 +3124,14 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *k
         nk_size_t segment_count, nk_##input_value_type##_t const *keys, nk_size_t key_stride,                         \
         nk_##input_value_type##_t const *values, nk_size_t value_stride, void *key_value_packed,                      \
         nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                             \
+        nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};                                         \
+        nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};                                     \
         return nk_attention_pack_launch_cuda_(                                                                        \
             (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                         \
             (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k,      \
-            sizeof(nk_##input_value_type##_t), keys, values, key_value_head_count, depth, key_offsets, key_lengths,   \
-            segment_count, key_stride, value_stride, key_value_packed, tasks_begin, tasks_end, stream);               \
+            nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth), &key, &value, key_value_head_count, depth, \
+            key_offsets, key_lengths, segment_count, key_stride, value_stride, key_value_packed, tasks_begin,         \
+            tasks_end, stream);                                                                                       \
     }
 
 /** Generates a device append into a pack of @c nk_define_attention_pack_blackwell_ or
@@ -3131,7 +3140,7 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *k
 #define nk_define_attention_append_blackwell_(input_type_name, isa_suffix, input_value_type)                       \
     static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                       \
         nk_attention_append_##input_type_name##_##isa_suffix##_kernel_(                                            \
-            nk_byte_t const *keys, nk_byte_t const *values, nk_size_t key_value_head_count, nk_size_t depth,       \
+            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,   \
             nk_u32_t const *append_counts, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride,  \
             nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                                       \
         nk_attention_append_payload_##input_value_type##_blackwell_(keys, values, key_value_head_count, depth,     \
@@ -3145,8 +3154,10 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_byte_t const *k
         nk_##input_value_type##_t const *keys, nk_size_t key_stride, nk_##input_value_type##_t const *values,      \
         nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end,                \
         nk_stream_t stream) {                                                                                      \
+        nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};                                      \
+        nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};                                  \
         return nk_attention_append_launch_cuda_(                                                                   \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, keys, values,            \
+            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,            \
             key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed, \
             tasks_begin, tasks_end, stream);                                                                       \
     }
@@ -3556,9 +3567,11 @@ NUMKONG_DEVICE void nk_attention_mask_weights_blackwell_(nk_f32_t probabilities[
         nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end,  \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                              \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        nk_cross_operand_t const query = {queries, NUMKONG_NULL, 0, NUMKONG_NULL};                                     \
         nk_status_t const reached = nk_attention_accessible_cuda_(                                                     \
-            head_count, depth, query_offsets, query_token_count, queries, query_stride,                                \
-            sizeof(nk_##input_value_type##_t), key_value_packed, output, output_stride, log_sum_exp, stream);          \
+            head_count, depth, query_offsets, query_token_count, &query, query_stride,                                 \
+            head_count * depth * sizeof(nk_##input_value_type##_t), 0, key_value_packed, output, output_stride,        \
+            log_sum_exp, stream);                                                                                      \
         if (reached != nk_success_k) return reached;                                                                   \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type_name##_blackwell_(                                                     \
@@ -3692,7 +3705,7 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region BF16
 
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_pack_size_simt_(bf16, blackwell, 2)
+nk_define_attention_pack_size_simt_(bf16, blackwell)
 nk_define_attention_packed_shape_cuda_(bf16, blackwell)
 nk_define_attention_pack_blackwell_(bf16, blackwell, bf16)
 nk_define_attention_append_blackwell_(bf16, blackwell, bf16)
@@ -3723,7 +3736,7 @@ nk_define_attention_backward_cuda_(bf16, blackwell, bf16, nk_attention_backward_
 #pragma region F16
 
 #if NUMKONG_DTYPE_F16
-nk_define_attention_pack_size_simt_(f16, blackwell, 2)
+nk_define_attention_pack_size_simt_(f16, blackwell)
 nk_define_attention_packed_shape_cuda_(f16, blackwell)
 nk_define_attention_pack_blackwell_(f16, blackwell, f16)
 nk_define_attention_append_blackwell_(f16, blackwell, f16)
@@ -3736,13 +3749,16 @@ nk_define_attention_tma_blackwell_(f16, blackwell, f16, 2, 0, nk_mma_f16_blackwe
 #pragma region E4M3
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_pack_size_simt_(e4m3, blackwell, 1)
+nk_define_attention_pack_size_simt_(e4m3, blackwell)
 nk_define_attention_packed_shape_cuda_(e4m3, blackwell)
 nk_define_attention_pack_blackwell_(e4m3, blackwell, e4m3)
 nk_define_attention_append_blackwell_(e4m3, blackwell, e4m3)
 nk_define_attention_tma_blackwell_(e4m3, blackwell, e4m3, 1, 0, nk_mma_f8f6f4_blackwell_, nk_mma_f8f6f4_tmem_blackwell_,
                                    nk_attention_weights_e4m3_blackwell_,
                                    /*format=*/0)
+#endif
+#if NUMKONG_DTYPE_NVFP4
+nk_define_attention_baseline_cuda_(nvfp4, blackwell, nvfp4)
 #endif
 
 #pragma endregion E4M3
@@ -3753,14 +3769,16 @@ nk_define_attention_tma_blackwell_(e4m3, blackwell, e4m3, 1, 0, nk_mma_f8f6f4_bl
 NUMKONG_API nk_status_t nk_attention_pack_size_i8_blackwell(nk_size_t key_value_head_count, nk_size_t depth,
                                                             nk_size_t token_count, nk_size_t segment_count,
                                                             nk_size_t *bytes) {
-    *bytes = nk_attention_pack_size_simt_(key_value_head_count, depth, token_count, segment_count,
-                                          nk_attention_pack_element_bytes_i8_blackwell_(depth));
+    *bytes = nk_attention_pack_size_simt_(
+        key_value_head_count, token_count, segment_count,
+        nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
+                                      nk_attention_step_bytes_k));
     return nk_success_k;
 }
 nk_define_attention_packed_shape_cuda_(i8, blackwell)
 
 static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)
-    nk_attention_pack_i8_blackwell_kernel_(unsigned char const *keys, unsigned char const *values,
+    nk_attention_pack_i8_blackwell_kernel_(nk_cross_operand_t keys, nk_cross_operand_t values,
                                            nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets,
                                            nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,
                                            nk_size_t value_stride, unsigned char *packed, nk_size_t tasks_begin,
@@ -3775,11 +3793,15 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwell(nk_size_t key_value_head_
                                                        nk_size_t key_stride, nk_i8_t const *values,
                                                        nk_size_t value_stride, void *key_value_packed,
                                                        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_pack_launch_cuda_((void const *)nk_attention_pack_directory_blackwell_kernel_,
-                                          (void const *)nk_attention_pack_i8_blackwell_kernel_, nk_cap_blackwell_k,
-                                          nk_attention_pack_element_bytes_i8_blackwell_(depth), keys, values,
-                                          key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                          key_stride, value_stride, key_value_packed, tasks_begin, tasks_end, stream);
+    nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};
+    nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};
+    return nk_attention_pack_launch_cuda_(
+        (void const *)nk_attention_pack_directory_blackwell_kernel_,
+        (void const *)nk_attention_pack_i8_blackwell_kernel_, nk_cap_blackwell_k,
+        nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
+                                      nk_attention_step_bytes_k),
+        &key, &value, key_value_head_count, depth, key_offsets, key_lengths, segment_count, key_stride, value_stride,
+        key_value_packed, tasks_begin, tasks_end, stream);
 }
 
 nk_define_attention_append_blackwell_(i8, blackwell, i8)

@@ -95,6 +95,7 @@ Probabilities enter P · V in the same format as V on matrix, tile and widening 
 
 NVFP4 planes keep each row's E2M1 codes and UE4M3 scales at NumKong's NVFP4 bytes, with both tensor scales in the pack header.
 An element times its block scale is an exact F16, so each tier widens keys and values to F16 as it reads them, NEON once per tile for a group of query rows, and runs its F16 path.
+CUDA and ROCm capabilities transpose V's codes into depth rows, as they do 1-byte V, keep each position's block scales after them, and decode every element to F32.
 MX scales span 254 binades, so each MX plane rebases its elements by its largest finite block exponent less 31, exact in BF16, runs each tier's BF16 path, and records that exponent in a small table past the planes.
 A plane whose block exponents span more than 89 binades keeps its raw codes and scale codes, and it and any query row past the window take serial's exact path outside the fast loop.
 Block-scaled kernels meet `nk_accumulation_error_bound` over Σ|aᵢ · bᵢ|, the element products after their scales, a score's being Σ|qᵢ · kᵢ| as `nk_attention_score_error_bound` states.

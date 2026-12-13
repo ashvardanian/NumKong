@@ -209,12 +209,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_f16_neonfhm(nk_size_t key_value_h
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_neonfhm(void const *key_value_packed,
                                                               nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                              nk_size_t *segments, nk_stream_t stream) {
+                                                              nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_neonfhm_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_f16_neonfhm(nk_size_t key_value_head_count, nk_size_t depth,
@@ -417,12 +418,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_neonfhm(nk_size_t key_value_
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_neonfhm(void const *key_value_packed,
                                                                nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                               nk_size_t *segments, nk_stream_t stream) {
+                                                               nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                               nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_neonfhm_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_e4m3_neonfhm(nk_size_t key_value_head_count, nk_size_t depth,
@@ -622,12 +624,13 @@ NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_neonfhm(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_neonfhm(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_assert_(stream == NUMKONG_NULL);
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_neonfhm_k)) return nk_pack_mismatch_k;
-    nk_attention_packed_shape_serial_(key_value_packed, key_value_head_count, depth, segments);
-    return nk_success_k;
+    return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
+                                             key_offsets, key_lengths);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_nvfp4_neonfhm(
@@ -726,8 +729,10 @@ NUMKONG_INLINE void nk_attention_group_nvfp4_neonfhm_(
     for (nk_size_t group_row = 0; group_row < group_rows; group_row++) {
         nk_size_t const token = row_tokens[group_row], head_idx = row_heads[group_row];
         nk_f32_t const sum = running_sum[group_row];
-        nk_attention_store_row_neon_(output + token * output_stride_floats + head_idx * depth, output_rows[group_row],
-                                     depth, sum > 0 ? value_tensor_scale / sum : 0);
+        nk_f32_t *output_row = output + token * output_stride_floats + head_idx * depth;
+        // The partition divides first, so a tensor scale near F32's smallest keeps its outputs
+        nk_attention_store_row_neon_(output_row, output_rows[group_row], depth, sum > 0 ? 1 / sum : 0);
+        nk_attention_store_row_neon_(output_row, output_row, depth, value_tensor_scale);
         if (log_sum_exp)
             log_sum_exp[token * head_count + head_idx] = nk_attention_log_sum_exp_serial_(running_max2[group_row], sum);
     }

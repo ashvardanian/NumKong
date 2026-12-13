@@ -370,57 +370,63 @@ static void run_cross_metal_baseline_cases() {
                     nk_attention_pack_size_bf16_metal, nk_attention_pack_bf16_metal,
                     with_workspace(nk_attention_packed_bf16_metal, nk_attention_packed_workspace_bf16_metal));
     run_kernel_case("nk_attention_append_bf16_metal", test_attention_append<bf16_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_bf16_metal, nk_attention_pack_bf16_metal, nk_attention_append_bf16_metal);
+                    nk_attention_pack_size_bf16_metal, nk_attention_packed_shape_bf16_metal,
+                    nk_attention_pack_bf16_metal, nk_attention_append_bf16_metal);
     run_kernel_case("nk_attention_packed_f16_metal", test_attention_packed<f16_t, metal_backend_t>, metal,
                     nk_attention_pack_size_f16_metal, nk_attention_pack_f16_metal,
                     with_workspace(nk_attention_packed_f16_metal, nk_attention_packed_workspace_f16_metal));
     run_kernel_case("nk_attention_append_f16_metal", test_attention_append<f16_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_f16_metal, nk_attention_pack_f16_metal, nk_attention_append_f16_metal);
+                    nk_attention_pack_size_f16_metal, nk_attention_packed_shape_f16_metal, nk_attention_pack_f16_metal,
+                    nk_attention_append_f16_metal);
     run_kernel_case("nk_attention_packed_e4m3_metal", test_attention_packed<e4m3_t, metal_backend_t>, metal,
                     nk_attention_pack_size_e4m3_metal, nk_attention_pack_e4m3_metal,
                     with_workspace(nk_attention_packed_e4m3_metal, nk_attention_packed_workspace_e4m3_metal));
     run_kernel_case("nk_attention_append_e4m3_metal", test_attention_append<e4m3_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_e4m3_metal, nk_attention_pack_e4m3_metal, nk_attention_append_e4m3_metal);
+                    nk_attention_pack_size_e4m3_metal, nk_attention_packed_shape_e4m3_metal,
+                    nk_attention_pack_e4m3_metal, nk_attention_append_e4m3_metal);
     run_kernel_case("nk_attention_packed_i8_metal",
                     test_attention_packed<i8_t, metal_backend_t, attention_weights_t::bits_8_k>, metal,
                     nk_attention_pack_size_i8_metal, nk_attention_pack_i8_metal,
                     with_workspace(nk_attention_packed_i8_metal, nk_attention_packed_workspace_i8_metal));
     run_kernel_case("nk_attention_append_i8_metal", test_attention_append<i8_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_i8_metal, nk_attention_pack_i8_metal, nk_attention_append_i8_metal);
+                    nk_attention_pack_size_i8_metal, nk_attention_packed_shape_i8_metal, nk_attention_pack_i8_metal,
+                    nk_attention_append_i8_metal);
     run_kernel_case("nk_attention_packed_nvfp4_metal", test_attention_packed<nvfp4_t, metal_backend_t>, metal,
                     nk_attention_pack_size_nvfp4_metal, nk_attention_pack_nvfp4_metal,
                     with_workspace(nk_attention_packed_nvfp4_metal, nk_attention_packed_workspace_nvfp4_metal));
     run_kernel_case("nk_attention_append_nvfp4_metal", test_attention_append<nvfp4_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_nvfp4_metal, nk_attention_pack_nvfp4_metal, nk_attention_append_nvfp4_metal);
+                    nk_attention_pack_size_nvfp4_metal, nk_attention_packed_shape_nvfp4_metal,
+                    nk_attention_pack_nvfp4_metal, nk_attention_append_nvfp4_metal);
     run_kernel_case("nk_attention_packed_mxfp4_metal", test_attention_packed<mxfp4_t, metal_backend_t>, metal,
                     nk_attention_pack_size_mxfp4_metal, nk_attention_pack_mxfp4_metal,
                     with_workspace(nk_attention_packed_mxfp4_metal, nk_attention_packed_workspace_mxfp4_metal));
     run_kernel_case("nk_attention_append_mxfp4_metal", test_attention_append<mxfp4_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_mxfp4_metal, nk_attention_pack_mxfp4_metal, nk_attention_append_mxfp4_metal);
+                    nk_attention_pack_size_mxfp4_metal, nk_attention_packed_shape_mxfp4_metal,
+                    nk_attention_pack_mxfp4_metal, nk_attention_append_mxfp4_metal);
     run_kernel_case("nk_attention_packed_mxfp6e2m3_metal", test_attention_packed<mxfp6e2m3_t, metal_backend_t>, metal,
                     nk_attention_pack_size_mxfp6e2m3_metal, nk_attention_pack_mxfp6e2m3_metal,
                     with_workspace(nk_attention_packed_mxfp6e2m3_metal, nk_attention_packed_workspace_mxfp6e2m3_metal));
     run_kernel_case("nk_attention_append_mxfp6e2m3_metal", test_attention_append<mxfp6e2m3_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_mxfp6e2m3_metal, nk_attention_pack_mxfp6e2m3_metal,
-                    nk_attention_append_mxfp6e2m3_metal);
+                    nk_attention_pack_size_mxfp6e2m3_metal, nk_attention_packed_shape_mxfp6e2m3_metal,
+                    nk_attention_pack_mxfp6e2m3_metal, nk_attention_append_mxfp6e2m3_metal);
     run_kernel_case("nk_attention_packed_mxfp6e3m2_metal", test_attention_packed<mxfp6e3m2_t, metal_backend_t>, metal,
                     nk_attention_pack_size_mxfp6e3m2_metal, nk_attention_pack_mxfp6e3m2_metal,
                     with_workspace(nk_attention_packed_mxfp6e3m2_metal, nk_attention_packed_workspace_mxfp6e3m2_metal));
     run_kernel_case("nk_attention_append_mxfp6e3m2_metal", test_attention_append<mxfp6e3m2_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_mxfp6e3m2_metal, nk_attention_pack_mxfp6e3m2_metal,
-                    nk_attention_append_mxfp6e3m2_metal);
+                    nk_attention_pack_size_mxfp6e3m2_metal, nk_attention_packed_shape_mxfp6e3m2_metal,
+                    nk_attention_pack_mxfp6e3m2_metal, nk_attention_append_mxfp6e3m2_metal);
     run_kernel_case("nk_attention_packed_mxfp8e4m3_metal", test_attention_packed<mxfp8e4m3_t, metal_backend_t>, metal,
                     nk_attention_pack_size_mxfp8e4m3_metal, nk_attention_pack_mxfp8e4m3_metal,
                     with_workspace(nk_attention_packed_mxfp8e4m3_metal, nk_attention_packed_workspace_mxfp8e4m3_metal));
     run_kernel_case("nk_attention_append_mxfp8e4m3_metal", test_attention_append<mxfp8e4m3_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_mxfp8e4m3_metal, nk_attention_pack_mxfp8e4m3_metal,
-                    nk_attention_append_mxfp8e4m3_metal);
+                    nk_attention_pack_size_mxfp8e4m3_metal, nk_attention_packed_shape_mxfp8e4m3_metal,
+                    nk_attention_pack_mxfp8e4m3_metal, nk_attention_append_mxfp8e4m3_metal);
     run_kernel_case("nk_attention_packed_mxfp8e5m2_metal", test_attention_packed<mxfp8e5m2_t, metal_backend_t>, metal,
                     nk_attention_pack_size_mxfp8e5m2_metal, nk_attention_pack_mxfp8e5m2_metal,
                     with_workspace(nk_attention_packed_mxfp8e5m2_metal, nk_attention_packed_workspace_mxfp8e5m2_metal));
     run_kernel_case("nk_attention_append_mxfp8e5m2_metal", test_attention_append<mxfp8e5m2_t, metal_backend_t>, metal,
-                    nk_attention_pack_size_mxfp8e5m2_metal, nk_attention_pack_mxfp8e5m2_metal,
-                    nk_attention_append_mxfp8e5m2_metal);
+                    nk_attention_pack_size_mxfp8e5m2_metal, nk_attention_packed_shape_mxfp8e5m2_metal,
+                    nk_attention_pack_mxfp8e5m2_metal, nk_attention_append_mxfp8e5m2_metal);
     run_kernel_case(
         "nk_attention_packed_gradients_bf16_metal", test_attention_packed_gradients<bf16_t, metal_backend_t>, metal,
         nk_attention_pack_size_bf16_metal, nk_attention_pack_bf16_metal,
@@ -697,65 +703,68 @@ static void run_cross_apple9_cases() {
                     nk_attention_pack_size_bf16_apple9, nk_attention_pack_bf16_apple9,
                     with_workspace(nk_attention_packed_bf16_apple9, nk_attention_packed_workspace_bf16_apple9));
     run_kernel_case("nk_attention_append_bf16_apple9", test_attention_append<bf16_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_bf16_apple9, nk_attention_pack_bf16_apple9, nk_attention_append_bf16_apple9);
+                    nk_attention_pack_size_bf16_apple9, nk_attention_packed_shape_bf16_apple9,
+                    nk_attention_pack_bf16_apple9, nk_attention_append_bf16_apple9);
     run_kernel_case("nk_attention_packed_f16_apple9",
                     test_attention_packed<f16_t, metal_backend_t, attention_weights_t::bits_11_k>, apple9,
                     nk_attention_pack_size_f16_apple9, nk_attention_pack_f16_apple9,
                     with_workspace(nk_attention_packed_f16_apple9, nk_attention_packed_workspace_f16_apple9));
     run_kernel_case("nk_attention_append_f16_apple9", test_attention_append<f16_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_f16_apple9, nk_attention_pack_f16_apple9, nk_attention_append_f16_apple9);
+                    nk_attention_pack_size_f16_apple9, nk_attention_packed_shape_f16_apple9,
+                    nk_attention_pack_f16_apple9, nk_attention_append_f16_apple9);
     run_kernel_case("nk_attention_packed_e4m3_apple9",
                     test_attention_packed<e4m3_t, metal_backend_t, attention_weights_t::bits_11_k>, apple9,
                     nk_attention_pack_size_e4m3_apple9, nk_attention_pack_e4m3_apple9,
                     with_workspace(nk_attention_packed_e4m3_apple9, nk_attention_packed_workspace_e4m3_apple9));
     run_kernel_case("nk_attention_append_e4m3_apple9", test_attention_append<e4m3_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_e4m3_apple9, nk_attention_pack_e4m3_apple9, nk_attention_append_e4m3_apple9);
+                    nk_attention_pack_size_e4m3_apple9, nk_attention_packed_shape_e4m3_apple9,
+                    nk_attention_pack_e4m3_apple9, nk_attention_append_e4m3_apple9);
     run_kernel_case("nk_attention_packed_nvfp4_apple9",
                     test_attention_packed<nvfp4_t, metal_backend_t, attention_weights_t::bits_11_k>, apple9,
                     nk_attention_pack_size_nvfp4_apple9, nk_attention_pack_nvfp4_apple9,
                     with_workspace(nk_attention_packed_nvfp4_apple9, nk_attention_packed_workspace_nvfp4_apple9));
     run_kernel_case("nk_attention_append_nvfp4_apple9", test_attention_append<nvfp4_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_nvfp4_apple9, nk_attention_pack_nvfp4_apple9,
-                    nk_attention_append_nvfp4_apple9);
+                    nk_attention_pack_size_nvfp4_apple9, nk_attention_packed_shape_nvfp4_apple9,
+                    nk_attention_pack_nvfp4_apple9, nk_attention_append_nvfp4_apple9);
     run_kernel_case("nk_attention_packed_mxfp4_apple9",
                     test_attention_packed<mxfp4_t, metal_backend_t, attention_weights_t::bits_8_k>, apple9,
                     nk_attention_pack_size_mxfp4_apple9, nk_attention_pack_mxfp4_apple9,
                     with_workspace(nk_attention_packed_mxfp4_apple9, nk_attention_packed_workspace_mxfp4_apple9));
     run_kernel_case("nk_attention_append_mxfp4_apple9", test_attention_append<mxfp4_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_mxfp4_apple9, nk_attention_pack_mxfp4_apple9,
-                    nk_attention_append_mxfp4_apple9);
+                    nk_attention_pack_size_mxfp4_apple9, nk_attention_packed_shape_mxfp4_apple9,
+                    nk_attention_pack_mxfp4_apple9, nk_attention_append_mxfp4_apple9);
     run_kernel_case(
         "nk_attention_packed_mxfp6e2m3_apple9",
         test_attention_packed<mxfp6e2m3_t, metal_backend_t, attention_weights_t::bits_8_k>, apple9,
         nk_attention_pack_size_mxfp6e2m3_apple9, nk_attention_pack_mxfp6e2m3_apple9,
         with_workspace(nk_attention_packed_mxfp6e2m3_apple9, nk_attention_packed_workspace_mxfp6e2m3_apple9));
     run_kernel_case("nk_attention_append_mxfp6e2m3_apple9", test_attention_append<mxfp6e2m3_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_mxfp6e2m3_apple9, nk_attention_pack_mxfp6e2m3_apple9,
-                    nk_attention_append_mxfp6e2m3_apple9);
+                    nk_attention_pack_size_mxfp6e2m3_apple9, nk_attention_packed_shape_mxfp6e2m3_apple9,
+                    nk_attention_pack_mxfp6e2m3_apple9, nk_attention_append_mxfp6e2m3_apple9);
     run_kernel_case(
         "nk_attention_packed_mxfp6e3m2_apple9",
         test_attention_packed<mxfp6e3m2_t, metal_backend_t, attention_weights_t::bits_8_k>, apple9,
         nk_attention_pack_size_mxfp6e3m2_apple9, nk_attention_pack_mxfp6e3m2_apple9,
         with_workspace(nk_attention_packed_mxfp6e3m2_apple9, nk_attention_packed_workspace_mxfp6e3m2_apple9));
     run_kernel_case("nk_attention_append_mxfp6e3m2_apple9", test_attention_append<mxfp6e3m2_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_mxfp6e3m2_apple9, nk_attention_pack_mxfp6e3m2_apple9,
-                    nk_attention_append_mxfp6e3m2_apple9);
+                    nk_attention_pack_size_mxfp6e3m2_apple9, nk_attention_packed_shape_mxfp6e3m2_apple9,
+                    nk_attention_pack_mxfp6e3m2_apple9, nk_attention_append_mxfp6e3m2_apple9);
     run_kernel_case(
         "nk_attention_packed_mxfp8e4m3_apple9",
         test_attention_packed<mxfp8e4m3_t, metal_backend_t, attention_weights_t::bits_8_k>, apple9,
         nk_attention_pack_size_mxfp8e4m3_apple9, nk_attention_pack_mxfp8e4m3_apple9,
         with_workspace(nk_attention_packed_mxfp8e4m3_apple9, nk_attention_packed_workspace_mxfp8e4m3_apple9));
     run_kernel_case("nk_attention_append_mxfp8e4m3_apple9", test_attention_append<mxfp8e4m3_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_mxfp8e4m3_apple9, nk_attention_pack_mxfp8e4m3_apple9,
-                    nk_attention_append_mxfp8e4m3_apple9);
+                    nk_attention_pack_size_mxfp8e4m3_apple9, nk_attention_packed_shape_mxfp8e4m3_apple9,
+                    nk_attention_pack_mxfp8e4m3_apple9, nk_attention_append_mxfp8e4m3_apple9);
     run_kernel_case(
         "nk_attention_packed_mxfp8e5m2_apple9",
         test_attention_packed<mxfp8e5m2_t, metal_backend_t, attention_weights_t::bits_8_k>, apple9,
         nk_attention_pack_size_mxfp8e5m2_apple9, nk_attention_pack_mxfp8e5m2_apple9,
         with_workspace(nk_attention_packed_mxfp8e5m2_apple9, nk_attention_packed_workspace_mxfp8e5m2_apple9));
     run_kernel_case("nk_attention_append_mxfp8e5m2_apple9", test_attention_append<mxfp8e5m2_t, metal_backend_t>, apple9,
-                    nk_attention_pack_size_mxfp8e5m2_apple9, nk_attention_pack_mxfp8e5m2_apple9,
-                    nk_attention_append_mxfp8e5m2_apple9);
+                    nk_attention_pack_size_mxfp8e5m2_apple9, nk_attention_packed_shape_mxfp8e5m2_apple9,
+                    nk_attention_pack_mxfp8e5m2_apple9, nk_attention_append_mxfp8e5m2_apple9);
     run_kernel_case(
         "nk_attention_packed_gradients_bf16_apple9", test_attention_packed_gradients<bf16_t, metal_backend_t>, apple9,
         nk_attention_pack_size_bf16_apple9, nk_attention_pack_bf16_apple9,
@@ -1111,73 +1120,75 @@ static void run_cross_apple10_cases() {
                     nk_attention_pack_size_bf16_apple10, nk_attention_pack_bf16_apple10,
                     with_workspace(nk_attention_packed_bf16_apple10, nk_attention_packed_workspace_bf16_apple10));
     run_kernel_case("nk_attention_append_bf16_apple10", test_attention_append<bf16_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_bf16_apple10, nk_attention_pack_bf16_apple10,
-                    nk_attention_append_bf16_apple10);
+                    nk_attention_pack_size_bf16_apple10, nk_attention_packed_shape_bf16_apple10,
+                    nk_attention_pack_bf16_apple10, nk_attention_append_bf16_apple10);
     run_kernel_case("nk_attention_packed_f16_apple10",
                     test_attention_packed<f16_t, metal_backend_t, attention_weights_t::bits_11_k>, apple10,
                     nk_attention_pack_size_f16_apple10, nk_attention_pack_f16_apple10,
                     with_workspace(nk_attention_packed_f16_apple10, nk_attention_packed_workspace_f16_apple10));
     run_kernel_case("nk_attention_append_f16_apple10", test_attention_append<f16_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_f16_apple10, nk_attention_pack_f16_apple10, nk_attention_append_f16_apple10);
+                    nk_attention_pack_size_f16_apple10, nk_attention_packed_shape_f16_apple10,
+                    nk_attention_pack_f16_apple10, nk_attention_append_f16_apple10);
     run_kernel_case("nk_attention_packed_e4m3_apple10",
                     test_attention_packed<e4m3_t, metal_backend_t, attention_weights_t::bits_11_k>, apple10,
                     nk_attention_pack_size_e4m3_apple10, nk_attention_pack_e4m3_apple10,
                     with_workspace(nk_attention_packed_e4m3_apple10, nk_attention_packed_workspace_e4m3_apple10));
     run_kernel_case("nk_attention_append_e4m3_apple10", test_attention_append<e4m3_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_e4m3_apple10, nk_attention_pack_e4m3_apple10,
-                    nk_attention_append_e4m3_apple10);
+                    nk_attention_pack_size_e4m3_apple10, nk_attention_packed_shape_e4m3_apple10,
+                    nk_attention_pack_e4m3_apple10, nk_attention_append_e4m3_apple10);
     run_kernel_case("nk_attention_packed_i8_apple10",
                     test_attention_packed<i8_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
                     nk_attention_pack_size_i8_apple10, nk_attention_pack_i8_apple10,
                     with_workspace(nk_attention_packed_i8_apple10, nk_attention_packed_workspace_i8_apple10));
     run_kernel_case("nk_attention_append_i8_apple10", test_attention_append<i8_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_i8_apple10, nk_attention_pack_i8_apple10, nk_attention_append_i8_apple10);
+                    nk_attention_pack_size_i8_apple10, nk_attention_packed_shape_i8_apple10,
+                    nk_attention_pack_i8_apple10, nk_attention_append_i8_apple10);
     run_kernel_case("nk_attention_packed_nvfp4_apple10",
                     test_attention_packed<nvfp4_t, metal_backend_t, attention_weights_t::bits_11_k>, apple10,
                     nk_attention_pack_size_nvfp4_apple10, nk_attention_pack_nvfp4_apple10,
                     with_workspace(nk_attention_packed_nvfp4_apple10, nk_attention_packed_workspace_nvfp4_apple10));
     run_kernel_case("nk_attention_append_nvfp4_apple10", test_attention_append<nvfp4_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_nvfp4_apple10, nk_attention_pack_nvfp4_apple10,
-                    nk_attention_append_nvfp4_apple10);
+                    nk_attention_pack_size_nvfp4_apple10, nk_attention_packed_shape_nvfp4_apple10,
+                    nk_attention_pack_nvfp4_apple10, nk_attention_append_nvfp4_apple10);
     run_kernel_case("nk_attention_packed_mxfp4_apple10",
                     test_attention_packed<mxfp4_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
                     nk_attention_pack_size_mxfp4_apple10, nk_attention_pack_mxfp4_apple10,
                     with_workspace(nk_attention_packed_mxfp4_apple10, nk_attention_packed_workspace_mxfp4_apple10));
     run_kernel_case("nk_attention_append_mxfp4_apple10", test_attention_append<mxfp4_t, metal_backend_t>, apple10,
-                    nk_attention_pack_size_mxfp4_apple10, nk_attention_pack_mxfp4_apple10,
-                    nk_attention_append_mxfp4_apple10);
+                    nk_attention_pack_size_mxfp4_apple10, nk_attention_packed_shape_mxfp4_apple10,
+                    nk_attention_pack_mxfp4_apple10, nk_attention_append_mxfp4_apple10);
     run_kernel_case(
         "nk_attention_packed_mxfp6e2m3_apple10",
         test_attention_packed<mxfp6e2m3_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
         nk_attention_pack_size_mxfp6e2m3_apple10, nk_attention_pack_mxfp6e2m3_apple10,
         with_workspace(nk_attention_packed_mxfp6e2m3_apple10, nk_attention_packed_workspace_mxfp6e2m3_apple10));
     run_kernel_case("nk_attention_append_mxfp6e2m3_apple10", test_attention_append<mxfp6e2m3_t, metal_backend_t>,
-                    apple10, nk_attention_pack_size_mxfp6e2m3_apple10, nk_attention_pack_mxfp6e2m3_apple10,
-                    nk_attention_append_mxfp6e2m3_apple10);
+                    apple10, nk_attention_pack_size_mxfp6e2m3_apple10, nk_attention_packed_shape_mxfp6e2m3_apple10,
+                    nk_attention_pack_mxfp6e2m3_apple10, nk_attention_append_mxfp6e2m3_apple10);
     run_kernel_case(
         "nk_attention_packed_mxfp6e3m2_apple10",
         test_attention_packed<mxfp6e3m2_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
         nk_attention_pack_size_mxfp6e3m2_apple10, nk_attention_pack_mxfp6e3m2_apple10,
         with_workspace(nk_attention_packed_mxfp6e3m2_apple10, nk_attention_packed_workspace_mxfp6e3m2_apple10));
     run_kernel_case("nk_attention_append_mxfp6e3m2_apple10", test_attention_append<mxfp6e3m2_t, metal_backend_t>,
-                    apple10, nk_attention_pack_size_mxfp6e3m2_apple10, nk_attention_pack_mxfp6e3m2_apple10,
-                    nk_attention_append_mxfp6e3m2_apple10);
+                    apple10, nk_attention_pack_size_mxfp6e3m2_apple10, nk_attention_packed_shape_mxfp6e3m2_apple10,
+                    nk_attention_pack_mxfp6e3m2_apple10, nk_attention_append_mxfp6e3m2_apple10);
     run_kernel_case(
         "nk_attention_packed_mxfp8e4m3_apple10",
         test_attention_packed<mxfp8e4m3_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
         nk_attention_pack_size_mxfp8e4m3_apple10, nk_attention_pack_mxfp8e4m3_apple10,
         with_workspace(nk_attention_packed_mxfp8e4m3_apple10, nk_attention_packed_workspace_mxfp8e4m3_apple10));
     run_kernel_case("nk_attention_append_mxfp8e4m3_apple10", test_attention_append<mxfp8e4m3_t, metal_backend_t>,
-                    apple10, nk_attention_pack_size_mxfp8e4m3_apple10, nk_attention_pack_mxfp8e4m3_apple10,
-                    nk_attention_append_mxfp8e4m3_apple10);
+                    apple10, nk_attention_pack_size_mxfp8e4m3_apple10, nk_attention_packed_shape_mxfp8e4m3_apple10,
+                    nk_attention_pack_mxfp8e4m3_apple10, nk_attention_append_mxfp8e4m3_apple10);
     run_kernel_case(
         "nk_attention_packed_mxfp8e5m2_apple10",
         test_attention_packed<mxfp8e5m2_t, metal_backend_t, attention_weights_t::bits_8_k>, apple10,
         nk_attention_pack_size_mxfp8e5m2_apple10, nk_attention_pack_mxfp8e5m2_apple10,
         with_workspace(nk_attention_packed_mxfp8e5m2_apple10, nk_attention_packed_workspace_mxfp8e5m2_apple10));
     run_kernel_case("nk_attention_append_mxfp8e5m2_apple10", test_attention_append<mxfp8e5m2_t, metal_backend_t>,
-                    apple10, nk_attention_pack_size_mxfp8e5m2_apple10, nk_attention_pack_mxfp8e5m2_apple10,
-                    nk_attention_append_mxfp8e5m2_apple10);
+                    apple10, nk_attention_pack_size_mxfp8e5m2_apple10, nk_attention_packed_shape_mxfp8e5m2_apple10,
+                    nk_attention_pack_mxfp8e5m2_apple10, nk_attention_append_mxfp8e5m2_apple10);
     run_kernel_case("nk_attention_packed_gradients_bf16_apple10",
                     test_attention_packed_gradients<bf16_t, metal_backend_t>, apple10,
                     nk_attention_pack_size_bf16_apple10, nk_attention_pack_bf16_apple10,

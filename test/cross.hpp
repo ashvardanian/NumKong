@@ -44,6 +44,9 @@ enum class attention_weights_t : unsigned {
     /** Judged by the scale threshold alone. */
     unquantized_k = 0,
 
+    /** E2M1 weights. */
+    bits_2_k = 2,
+
     /** E4M3 weights. */
     bits_4_k = 4,
 
@@ -221,7 +224,7 @@ void decode_scaled_rows(codes_vector_type_ const &codes, scales_type_ const &sca
 template <typename output_vector_, typename reference_vector_>
 void accumulate_attention(error_stats_t &stats, output_vector_ const &output, reference_vector_ const &reference,
                           nk::matrix_view<nk_f64_t> values, nk::matrix_view<nk_f64_t> score_errors, std::size_t depth,
-                          double weights_error) {
+                          double weights_error, nk::matrix_view<nk_f64_t> weight_errors = {}) {
     double largest_value = 0, largest_reference = 0;
     for (auto const [position, value] : values) largest_value = nk::max_of(largest_value, std::fabs(value));
     for (std::size_t index = 0; index < reference.size_values(); index++)
@@ -232,8 +235,9 @@ void accumulate_attention(error_stats_t &stats, output_vector_ const &output, re
     for (std::size_t index = 0; index < output.size_values(); index++) {
         // Scores off by ε move the mean by (e^2ε − 1) · max|v|, and no mean leaves ±max|v|
         double const score_error = score_errors.empty() ? 0 : score_errors[index / depth];
+        double const weight_error = weight_errors.empty() ? 0 : weight_errors[index];
         stats.accumulate_bounded(output[index], to_double(reference[index]),
-                                 floor + nk::min_of(std::expm1(2 * score_error), 2.0) * largest_value);
+                                 floor + nk::min_of(std::expm1(2 * score_error), 2.0) * largest_value + weight_error);
     }
 }
 
@@ -2706,6 +2710,72 @@ void attention_score_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<n
         }
 }
 
+/** Writes into @p errors, laid out like the outputs, the most each output element errs by when
+ *  every softmax weight times its V block scale, @c weight × v_scale, misses by up to a quarter of
+ *  itself or a 24th of the largest in its block of 16 keys and 16 channels, as E2M1 weights folded
+ *  with V's scales round under that block's scale: each bound over its V scale, times the value's
+ *  code, over the weights' sum, so a single misplaced weight shows. */
+template <typename backend_type_, typename scales_type_>
+void attention_weight_errors(nk::matrix_view<nk_f64_t> queries, nk::matrix_view<nk_f64_t> keys,
+                             nk::matrix_view<nk_f64_t> values, scales_type_ const &value_scales,
+                             attention_segments<backend_type_> const &segments, attention_layout_t const &layout,
+                             std::size_t keys_before, std::size_t keys_after, nk::matrix_span<nk_f64_t> errors) {
+    std::size_t const depth = layout.depth, group = layout.head_count / layout.key_value_head_count;
+    std::size_t const channel_blocks = depth / 16;
+    std::vector<nk_f64_t> weights, folded, block_maxima;
+    for (std::size_t segment = 0; segment < segments.count(); segment++)
+        for (std::size_t row = 0; row < segments.queries(segment); row++) {
+            auto const [key_begin, key_end] = attention_visible_keys(
+                row, segments.queries(segment), segments.lengths[segment], keys_before, keys_after);
+            std::size_t const token = segments.query_offsets[segment] + row, first_key = segments.key_offsets[segment];
+            for (std::size_t head = 0; head < layout.head_count; head++) {
+                for (std::size_t channel = 0; channel < depth; channel++)
+                    errors.operator[](token, head * depth + channel) = 0;
+                if (key_begin == key_end) continue;
+                std::size_t const key_column = head / group * depth;
+                nk::range_t const query_channels(head * depth, head * depth + depth),
+                    key_channels(key_column, key_column + depth);
+                nk::vector_view<nk_f64_t> const query = queries[token, query_channels, nk::slice].as_vector();
+                // Keys count from the segment's first, so 16-key blocks align as the panels do
+                weights.assign(key_end, 0.0), folded.assign(key_end * channel_blocks, 0.0);
+                block_maxima.assign(nk::divide_round_up(key_end, 16) * channel_blocks, 0.0);
+                nk_f64_t maximum = -std::numeric_limits<nk_f64_t>::infinity(), sum = 0;
+                for (std::size_t key = key_begin; key < key_end; key++) {
+                    nk::vector_view<nk_f64_t> const key_row =
+                        keys[first_key + key, key_channels, nk::slice].as_vector();
+                    nk_f64_t score = 0;
+                    for (std::size_t channel = 0; channel < depth; channel++)
+                        score += query[channel] * key_row[channel];
+                    weights[key] = layout.scale * score, maximum = nk::max_of(maximum, weights[key]);
+                }
+                for (std::size_t key = key_begin; key < key_end; key++) {
+                    weights[key] = std::exp(weights[key] - maximum), sum += weights[key];
+                    for (std::size_t block = 0; block != channel_blocks; ++block) {
+                        nk_f64_t const v_scale = to_double(
+                            value_scales.blocks.operator[](first_key + key, key_column / 16 + block));
+                        nk_f64_t &largest = block_maxima[key / 16 * channel_blocks + block];
+                        folded[key * channel_blocks + block] = weights[key] * v_scale;
+                        largest = nk::max_of(largest, folded[key * channel_blocks + block]);
+                    }
+                }
+                for (std::size_t key = key_begin; key < key_end; key++) {
+                    nk::vector_view<nk_f64_t> const value =
+                        values[first_key + key, key_channels, nk::slice].as_vector();
+                    for (std::size_t channel = 0; channel < depth; channel++) {
+                        std::size_t const block = channel / 16;
+                        nk_f64_t const weight_scale = folded[key * channel_blocks + block];
+                        if (value[channel] == 0 || weight_scale == 0) continue;
+                        nk_f64_t const bound = nk::max_of(weight_scale / 4,
+                                                          block_maxima[key / 16 * channel_blocks + block] / 24);
+                        // The value over its V scale leaves the tensor scale and the code
+                        errors.operator[](token, head * depth + channel) += bound / weight_scale * weights[key] *
+                                                                            std::fabs(value[channel]) / sum;
+                    }
+                }
+            }
+        }
+}
+
 /** Expects every log-sum-exp within the scale threshold of its reference, relative to its magnitude
  *  past 1, or within what weights off by @p weights_error of their sum move it by, plus its entry
  *  of @p score_errors, and exactly the reference's −∞ on rows that see no keys. */
@@ -2738,7 +2808,8 @@ void expect_log_sum_exp(error_stats_t &stats, actual_vector_type_ const &actual,
  *  segment's MX query and key rows hold 2⁸ blocks but for a 2⁹⁷ first block in queries and second
  *  in keys, so its first head's score multiplier overflows while its scores stay finite.
  *  Block-scaled outputs and log-sum-exps widen by @c attention_score_errors through the softmax,
- *  and every output by the weights rounding of @c nk_attention_weights_error_bound. */
+ *  and every output by the weights rounding of @c nk_attention_weights_error_bound, or for E2M1
+ *  weights by @c attention_weight_errors, weight by weight. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t,
           attention_weights_t weights_ = attention_weights_t::unquantized_k, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename attention_kernel_type_>
@@ -2755,12 +2826,13 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
 
     std::vector<attention_case_t> const cases = attention_cases();
     attention_gradients_t reference;
-    nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors;
+    nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors, weight_errors;
     nk_error_bound_t const weights_bound = nk_attention_weights_error_bound(scalar_type_::dtype());
-    double const weights_relative = weights_ == attention_weights_t::unquantized_k
-                                        ? weights_bound.relative
-                                        : nk::max_of(weights_bound.relative,
-                                                     std::ldexp(1.0, -static_cast<int>(weights_)));
+    // E2M1 weights are bounded one by one through `attention_weight_errors` instead
+    double const weights_relative =
+        weights_ == attention_weights_t::unquantized_k || weights_ == attention_weights_t::bits_2_k
+            ? weights_bound.relative
+            : nk::max_of(weights_bound.relative, std::ldexp(1.0, -static_cast<int>(weights_)));
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         for (attention_case_t const &test_case : cases) {
@@ -2794,10 +2866,38 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
             // NVFP4 tensor scales keep scores near 1, as UE4M3 block scales reach 448
             auto query_scales = random_scales<scalar_type_>(backend, generator, query_tokens, layout.query_width(),
                                                             query_stride, 0x1.8p-8f);
+            // Every fourth case reaches values of 3 · 2¹²⁶, whose means fit F32 while sums of two
+            // do not, and the cases between them take 2⁻¹⁴⁹, F32's smallest, as the V tensor scale
+            std::size_t const case_index = static_cast<std::size_t>(&test_case - cases.data());
+            float const value_tensor_scale = case_index % 2   ? 1.25f
+                                             : case_index % 4 ? 0x1p-149f
+                                                              : 0x1.8p126f / (6 * 448);
             auto key_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
                                                           key_value_stride, 0x1.8p-9f),
                  value_scales = random_scales<scalar_type_>(backend, generator, key_tokens, layout.key_value_width(),
-                                                            key_value_stride, 1.25f);
+                                                            key_value_stride, value_tensor_scale);
+            // Odd cases set every V block to UE4M3's smallest, which weights keep by an F32 factor.
+            // Key k < depth of each segment holds a one in channel k and later keys hold zeros, so
+            // every tested weight lands in an output coordinate of its own; a case setting chosen V
+            // block scales and scores keeps that placement.
+            if constexpr (format.scale_dtype == nk_ue4m3_k)
+                if (case_index % 2) {
+                    auto *codes = reinterpret_cast<unsigned char *>(values.raw_values_data());
+                    std::memset(codes, 0, values.size_bytes());
+                    for (std::size_t row = 0; row != key_tokens; ++row)
+                        for (std::size_t block = 0; block != layout.key_value_width() / format.block_size; ++block)
+                            value_scales.blocks.operator[](row, block) = std::numeric_limits<
+                                typename operand_scales<scalar_type_, backend_type_>::scale_t>::denorm_min();
+                    for (std::size_t segment = 0; segment != segments.count(); ++segment)
+                        for (std::size_t key = 0;
+                             key < nk::min_of<std::size_t>(segments.lengths[segment], layout.depth); ++key)
+                            // E2M1 code 2 is 1.0, the low nibble holding the even element
+                            for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                                std::size_t const element = head * layout.depth + key,
+                                                  row = segments.key_offsets[segment] + key;
+                                codes[row * key_value_stride + element / 2] |= 0x2u << (element % 2 * 4);
+                            }
+                }
             // Equal-halved first query blocks against the last key row's opposite halves under 448
             if constexpr (format.scale_dtype == nk_ue4m3_k) {
                 fill_cancelling_blocks<scalar_type_>(queries, query_scales, query_tokens,
@@ -2805,6 +2905,38 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
                 fill_cancelling_blocks<scalar_type_>(keys, key_scales, key_tokens, key_value_stride / sizeof(scalar_t),
                                                      1);
             }
+            // Odd unmasked cases give the first segment's queries weights 1 and about 1/8 on keys 0
+            // and 16 alone, scores of 6 · 6 and 6 · 4 at 448² against the other keys' zeros, with
+            // key 0's V scale 448 against key 16's 2⁻⁹ in key 16's channel: key 16 keeps its weight
+            // only if the reduction blocks round apart. The last key row keeps its cancelling block
+            // outside the first segment.
+            if constexpr (format.scale_dtype == nk_ue4m3_k)
+                if (case_index % 2 && test_case.unmasked() && segments.key_offsets[1] < key_tokens &&
+                    segments.lengths[0] > 16 && layout.depth >= 32) {
+                    using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
+                    auto *query_codes = reinterpret_cast<unsigned char *>(queries.raw_values_data());
+                    auto *key_codes = reinterpret_cast<unsigned char *>(keys.raw_values_data());
+                    std::size_t const first_key = segments.key_offsets[0];
+                    for (std::size_t key = 0; key != segments.lengths[0]; ++key)
+                        std::memset(key_codes + (first_key + key) * key_value_stride, 0, key_value_stride);
+                    for (std::size_t head = 0; head != layout.key_value_head_count; ++head) {
+                        std::size_t const byte = head * layout.depth / 2, block = head * layout.depth / 16;
+                        // E2M1 codes 7 and 6 are 6.0 and 4.0, the low nibble the even element
+                        key_codes[first_key * key_value_stride + byte] = 0x7u;
+                        key_codes[(first_key + 16) * key_value_stride + byte] = 0x6u;
+                        key_scales.blocks.operator[](first_key, block) = scale_t::finite_max();
+                        key_scales.blocks.operator[](first_key + 16, block) = scale_t::finite_max();
+                        value_scales.blocks.operator[](first_key, block + 1) = scale_t::finite_max();
+                    }
+                    // Equal elements 0 and 8 keep the block equal-halved against the last key row
+                    for (std::size_t token = segments.query_offsets[0]; token != segments.query_offsets[1]; ++token)
+                        for (std::size_t head = 0; head != layout.head_count; ++head) {
+                            unsigned char *first_block = query_codes + token * query_stride + head * layout.depth / 2;
+                            std::memset(first_block, 0, format.block_size / 2);
+                            first_block[0] = first_block[4] = 0x7u;
+                            query_scales.blocks.operator[](token, head * layout.depth / 16) = scale_t::finite_max();
+                        }
+                }
             // 2⁻⁹⁰ and 2³ blocks keep the first and last query rows, K and V planes past the window
             if constexpr (format.scale_dtype == nk_ue8m0_k)
                 if (layout.depth >= 2 * format.block_size)
@@ -2854,6 +2986,8 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
             nk::matrix_span<nk_f64_t> const keys_view = resize_matrix(key_values, key_tokens, layout.key_value_width());
             nk::matrix_span<nk_f64_t> const errors_view = resize_matrix(
                 score_errors, format.block_size ? query_tokens : 0, layout.head_count);
+            nk::matrix_span<nk_f64_t> const weight_errors_view = resize_matrix(
+                weight_errors, weights_ == attention_weights_t::bits_2_k ? query_tokens : 0, layout.query_width());
             decode_scaled_rows<scalar_type_>(values, value_scales, values_view);
             decode_scaled_rows<scalar_type_>(queries, query_scales, queries_view);
             decode_scaled_rows<scalar_type_>(keys, key_scales, keys_view);
@@ -2862,6 +2996,9 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
             if constexpr (format.block_size != 0)
                 attention_score_errors<scalar_type_>(queries_view, keys_view, segments, layout, test_case.keys_before,
                                                      test_case.keys_after, errors_view);
+            if constexpr (weights_ == attention_weights_t::bits_2_k)
+                attention_weight_errors(queries_view, keys_view, values_view, value_scales, segments, layout,
+                                        test_case.keys_before, test_case.keys_after, weight_errors_view);
             auto const attend = [&](auto &into, auto &into_log_sum_exp, std::size_t tasks_begin, std::size_t tasks_end,
                                     void *scratch_data, std::size_t bytes) {
                 backend.call(kernel_of(attention_fn), layout.head_count, layout.key_value_head_count, layout.depth,
@@ -2881,9 +3018,9 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
             };
             auto const check = [&] {
                 accumulate_attention(stats, output, reference.output, values_view, errors_view, layout.depth,
-                                     weights_error);
+                                     weights_error, weight_errors_view);
                 accumulate_attention(stats, windowed_output, reference.output, values_view, errors_view, layout.depth,
-                                     weights_error);
+                                     weights_error, weight_errors_view);
                 expect_log_sum_exp(stats, log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
                 expect_log_sum_exp(stats, windowed_log_sum_exp, reference.log_sum_exp, weights_error, errors_view);
             };
@@ -2900,11 +3037,13 @@ error_stats_t test_attention_packed(pack_size_kernel_type_ packed_size_fn, pack_
  *  and rows with only the header and directory apart: the overflow flag, which rewriting them from
  *  the full slot clears. MX rows appended to the first segment leave its planes' exponent window
  *  and those of the third raise their base, so both re-encode. NVFP4 rows under another key tensor
- *  scale than the pack's are refused, and the byte comparison after shows they wrote nothing. */
+ *  scale than the pack's are left out, which @p packed_shape_fn reports past the next valid append
+ *  and until the next pack, as it reports the overflow, and the byte comparison after shows they
+ *  wrote nothing. Every step checks the shape it reads and the slots and key counts it locates. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_kernel_type_,
-          typename pack_kernel_type_, typename append_kernel_type_>
-error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
-                                    append_kernel_type_ append_fn) {
+          typename packed_shape_kernel_type_, typename pack_kernel_type_, typename append_kernel_type_>
+error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, packed_shape_kernel_type_ packed_shape_fn,
+                                    pack_kernel_type_ pack_fn, append_kernel_type_ append_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     backend_type_ backend = make_backend<backend_type_>();
@@ -2993,33 +3132,50 @@ error_stats_t test_attention_append(pack_size_kernel_type_ packed_size_fn, pack_
         return std::memcmp(packed.raw_values_data(), expected.raw_values_data(), bytes) == 0;
     };
 
+    // The shape verb's status, and whether its shape and stored key counts match @p lengths
+    auto const shape_reads = [&](nk_status_t status, std::vector<nk_u32_t> const &lengths) {
+        nk_size_t shape_heads = 0, shape_depth = 0, shape_segments = 0;
+        nk_u32_t const *key_offsets = nullptr, *key_lengths = nullptr;
+        backend.call(packed_shape_fn, packed.raw_values_data(), &shape_heads, &shape_depth, &shape_segments,
+                     &key_offsets, &key_lengths);
+        return backend.synchronize() == status && shape_heads == layout.key_value_head_count &&
+               shape_depth == layout.depth && shape_segments == lengths.size() &&
+               std::equal(segments.key_offsets.values_data(), segments.key_offsets.values_data() + lengths.size() + 1,
+                          key_offsets) &&
+               std::equal(lengths.begin(), lengths.end(), key_lengths);
+    };
     std::size_t const heads = layout.key_value_head_count;
     if (!pack(before, packed, NUMKONG_SIZE_MAX)) return stats;
+    stats.expect_true(shape_reads(nk_success_k, before), "the shape verb reads the pack");
     stats.expect_true(append(before, appended, 0, {1, heads + 1}) == nk_unexpected_dimensions_k,
                       "windows splitting a segment's heads refused");
     if constexpr (format.tensor_scale_dtype == nk_f32_k) {
-        // Rows under another tensor scale than the pack's would mis-score, so they are refused
+        // Rows under another tensor scale than the pack's would mis-score, so they are left out
         key_tensor_scale *= 2;
-        stats.expect_true(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX}) == nk_pack_mismatch_k,
-                          "rows under another tensor scale refused");
+        nk_status_t const refused = append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX});
         key_tensor_scale /= 2;
+        stats.expect_true(
+            (refused == nk_success_k || refused == nk_pack_mismatch_k) && shape_reads(nk_pack_mismatch_k, before),
+            "rows under another tensor scale reported and left out");
     }
     if (!stats.expect_status(append(before, appended, 0, {0, heads, NUMKONG_SIZE_MAX})) ||
         !pack(after, expected, NUMKONG_SIZE_MAX))
         return stats;
-    stats.expect_true(same_bytes(), "appended pack equals a fresh pack");
+    // A clean append after the mismatched one leaves the flag set; a header-only pack clears it
+    nk_status_t const flagged = format.tensor_scale_dtype == nk_f32_k ? nk_pack_mismatch_k : nk_success_k;
+    stats.expect_true(shape_reads(flagged, after), "the mismatch stays reported until the next pack");
+    if (flagged != nk_success_k && !pack(after, packed, 0)) return stats;
+    stats.expect_true(shape_reads(nk_success_k, after) && same_bytes(), "appended pack equals a fresh pack");
 
     std::vector<nk_u32_t> const overflowing {4, 0, 0, 0};
     if (!stats.expect_status(append(after, overflowing, 1, {0, NUMKONG_SIZE_MAX})) ||
         !pack(full, expected, NUMKONG_SIZE_MAX))
         return stats;
-    nk_u32_t const *key_offsets = nullptr, *key_lengths = nullptr;
-    stats.expect_status(
-        nk_attention_packed_segments(packed.raw_values_data(), full.size(), &key_offsets, &key_lengths));
-    stats.expect_true(std::equal(full.begin(), full.end(), key_lengths), "overflow clamps at the slot");
+    stats.expect_true(shape_reads(nk_unexpected_dimensions_k, full), "overflow clamps at the slot and is reported");
     stats.expect_true(!same_bytes(), "overflow flagged");
     if (!pack(full, packed, 0)) return stats;
-    stats.expect_true(same_bytes(), "clamped pack equals a fresh pack of the full slot");
+    stats.expect_true(shape_reads(nk_success_k, full) && same_bytes(),
+                      "clamped pack equals a fresh pack of the full slot");
     return stats;
 }
 

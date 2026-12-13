@@ -576,6 +576,65 @@ static nk_capability_kernels_t const *nk_attention_pack_size_nvfp4_capabilities(
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
+                                               : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k ? NUMKONG_NULL
+                                                  : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k ? NUMKONG_NULL
+                                                    : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_nvfp4_cdna5,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -600,8 +659,14 @@ static nk_capability_kernels_t const *nk_attention_pack_size_nvfp4_capabilities(
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1110,12 +1175,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_bf16_capabilitie
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_best(void const *key_value_packed,
                                                             nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                            nk_size_t *segments, nk_capability_t capabilities,
+                                                            nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                            nk_u32_t const **key_lengths, nk_capability_t capabilities,
                                                             nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_bf16_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_f16_capabilities(void) {
@@ -1205,12 +1272,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_f16_capabilities
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_best(void const *key_value_packed,
                                                            nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                           nk_size_t *segments, nk_capability_t capabilities,
+                                                           nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                           nk_u32_t const **key_lengths, nk_capability_t capabilities,
                                                            nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_f16_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_e4m3_capabilities(void) {
@@ -1369,12 +1438,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_e4m3_capabilitie
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_best(void const *key_value_packed,
                                                             nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                            nk_size_t *segments, nk_capability_t capabilities,
+                                                            nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                            nk_u32_t const **key_lengths, nk_capability_t capabilities,
                                                             nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_e4m3_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_i8_capabilities(void) {
@@ -1513,11 +1584,13 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_i8_capabilities(
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_i8_best(void const *key_value_packed, nk_size_t *key_value_head_count,
                                                           nk_size_t *depth, nk_size_t *segments,
+                                                          nk_u32_t const **key_offsets, nk_u32_t const **key_lengths,
                                                           nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_i8_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_nvfp4_capabilities(void) {
@@ -1541,6 +1614,68 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_nvfp4_capabiliti
 #endif
 #if NUMKONG_TARGET_SME
         best_k > nk_cap_sme_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_sme,
+#endif
+    };
+    enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
+                                               : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k ? NUMKONG_NULL
+                                                  : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k
+            ? NUMKONG_NULL
+            : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_nvfp4_cdna5,
 #endif
     };
     enum {
@@ -1569,8 +1704,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_nvfp4_capabiliti
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1580,12 +1721,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_nvfp4_capabiliti
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_best(void const *key_value_packed,
                                                              nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                             nk_size_t *segments, nk_capability_t capabilities,
+                                                             nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                             nk_u32_t const **key_lengths, nk_capability_t capabilities,
                                                              nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_nvfp4_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp4_capabilities(void) {
@@ -1649,12 +1792,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp4_capabiliti
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_best(void const *key_value_packed,
                                                              nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                             nk_size_t *segments, nk_capability_t capabilities,
+                                                             nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                             nk_u32_t const **key_lengths, nk_capability_t capabilities,
                                                              nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_mxfp4_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e2m3_capabilities(void) {
@@ -1719,12 +1864,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e2m3_capabi
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_best(void const *key_value_packed,
                                                                  nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                 nk_size_t *segments, nk_capability_t capabilities,
-                                                                 nk_stream_t stream) {
+                                                                 nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                 nk_u32_t const **key_lengths,
+                                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_mxfp6e2m3_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e3m2_capabilities(void) {
@@ -1789,12 +1936,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e3m2_capabi
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_best(void const *key_value_packed,
                                                                  nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                 nk_size_t *segments, nk_capability_t capabilities,
-                                                                 nk_stream_t stream) {
+                                                                 nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                 nk_u32_t const **key_lengths,
+                                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_mxfp6e3m2_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e4m3_capabilities(void) {
@@ -1859,12 +2008,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e4m3_capabi
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_best(void const *key_value_packed,
                                                                  nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                 nk_size_t *segments, nk_capability_t capabilities,
-                                                                 nk_stream_t stream) {
+                                                                 nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                 nk_u32_t const **key_lengths,
+                                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_mxfp8e4m3_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e5m2_capabilities(void) {
@@ -1929,12 +2080,14 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e5m2_capabi
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_best(void const *key_value_packed,
                                                                  nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                 nk_size_t *segments, nk_capability_t capabilities,
-                                                                 nk_stream_t stream) {
+                                                                 nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                 nk_u32_t const **key_lengths,
+                                                                 nk_capability_t capabilities, nk_stream_t stream) {
     nk_capability_kernels_t const *lists = nk_attention_packed_shape_mxfp8e5m2_capabilities();
     nk_attention_packed_shape_punned_t const kernel = (nk_attention_packed_shape_punned_t)nk_kernel_pick_(capabilities,
                                                                                                           lists);
-    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, stream) : nk_kernel_miss_(lists);
+    return kernel ? kernel(key_value_packed, key_value_head_count, depth, segments, key_offsets, key_lengths, stream)
+                  : nk_kernel_miss_(lists);
 }
 
 static nk_capability_kernels_t const *nk_attention_pack_bf16_capabilities(void) {
@@ -3071,6 +3224,65 @@ static nk_capability_kernels_t const *nk_attention_append_nvfp4_capabilities(voi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
+                                               : (nk_kernel_punned_t)&nk_attention_append_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k ? NUMKONG_NULL
+                                                  : (nk_kernel_punned_t)&nk_attention_append_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k ? NUMKONG_NULL
+                                                    : (nk_kernel_punned_t)&nk_attention_append_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_nvfp4_cdna5,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3094,8 +3306,14 @@ static nk_capability_kernels_t const *nk_attention_append_nvfp4_capabilities(voi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3495,6 +3713,64 @@ static nk_capability_kernels_t const *nk_attention_pack_nvfp4_capabilities(void)
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k ? NUMKONG_NULL
+                                                  : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k ? NUMKONG_NULL
+                                                    : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_nvfp4_cdna5,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3518,8 +3794,14 @@ static nk_capability_kernels_t const *nk_attention_pack_nvfp4_capabilities(void)
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -5681,6 +5963,65 @@ static nk_capability_kernels_t const *nk_attention_packed_nvfp4_capabilities(voi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
+                                               : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k ? NUMKONG_NULL
+                                                  : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k ? NUMKONG_NULL
+                                                    : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_nvfp4_cdna5,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -5704,8 +6045,14 @@ static nk_capability_kernels_t const *nk_attention_packed_nvfp4_capabilities(voi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -5752,6 +6099,74 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_nvfp4_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                         ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED        ? 0
+                      : NUMKONG_TARGET_BLACKWELLULTRA ? nk_cap_blackwellultra_index_k
+                      : NUMKONG_TARGET_BLACKWELLRTX   ? nk_cap_blackwellrtx_index_k
+                      : NUMKONG_TARGET_BLACKWELL      ? nk_cap_blackwell_index_k
+                      : NUMKONG_TARGET_HOPPER         ? nk_cap_hopper_index_k
+                      : NUMKONG_TARGET_AMPERE         ? nk_cap_ampere_index_k
+                      : NUMKONG_TARGET_CUDA           ? nk_cap_cuda_index_k
+                                                      : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_cuda,
+#endif
+#if NUMKONG_TARGET_AMPERE
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_ampere,
+#endif
+#if NUMKONG_TARGET_HOPPER
+        cuda_best_k > nk_cap_hopper_index_k ? NUMKONG_NULL
+                                            : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_hopper,
+#endif
+#if NUMKONG_TARGET_BLACKWELL
+        cuda_best_k > nk_cap_blackwell_index_k ? NUMKONG_NULL
+                                               : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_blackwell,
+#endif
+#if NUMKONG_TARGET_BLACKWELLRTX
+        cuda_best_k > nk_cap_blackwellrtx_index_k
+            ? NUMKONG_NULL
+            : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_blackwellrtx,
+#endif
+#if NUMKONG_TARGET_BLACKWELLULTRA
+        cuda_best_k > nk_cap_blackwellultra_index_k
+            ? NUMKONG_NULL
+            : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_blackwellultra,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CDNA5   ? nk_cap_cdna5_index_k
+                      : NUMKONG_TARGET_CDNA4   ? nk_cap_cdna4_index_k
+                      : NUMKONG_TARGET_CDNA3   ? nk_cap_cdna3_index_k
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_rocm,
+#endif
+#if NUMKONG_TARGET_CDNA3
+        rocm_best_k > nk_cap_cdna3_index_k ? NUMKONG_NULL
+                                           : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_cdna3,
+#endif
+#if NUMKONG_TARGET_CDNA4
+        rocm_best_k > nk_cap_cdna4_index_k ? NUMKONG_NULL
+                                           : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_cdna4,
+#endif
+#if NUMKONG_TARGET_CDNA5
+        rocm_best_k > nk_cap_cdna5_index_k ? NUMKONG_NULL
+                                           : (nk_kernel_punned_t)&nk_attention_packed_workspace_nvfp4_cdna5,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -5778,8 +6193,14 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_nvfp4_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonfhm_k * NUMKONG_TARGET_NEONFHM |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA | nk_cap_ampere_k * NUMKONG_TARGET_AMPERE |
+             nk_cap_hopper_k * NUMKONG_TARGET_HOPPER | nk_cap_blackwell_k * NUMKONG_TARGET_BLACKWELL |
+             nk_cap_blackwellrtx_k * NUMKONG_TARGET_BLACKWELLRTX |
+             nk_cap_blackwellultra_k * NUMKONG_TARGET_BLACKWELLULTRA,
+         cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM | nk_cap_cdna3_k * NUMKONG_TARGET_CDNA3 |
+             nk_cap_cdna4_k * NUMKONG_TARGET_CDNA4 | nk_cap_cdna5_k * NUMKONG_TARGET_CDNA5,
+         rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},

@@ -173,7 +173,9 @@ static PyObject *AttentionPackedMatrix_get_shape(PyObject *self, void *closure) 
         return NULL;
     }
     nk_size_t key_value_head_count = 0, depth = 0, segments = 0;
-    if (!check_status(shape_fn(mm->data, &key_value_head_count, &depth, &segments, NULL))) return NULL;
+    nk_u32_t const *key_offsets = NULL, *key_lengths = NULL;
+    if (!check_status(shape_fn(mm->data, &key_value_head_count, &depth, &segments, &key_offsets, &key_lengths, NULL)))
+        return NULL;
     PyObject *heads_integer = PyLong_FromSsize_t((Py_ssize_t)key_value_head_count);
     PyObject *depth_integer = PyLong_FromSsize_t((Py_ssize_t)depth);
     PyObject *segments_integer = PyLong_FromSsize_t((Py_ssize_t)segments);
@@ -977,9 +979,18 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
         goto release;
     }
     // Rows past each segment's keys stay untouched by the kernel, so the gradients start at zero
+    nk_attention_packed_shape_punned_t shape_fn = NULL;
+    nk_capability_t shape_capability = nk_cap_serial_k;
+    nk_find_kernel_punned(nk_kernel_attention_packed_shape_k, packed->dtype, packed->capabilities,
+                          (nk_kernel_punned_t *)&shape_fn, &shape_capability);
+    nk_size_t pack_heads = 0, pack_depth = 0, pack_segments = 0;
     nk_u32_t const *pack_key_offsets = NULL, *pack_key_lengths = NULL;
-    nk_attention_packed_segments(packed->data, packed->segment_count, &pack_key_offsets, &pack_key_lengths);
-    nk_unused_(pack_key_lengths);
+    if (shape_fn)
+        shape_fn(packed->data, &pack_heads, &pack_depth, &pack_segments, &pack_key_offsets, &pack_key_lengths, NULL);
+    if (!pack_key_offsets) {
+        PyErr_Format(PyExc_LookupError, "No packed_shape kernel for dtype '%s'", nk_dtype_python_name(packed->dtype));
+        goto release;
+    }
     nk_size_t const key_row_values = packed->key_value_head_count * packed->depth;
     Py_ssize_t const key_shape[2] = {(Py_ssize_t)pack_key_offsets[packed->segment_count], (Py_ssize_t)key_row_values};
     key_gradient = Tensor_new(nk_f32_k, 2, key_shape);

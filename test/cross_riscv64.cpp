@@ -221,17 +221,17 @@ void run_cross_riscv64_cases() {
                     nk_attention_pack_bf16_rvv,
                     with_workspace(nk_attention_packed_bf16_rvv, nk_attention_packed_workspace_bf16_rvv));
     run_kernel_case("nk_attention_append_bf16_rvv", test_attention_append<bf16_t>, rvv, nk_attention_pack_size_bf16_rvv,
-                    nk_attention_pack_bf16_rvv, nk_attention_append_bf16_rvv);
+                    nk_attention_packed_shape_bf16_rvv, nk_attention_pack_bf16_rvv, nk_attention_append_bf16_rvv);
     run_kernel_case("nk_attention_packed_e4m3_rvv", test_attention_packed<e4m3_t>, rvv, nk_attention_pack_size_e4m3_rvv,
                     nk_attention_pack_e4m3_rvv,
                     with_workspace(nk_attention_packed_e4m3_rvv, nk_attention_packed_workspace_e4m3_rvv));
     run_kernel_case("nk_attention_append_e4m3_rvv", test_attention_append<e4m3_t>, rvv, nk_attention_pack_size_e4m3_rvv,
-                    nk_attention_pack_e4m3_rvv, nk_attention_append_e4m3_rvv);
+                    nk_attention_packed_shape_e4m3_rvv, nk_attention_pack_e4m3_rvv, nk_attention_append_e4m3_rvv);
     run_kernel_case("nk_attention_packed_i8_rvv", test_attention_packed<i8_t>, rvv, nk_attention_pack_size_i8_rvv,
                     nk_attention_pack_i8_rvv,
                     with_workspace(nk_attention_packed_i8_rvv, nk_attention_packed_workspace_i8_rvv));
     run_kernel_case("nk_attention_append_i8_rvv", test_attention_append<i8_t>, rvv, nk_attention_pack_size_i8_rvv,
-                    nk_attention_pack_i8_rvv, nk_attention_append_i8_rvv);
+                    nk_attention_packed_shape_i8_rvv, nk_attention_pack_i8_rvv, nk_attention_append_i8_rvv);
     run_kernel_case("nk_dots_packed_mxfp4_rvv", test_dots_packed<mxfp4_t>, rvv, nk_dots_pack_size_mxfp4_rvv,
                     nk_dots_pack_mxfp4_rvv,
                     with_workspace(nk_dots_packed_mxfp4_rvv, nk_dots_packed_workspace_mxfp4_rvv));

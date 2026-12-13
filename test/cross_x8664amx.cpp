@@ -143,21 +143,21 @@ void run_cross_x8664amx_cases() {
         nk_attention_pack_size_bf16_sapphireamx, nk_attention_pack_bf16_sapphireamx,
         with_workspace(nk_attention_packed_bf16_sapphireamx, nk_attention_packed_workspace_bf16_sapphireamx));
     run_kernel_case("nk_attention_append_bf16_sapphireamx", test_attention_append<bf16_t>, sapphireamx,
-                    nk_attention_pack_size_bf16_sapphireamx, nk_attention_pack_bf16_sapphireamx,
-                    nk_attention_append_bf16_sapphireamx);
+                    nk_attention_pack_size_bf16_sapphireamx, nk_attention_packed_shape_bf16_sapphireamx,
+                    nk_attention_pack_bf16_sapphireamx, nk_attention_append_bf16_sapphireamx);
     run_kernel_case(
         "nk_attention_packed_e4m3_sapphireamx", test_attention_packed<e4m3_t>, sapphireamx,
         nk_attention_pack_size_e4m3_sapphireamx, nk_attention_pack_e4m3_sapphireamx,
         with_workspace(nk_attention_packed_e4m3_sapphireamx, nk_attention_packed_workspace_e4m3_sapphireamx));
     run_kernel_case("nk_attention_append_e4m3_sapphireamx", test_attention_append<e4m3_t>, sapphireamx,
-                    nk_attention_pack_size_e4m3_sapphireamx, nk_attention_pack_e4m3_sapphireamx,
-                    nk_attention_append_e4m3_sapphireamx);
+                    nk_attention_pack_size_e4m3_sapphireamx, nk_attention_packed_shape_e4m3_sapphireamx,
+                    nk_attention_pack_e4m3_sapphireamx, nk_attention_append_e4m3_sapphireamx);
     run_kernel_case("nk_attention_packed_i8_sapphireamx", test_attention_packed<i8_t>, sapphireamx,
                     nk_attention_pack_size_i8_sapphireamx, nk_attention_pack_i8_sapphireamx,
                     with_workspace(nk_attention_packed_i8_sapphireamx, nk_attention_packed_workspace_i8_sapphireamx));
     run_kernel_case("nk_attention_append_i8_sapphireamx", test_attention_append<i8_t>, sapphireamx,
-                    nk_attention_pack_size_i8_sapphireamx, nk_attention_pack_i8_sapphireamx,
-                    nk_attention_append_i8_sapphireamx);
+                    nk_attention_pack_size_i8_sapphireamx, nk_attention_packed_shape_i8_sapphireamx,
+                    nk_attention_pack_i8_sapphireamx, nk_attention_append_i8_sapphireamx);
 
     run_kernel_case("nk_angulars_packed_bf16_sapphireamx", test_angulars_packed<bf16_t>, sapphireamx,
                     nk_dots_pack_size_bf16_sapphireamx, nk_dots_pack_bf16_sapphireamx,
@@ -412,8 +412,8 @@ void run_cross_x8664amx_cases() {
                     nk_attention_pack_size_e4m3_diamondamx, nk_attention_pack_e4m3_diamondamx,
                     with_workspace(nk_attention_packed_e4m3_diamondamx, nk_attention_packed_workspace_e4m3_diamondamx));
     run_kernel_case("nk_attention_append_e4m3_diamondamx", test_attention_append<e4m3_t>, diamondamx,
-                    nk_attention_pack_size_e4m3_diamondamx, nk_attention_pack_e4m3_diamondamx,
-                    nk_attention_append_e4m3_diamondamx);
+                    nk_attention_pack_size_e4m3_diamondamx, nk_attention_packed_shape_e4m3_diamondamx,
+                    nk_attention_pack_e4m3_diamondamx, nk_attention_append_e4m3_diamondamx);
 #endif // NUMKONG_TARGET_DIAMONDAMX
 }
 

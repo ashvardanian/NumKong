@@ -195,9 +195,11 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_size_metal_(nk_size_t key_value_hea
     return nk_success_k;
 }
 
-/** Synchronizes, then reads the shape out of a pack's header, if @p capability packed it. */
+/** Synchronizes, then reads the shape, locators and flags out of a pack's header, if @p capability
+ *  packed it. */
 NUMKONG_INLINE nk_status_t nk_attention_packed_shape_metal_(void const *packed, nk_size_t *key_value_head_count,
                                                             nk_size_t *depth, nk_size_t *segments,
+                                                            nk_u32_t const **key_offsets, nk_u32_t const **key_lengths,
                                                             nk_capability_t capability, nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
     nk_status_t const status = nk_stream_synchronize_metal_(stream);
@@ -210,8 +212,8 @@ NUMKONG_INLINE nk_status_t nk_attention_packed_shape_metal_(void const *packed, 
         return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)packed;
     if (header->capability != capability) return nk_abort_metal_(&call, nk_pack_mismatch_k);
-    *key_value_head_count = header->key_value_head_count, *depth = header->depth, *segments = header->segments;
-    return nk_abort_metal_(&call, nk_success_k);
+    return nk_abort_metal_(&call, nk_attention_packed_shape_serial_(header, packed, key_value_head_count, depth,
+                                                                    segments, key_offsets, key_lengths));
 }
 
 /** Encodes @p directory_kernel, recording the packing @p capability, for a window starting at task
@@ -653,9 +655,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_bf16_metal(nk_size_t key_value_he
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_metal(void const *key_value_packed,
                                                              nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                             nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                             nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                             nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_bf16_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -750,9 +753,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_f16_metal(nk_size_t key_value_hea
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_metal(void const *key_value_packed,
                                                             nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                            nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                            nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                            nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_f16_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -821,9 +825,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_metal(nk_size_t key_value_he
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_metal(void const *key_value_packed,
                                                              nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                             nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                             nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                             nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_e4m3_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -892,9 +897,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_i8_metal(nk_size_t key_value_head
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_i8_metal(void const *key_value_packed,
                                                            nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                           nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                           nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                           nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_i8_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -962,9 +968,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_metal(nk_size_t key_value_h
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_metal(void const *key_value_packed,
                                                               nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                              nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                              nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_nvfp4_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -1042,9 +1049,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_metal(nk_size_t key_value_h
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_metal(void const *key_value_packed,
                                                               nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                              nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                              nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp4_metal(nk_size_t key_value_head_count, nk_size_t depth,
@@ -1116,9 +1124,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_metal(nk_size_t key_val
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_metal(void const *key_value_packed,
                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                  nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                                  nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                  nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_metal(
@@ -1189,9 +1198,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_metal(nk_size_t key_val
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_metal(void const *key_value_packed,
                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                  nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                                  nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                  nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_metal(
@@ -1262,9 +1272,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_metal(nk_size_t key_val
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_metal(void const *key_value_packed,
                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                  nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                                  nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                  nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_metal(
@@ -1335,9 +1346,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_metal(nk_size_t key_val
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_metal(void const *key_value_packed,
                                                                   nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                  nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_metal_k,
-                                            stream);
+                                                                  nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                  nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_metal_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_metal(

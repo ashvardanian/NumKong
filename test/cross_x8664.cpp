@@ -296,19 +296,20 @@ void run_cross_x8664_cases() {
                     nk_attention_pack_size_bf16_haswell, nk_attention_pack_bf16_haswell,
                     with_workspace(nk_attention_packed_bf16_haswell, nk_attention_packed_workspace_bf16_haswell));
     run_kernel_case("nk_attention_append_bf16_haswell", test_attention_append<bf16_t>, haswell,
-                    nk_attention_pack_size_bf16_haswell, nk_attention_pack_bf16_haswell,
-                    nk_attention_append_bf16_haswell);
+                    nk_attention_pack_size_bf16_haswell, nk_attention_packed_shape_bf16_haswell,
+                    nk_attention_pack_bf16_haswell, nk_attention_append_bf16_haswell);
     run_kernel_case("nk_attention_packed_e4m3_haswell", test_attention_packed<e4m3_t>, haswell,
                     nk_attention_pack_size_e4m3_haswell, nk_attention_pack_e4m3_haswell,
                     with_workspace(nk_attention_packed_e4m3_haswell, nk_attention_packed_workspace_e4m3_haswell));
     run_kernel_case("nk_attention_append_e4m3_haswell", test_attention_append<e4m3_t>, haswell,
-                    nk_attention_pack_size_e4m3_haswell, nk_attention_pack_e4m3_haswell,
-                    nk_attention_append_e4m3_haswell);
+                    nk_attention_pack_size_e4m3_haswell, nk_attention_packed_shape_e4m3_haswell,
+                    nk_attention_pack_e4m3_haswell, nk_attention_append_e4m3_haswell);
     run_kernel_case("nk_attention_packed_i8_haswell", test_attention_packed<i8_t>, haswell,
                     nk_attention_pack_size_i8_haswell, nk_attention_pack_i8_haswell,
                     with_workspace(nk_attention_packed_i8_haswell, nk_attention_packed_workspace_i8_haswell));
     run_kernel_case("nk_attention_append_i8_haswell", test_attention_append<i8_t>, haswell,
-                    nk_attention_pack_size_i8_haswell, nk_attention_pack_i8_haswell, nk_attention_append_i8_haswell);
+                    nk_attention_pack_size_i8_haswell, nk_attention_packed_shape_i8_haswell,
+                    nk_attention_pack_i8_haswell, nk_attention_append_i8_haswell);
     run_kernel_case("nk_attention_rope_f32_haswell", test_attention_rope<f32_t>, haswell,
                     nk_attention_rope_f32_haswell);
     run_kernel_case("nk_attention_rope_bf16_haswell", test_attention_rope<bf16_t>, haswell,
@@ -725,14 +726,14 @@ void run_cross_x8664_cases() {
                     nk_attention_pack_size_bf16_skylake, nk_attention_pack_bf16_skylake,
                     with_workspace(nk_attention_packed_bf16_skylake, nk_attention_packed_workspace_bf16_skylake));
     run_kernel_case("nk_attention_append_bf16_skylake", test_attention_append<bf16_t>, skylake,
-                    nk_attention_pack_size_bf16_skylake, nk_attention_pack_bf16_skylake,
-                    nk_attention_append_bf16_skylake);
+                    nk_attention_pack_size_bf16_skylake, nk_attention_packed_shape_bf16_skylake,
+                    nk_attention_pack_bf16_skylake, nk_attention_append_bf16_skylake);
     run_kernel_case("nk_attention_packed_e4m3_skylake", test_attention_packed<e4m3_t>, skylake,
                     nk_attention_pack_size_e4m3_skylake, nk_attention_pack_e4m3_skylake,
                     with_workspace(nk_attention_packed_e4m3_skylake, nk_attention_packed_workspace_e4m3_skylake));
     run_kernel_case("nk_attention_append_e4m3_skylake", test_attention_append<e4m3_t>, skylake,
-                    nk_attention_pack_size_e4m3_skylake, nk_attention_pack_e4m3_skylake,
-                    nk_attention_append_e4m3_skylake);
+                    nk_attention_pack_size_e4m3_skylake, nk_attention_packed_shape_e4m3_skylake,
+                    nk_attention_pack_e4m3_skylake, nk_attention_append_e4m3_skylake);
     run_kernel_case("nk_attention_rope_f32_skylake", test_attention_rope<f32_t>, skylake,
                     nk_attention_rope_f32_skylake);
     run_kernel_case("nk_attention_rope_bf16_skylake", test_attention_rope<bf16_t>, skylake,
@@ -892,7 +893,8 @@ void run_cross_x8664_cases() {
                     nk_attention_pack_size_i8_icelake, nk_attention_pack_i8_icelake,
                     with_workspace(nk_attention_packed_i8_icelake, nk_attention_packed_workspace_i8_icelake));
     run_kernel_case("nk_attention_append_i8_icelake", test_attention_append<i8_t>, icelake,
-                    nk_attention_pack_size_i8_icelake, nk_attention_pack_i8_icelake, nk_attention_append_i8_icelake);
+                    nk_attention_pack_size_i8_icelake, nk_attention_packed_shape_i8_icelake,
+                    nk_attention_pack_i8_icelake, nk_attention_append_i8_icelake);
     run_kernel_case("nk_dots_packed_mxfp4_icelake", test_dots_packed<mxfp4_t>, icelake, nk_dots_pack_size_mxfp4_icelake,
                     nk_dots_pack_mxfp4_icelake,
                     with_workspace(nk_dots_packed_mxfp4_icelake, nk_dots_packed_workspace_mxfp4_icelake));
@@ -994,12 +996,14 @@ void run_cross_x8664_cases() {
                     nk_attention_pack_size_bf16_genoa, nk_attention_pack_bf16_genoa,
                     with_workspace(nk_attention_packed_bf16_genoa, nk_attention_packed_workspace_bf16_genoa));
     run_kernel_case("nk_attention_append_bf16_genoa", test_attention_append<bf16_t>, genoa,
-                    nk_attention_pack_size_bf16_genoa, nk_attention_pack_bf16_genoa, nk_attention_append_bf16_genoa);
+                    nk_attention_pack_size_bf16_genoa, nk_attention_packed_shape_bf16_genoa,
+                    nk_attention_pack_bf16_genoa, nk_attention_append_bf16_genoa);
     run_kernel_case("nk_attention_packed_e4m3_genoa", test_attention_packed<e4m3_t>, genoa,
                     nk_attention_pack_size_e4m3_genoa, nk_attention_pack_e4m3_genoa,
                     with_workspace(nk_attention_packed_e4m3_genoa, nk_attention_packed_workspace_e4m3_genoa));
     run_kernel_case("nk_attention_append_e4m3_genoa", test_attention_append<e4m3_t>, genoa,
-                    nk_attention_pack_size_e4m3_genoa, nk_attention_pack_e4m3_genoa, nk_attention_append_e4m3_genoa);
+                    nk_attention_pack_size_e4m3_genoa, nk_attention_packed_shape_e4m3_genoa,
+                    nk_attention_pack_e4m3_genoa, nk_attention_append_e4m3_genoa);
 #endif // NUMKONG_TARGET_GENOA
 
 #if NUMKONG_TARGET_DIAMOND

@@ -54,9 +54,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_bf16_apple10(nk_size_t key_value_
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_apple10(void const *key_value_packed,
                                                                nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                               nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                               nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                               nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_bf16_apple10(nk_size_t key_value_head_count, nk_size_t depth,
@@ -151,9 +152,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_f16_apple10(nk_size_t key_value_h
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_f16_apple10(void const *key_value_packed,
                                                               nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                              nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                              nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_f16_apple10(nk_size_t key_value_head_count, nk_size_t depth,
@@ -222,9 +224,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_apple10(nk_size_t key_value_
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_apple10(void const *key_value_packed,
                                                                nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                               nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                               nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                               nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_e4m3_apple10(nk_size_t key_value_head_count, nk_size_t depth,
@@ -293,9 +296,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_i8_apple10(nk_size_t key_value_he
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_i8_apple10(void const *key_value_packed,
                                                              nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                             nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                             nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                             nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_i8_apple10(nk_size_t key_value_head_count, nk_size_t depth,
@@ -362,9 +366,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_nvfp4_apple10(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_nvfp4_apple10(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_nvfp4_apple10(
@@ -441,9 +446,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp4_apple10(nk_size_t key_value
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp4_apple10(void const *key_value_packed,
                                                                 nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp4_apple10(
@@ -514,9 +520,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e2m3_apple10(nk_size_t key_v
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e2m3_apple10(void const *key_value_packed,
                                                                     nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                    nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                    nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                    nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_apple10(
@@ -587,9 +594,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp6e3m2_apple10(nk_size_t key_v
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp6e3m2_apple10(void const *key_value_packed,
                                                                     nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                    nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                    nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                    nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_apple10(
@@ -660,9 +668,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e4m3_apple10(nk_size_t key_v
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e4m3_apple10(void const *key_value_packed,
                                                                     nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                    nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                    nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                    nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_apple10(
@@ -733,9 +742,10 @@ NUMKONG_API nk_status_t nk_attention_pack_size_mxfp8e5m2_apple10(nk_size_t key_v
 
 NUMKONG_API nk_status_t nk_attention_packed_shape_mxfp8e5m2_apple10(void const *key_value_packed,
                                                                     nk_size_t *key_value_head_count, nk_size_t *depth,
-                                                                    nk_size_t *segments, nk_stream_t stream) {
-    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, nk_cap_apple10_k,
-                                            stream);
+                                                                    nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                                    nk_u32_t const **key_lengths, nk_stream_t stream) {
+    return nk_attention_packed_shape_metal_(key_value_packed, key_value_head_count, depth, segments, key_offsets,
+                                            key_lengths, nk_cap_apple10_k, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_apple10(

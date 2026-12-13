@@ -1174,7 +1174,9 @@ typedef nk_status_t (*nk_superposition_punned_t)(void const *a_points, nk_size_t
                                                  nk_stream_t stream);
 
 typedef nk_status_t (*nk_attention_packed_shape_punned_t)(void const *packed, nk_size_t *key_value_head_count,
-                                                          nk_size_t *depth, nk_size_t *segments, nk_stream_t stream);
+                                                          nk_size_t *depth, nk_size_t *segments,
+                                                          nk_u32_t const **key_offsets, nk_u32_t const **key_lengths,
+                                                          nk_stream_t stream);
 
 /** Pack sizes are host arithmetic, so they take no stream. */
 typedef nk_status_t (*nk_attention_pack_size_punned_t)(nk_size_t key_value_head_count, nk_size_t depth,
