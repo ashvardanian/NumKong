@@ -220,8 +220,8 @@ cleanup:
 char const doc_haversines_pack[] =                                                         //
     "haversines_pack(latitudes, longitudes, /) -> HaversinesPackedMatrix\n\n"              //
     "Pack points as unit vectors on the mean sphere for haversines_packed().\n\n"          //
-    "One serial routine packs for every capability, so a pack is the same on every\n"      //
-    "machine.\n\n"                                                                         //
+    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
+    "on every machine.\n\n"                                                                //
     "Args:\n"                                                                              //
     "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
     "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
@@ -241,8 +241,8 @@ char const doc_vincentys_pack[] =                                               
     "vincentys_pack(latitudes, longitudes, /) -> VincentysPackedMatrix\n\n"                //
     "Pack points as their longitudes and the sines and cosines of their reduced\n"         //
     "latitudes on the WGS-84 ellipsoid for vincentys_packed().\n\n"                        //
-    "One serial routine packs for every capability, so a pack is the same on every\n"      //
-    "machine.\n\n"                                                                         //
+    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
+    "on every machine.\n\n"                                                                //
     "Args:\n"                                                                              //
     "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
     "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //

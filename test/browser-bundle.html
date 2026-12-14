@@ -159,9 +159,7 @@
         const result = numkong.dot(a, b);
         if (typeof result !== "number" || !isFinite(result))
           throw new Error("invalid result");
-        // Determinism check
-        if (Math.abs(result - numkong.dot(a, b)) > 1e-6)
-          throw new Error("non-deterministic");
+        assertAlmostEqual(numkong.dot(a, b), result, 1e-6 * Math.max(1, Math.abs(result)));
       });
     }
 

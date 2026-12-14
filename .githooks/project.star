@@ -47,7 +47,7 @@ settings(
     # The short namespace alias a harness may declare, beside the full namespace and the include prefix.
     project_namespace_alias = "nk",
     # The test files that are harness and own stdout, as shell patterns.
-    stdout_harness_paths = ["test/harness.*", "test/main.*", "test/main_*.*"],
+    stdout_harness_paths = ["test/harness.*", "test/settings.*", "test/main.*", "test/main_*.*"],
     # The directories whose C and C++ sources the three gates and the nesting limit judge.
     gated_source_directories = ["include", "src", "cpp"],
     # The `::types` container headers, as shell patterns, which link nothing but the C ABI; empty without containers.

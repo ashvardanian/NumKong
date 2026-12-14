@@ -215,12 +215,28 @@ function validateResultRange(result, funcName, dtype, dimension) {
   }
 }
 
+/** Kernels returning integers, held exactly; other outputs are floats held within a tolerance. */
+const INTEGER_KERNELS = new Set([
+  "dot_i8",
+  "dot_u8",
+  "inner_i8",
+  "inner_u8",
+  "sqeuclidean_i8",
+  "sqeuclidean_u8",
+  "hamming_u1",
+]);
+
+/** The distance a result of `funcName` over `dtype` may lie from `reference`. */
+function toleranceOf(funcName, dtype, reference) {
+  return INTEGER_KERNELS.has(`${funcName}_${dtype}`) ? 0 : 1e-6 * Math.max(1, Math.abs(reference));
+}
+
 /** Calls a distance function, passing the dtype as the 3rd argument for custom types. */
 function callFunc(funcName, a, b, dtype) {
   return CUSTOM_DTYPES.has(dtype) ? numkong[funcName](a, b, dtype) : numkong[funcName](a, b);
 }
 
-/** Tests determinism: the same inputs should produce the same output. */
+/** Tests determinism: the same inputs should produce the same output, within its tolerance. */
 function testDeterminism(funcName, dtype, dimension) {
   const rng = new Random(streamKey(CONFIG.seed, `${funcName}/${dtype}/${dimension}/determinism`));
   const a = genData(funcName, dtype, dimension, rng);
@@ -229,7 +245,10 @@ function testDeterminism(funcName, dtype, dimension) {
   const result1 = callFunc(funcName, a, b, dtype);
   const result2 = callFunc(funcName, a, b, dtype);
 
-  assert.strictEqual(result1, result2, `${funcName}(${dtype}, dim=${dimension}) should be deterministic`);
+  assert.ok(
+    Math.abs(result1 - result2) <= toleranceOf(funcName, dtype, result1),
+    `${funcName}(${dtype}, dim=${dimension}) should be deterministic: ${result1} vs ${result2}`,
+  );
 }
 
 /** Tests commutativity of symmetric functions. */
@@ -247,10 +266,8 @@ function testCommutativity(funcName, dtype, dimension) {
   const result1 = callFunc(funcName, a, b, dtype);
   const result2 = callFunc(funcName, b, a, dtype);
 
-  // For floating point, allow small tolerance
-  const tolerance = dtype.startsWith("f") ? 1e-6 : 0;
   assert.ok(
-    Math.abs(result1 - result2) <= tolerance,
+    Math.abs(result1 - result2) <= toleranceOf(funcName, dtype, result1),
     `${funcName}(${dtype}) should be commutative: ${result1} vs ${result2}`,
   );
 }
@@ -391,10 +408,10 @@ test("Edge case: zero vectors", () => {
   const b = new Float32Array(100).fill(0);
 
   const dot_result = numkong.dot(a, b);
-  assert.strictEqual(dot_result, 0);
+  assert.ok(Math.abs(dot_result) <= toleranceOf("dot", "f32", 0), `dot of zeros: ${dot_result}`);
 
   const sqeuc_result = numkong.sqeuclidean(a, b);
-  assert.strictEqual(sqeuc_result, 0);
+  assert.ok(Math.abs(sqeuc_result) <= toleranceOf("sqeuclidean", "f32", 0), `sqeuclidean of zeros: ${sqeuc_result}`);
 });
 
 test("Conversion functions: f16 round-trip", () => {

@@ -468,9 +468,6 @@ Each setting is an environment variable, and in the C++ runner a `--name` flag o
 | `NUMKONG_DIMS_DEPTH`          | `--dims-depth`          | `1536`      | GEMM K dimensions ⁶                                                             |
 | `NUMKONG_MAX_COORD_ANGLE`     | `--max-coord-angle`     | `180`       | Maximum angle in degrees between geospatial points                              |
 | `NUMKONG_IN_QEMU`             | `--in-qemu`             | `0`         | Shrinks shapes for emulation, and Python's default scale to `0.3`               |
-| `NUMKONG_ULP_THRESHOLD_F32`   | `--ulp-threshold-f32`   | `4`         | C++ only: max ULP distance for f32                                              |
-| `NUMKONG_ULP_THRESHOLD_F16`   | `--ulp-threshold-f16`   | `32`        | C++ only: max ULP distance for f16                                              |
-| `NUMKONG_ULP_THRESHOLD_BF16`  | `--ulp-threshold-bf16`  | `256`       | C++ only: max ULP distance for bf16                                             |
 | `NUMKONG_SCALE_THRESHOLD`     | `--scale-threshold`     | `0.02`      | C++ only: max error over the largest reference, for attention                   |
 | `NUMKONG_RANDOM_DISTRIBUTION` | `--random-distribution` | `lognormal` | C++ only: `uniform`, `lognormal` or `cauchy`                                    |
 | `NUMKONG_EXPECT_SIMD`         | -                       | `1`         | Python only: `0` skips the check that a SIMD machine's baseline was compiled in |
@@ -505,6 +502,11 @@ A label spells the code under test exactly: the C symbol of the kernel, or the t
 So `NUMKONG_FILTER='_haswell$'` runs one capability and `NUMKONG_FILTER='^nk_dots_packed_'` one family across all of them.
 
 `stats.accumulate(actual, reference)` records a result against its reference, and the family's bound judges the statistics once the case's trials end.
+`stats.accumulate_bounded(actual, reference, bound)` records a float within `bound` plus the rounding into its type, as no float kernel but a cast promises its bits.
+3 classes of values stay outside every bound.
+A NaN reference demands a NaN, and an infinite one the infinity of its sign.
+A zero reference takes either zero, and `stats.expect_signed_zero(actual, reference, "property")` checks the sign of a zero only where a contract defines it, like RMSNorm's zero row or SiLU at −∞.
+Python's `assert_allclose` and Rust's `assert_close` keep the same 3 classes.
 `stats.expect_true(held, "property")` records a boolean property the statistics report by name, and the first one a case fails also counts as a failed check at its line.
 Outside the statistics, a case checks with the functions of `test/harness.hpp`, each of which counts a failed check at the caller's line, lets the case go on, and returns whether it held:
 

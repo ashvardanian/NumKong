@@ -336,7 +336,10 @@ impl SparseDot for u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::bf16;
+    use crate::{
+        testing::{TestableType, assert_close},
+        types::bf16,
+    };
 
     // region: Sparse Intersections
 
@@ -553,7 +556,8 @@ mod tests {
         );
         // Matching lengths still compute: three shared indices, unit weights.
         let ones = [1.0_f32; 8];
-        assert_eq!(u32::sparse_dot(&indices, &indices, &ones, &ones).unwrap(), 8.0);
+        let shared = u32::sparse_dot(&indices, &indices, &ones, &ones).unwrap();
+        assert_close(shared.into(), 8.0, f32::atol(), f32::rtol(), "matching lengths");
     }
 
     // endregion

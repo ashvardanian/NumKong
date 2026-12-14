@@ -5680,7 +5680,9 @@ struct nvfp4_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return false; }
-    static constexpr bool has_tensor_scale() noexcept { return true; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-6.0f); }
     static constexpr component_t component_max() noexcept { return component_t(6.0f); }
@@ -5735,7 +5737,9 @@ struct mxfp4_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return false; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-6.0f); }
     static constexpr component_t component_max() noexcept { return component_t(6.0f); }
@@ -5782,7 +5786,9 @@ struct mxfp6e2m3_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return false; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-7.5f); }
     static constexpr component_t component_max() noexcept { return component_t(7.5f); }
@@ -5829,7 +5835,9 @@ struct mxfp6e3m2_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return false; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-28.0f); }
     static constexpr component_t component_max() noexcept { return component_t(28.0f); }
@@ -5884,7 +5892,9 @@ struct mxfp8e4m3_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return true; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-448.0f); }
     static constexpr component_t component_max() noexcept { return component_t(448.0f); }
@@ -5939,7 +5949,9 @@ struct mxfp8e5m2_t {
     static constexpr bool is_exact() noexcept { return false; }
     static constexpr bool has_infinity() noexcept { return true; }
     static constexpr bool has_nan() noexcept { return true; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-57344.0f); }
     static constexpr component_t component_max() noexcept { return component_t(57344.0f); }
@@ -5980,7 +5992,9 @@ struct mxint8_t {
     static constexpr bool is_exact() noexcept { return true; }
     static constexpr bool has_infinity() noexcept { return false; }
     static constexpr bool has_nan() noexcept { return false; }
-    static constexpr bool has_tensor_scale() noexcept { return false; }
+    static constexpr bool has_tensor_scale() noexcept {
+        return nk_block_scaled_format_of_dtype(dtype()).tensor_scale_dtype == nk_f32_k;
+    }
 
     static constexpr component_t component_min() noexcept { return component_t(-128); }
     static constexpr component_t component_max() noexcept { return component_t(127); }

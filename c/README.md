@@ -59,7 +59,7 @@ Packing handles internal layout itself and does not require caller-side alignmen
 
 > ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, gradients, reductions, casts and trigonometry.
 > ² Some reductions and elementwise operations.
-> ³ Each scalar type widens automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP where applicable.
+> ³ Each scalar type widens automatically, and sums are Kahan-compensated.
 > ⁴ Inputs and outputs share one type, and sums are not compensated.
 > ⁵ No Float8 or sub-byte types, casts are manual, and sums are not compensated.
 > ⁶ By capability mask, across x86, Arm, RISC-V, Power, LoongArch and GPUs.

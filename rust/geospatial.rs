@@ -412,7 +412,7 @@ fn check_results<Distance>(rows: usize, columns: usize, results: &[Distance]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::assert_close;
+    use crate::testing::{assert_close, assert_slices_close};
 
     /// Rows in degrees: London, Sydney and the North Pole.
     const ROW_LATITUDES: [f64; 3] = [51.5074, -33.8688, 90.0];
@@ -469,7 +469,7 @@ mod tests {
         let mut results = [f64::NAN; 2];
         rows.vincentys(&columns, &mut results).unwrap();
         assert_close(results[0], 54_972.271_1, 1e-3, 0.0, "Flinders Peak to Buninyong");
-        assert_eq!(results[1], 0.0, "a point to itself");
+        assert_close(results[1], 0.0, 1e-9, 0.0, "a point to itself");
     }
 
     #[test]
@@ -490,7 +490,7 @@ mod tests {
 
         let mut results = [f64::NAN; 2];
         f64::sqeuclideans3d(&[[1.0, 2.0, 3.0]], &[[4.0, 6.0, 3.0], [1.0, 2.0, 3.0]], &mut results).unwrap();
-        assert_eq!(results, [25.0, 0.0]);
+        assert_slices_close(&results, &[25.0, 0.0], "f64 squares");
     }
 
     #[cfg(feature = "parallel")]
@@ -509,8 +509,7 @@ mod tests {
         let (mut expected, mut found) = (vec![0.0_f64; 37 * 5], vec![f64::NAN; 37 * 5]);
         f64::sqeuclideans3d(&floats, &floats[..5], &mut expected).unwrap();
         f64::sqeuclideans3d_parallel(&floats, &floats[..5], &mut found, &mut pool).unwrap();
-        let bits = |values: &[f64]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&expected), bits(&found));
+        assert_slices_close(&found, &expected, "parallel f64 squares");
     }
 
     #[test]

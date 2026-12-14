@@ -59,18 +59,14 @@ An explicit device list selects all listed devices and rejects unavailable backe
 
 Each kernel is assigned a __comparison family__ that determines which error metrics are reported and what constitutes failure.
 Families are defined in `harness.hpp` as `comparison_family_t`.
-All floating-point families report `max_abs` and `max_rel`; the rest of each row is some of `mean_ulp`, `max_ulp`, `exact` match counts, `mean_abs`, `mean_rel` and `max_bound`.
+There are two, and an integer result is exact under both.
 
-- __`exact_k`__ — integer and binary metrics: Hamming, Jaccard, set intersections, integer min/max.
+- __`exact_k`__ — integer and binary metrics and casts: Hamming, set intersections, integer min/max, dtype casts.
   Reports `max_dist`, `mean_dist`, `max_abs`, `mismatch`, `exact`.
   Fails on any `max_dist > 0`.
-- __`approximate_k`__ — results computed and stored in one type, measured against a ULP budget: trigonometry and elementwise sums.
-  Fails on `max_ulp > NUMKONG_ULP_THRESHOLD_{F32,F16,BF16}`, picked by the type of the results.
-- __`bounded_k`__ — results held to the `nk_*_error_bound` of their family, like `nk_dot_error_bound`, on every backend: dot products, batched dots and distances, bilinear and Mahalanobis forms, sparse dots, moments, probability divergences, single-vector distances, MaxSim, geographic distances, and elementwise scale, blend and FMA.
+- __`bounded_k`__ — results held to the `nk_*_error_bound` of their family, like `nk_dot_error_bound`, on every backend: dot products, batched dots and distances, bilinear and Mahalanobis forms, sparse dots, moments, probability divergences, single-vector distances, Jaccard distances, MaxSim, geographic distances, trigonometry, and elementwise scale, blend, FMA and sums.
   A result may land relative · |exact| + magnitude · Σ|terms| + absolute from exact, per the `nk_error_bound_t` of its family, plus the rounding into its output type, where `tracked` references carry Σ|terms| through the same arithmetic.
-  Reports `max_bound`, the largest error as a share of its own bound, and fails when it exceeds 1.
-- __`normalized_reduction_k`__ — attention outputs, which pass through zero where ULP distances explode.
-  Fails when `max_abs` exceeds `NUMKONG_SCALE_THRESHOLD` times the largest reference.
+  Reports `max_abs`, `max_rel`, `max_bound`, the largest error as a share of its own bound, `max_ulp` and `exact`, and fails when `max_bound` exceeds 1.
 
 ### Reference Baselines
 

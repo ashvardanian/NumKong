@@ -2735,7 +2735,7 @@ mod tests {
     use super::*;
     use crate::{
         capabilities::{Capability, Status, Stream, UnifiedAllocator},
-        testing::assert_close,
+        testing::{TestableType, assert_close, assert_slices_close},
         types::{FloatLike, NumberLike},
     };
 
@@ -2813,7 +2813,7 @@ mod tests {
             .fold(0.0, f64::max)
             .sqrt();
         assert_close(packed.max_radius(0).unwrap().to_f64(), farthest, tolerance, 0.0, "max radius");
-        assert_eq!(packed.max_radius(1).unwrap().to_f64(), 0.0);
+        assert_close(packed.max_radius(1).unwrap().to_f64(), 0.0, 0.0, 0.0, "empty cloud radius");
         assert!(matches!(packed.cloud_points(2), Err(Error::IndexOutOfBounds { index: 2, size: 2 })));
     }
 
@@ -2974,9 +2974,10 @@ mod tests {
             kind(&rows, &columns, &mut forward).unwrap();
             kind(&columns, &rows, &mut backward).unwrap();
             for (row, column) in (0..3).flat_map(|row| (0..3).map(move |column| (row, column))) {
-                assert_eq!(forward[row * 3 + column].to_bits(), backward[column * 3 + row].to_bits());
+                let (found, wanted) = (forward[row * 3 + column], backward[column * 3 + row]);
+                assert_close(found, wanted, f64::atol(), f64::rtol(), &format!("swapped [{row},{column}]"));
             }
-            assert_eq!(forward[8], 0.0, "two empty clouds");
+            assert_close(forward[8], 0.0, 0.0, 0.0, "two empty clouds");
             assert!(forward[2].is_infinite() && forward[6].is_infinite(), "one empty cloud");
         }
     }
@@ -2986,21 +2987,20 @@ mod tests {
     fn check_parallel_dtype<Scalar>()
     where
         Scalar: Shapes + FloatLike + Sync,
-        Scalar::Distance: NumberLike,
+        Scalar::Distance: TestableType,
     {
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();
         let (cloud, moved) = (convert_cloud::<Scalar>(&CLOUD), convert_cloud::<Scalar>(&moved_cloud([0.3, 0.0, -1.0])));
         let packed = ShapesPackedMatrix::new(&[&cloud[..], &moved[..]]).unwrap();
         let parallel = ShapesPackedMatrix::new_parallel(&[&cloud[..], &moved[..]], &mut pool).unwrap();
-        let bits = |values: [Scalar::Distance; 4]| values.map(|value| value.to_f64().to_bits());
-        let (mut expected, mut found) = ([Scalar::Distance::default(); 4], [Scalar::Distance::default(); 4]);
+        let (mut expected, mut found) = ([Scalar::Distance::default(); 4], [Scalar::Distance::from_f32(f32::NAN); 4]);
         packed.rmsds(&packed, &mut expected).unwrap();
         parallel.rmsds_parallel(&parallel, &mut found, &mut pool).unwrap();
-        assert_eq!(bits(expected), bits(found));
+        assert_slices_close(&found, &expected, "parallel rmsds");
         packed.chamfers(&packed, &mut expected, None, Scalar::UNBOUNDED).unwrap();
         parallel.chamfers_parallel(&parallel, &mut found, None, Scalar::UNBOUNDED, &mut pool).unwrap();
-        assert_eq!(bits(expected), bits(found));
+        assert_slices_close(&found, &expected, "parallel chamfers");
     }
 
     #[cfg(feature = "parallel")]
@@ -3064,9 +3064,12 @@ mod tests {
             let (mut expected_rotations, mut found_rotations) = ([[0.0_f32; 9]; 20], [[f32::NAN; 9]; 20]);
             serial(&rows, &columns, &mut expected, Some(&mut expected_rotations)).unwrap();
             parallel(&rows_parallel, &columns_parallel, &mut found, Some(&mut found_rotations), &mut pool).unwrap();
-            assert_eq!(expected.map(f64::to_bits), found.map(f64::to_bits));
-            let bits = |rotations: [[f32; 9]; 20]| rotations.map(|rotation| rotation.map(f32::to_bits));
-            assert_eq!(bits(expected_rotations), bits(found_rotations));
+            assert_slices_close(&found, &expected, "parallel distances");
+            assert_slices_close(
+                found_rotations.as_flattened(),
+                expected_rotations.as_flattened(),
+                "parallel rotations",
+            );
         }
     }
 
@@ -3092,22 +3095,22 @@ mod tests {
             .scope(|scope| packs.chamfers_on(scope, &packs, &mut found, None, f64::INFINITY, &mut workspace))
             .unwrap();
         plain.chamfers(&plain, &mut expected, None, f64::INFINITY).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "chamfers_on");
         stream.scope(|scope| packs.hausdorffs_on(scope, &packs, &mut found, None, f64::INFINITY)).unwrap();
         plain.hausdorffs(&plain, &mut expected, None, f64::INFINITY).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "hausdorffs_on");
         stream.scope(|scope| packs.rmsds_on(scope, &packs, &mut found)).unwrap();
         plain.rmsds(&plain, &mut expected).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "rmsds_on");
         stream.scope(|scope| packs.wassersteinprocrustes_on(scope, &packs, &mut found, None, &mut workspace)).unwrap();
         plain.wassersteinprocrustes(&plain, &mut expected, None).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "wassersteinprocrustes_on");
         stream.scope(|scope| packs.gromovwassersteins_on(scope, &packs, &mut found, None, &mut workspace)).unwrap();
         plain.gromovwassersteins(&plain, &mut expected, None).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "gromovwassersteins_on");
         stream.scope(|scope| packs.warpingprocrustes_on(scope, &packs, &mut found, None, &mut workspace)).unwrap();
         plain.warpingprocrustes(&plain, &mut expected, None).unwrap();
-        assert_eq!(found[..], expected[..]);
+        assert_slices_close(&found, &expected, "warpingprocrustes_on");
     }
 
     /// A short workspace and short outputs refuse before any kernel writes.

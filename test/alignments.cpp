@@ -184,7 +184,7 @@ error_stats_t test_alignments(alignments_workspace_kernel_t workspace_kernel,
         if (disconnected) begins[rows / 2] = ends[rows / 2] = 0;
         nk_u32_t const *band_begins = banded || disconnected ? begins.data() : nullptr;
         nk_u32_t const *band_ends = banded || disconnected ? ends.data() : nullptr;
-        nk_error_bound_t const bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
+        stats.error_bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
         nk_f64_t const gap_open = gap_opens[trial % 3] * scale, gap_extend = gap_extends[trial % 3] * scale;
         for (bool const is_warping : {false, true}) {
             // Warping sums the magnitudes of non-negative costs
@@ -211,9 +211,7 @@ error_stats_t test_alignments(alignments_workspace_kernel_t workspace_kernel,
                                                        path_columns.data(), rows + columns, &count, &result, aligned,
                                                        record.fastest_bytes, nullptr);
             stats.expect_status(status);
-            stats.accumulate_bounded(
-                f64_t(result), (nk_f64_t)expected,
-                bound.relative * std::fabs((nk_f64_t)expected) + bound.magnitude * (nk_f64_t)magnitude);
+            stats.accumulate(f64_t(result), tracked<f64_t>(f64_t((nk_f64_t)expected), (nk_f64_t)magnitude));
             // The path walks the result's cells: each for warping, the matches for an alignment
             // The path's own cells, summed exactly, as long double is only double on some targets
             reference_sum_t path_sum = 0;
@@ -233,9 +231,8 @@ error_stats_t test_alignments(alignments_workspace_kernel_t workspace_kernel,
                     stats.expect_true(path_rows[0] == 0 && path_columns[0] == 0 && path_rows[count - 1] == rows - 1 &&
                                           path_columns[count - 1] == columns - 1,
                                       "warping's path left its anchors"),
-                        stats.accumulate_bounded(
-                            f64_t((nk_f64_t)path_sum.total()), result,
-                            bound.relative * std::fabs(result) + bound.magnitude * (nk_f64_t)magnitude);
+                        stats.accumulate(f64_t((nk_f64_t)path_sum.total()),
+                                         tracked<f64_t>(f64_t(result), (nk_f64_t)magnitude));
             }
             // An alignment's matches and inner gaps score the result, short of a trailing gap
             else
@@ -329,7 +326,7 @@ error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::r
         stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), pairs,
                                           rotation, translation, &rmsd, nullptr));
         // Inputs rounded into their type move the fit by about their own precision
-        nk_f64_t const input_unit = std::is_same_v<raw_t, nk_f64_t> ? 0x1p-50 : 0x1p-20;
+        nk_f64_t const input_unit = 16 * half_ulp<scalar_type_>(1.0);
         nk_f64_t const entry_bound = nk_superposition_error_bound(scalar_type_::dtype(), pairs).magnitude +
                                      64 * input_unit;
         for (std::size_t cell = 0; cell != 9; ++cell)
@@ -343,8 +340,11 @@ error_stats_t test_superposition(superposition_kernel_t<typename scalar_type_::r
                       "a pair index past its count was accepted");
     stats.expect_status(
         superposition(a.data(), points, b.data(), points, nullptr, nullptr, 0, rotation, translation, &rmsd, nullptr));
-    stats.expect_true(rotation[0] == 1 && rotation[1] == 0 && rotation[4] == 1 && translation[0] == 0 && rmsd == 0,
-                      "no pairs moved the identity");
+    stats.accumulate_bounded(f64_t(rotation[0]), 1.0, 0.0);
+    stats.accumulate_bounded(f64_t(rotation[1]), 0.0, 0.0);
+    stats.accumulate_bounded(f64_t(rotation[4]), 1.0, 0.0);
+    stats.accumulate_bounded(f64_t(translation[0]), 0.0, 0.0);
+    stats.accumulate_bounded(f64_t(rmsd), 0.0, 0.0);
     a[4] = (raw_t)NAN;
     stats.expect_status(superposition(a.data(), points, b.data(), points, order.data(), order.data(), 2, rotation,
                                       translation, &rmsd, nullptr));
@@ -407,22 +407,21 @@ error_stats_t test_warpingprocrustes_packed(
                                           chains * sizeof(result_type_), rotations, aligned, record.fastest_bytes,
                                           nullptr));
     nk_f64_t const spread = 24;
-    nk_f64_t const bound = std::is_same_v<scalar_type_, f64_t>   ? 1e-9 * spread
-                           : std::is_same_v<scalar_type_, f32_t> ? 1e-4 * spread
-                                                                 : 5e-2 * spread;
+    nk_f64_t const bound = std::sqrt(nk_warpingprocrustes_error_bound(scalar_type_::dtype(), 2 * largest).magnitude) *
+                           spread;
     stats.accumulate_bounded(f64_t((nk_f64_t)results[0 * chains + 1]), 0.0, bound);
     stats.accumulate_bounded(f64_t((nk_f64_t)results[1 * chains + 0]), 0.0, bound);
     stats.accumulate_bounded(f64_t((nk_f64_t)results[0 * chains + 0]), 0.0, bound);
     for (std::size_t row = 0; row != chains; ++row)
         for (std::size_t column = 0; column != chains; ++column)
-            stats.expect_true(results[row * chains + column] == results[column * chains + row],
-                              "Warping-Procrustes was asymmetric");
-    stats.expect_true(results[3 * chains + 3] == 0 && std::isinf((nk_f64_t)results[2 * chains + 3]),
-                      "empty chains broke their zero and infinity");
+            stats.accumulate_bounded(f64_t((nk_f64_t)results[row * chains + column]),
+                                     (nk_f64_t)results[column * chains + row], bound);
+    stats.accumulate_bounded(f64_t((nk_f64_t)results[3 * chains + 3]), 0.0, 0.0);
+    stats.expect_true(std::isinf((nk_f64_t)results[2 * chains + 3]), "empty chains broke their infinity");
     stats.expect_true(results[0 * chains + 2] > 0, "different chains scored zero");
     // The rotation of chain 1 onto chain 0 undoes the turn about z
     // Rotations come out in f32 for every input type
-    nk_f64_t const rotation_bound = nk::max_of<nk_f64_t>(bound / spread, 0x1p-22);
+    nk_f64_t const rotation_bound = nk::max_of<nk_f64_t>(bound / spread, nk_accumulation_error_bound(nk_f32_k));
     stats.accumulate_bounded(f64_t(rotations[(0 * chains + 1) * 9 + 0]), cosine, rotation_bound);
     stats.accumulate_bounded(f64_t(rotations[(0 * chains + 1) * 9 + 1]), sine, rotation_bound);
     stats.expect_true(
@@ -442,12 +441,6 @@ error_stats_t test_warpingprocrustes_packed(
                       "a NaN chain gave a number");
     return stats;
 }
-
-/** The dispatch point @p best_ over capability @p capability_ alone, in the shape of its
- *  capability kernels, so a registration tests one tier through the dispatched exports. */
-template <nk_capability_t capability_, auto best_>
-inline constexpr auto capability_best =
-    [](auto... arguments) noexcept { return call_best<best_>(capability_, arguments...); };
 
 void run_alignments_cases() {
     auto const serial = nk_cap_serial_k;

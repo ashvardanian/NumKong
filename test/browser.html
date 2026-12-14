@@ -238,10 +238,7 @@
               if (typeof result !== "number" || !isFinite(result))
                 throw new Error("Invalid result");
 
-              const result2 = numkong[fn](a, b);
-              const diff = Math.abs(result - result2);
-              if (diff > 1e-6)
-                throw new Error(`Determinism check failed: ${diff}`);
+              assertAlmostEqual(numkong[fn](a, b), result, 1e-6 * Math.max(1, Math.abs(result)));
 
               results.push({ name, pass: true });
             } catch (e) {

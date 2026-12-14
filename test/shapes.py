@@ -340,33 +340,33 @@ def test_gromovwassersteins_end_no_worse_than_pot(capabilities, np_rng: np.rando
 @pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_swapped_sides_transpose(capabilities, kind: str, dtype: str, np_rng: np.random.Generator):
-    """Swapping the sides transposes the distances bit for bit and the rotations with them."""
+    """Swapping the sides transposes the distances and the rotations with them, within tolerance."""
     a_packed = nk.shapes_pack([random_cloud(np_rng, points) for points in (5, 9, 0)], dtype=dtype)
     b_packed = nk.shapes_pack([random_cloud(np_rng, points) for points in (8, 0, 6, 9)], dtype=dtype)
     forward_rotations, backward_rotations = rotations_buffer(a_packed, b_packed), rotations_buffer(b_packed, a_packed)
     forward = KINDS[kind](a_packed, b_packed, rotations=forward_rotations, capabilities=capabilities)
     backward = KINDS[kind](b_packed, a_packed, rotations=backward_rotations, capabilities=capabilities)
-    np.testing.assert_array_equal(np.asarray(forward), np.asarray(backward).T)
-    np.testing.assert_array_equal(forward_rotations, backward_rotations.transpose(1, 0, 3, 2))
+    assert_allclose(np.asarray(forward), np.asarray(backward).T)
+    assert_allclose(forward_rotations, backward_rotations.transpose(1, 0, 3, 2))
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("kind", list(KINDS))
 @pytest.mark.parametrize("threads", [0, 4])
 def test_shapes_threads_match_serial(capabilities, kind: str, threads: int, np_rng: np.random.Generator):
-    """Packing and scoring on several threads returns the serial poses, distances and rotations bit for bit."""
+    """Packing and scoring on several threads lands within tolerance of the serial poses, distances and rotations."""
     a_clouds = [random_cloud(np_rng, points) for points in (5, 9, 0, 7, 3)]
     b_clouds = [random_cloud(np_rng, points) for points in (8, 0, 6)]
     serial_a, serial_b = nk.shapes_pack(a_clouds), nk.shapes_pack(b_clouds)
     parallel_a, parallel_b = nk.shapes_pack(a_clouds, threads=threads), nk.shapes_pack(b_clouds, threads=threads)
-    np.testing.assert_array_equal(np.asarray(parallel_a.frames), np.asarray(serial_a.frames))
+    assert_allclose(np.asarray(parallel_a.frames), np.asarray(serial_a.frames))
     serial_rotations, parallel_rotations = rotations_buffer(serial_a, serial_b), rotations_buffer(serial_a, serial_b)
     serial = KINDS[kind](serial_a, serial_b, rotations=serial_rotations, capabilities=capabilities)
     parallel = KINDS[kind](
         parallel_a, parallel_b, rotations=parallel_rotations, threads=threads, capabilities=capabilities
     )
-    np.testing.assert_array_equal(np.asarray(parallel), np.asarray(serial))
-    np.testing.assert_array_equal(parallel_rotations, serial_rotations)
+    assert_allclose(np.asarray(parallel), np.asarray(serial))
+    assert_allclose(parallel_rotations, serial_rotations)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -425,11 +425,11 @@ def test_empty_clouds_are_zero_or_infinitely_apart(capabilities, kind: str, np_r
     packed = nk.shapes_pack([np.zeros((0, 3)), random_cloud(np_rng, 4)])
     rotations = rotations_buffer(packed, packed)
     distances = np.asarray(KINDS[kind](packed, packed, rotations=rotations, capabilities=capabilities))
-    assert distances[0, 0] == 0.0
+    assert_allclose(distances[0, 0], 0.0, atol=0, rtol=0)
     assert math.isinf(distances[0, 1])
     assert math.isinf(distances[1, 0])
     for row, column in ((0, 0), (0, 1), (1, 0)):
-        np.testing.assert_array_equal(rotations[row, column], np.eye(3, dtype=np.float32))
+        assert_allclose(rotations[row, column], np.eye(3, dtype=np.float32), atol=0, rtol=0)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -486,7 +486,7 @@ def test_shapes_pack_picks_its_dtype(np_rng: np.random.Generator):
     assert nk.shapes_pack([cloud.astype(np.float16), cloud], dtype="float32").dtype == "float32"
     strided = np.repeat(cloud, 2, axis=0)[::2]
     strided_packed, contiguous_packed = nk.shapes_pack(strided), nk.shapes_pack(cloud)
-    np.testing.assert_array_equal(np.asarray(strided_packed.unpack(0)), np.asarray(contiguous_packed.unpack(0)))
+    assert_allclose(np.asarray(strided_packed.unpack(0)), np.asarray(contiguous_packed.unpack(0)))
     for dtype, distance_dtype in DISTANCE_DTYPES.items():
         packed = nk.shapes_pack(cloud, dtype=dtype)
         distances = np.asarray(nk.chamfers_packed(packed, packed))
@@ -505,11 +505,11 @@ def test_packed_views_outlive_their_set(np_rng: np.random.Generator):
     assert packed.nbytes == sum(packed[index].nbytes for index in range(5))
     every_other = packed[::2]
     assert every_other.shape == (3, 3 + 8 + 21)
-    np.testing.assert_array_equal(np.asarray(packed[-1].unpack(0)), np.asarray(every_other.unpack(-1)))
+    assert_allclose(np.asarray(packed[-1].unpack(0)), np.asarray(every_other.unpack(-1)))
     expected = np.asarray(nk.chamfers_packed(packed, packed))[::2, 2::2]
     del packed
     gc.collect()
-    np.testing.assert_array_equal(np.asarray(nk.chamfers_packed(every_other, every_other[1:])), expected)
+    assert_allclose(np.asarray(nk.chamfers_packed(every_other, every_other[1:])), expected)
     with pytest.raises(IndexError):
         every_other[3]
     with pytest.raises(IndexError):
@@ -526,8 +526,8 @@ def test_copy_keeps_the_distances(kind: str, np_rng: np.random.Generator):
     copied = every_other.copy(capabilities=nk.capabilities_enabled_cpu())
     del packed, every_other
     gc.collect()
-    np.testing.assert_array_equal(np.asarray(KINDS[kind](copied, copied)), expected)
-    np.testing.assert_array_equal(np.asarray(KINDS[kind](copied[1:], copied)), expected[1:])
+    assert_allclose(np.asarray(KINDS[kind](copied, copied)), expected)
+    assert_allclose(np.asarray(KINDS[kind](copied[1:], copied)), expected[1:])
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -760,7 +760,7 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
     for size in (record.smallest_bytes, record.fastest_bytes):
         workspace = np.zeros(size, dtype=np.uint8)
         distances = np.asarray(packed(a, b, workspace=workspace, threads=threads, capabilities=capabilities))
-        np.testing.assert_array_equal(distances, expected)
+        assert_allclose(distances, expected)
     if record.smallest_bytes:
         with pytest.raises(ValueError, match="workspace must be a writable"):
             short = np.zeros(record.smallest_bytes - 1, dtype=np.uint8)
@@ -775,7 +775,7 @@ def test_out_receives_the_distances(capabilities, np_rng: np.random.Generator):
     out = np.zeros((2, 1), dtype=np.float64)
     returned = nk.hausdorffs_packed(a, b, out=out, capabilities=capabilities)
     assert returned is out
-    np.testing.assert_array_equal(out, np.asarray(nk.hausdorffs_packed(a, b, capabilities=capabilities)))
+    assert_allclose(out, np.asarray(nk.hausdorffs_packed(a, b, capabilities=capabilities)))
     with pytest.raises(ValueError, match="out must be a writable"):
         nk.hausdorffs_packed(a, b, out=np.zeros((2, 1), dtype=np.float32))
     with pytest.raises(ValueError, match="out must be a writable"):

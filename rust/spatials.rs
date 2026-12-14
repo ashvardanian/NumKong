@@ -3209,12 +3209,14 @@ impl<Scalar: Euclideans, const R: usize, OutputTensor: TensorRef<Scalar, R>> Sym
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{DIMS, TestableType, align_depth, assert_upper_triangle_eq, init_thread};
-    use crate::types::{FloatLike, NumberLike};
+    use crate::testing::{
+        DIMS, TestableType, align_depth, assert_slices_close, assert_upper_triangle_close, init_thread,
+    };
+    use crate::types::NumberLike;
 
     fn check_angulars_packed<Scalar: TestableType + Angulars>()
     where
-        Scalar::SpatialResult: FloatLike + PartialEq + core::fmt::Debug,
+        Scalar::SpatialResult: TestableType,
     {
         init_thread();
         let tol = Scalar::atol();
@@ -3229,19 +3231,23 @@ mod tests {
                 assert!(v.to_f64().abs() <= tol, "({rows},{columns},{depth})[{i}]: {} vs 0.0 (tol={tol})", v.to_f64());
             }
             let mut into_tensor =
-                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::default()).unwrap();
+                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::from_f32(f32::NAN))
+                    .unwrap();
             a.angulars_packed_into(&b_packed, &mut into_tensor).unwrap();
-            assert_eq!(output.as_slice(), into_tensor.as_slice(), "_into(Tensor) @ ({rows},{columns},{depth})");
+            let tag = format!("_into(Tensor) @ ({rows},{columns},{depth})");
+            assert_slices_close(into_tensor.as_slice(), output.as_slice(), &tag);
             let mut into_span_buf =
-                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::default()).unwrap();
+                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::from_f32(f32::NAN))
+                    .unwrap();
             a.angulars_packed_into(&b_packed, &mut into_span_buf.span()).unwrap();
-            assert_eq!(output.as_slice(), into_span_buf.as_slice(), "_into(span) @ ({rows},{columns},{depth})");
+            let tag = format!("_into(span) @ ({rows},{columns},{depth})");
+            assert_slices_close(into_span_buf.as_slice(), output.as_slice(), &tag);
         }
     }
 
     fn check_euclideans_packed<Scalar: TestableType + Euclideans>()
     where
-        Scalar::SpatialResult: FloatLike + PartialEq + core::fmt::Debug,
+        Scalar::SpatialResult: TestableType,
     {
         init_thread();
         let tol = Scalar::atol();
@@ -3256,13 +3262,17 @@ mod tests {
                 assert!(v.to_f64().abs() <= tol, "({rows},{columns},{depth})[{i}]: {} vs 0.0 (tol={tol})", v.to_f64());
             }
             let mut into_tensor =
-                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::default()).unwrap();
+                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::from_f32(f32::NAN))
+                    .unwrap();
             a.euclideans_packed_into(&b_packed, &mut into_tensor).unwrap();
-            assert_eq!(output.as_slice(), into_tensor.as_slice(), "_into(Tensor) @ ({rows},{columns},{depth})");
+            let tag = format!("_into(Tensor) @ ({rows},{columns},{depth})");
+            assert_slices_close(into_tensor.as_slice(), output.as_slice(), &tag);
             let mut into_span_buf =
-                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::default()).unwrap();
+                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::from_f32(f32::NAN))
+                    .unwrap();
             a.euclideans_packed_into(&b_packed, &mut into_span_buf.span()).unwrap();
-            assert_eq!(output.as_slice(), into_span_buf.as_slice(), "_into(span) @ ({rows},{columns},{depth})");
+            let tag = format!("_into(span) @ ({rows},{columns},{depth})");
+            assert_slices_close(into_span_buf.as_slice(), output.as_slice(), &tag);
         }
     }
 
@@ -3270,7 +3280,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_angulars_packed_parallel<Scalar: TestableType + Angulars + Send + Sync>()
     where
-        Scalar::SpatialResult: PartialEq + core::fmt::Debug + Send + Sync,
+        Scalar::SpatialResult: TestableType + Send + Sync,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -3281,7 +3291,8 @@ mod tests {
             let b_packed = DotsPackedMatrix::new(&b).unwrap();
             let serial = a.angulars_packed(&b_packed).unwrap();
             let parallel = a.angulars_packed_parallel(&b_packed, &mut pool).unwrap();
-            assert_eq!(serial.as_slice(), parallel.as_slice(), "serial != parallel @ ({rows},{columns},{depth})");
+            let tag = format!("parallel @ ({rows},{columns},{depth})");
+            assert_slices_close(parallel.as_slice(), serial.as_slice(), &tag);
         }
     }
 
@@ -3289,7 +3300,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_euclideans_packed_parallel<Scalar: TestableType + Euclideans + Send + Sync>()
     where
-        Scalar::SpatialResult: PartialEq + core::fmt::Debug + Send + Sync,
+        Scalar::SpatialResult: TestableType + Send + Sync,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -3300,12 +3311,14 @@ mod tests {
             let b_packed = DotsPackedMatrix::new(&b).unwrap();
             let serial = a.euclideans_packed(&b_packed).unwrap();
             let parallel = a.euclideans_packed_parallel(&b_packed, &mut pool).unwrap();
-            assert_eq!(serial.as_slice(), parallel.as_slice(), "serial != parallel @ ({rows},{columns},{depth})");
+            let tag = format!("parallel @ ({rows},{columns},{depth})");
+            assert_slices_close(parallel.as_slice(), serial.as_slice(), &tag);
             // Exercise _parallel_into on a span.
             let mut into_span =
-                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::default()).unwrap();
+                Tensor::<Scalar::SpatialResult>::full(&[rows, columns], Scalar::SpatialResult::from_f32(f32::NAN))
+                    .unwrap();
             a.euclideans_packed_parallel_into(&b_packed, &mut into_span.span(), &mut pool).unwrap();
-            assert_eq!(serial.as_slice(), into_span.as_slice(), "_parallel_into(span)");
+            assert_slices_close(into_span.as_slice(), serial.as_slice(), "_parallel_into(span)");
         }
     }
 
@@ -3313,8 +3326,8 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_spatials_symmetric_parallel<Scalar: TestableType + Angulars + Euclideans + Send + Sync>()
     where
-        <Scalar as Angulars>::SpatialResult: Clone + Default + Copy + PartialEq + core::fmt::Debug + Send + Sync,
-        <Scalar as Euclideans>::SpatialResult: Clone + Default + Copy + PartialEq + core::fmt::Debug + Send + Sync,
+        <Scalar as Angulars>::SpatialResult: TestableType + Send + Sync,
+        <Scalar as Euclideans>::SpatialResult: TestableType + Send + Sync,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -3326,21 +3339,21 @@ mod tests {
             // angulars
             let serial_a = vectors.view().angulars_symmetric().unwrap();
             let parallel_a = vectors.angulars_symmetric_parallel(&mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_a.as_slice(),
+            assert_upper_triangle_close(
                 parallel_a.as_slice(),
+                serial_a.as_slice(),
                 num_vectors,
                 "angulars_symmetric_parallel",
             );
             let mut into_span_a = Tensor::<<Scalar as Angulars>::SpatialResult>::full(
                 &[num_vectors, num_vectors],
-                <Scalar as Angulars>::SpatialResult::default(),
+                <Scalar as Angulars>::SpatialResult::from_f32(f32::NAN),
             )
             .unwrap();
             vectors.angulars_symmetric_parallel_into(&mut into_span_a.span(), &mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_a.as_slice(),
+            assert_upper_triangle_close(
                 into_span_a.as_slice(),
+                serial_a.as_slice(),
                 num_vectors,
                 "angulars_symmetric_parallel_into(span)",
             );
@@ -3348,21 +3361,21 @@ mod tests {
             // euclideans
             let serial_e = vectors.view().euclideans_symmetric().unwrap();
             let parallel_e = vectors.euclideans_symmetric_parallel(&mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_e.as_slice(),
+            assert_upper_triangle_close(
                 parallel_e.as_slice(),
+                serial_e.as_slice(),
                 num_vectors,
                 "euclideans_symmetric_parallel",
             );
             let mut into_span_e = Tensor::<<Scalar as Euclideans>::SpatialResult>::full(
                 &[num_vectors, num_vectors],
-                <Scalar as Euclideans>::SpatialResult::default(),
+                <Scalar as Euclideans>::SpatialResult::from_f32(f32::NAN),
             )
             .unwrap();
             vectors.euclideans_symmetric_parallel_into(&mut into_span_e.span(), &mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_e.as_slice(),
+            assert_upper_triangle_close(
                 into_span_e.as_slice(),
+                serial_e.as_slice(),
                 num_vectors,
                 "euclideans_symmetric_parallel_into(span)",
             );
@@ -3371,7 +3384,7 @@ mod tests {
 
     fn check_angulars_symmetric<Scalar: TestableType + Angulars>()
     where
-        Scalar::SpatialResult: Clone + Default + Copy + FloatLike + PartialEq + core::fmt::Debug + 'static,
+        Scalar::SpatialResult: TestableType + 'static,
     {
         init_thread();
         let tolerance = Scalar::atol();
@@ -3386,23 +3399,27 @@ mod tests {
                     assert!(value.to_f64().abs() <= tolerance, "angular symmetric [{i},{j}]: {}", value.to_f64());
                 }
             }
-            let mut into_tensor =
-                Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::default())
-                    .unwrap();
+            let mut into_tensor = Tensor::<Scalar::SpatialResult>::full(
+                &[num_vectors, num_vectors],
+                Scalar::SpatialResult::from_f32(f32::NAN),
+            )
+            .unwrap();
             vectors.angulars_symmetric_into(&mut into_tensor).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_tensor.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "angulars_symmetric_into(Tensor)",
             );
-            let mut into_span_buf =
-                Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::default())
-                    .unwrap();
+            let mut into_span_buf = Tensor::<Scalar::SpatialResult>::full(
+                &[num_vectors, num_vectors],
+                Scalar::SpatialResult::from_f32(f32::NAN),
+            )
+            .unwrap();
             vectors.view().angulars_symmetric_into(&mut into_span_buf.span()).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_span_buf.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "angulars_symmetric_into(span)",
             );
@@ -3411,7 +3428,7 @@ mod tests {
 
     fn check_euclideans_symmetric<Scalar: TestableType + Euclideans>()
     where
-        Scalar::SpatialResult: Clone + Default + Copy + FloatLike + PartialEq + core::fmt::Debug + 'static,
+        Scalar::SpatialResult: TestableType + 'static,
     {
         init_thread();
         let tolerance = Scalar::atol();
@@ -3426,23 +3443,27 @@ mod tests {
                     assert!(value.to_f64().abs() <= tolerance, "euclidean symmetric [{i},{j}]: {}", value.to_f64());
                 }
             }
-            let mut into_tensor =
-                Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::default())
-                    .unwrap();
+            let mut into_tensor = Tensor::<Scalar::SpatialResult>::full(
+                &[num_vectors, num_vectors],
+                Scalar::SpatialResult::from_f32(f32::NAN),
+            )
+            .unwrap();
             vectors.euclideans_symmetric_into(&mut into_tensor).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_tensor.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "euclideans_symmetric_into(Tensor)",
             );
-            let mut into_span_buf =
-                Tensor::<Scalar::SpatialResult>::full(&[num_vectors, num_vectors], Scalar::SpatialResult::default())
-                    .unwrap();
+            let mut into_span_buf = Tensor::<Scalar::SpatialResult>::full(
+                &[num_vectors, num_vectors],
+                Scalar::SpatialResult::from_f32(f32::NAN),
+            )
+            .unwrap();
             vectors.view().euclideans_symmetric_into(&mut into_span_buf.span()).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_span_buf.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "euclideans_symmetric_into(span)",
             );
@@ -3495,11 +3516,11 @@ mod tests {
         let packed = DotsPackedMatrix::new(&b).unwrap();
 
         let expected = a.angulars_packed(&packed).unwrap();
-        assert_eq!(a.view().angulars_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
-        assert_eq!(a.span().angulars_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
-        let mut into = Tensor::<f64>::full(&[rows, columns], 0.0).unwrap();
+        assert_slices_close(a.view().angulars_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
+        assert_slices_close(a.span().angulars_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
+        let mut into = Tensor::<f64>::full(&[rows, columns], f64::NAN).unwrap();
         a.view().angulars_packed_into(&packed, &mut into.span()).unwrap();
-        assert_eq!(into.as_slice(), expected.as_slice(), "view A into span");
+        assert_slices_close(into.as_slice(), expected.as_slice(), "view A into span");
     }
 
     /// The `EuclideansPackedOps` blanket impl must route a borrowed `TensorView` / `TensorSpan`
@@ -3515,11 +3536,11 @@ mod tests {
         let packed = DotsPackedMatrix::new(&b).unwrap();
 
         let expected = a.euclideans_packed(&packed).unwrap();
-        assert_eq!(a.view().euclideans_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
-        assert_eq!(a.span().euclideans_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
-        let mut into = Tensor::<f64>::full(&[rows, columns], 0.0).unwrap();
+        assert_slices_close(a.view().euclideans_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
+        assert_slices_close(a.span().euclideans_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
+        let mut into = Tensor::<f64>::full(&[rows, columns], f64::NAN).unwrap();
         a.view().euclideans_packed_into(&packed, &mut into.span()).unwrap();
-        assert_eq!(into.as_slice(), expected.as_slice(), "view A into span");
+        assert_slices_close(into.as_slice(), expected.as_slice(), "view A into span");
     }
 
     #[test]

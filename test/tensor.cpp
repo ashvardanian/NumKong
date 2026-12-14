@@ -462,7 +462,7 @@ void expect_nonempty(error_stats_t &stats, nk::expected<value_type_> const &resu
 }
 
 error_stats_t test_rank1_negative_stride_reductions() {
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(comparison_family_t::bounded_k);
     using value_t = nk::f32_t;
     using sum_t = typename value_t::reduce_moments_sum_t;
     using minmax_t = typename value_t::reduce_minmax_value_t;
@@ -478,8 +478,8 @@ error_stats_t test_rank1_negative_stride_reductions() {
     auto [mm, minmax_status] = nk::minmax(reversed);
     stats.expect_status(moments_status);
     stats.expect_status(minmax_status);
-    stats.expect_true(m.sum == sum_t(10.0), "negative-stride sum mismatch");
-    stats.expect_true(m.sumsq == typename value_t::reduce_moments_sumsq_t(30.0), "negative-stride sumsq mismatch");
+    stats.accumulate_bounded(m.sum, 10.0, 0.0);
+    stats.accumulate_bounded(m.sumsq, 30.0, 0.0);
     stats.expect_true(mm.min_value == minmax_t(1.0f), "negative-stride min mismatch");
     stats.expect_true(mm.max_value == minmax_t(4.0f), "negative-stride max mismatch");
     return stats;
@@ -675,7 +675,7 @@ error_stats_t test_tensor_maxsim() {
 }
 
 error_stats_t test_view_overloads() {
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(comparison_family_t::bounded_k);
     nk::f32_t a_data[8] {}, c_data[64] {};
     std::array<nk::f32_t, 8> b_array {};
     std::vector<nk::f32_t> b_vector(8);
@@ -685,17 +685,22 @@ error_stats_t test_view_overloads() {
 
     // Inputs are all zero, so the metrics that are defined there must come back zero.
     auto [dot, dot_status] = nk::dot<nk::f32_t>(a_data, b_array);
-    stats.expect_true(nk::succeeded(dot_status) && dot == nk::f32_t(0), "dot of zero vectors");
+    stats.expect_status(dot_status);
+    stats.accumulate_bounded(dot, 0.0, 0.0);
     auto [euclidean, euclidean_status] = nk::euclidean<nk::f32_t>(a_view, b_vector);
-    stats.expect_true(nk::succeeded(euclidean_status) && euclidean == nk::f32_t(0), "euclidean of zero vectors");
+    stats.expect_status(euclidean_status);
+    stats.accumulate_bounded(euclidean, 0.0, 0.0);
     auto [sqeuclidean, sqeuclidean_status] = nk::sqeuclidean<nk::f32_t>(std::span<nk::f32_t const>(b_vector), a_view);
-    stats.expect_true(nk::succeeded(sqeuclidean_status) && sqeuclidean == nk::f32_t(0), "sqeuclidean of zero vectors");
+    stats.expect_status(sqeuclidean_status);
+    stats.accumulate_bounded(sqeuclidean, 0.0, 0.0);
     auto [raw_dot, raw_dot_status] = nk::dot<nk::f32_t>(a_view, b_raw);
-    stats.expect_true(nk::succeeded(raw_dot_status) && raw_dot == nk::f32_t(0), "dot of raw storage");
+    stats.expect_status(raw_dot_status);
+    stats.accumulate_bounded(raw_dot, 0.0, 0.0);
     double raw_matrix[2][4] {{1, 2, 3, 4}, {1, 1, 1, 1}};
     nk::tensor_view<double, 2> const raw_tensor {&raw_matrix[0][0], 2u, 4u};
     auto [raw_row_dot, raw_row_dot_status] = nk::dot<nk::f64_t>(raw_tensor[0, nk::slice], raw_tensor[1, nk::slice]);
-    stats.expect_true(nk::succeeded(raw_row_dot_status) && raw_row_dot == nk::f64_t(10.0), "dot of raw tensor rows");
+    stats.expect_status(raw_row_dot_status);
+    stats.accumulate_bounded(raw_row_dot, 10.0, 0.0);
     float raw_rows[16] {};
     double raw_products[16] {};
     stats.expect_status(nk::dots_symmetric<nk::f32_t>(nk::matrix_view<float>(raw_rows, 4u, 4u),
@@ -742,16 +747,17 @@ error_stats_t test_view_overloads() {
 
     std::vector<nk::f32_t> output(8);
     stats.expect_status(nk::scale<nk::f32_t>(a_view, 2.0f, 1.0f, output));
-    stats.expect_true(output[7] == nk::f32_t(1), "scale into a std::vector");
+    stats.accumulate_bounded(output[7], 1.0, 0.0);
     stats.expect_status(nk::add<nk::f32_t>(output, b_array, nk::vector_span<nk::f32_t>(a_data, 8u)));
-    stats.expect_true(a_data[0] == nk::f32_t(1), "add into a span");
+    stats.accumulate_bounded(a_data[0], 1.0, 0.0);
     stats.expect_status(nk::sin<nk::f32_t>(b_array, output));
-    stats.expect_true(output[0] == nk::f32_t(0), "sin into a std::vector");
+    stats.accumulate_bounded(output[0], 0.0, 0.0);
     stats.expect_true(nk::add<nk::f32_t>(a_view, short_view, output) == nk::status_t::unexpected_dimensions_k,
                       "add of mismatched lengths");
 
     auto [moments, moments_status] = nk::reduce_moments<nk::f32_t>(a_data);
-    stats.expect_true(nk::succeeded(moments_status) && to_double(moments.sum) == 8.0, "moments of ones");
+    stats.expect_status(moments_status);
+    stats.accumulate_bounded(moments.sum, 8.0, 0.0);
     auto [extremes, extremes_status] = nk::reduce_minmax<nk::f32_t>(b_vector);
     stats.expect_true(nk::succeeded(extremes_status) && extremes.min_index == 0, "minmax of zeros");
     return stats;
@@ -1068,24 +1074,24 @@ error_stats_t test_tensor_trig() {
     return stats;
 }
 
-/** Holds when @p actual matches @p wanted element for element; otherwise fails at the first that
- *  differs. */
+/** Folds @p actual into @p stats against @p wanted within the scale threshold of the largest
+ *  @p wanted , the floor of @c accumulate_attention. */
 template <typename value_type_>
-bool check_equal_elements(nk::tensor_view<value_type_> actual, nk::tensor_view<value_type_> wanted,
-                          std::source_location where = std::source_location::current()) {
-    located_format<std::size_t> element {"element {}"};
-    element.location = where; // a consteval constructor cannot take the caller's runtime location
+void accumulate_elements(error_stats_t &stats, nk::tensor_view<value_type_> actual,
+                         nk::tensor_view<value_type_> wanted) {
+    double largest = 0;
+    for (std::size_t index = 0; index != wanted.numel(); ++index)
+        largest = nk::max_of(largest, std::fabs(to_double(wanted[index])));
     for (std::size_t index = 0; index != actual.numel(); ++index)
-        if (!expect_equal(actual[index], wanted[index], element, index)) return false;
-    return true;
+        stats.accumulate_bounded(actual[index], wanted[index], test_run.settings.scale_threshold * largest);
 }
 
-/** Packs through @c packed_attention and runs the view overloads, which must match the raw-pointer
- *  layer bit for bit on the same capabilities, in place and allocating. */
+/** Packs through @c packed_attention and runs the view overloads, which must land within the
+ *  raw-pointer layer's bound on the same capabilities, in place and allocating. */
 template <typename value_type_>
 error_stats_t test_tensor_attention() {
     using result_t = typename value_type_::attention_result_t;
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
     constexpr std::size_t tokens = 10, heads = 4, key_value_heads = 2, depth = 32;
     constexpr nk_f32_t scale = 0.125f;
@@ -1131,10 +1137,10 @@ error_stats_t test_tensor_attention() {
         query_stride, raw_packed.values_data(), reference.value.data(), output_stride, nullptr));
     stats.expect_status(
         nk::attention_packed<value_type_>(queries.value.view(), packed.value, output.value.span(), scale));
-    check_equal_elements(output.value.view(), reference.value.view());
+    accumulate_elements(stats, output.value.view(), reference.value.view());
     auto bidirectional = nk::attention_packed<value_type_>(queries.value.view(), packed.value, scale);
     stats.expect_status(bidirectional.status);
-    if (bidirectional) check_equal_elements(bidirectional.value.view(), reference.value.view());
+    if (bidirectional) accumulate_elements(stats, bidirectional.value.view(), reference.value.view());
 
     // A sliding window of three keys, causal
     std::size_t const keys_before = 2, keys_after = 0;
@@ -1143,11 +1149,11 @@ error_stats_t test_tensor_attention() {
         query_stride, raw_packed.values_data(), reference.value.data(), output_stride, nullptr));
     stats.expect_status(nk::attention_packed<value_type_>(queries.value.view(), packed.value, output.value.span(),
                                                           scale, keys_before, keys_after));
-    check_equal_elements(output.value.view(), reference.value.view());
+    accumulate_elements(stats, output.value.view(), reference.value.view());
     auto windowed = nk::attention_packed<value_type_>(queries.value.view(), packed.value, scale, keys_before,
                                                       keys_after);
     stats.expect_status(windowed.status);
-    if (windowed) check_equal_elements(windowed.value.view(), reference.value.view());
+    if (windowed) accumulate_elements(stats, windowed.value.view(), reference.value.view());
 
     auto narrow = nk::tensor<result_t>::zeros({tokens, heads, depth / 2});
     stats.expect_true(

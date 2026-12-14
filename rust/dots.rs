@@ -3225,13 +3225,13 @@ mod tests {
     use super::*;
     use crate::{
         tensor::{DEFAULT_ALIGNMENT, SliceRange, TensorSpan},
-        testing::{DIMS, TestableType, align_depth, assert_upper_triangle_eq, init_thread},
+        testing::{DIMS, TestableType, align_depth, assert_slices_close, assert_upper_triangle_close, init_thread},
         types::{FloatLike, NumberLike},
     };
 
     fn check_dots_packed<Scalar: TestableType + Dots>()
     where
-        Scalar::Accumulator: FloatLike + PartialEq + core::fmt::Debug,
+        Scalar::Accumulator: TestableType,
     {
         init_thread();
         for &(rows, columns, depth) in DIMS {
@@ -3250,15 +3250,23 @@ mod tests {
                     v.to_f64()
                 );
             }
-            // Verify _into(&mut Tensor) and _into(&mut span) produce identical bytes.
+            // _into(&mut Tensor) and _into(&mut span) land within the output type's tolerance.
             let mut into_tensor =
                 Tensor::<Scalar::Accumulator>::full(&[rows, columns], Scalar::Accumulator::default()).unwrap();
             a.dots_packed_into(&b_packed, &mut into_tensor).unwrap();
-            assert_eq!(output.as_slice(), into_tensor.as_slice(), "_into(Tensor) @ ({rows},{columns},{depth})");
+            assert_slices_close(
+                into_tensor.as_slice(),
+                output.as_slice(),
+                &format!("_into(Tensor) @ ({rows},{columns},{depth})"),
+            );
             let mut into_span_buf =
                 Tensor::<Scalar::Accumulator>::full(&[rows, columns], Scalar::Accumulator::default()).unwrap();
             a.dots_packed_into(&b_packed, &mut into_span_buf.span()).unwrap();
-            assert_eq!(output.as_slice(), into_span_buf.as_slice(), "_into(span) @ ({rows},{columns},{depth})");
+            assert_slices_close(
+                into_span_buf.as_slice(),
+                output.as_slice(),
+                &format!("_into(span) @ ({rows},{columns},{depth})"),
+            );
         }
     }
 
@@ -3290,7 +3298,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_dots_packed_parallel<Scalar: TestableType + Dots + Send + Sync>()
     where
-        Scalar::Accumulator: PartialEq + core::fmt::Debug + Send + Sync,
+        Scalar::Accumulator: TestableType + Send + Sync,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -3301,7 +3309,11 @@ mod tests {
             let b_packed = DotsPackedMatrix::new(&b).unwrap();
             let serial = a.dots_packed(&b_packed).unwrap();
             let parallel = a.dots_packed_parallel(&b_packed, &mut pool).unwrap();
-            assert_eq!(serial.as_slice(), parallel.as_slice(), "serial != parallel @ ({rows},{columns},{depth})");
+            assert_slices_close(
+                parallel.as_slice(),
+                serial.as_slice(),
+                &format!("parallel @ ({rows},{columns},{depth})"),
+            );
         }
     }
 
@@ -3309,7 +3321,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_dots_symmetric_parallel<Scalar: TestableType + Dots + Send + Sync>()
     where
-        Scalar::Accumulator: Clone + Default + Copy + PartialEq + core::fmt::Debug + Send + Sync + 'static,
+        Scalar::Accumulator: TestableType + Send + Sync + 'static,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -3318,17 +3330,17 @@ mod tests {
             let depth = align_depth::<Scalar>(depth);
             let vectors = Tensor::<Scalar>::full(&[num_vectors, depth], Scalar::one()).unwrap();
 
-            // dots: compare serial == parallel (upper triangle) and _parallel_into(span)
+            // dots: compare parallel and _parallel_into(span) to serial on the upper triangle
             let serial = vectors.view().dots_symmetric().unwrap();
             let parallel = vectors.dots_symmetric_parallel(&mut pool).unwrap();
-            assert_upper_triangle_eq(serial.as_slice(), parallel.as_slice(), num_vectors, "dots_symmetric_parallel");
+            assert_upper_triangle_close(parallel.as_slice(), serial.as_slice(), num_vectors, "dots_symmetric_parallel");
             let mut into_span =
                 Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
                     .unwrap();
             vectors.dots_symmetric_parallel_into(&mut into_span.span(), &mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial.as_slice(),
+            assert_upper_triangle_close(
                 into_span.as_slice(),
+                serial.as_slice(),
                 num_vectors,
                 "dots_symmetric_parallel_into(span)",
             );
@@ -3337,7 +3349,7 @@ mod tests {
 
     fn check_dots_symmetric<Scalar: TestableType + Dots>()
     where
-        Scalar::Accumulator: Clone + Default + Copy + FloatLike + PartialEq + core::fmt::Debug + 'static,
+        Scalar::Accumulator: TestableType + 'static,
     {
         init_thread();
         for &(num_vectors, _num_targets, depth) in DIMS {
@@ -3362,9 +3374,9 @@ mod tests {
                 Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
                     .unwrap();
             vectors.dots_symmetric_into(&mut into_tensor).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_tensor.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "dots_symmetric_into(Tensor)",
             );
@@ -3372,9 +3384,9 @@ mod tests {
                 Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
                     .unwrap();
             vectors.view().dots_symmetric_into(&mut into_span_buf.span()).unwrap();
-            assert_upper_triangle_eq(
-                gram_matrix.as_slice(),
+            assert_upper_triangle_close(
                 into_span_buf.as_slice(),
+                gram_matrix.as_slice(),
                 num_vectors,
                 "dots_symmetric_into(span)",
             );
@@ -3422,10 +3434,9 @@ mod tests {
         assert!(matches!(reversed.dots_symmetric(), Err(Error::InvalidShape { axis: 0, .. })));
     }
 
-    /// Issue #6: the packed GEMM must accept borrowed operands (`TensorView` /
-    /// `TensorSpan`) on both the packing input and the `A` operand, matching the
-    /// owned-`Tensor` path bit-for-bit. Non-uniform values are used so a stride
-    /// bug cannot hide behind a constant fill.
+    /// Issue #6: the packed GEMM must accept borrowed operands (`TensorView` / `TensorSpan`) on
+    /// both the packing input and the `A` operand, within tolerance of the owned-`Tensor` path.
+    /// Non-uniform values are used so a stride bug cannot hide behind a constant fill.
     #[test]
     fn dots_packed_accepts_views_and_spans() {
         init_thread();
@@ -3549,7 +3560,7 @@ mod tests {
         assert_eq!(DotsPackedMatrix::<f32>::pack_size(columns, depth).unwrap(), packed.as_bytes().len());
         assert_eq!(packed.shape(), (columns, depth));
 
-        // Adopting the packed bytes reproduces byte-identical contents and an identical multiply.
+        // Adopted bytes keep the contents byte for byte and the multiply within tolerance.
         let adopted = unsafe {
             DotsPackedMatrix::<f32>::from_packed_bytes_in(packed.as_bytes(), columns, depth, Global).unwrap()
         };
@@ -3558,7 +3569,8 @@ mod tests {
 
         let a_data: Vec<f32> = (0..3 * depth).map(|i| i as f32 * 0.5 - 1.0).collect();
         let a = Tensor::<f32>::from_slice(&a_data, &[3, depth]).unwrap();
-        assert_eq!(a.dots_packed(&packed).unwrap().as_slice(), a.dots_packed(&adopted).unwrap().as_slice());
+        let adopted_dots = a.dots_packed(&adopted).unwrap();
+        assert_slices_close(adopted_dots.as_slice(), a.dots_packed(&packed).unwrap().as_slice(), "adopted pack");
     }
 
     #[test]

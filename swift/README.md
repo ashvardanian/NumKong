@@ -56,7 +56,7 @@ Packing handles internal layout itself.
 | Memory model                 | caller-owned buffers ⁷       | `UnsafePointer`, caller-managed   | graph-managed, cached                |
 
 > ¹ Dots, distances, binary, geospatial and MaxSim.
-> ² Float8, Float6 and packed bits widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ² Float8, Float6 and packed bits widen automatically, and sums are Kahan-compensated.
 > ³ No Float8 or sub-byte types, and accuracy depends on the backend.
 > ⁴ The highest capability the CPU runs and the build holds, across x86, Arm and RISC-V.
 > ⁵ Packs once, then reused across query batches.

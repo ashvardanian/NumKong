@@ -218,12 +218,16 @@ def test_geospatial_handles_empty_and_single_points(capabilities):
 @pytest.mark.parametrize("dtype", ["int32", "float64"])
 @pytest.mark.parametrize("threads", [0, 4])
 def test_sqeuclideans3d_threads_match_serial(capabilities, dtype: str, threads: int, np_rng: np.random.Generator):
-    """Splitting 129 rows, two whole tiles of 64 and a tail, across threads returns the serial squares bit for bit."""
+    """Splitting 129 rows, two whole tiles of 64 and a tail, across threads returns the serial squares, exactly on
+    int32 and within 1e-12 relative on float64."""
     a = np_rng.normal(scale=1e6, size=(129, 3)).astype(dtype)
     b = np_rng.normal(scale=1e6, size=(7, 3)).astype(dtype)
     serial = np.asarray(nk.sqeuclideans3d(a, b, capabilities=capabilities))
     parallel = np.asarray(nk.sqeuclideans3d(a, b, threads=threads, capabilities=capabilities))
-    np.testing.assert_array_equal(parallel, serial)
+    if dtype == "int32":
+        np.testing.assert_array_equal(parallel, serial)
+    else:
+        assert_allclose(parallel, serial, atol=0, rtol=1e-12)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

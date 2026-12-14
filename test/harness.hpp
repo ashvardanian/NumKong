@@ -29,9 +29,6 @@
  *  NUMKONG_DIMS_DEPTH           --dims-depth           1536       GEMM K dimension, the first of a list
  *  NUMKONG_IN_QEMU              --in-qemu              0          Anything but 0 shrinks shapes for emulated runs
  *  NUMKONG_ASSERT               --assert               1          0 only reports a failed accuracy check
- *  NUMKONG_ULP_THRESHOLD_F32    --ulp-threshold-f32    4          Max allowed ULP for f32
- *  NUMKONG_ULP_THRESHOLD_F16    --ulp-threshold-f16    32         Max allowed ULP for f16
- *  NUMKONG_ULP_THRESHOLD_BF16   --ulp-threshold-bf16   256        Max allowed ULP for bf16
  *  NUMKONG_SCALE_THRESHOLD      --scale-threshold      0.02       Max error over the largest reference, in (0, 1]
  *  NUMKONG_MAX_COORD_ANGLE      --max-coord-angle      180        Max geospatial angular separation, in (0, 180]
  *  NUMKONG_RANDOM_DISTRIBUTION  --random-distribution  lognormal  uniform, lognormal or cauchy
@@ -116,6 +113,7 @@
 #include "numkong/memory.hpp" // `nk::allocator`
 
 #include "block_scaled.hpp" // `fill_random_block_scaled`, `block_scaled_code_bytes`
+#include "settings.hpp"     // `common_settings_t`, `split_mix_generator_t`, `read_*_setting`, `print_line`
 
 #if NUMKONG_OS_WINDOWS_
 #include <csignal> // `std::signal`, `std::raise`
@@ -546,11 +544,6 @@ struct deadline_t {
     bool ahead() const noexcept { return steady_clock_t::now() < moment; }
 };
 
-/** A size in bytes, kept apart from element counts. */
-struct bytes_t {
-    std::size_t value = 0;
-};
-
 /** A positive whole number, like "64". */
 inline std::optional<std::size_t> parse_count(std::string_view text) noexcept {
     std::size_t count = 0;
@@ -612,36 +605,9 @@ inline std::optional<distribution_t> parse_distribution(std::string_view text) n
 /** What a kernel failing its accuracy check does to the exit status. */
 enum class on_failure_t : unsigned char { report_k, exit_k };
 
-enum class comparison_family_t {
-    exact_k,
-    approximate_k,
-    normalized_reduction_k,
-    bounded_k,
-};
-enum class comparison_failure_mode_t { exact_distance_k, ulp_threshold_k, scale_threshold_k, bound_threshold_k };
-
-struct comparison_family_spec_t {
-    comparison_failure_mode_t failure_mode;
-    std::array<char const *, 5> column_labels;
-};
-
-inline constexpr comparison_family_spec_t comparison_family_spec(comparison_family_t family) noexcept {
-    switch (family) {
-    case comparison_family_t::exact_k:
-        return {comparison_failure_mode_t::exact_distance_k, {"max_dist", "mean_dist", "max_abs", "mismatch", "exact"}};
-    case comparison_family_t::approximate_k:
-        return {comparison_failure_mode_t::ulp_threshold_k, {"max_abs", "max_rel", "mean_ulp", "max_ulp", "exact"}};
-    case comparison_family_t::normalized_reduction_k:
-        // Normalized weighted reductions (attention outputs) legitimately pass through zero,
-        // where ULP distance explodes on quantization-level noise; the meaningful bound is
-        // the absolute error relative to the largest reference magnitude.
-        return {comparison_failure_mode_t::scale_threshold_k, {"max_abs", "max_rel", "mean_ulp", "max_ulp", "exact"}};
-    case comparison_family_t::bounded_k:
-        // Each result carries its own error bound, derived from the arithmetic the backend accumulates with.
-        return {comparison_failure_mode_t::bound_threshold_k, {"max_abs", "max_rel", "max_bound", "max_ulp", "exact"}};
-    }
-    return {comparison_failure_mode_t::ulp_threshold_k, {"max_abs", "max_rel", "mean_ulp", "max_ulp", "exact"}};
-}
+/** How a case's statistics are judged: @c exact_k fails any distance from the reference, and
+ *  @c bounded_k fails any result past its bound. */
+enum class comparison_family_t { exact_k, bounded_k };
 
 /** The facts this binary and this machine report: the library version, and the capabilities
  *  compiled in and detected. */
@@ -713,180 +679,6 @@ inline void trap_into_debugger() noexcept {
 /** Arms the crash handlers, defined below the run whose case they name. */
 inline void install_test_signal_handlers() noexcept;
 
-/** Writes one line to @p stream, formatted from @p format and @p args, then its newline. */
-template <typename... args_types_>
-void print_line(std::FILE *stream, fmt::format_string<args_types_...> format, args_types_ &&...args) {
-    fmt::println(stream, format, std::forward<args_types_>(args)...);
-}
-
-#pragma region Shared Settings
-
-/** Exits with one line naming a setting that does not parse, so a bad value never runs anything. */
-[[noreturn]] inline void exit_unparsed(char const *variable, char const *text, char const *expected) noexcept {
-    print_line(stderr, "{}=\"{}\" does not parse, expected {}", variable, text, expected);
-    std::exit(1);
-}
-
-/** The text of a setting: its @p flag when given, else its environment @p variable , else null. */
-inline char const *setting_text(int argc, char **argv, char const *variable, std::string_view flag) noexcept {
-    for (int index = 1; index < argc; ++index) {
-        std::string_view const argument {argv[index]};
-        if (argument == flag)
-            return index + 1 < argc && std::strncmp(argv[index + 1], "--", 2) != 0 ? argv[index + 1] : "1";
-        if (argument.size() > flag.size() && argument.starts_with(flag) && argument[flag.size()] == '=')
-            return argv[index] + flag.size() + 1;
-    }
-    char const *text = std::getenv(variable);
-    return text && *text ? text : nullptr;
-}
-
-/** A switch, @p fallback when unset: 0, false, off and no turn it off, anything else on. */
-inline bool read_flag_setting(int argc, char **argv, char const *variable, std::string_view flag,
-                              bool fallback = false) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return fallback;
-    for (char const *off : {"0", "false", "off", "no"})
-        if (std::strcmp(text, off) == 0) return false;
-    return true;
-}
-
-/** A whole number, @p fallback when unset. */
-inline std::size_t read_count_setting(int argc, char **argv, char const *variable, std::string_view flag,
-                                      std::size_t fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return fallback;
-    std::string_view const spelled {text};
-    std::size_t count = 0;
-    auto const [end, parse_status] = std::from_chars(spelled.data(), spelled.data() + spelled.size(), count);
-    if (parse_status != std::errc {} || end != spelled.data() + spelled.size())
-        exit_unparsed(variable, text, "a whole number");
-    return count;
-}
-
-/** A positive real, @p fallback when unset. */
-inline double read_real_setting(int argc, char **argv, char const *variable, std::string_view flag,
-                                double fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return fallback;
-    char *end = nullptr;
-    double const value = std::strtod(text, &end);
-    if (*end != '\0' || !(value > 0) || !std::isfinite(value))
-        exit_unparsed(variable, text, "a positive number like 0.1 or 10");
-    return value;
-}
-
-/** A positive duration such as 200ms, 10s or 2m, @p fallback when unset. */
-inline std::chrono::milliseconds read_duration_setting(int argc, char **argv, char const *variable,
-                                                       std::string_view flag,
-                                                       std::chrono::milliseconds fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return fallback;
-    std::string_view const spelled {text};
-    std::uint32_t count = 0;
-    auto const [end, parse_status] = std::from_chars(spelled.data(), spelled.data() + spelled.size(), count);
-    std::string_view const unit = spelled.substr(static_cast<std::size_t>(end - spelled.data()));
-    if (parse_status == std::errc {} && count != 0) {
-        if (unit == "ms") return std::chrono::milliseconds(count);
-        if (unit == "s") return std::chrono::seconds(count);
-        if (unit == "m") return std::chrono::minutes(count);
-    }
-    exit_unparsed(variable, text, "a duration like 200ms, 10s or 2m");
-}
-
-/** The run's seed: 42 when unset, drawn afresh for @c random , else any unsigned 64-bit value. */
-inline std::uint64_t read_seed_setting(int argc, char **argv, char const *variable, std::string_view flag) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return 42;
-    std::string_view const spelled {text};
-    if (spelled == "random") {
-        std::random_device device;
-        return (static_cast<std::uint64_t>(device()) << 32) ^ device();
-    }
-    std::uint64_t seed = 0;
-    auto const [end, parse_status] = std::from_chars(spelled.data(), spelled.data() + spelled.size(), seed);
-    if (parse_status != std::errc {} || end != spelled.data() + spelled.size())
-        exit_unparsed(variable, text, "an unsigned integer or random");
-    return seed;
-}
-
-/** Which labels a run selects: those its regex matches somewhere, every label while unset. */
-struct regex_filter_t {
-    std::string_view text;
-    std::regex regex {""};
-
-    bool selects(std::string_view label) const noexcept { return std::regex_search(label.begin(), label.end(), regex); }
-};
-
-/** The filter a setting spells, compiled once; one that does not compile exits as a bad setting. */
-inline regex_filter_t read_regex_filter_setting(int argc, char **argv, char const *variable,
-                                                std::string_view flag) noexcept {
-    regex_filter_t filter;
-    char const *text = setting_text(argc, argv, variable, flag);
-    if (!text) return filter;
-    filter.text = text;
-#if defined(__cpp_exceptions) && __cpp_exceptions
-    try {
-        filter.regex.assign(filter.text.begin(), filter.text.end());
-    }
-    catch (std::regex_error const &) {
-        exit_unparsed(variable, text, "a regular expression");
-    }
-#else
-    filter.regex.assign(filter.text.begin(), filter.text.end());
-#endif
-    return filter;
-}
-
-/** What every suite and bench reads before its own settings; @c program starts the rerun lines. */
-struct common_settings_t {
-    std::uint64_t seed = 42;
-    regex_filter_t regex_filter;
-    char const *program = "";
-};
-
-/** SplitMix64's finalizer, a bijection that spreads every input bit over all 64 output bits. */
-constexpr std::uint64_t split_mix_bits(std::uint64_t value) noexcept {
-    value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
-    value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
-    return value ^ (value >> 31);
-}
-
-/** The @p index -th stream of the family @p name under @p seed , identical in every language. */
-constexpr std::uint64_t stream_key(std::uint64_t seed, std::string_view name, std::uint64_t index = 0) noexcept {
-    std::uint64_t hashed = 0xCBF29CE484222325ull;
-    for (char const character : name) hashed = (hashed ^ static_cast<std::uint8_t>(character)) * 0x100000001B3ull;
-    return split_mix_bits(split_mix_bits(seed ^ hashed) + index);
-}
-
-/**
- *  @brief SplitMix64 over one 64-bit counter, seeded by a @ref stream_key , bit-identical to the
- *      JavaScript generator NumKong ships.
- *
- *  Distributions are not specified to draw the same sequence on every standard library, so a
- *  failure would stop reproducing from its seed when the toolchain changed; @ref below is the
- *  portable bounded draw.
- */
-struct split_mix_generator_t {
-    using result_type = std::uint64_t;
-    std::uint64_t counter = 0;
-
-    explicit split_mix_generator_t(std::uint64_t key) noexcept : counter(key) {}
-    static constexpr result_type(min)() noexcept { return 0; }
-    static constexpr result_type(max)() noexcept { return ~result_type {0}; }
-    result_type operator()() noexcept { return split_mix_bits(counter += 0x9E3779B97F4A7C15ull); }
-
-    /** A uniform draw below @p bound , zero for an empty bound, without the bias of a modulo. */
-    std::uint64_t below(std::uint64_t bound) noexcept {
-        if (bound == 0) return 0;
-        std::uint64_t const rejection_floor = (0u - bound) % bound;
-        std::uint64_t draw = (*this)();
-        while (draw < rejection_floor) draw = (*this)();
-        return draw % bound;
-    }
-};
-
-#pragma endregion Shared Settings
-
 /** Every test setting, with its default as the initializer, read once by @c read_test_settings . */
 struct test_settings_t : common_settings_t {
     double scale = 1.0;
@@ -905,17 +697,7 @@ struct test_settings_t : common_settings_t {
     /** Whether to shrink shapes for emulated SIMD. */
     bool in_qemu = false;
 
-    /** Max allowed ULP for f32. */
-    std::size_t ulp_threshold_f32 = 4;
-
-    /** Max allowed ULP for f16. */
-    std::size_t ulp_threshold_f16 = 32;
-
-    /** Max allowed ULP for bf16. */
-    std::size_t ulp_threshold_bf16 = 256;
-
-    /** Max absolute error as a fraction of the largest reference magnitude, for the
-     *  normalized-reduction family. */
+    /** Max absolute error over the largest reference magnitude, for attention outputs. */
     double scale_threshold = 0.02;
 
     /** For dot products, spatial metrics. */
@@ -951,12 +733,6 @@ struct test_settings_t : common_settings_t {
     /** The deadline of trials starting now. */
     deadline_t deadline() const noexcept {
         return {steady_clock_t::now() + std::chrono::duration_cast<steady_clock_t::duration>(time_limit * scale)};
-    }
-
-    std::uint64_t ulp_threshold_for(nk_dtype_t dtype) const noexcept {
-        if (dtype == nk_bf16_k) return ulp_threshold_bf16;
-        if (dtype == nk_f16_k) return ulp_threshold_f16;
-        return ulp_threshold_f32;
     }
 };
 
@@ -1154,12 +930,6 @@ inline test_settings_t read_test_settings(int argc, char **argv) noexcept {
     if (!read_flag_setting(argc, argv, "NUMKONG_ASSERT", "--assert", true))
         settings.on_failure = on_failure_t::report_k;
     settings.in_qemu = read_flag_setting(argc, argv, "NUMKONG_IN_QEMU", "--in-qemu");
-    settings.ulp_threshold_f32 = read_count_setting(argc, argv, "NUMKONG_ULP_THRESHOLD_F32", "--ulp-threshold-f32",
-                                                    settings.ulp_threshold_f32);
-    settings.ulp_threshold_f16 = read_count_setting(argc, argv, "NUMKONG_ULP_THRESHOLD_F16", "--ulp-threshold-f16",
-                                                    settings.ulp_threshold_f16);
-    settings.ulp_threshold_bf16 = read_count_setting(argc, argv, "NUMKONG_ULP_THRESHOLD_BF16", "--ulp-threshold-bf16",
-                                                     settings.ulp_threshold_bf16);
     settings.scale_threshold = read_real_setting(argc, argv, "NUMKONG_SCALE_THRESHOLD", "--scale-threshold",
                                                  settings.scale_threshold);
     if (settings.scale_threshold > 1)
@@ -1198,9 +968,6 @@ inline void print(test_settings_t const &settings) {
     fmt::println("- Random distribution: {}", settings.random_distribution);
     fmt::println("- Assert: {}", settings.on_failure == on_failure_t::exit_k);
     fmt::println("- In QEMU: {}", settings.in_qemu);
-    fmt::println("- ULP threshold f32: {}", settings.ulp_threshold_f32);
-    fmt::println("- ULP threshold f16: {}", settings.ulp_threshold_f16);
-    fmt::println("- ULP threshold bf16: {}", settings.ulp_threshold_bf16);
     fmt::println("- Scale threshold: {}", settings.scale_threshold);
     fmt::println("- Dims: {}", settings.dense_dimensions);
     fmt::println("- Dims height: {}", settings.matrix_height);
@@ -1393,6 +1160,12 @@ template <auto best_>
 inline constexpr auto cpu_best =
     [](auto... arguments) noexcept { return call_best<best_>(enabled_capabilities(), arguments...); };
 
+/** The dispatch point @p best_ over capability @p capability_ alone, in the shape of its
+ *  capability kernels, so a registration tests one tier through the dispatched exports. */
+template <nk_capability_t capability_, auto best_>
+inline constexpr auto capability_best =
+    [](auto... arguments) noexcept { return call_best<best_>(capability_, arguments...); };
+
 /**
  *  @brief Compute the ULP, Units in Last Place, distance between two floating-point values.
  *
@@ -1577,15 +1350,35 @@ double half_ulp(double value) noexcept {
     }
 }
 
+/** How far @p result strays from @p expected as a share of @p bound plus the rounding into
+ *  @p result_type_: 0 for the value the reference rounds to, or a finite extreme standing for a
+ *  reference past the overflow midpoint while the reference less @p bound stays under it; infinity
+ *  across the midpoint or for a number against a NaN. A NaN reference takes a NaN, or the cast in
+ *  a type without one. A zero reference takes either zero, whose sign only
+ *  @c error_stats_t::expect_signed_zero checks. */
+template <typename result_type_, typename reference_type_>
+nk_f64_t bound_ratio(result_type_ result, reference_type_ expected, nk_f64_t bound) noexcept {
+    nk_f64_t const infinity = std::numeric_limits<nk_f64_t>::infinity();
+    nk_f64_t const observed = to_double(result), reference = to_double(expected);
+    nk_f64_t const rounded = to_double(narrow<result_type_>(expected));
+    if (std::isnan(reference))
+        return std::isnan(observed) || (!result_type_::has_nan() && observed == rounded) ? 0 : infinity;
+    if (observed == rounded) return 0;
+    nk_f64_t const limit = to_double(nk::finite_max<result_type_>());
+    if (std::isinf(rounded) && std::fabs(observed) == limit && std::signbit(observed) == std::signbit(reference) &&
+        std::isfinite(bound) && std::fabs(reference) - bound < limit + half_ulp<result_type_>(limit))
+        return 0;
+    if (std::isnan(observed) || std::isinf(observed) != std::isinf(rounded)) return infinity;
+    nk_f64_t const tolerance = bound + half_ulp<result_type_>(reference);
+    return std::isfinite(tolerance) ? std::fabs(observed - reference) / tolerance : infinity;
+}
+
 #pragma endregion Tracked References
 
 /** Accumulator for error statistics across multiple test trials. */
 struct error_stats_t {
-    comparison_family_t family = comparison_family_t::approximate_k;
+    comparison_family_t family = comparison_family_t::bounded_k;
     nk_error_bound_t error_bound {};
-
-    /** The type of the results recorded, which picks their ULP threshold. */
-    nk_dtype_t result_dtype = nk_dtype_unknown_k;
 
     nk_f64_t max_absolute_error = 0;
     nk_f64_t max_relative_error = 0;
@@ -1598,18 +1391,14 @@ struct error_stats_t {
     std::size_t count = 0;
     std::size_t exact_matches = 0;
     std::size_t failed_expectations = 0;
-    bool saw_floating_distance = false;
     char const *first_failure = nullptr;
 
-    explicit error_stats_t(comparison_family_t family = comparison_family_t::approximate_k) noexcept : family(family) {}
+    explicit error_stats_t(comparison_family_t family = comparison_family_t::bounded_k) noexcept : family(family) {}
 
     /** Judges results against tracked references within @p error_bound, as the error bound helpers
      *  of each family return it; all zeros demand exact results. */
     explicit error_stats_t(nk_error_bound_t error_bound) noexcept
-        : family(error_bound.relative == 0 && error_bound.magnitude == 0 && error_bound.absolute == 0
-                     ? comparison_family_t::exact_k
-                     : comparison_family_t::bounded_k),
-          error_bound(error_bound) {}
+        : family(comparison_family_t::bounded_k), error_bound(error_bound) {}
 
     /** Records a boolean property, which @p property names when it does not hold. Only the first
      *  property to fail records a failed check at @p where , as a property can fail on every trial,
@@ -1639,50 +1428,45 @@ struct error_stats_t {
         return expect_status(static_cast<nk_status_t>(status), where);
     }
 
-    /** Records one result against its reference, failing on NaN or when the error exceeds @p bound
-     *  plus the rounding into @p actual_type_. The value the reference rounds to is exact, and a
-     *  finite result clamped to that type's range stands for a reference past the overflow midpoint
-     *  only while the reference less @p bound stays under it; any other result across the midpoint
-     *  from its reference fails. Non-finite references hold to IEEE: a NaN reference demands a NaN
-     *  result, and an infinite one an infinity of its sign. */
+    /** Records one result against its reference within @p bound, per @c bound_ratio. */
     template <typename actual_type_, typename expected_type_>
     void accumulate_bounded(actual_type_ actual, expected_type_ expected, nk_f64_t bound,
                             std::source_location where = std::source_location::current()) noexcept {
-        nk_f64_t const result = to_double(actual), reference = to_double(expected);
-        if (std::isnan(reference)) expect_true(std::isnan(result), "a NaN reference gave a number", where);
-        if (std::isinf(reference)) expect_true(result == reference, "an infinite reference gave another", where);
-        if (!std::isfinite(reference)) return accumulate_scalar(actual, reference);
-        nk_f64_t const limit = to_double(actual_type_::finite_max());
-        nk_f64_t const midpoint = limit + half_ulp<actual_type_>(limit);
-        nk_f64_t const rounded_reference = to_double(narrow<actual_type_>(expected));
-        // Past the midpoint, a finite result stands only while the bound reaches back across it
-        bool const saturated = std::isinf(rounded_reference) && std::isfinite(result) && std::fabs(result) >= limit &&
-                               std::signbit(result) == std::signbit(reference) && std::isfinite(bound) &&
-                               std::fabs(reference) - bound < midpoint;
-        bool const rounded = result == rounded_reference;
-        bool const crossed = std::isinf(result) != std::isinf(rounded_reference);
-        nk_f64_t const error = saturated || rounded ? 0
-                               : crossed            ? std::numeric_limits<nk_f64_t>::infinity()
-                                                    : std::fabs(result - reference);
-        nk_f64_t const tolerance = bound + half_ulp<actual_type_>(reference);
-        // An infinite tolerance holds nothing, so it fails any result that differs at all
-        nk_f64_t const ratio = error == 0                 ? 0
-                               : std::isfinite(tolerance) ? error / tolerance
-                                                          : std::numeric_limits<nk_f64_t>::infinity();
+        nk_f64_t const ratio = bound_ratio(actual, expected, bound), reference = to_double(expected);
+        if (!std::isfinite(reference)) expect_true(ratio == 0, "a non-finite reference gave another result", where);
         max_bound_ratio = std::isnan(ratio) ? std::numeric_limits<nk_f64_t>::infinity()
                                             : nk::max_of(max_bound_ratio, ratio);
         accumulate_scalar(actual, reference);
     }
 
+    /** Records a zero whose sign a contract defines, like RMSNorm's zero row or SiLU at −∞:
+     *  @p actual must be a zero of @p expected 's sign, which @p property names when it is not. */
+    template <typename actual_type_>
+    bool expect_signed_zero(actual_type_ actual, nk_f64_t expected, char const *property,
+                            std::source_location where = std::source_location::current()) noexcept {
+        nk_f64_t const result = to_double(actual);
+        return expect_true(result == 0 && std::signbit(result) == std::signbit(expected), property, where);
+    }
+
+    /** Records a result against an untracked reference: integers exactly, floats under a bounded
+     *  family within @c error_bound of the reference, and under the others by their ULPs. */
     template <typename actual_type_, typename expected_type_>
     void accumulate(actual_type_ actual, expected_type_ expected) noexcept {
         if constexpr (nk::is_complex_dtype<actual_type_>())
-            accumulate_scalar(actual.real(), expected.real()), accumulate_scalar(actual.imag(), expected.imag());
+            accumulate(actual.real(), expected.real()), accumulate(actual.imag(), expected.imag());
+        else if constexpr (nk::is_integral_dtype<actual_type_>() || !nk::is_numeric_dtype<actual_type_>())
+            accumulate_scalar(actual, expected);
+        else if (family == comparison_family_t::bounded_k) {
+            // A zero coefficient bounds nothing, even an infinite reference
+            nk_f64_t const relative = error_bound.relative == 0 ? 0
+                                                                : error_bound.relative * std::fabs(to_double(expected));
+            accumulate_bounded(actual, expected, relative + error_bound.absolute);
+        }
         else accumulate_scalar(actual, expected);
     }
 
-    /** Records a result against a tracked reference: integers exactly once it rounds into them,
-     *  floats within @c error_bound of the reference and its magnitude, non-finite ones by IEEE. */
+    /** Records a result against a tracked reference: within @c error_bound of the reference and its
+     *  magnitude, integers rounded from anywhere in it, non-finite ones by IEEE. */
     template <typename actual_type_, typename value_type_>
     void accumulate(actual_type_ actual, tracked<value_type_> const &expected) noexcept {
         // A complex modulus scales its parts first, so a finite one near the range doesn't overflow
@@ -1695,8 +1479,12 @@ struct error_stats_t {
         if (error_bound.relative == 0) relative = 0;
         nk_f64_t const magnitude = error_bound.magnitude == 0 ? 0 : error_bound.magnitude * expected.magnitude;
         nk_f64_t const bound = relative + magnitude + error_bound.absolute;
-        if constexpr (nk::is_integral_dtype<actual_type_>())
-            accumulate_scalar(actual, narrow<actual_type_>(expected.value));
+        if constexpr (nk::is_integral_dtype<actual_type_>()) {
+            // An integer may round from anywhere within the bound
+            actual_type_ const low = narrow<actual_type_>(expected.value - value_type_(bound)),
+                               high = narrow<actual_type_>(expected.value + value_type_(bound));
+            accumulate_scalar(actual, actual_type_::from_raw(nk::max_of(low.raw_, nk::min_of(actual.raw_, high.raw_))));
+        }
         else if constexpr (nk::is_complex_dtype<actual_type_>())
             accumulate_bounded(actual.real(), expected.value.real(), bound),
                 accumulate_bounded(actual.imag(), expected.value.imag(), bound);
@@ -1713,9 +1501,11 @@ struct error_stats_t {
         else expected_as_actual = narrow<actual_type_>(to_double(expected));
 
         std::uint64_t ulps;
-        if constexpr (nk::is_integral_dtype<actual_type_>())
-            ulps = family == comparison_family_t::exact_k ? integer_distance(actual, expected_as_actual)
-                                                          : ulp_distance(actual, expected_as_actual);
+        if constexpr (nk::is_integral_dtype<actual_type_>()) {
+            ulps = integer_distance(actual, expected_as_actual);
+            // Integers are exact under every family, so any distance breaks a bound
+            if (ulps) max_bound_ratio = std::numeric_limits<nk_f64_t>::infinity();
+        }
         else ulps = ulp_distance(actual, expected_as_actual);
 
         // A NaN reference makes the distance meaningless; a NaN result against a number fails
@@ -1724,9 +1514,6 @@ struct error_stats_t {
                 if (!std::isnan(to_double(expected_as_actual))) expect_true(false, "NaN result for a number");
                 return;
             }
-
-        if constexpr (!nk::is_integral_dtype<actual_type_>()) saw_floating_distance = true;
-        if constexpr (requires { actual_type_::dtype(); }) result_dtype = actual_type_::dtype();
 
         if constexpr (!nk::is_integral_dtype<actual_type_>() || std::is_integral_v<actual_type_>) {
             nk_f64_t exp_f64 = to_double(expected_as_actual);
@@ -1773,49 +1560,25 @@ struct error_stats_t {
         count += other.count;
         exact_matches += other.exact_matches;
         failed_expectations += other.failed_expectations;
-        saw_floating_distance = saw_floating_distance || other.saw_floating_distance;
     }
 };
 
 /** Whether @p stats break their family's bound, or a property they recorded failed. */
 inline bool should_fail(error_stats_t const &stats) noexcept {
     if (stats.failed_expectations) return true;
-    comparison_family_spec_t const spec = comparison_family_spec(stats.family);
-    switch (spec.failure_mode) {
-    case comparison_failure_mode_t::exact_distance_k:
-        if (!stats.saw_floating_distance) return stats.max_ulp > 0;
-        return stats.max_ulp > test_run.settings.ulp_threshold_for(stats.result_dtype);
-    case comparison_failure_mode_t::ulp_threshold_k:
-        return stats.max_ulp > test_run.settings.ulp_threshold_for(stats.result_dtype);
-    case comparison_failure_mode_t::scale_threshold_k:
-        return stats.max_absolute_error > test_run.settings.scale_threshold * stats.max_reference;
-    case comparison_failure_mode_t::bound_threshold_k: return !(stats.max_bound_ratio <= 1);
-    }
-    return false;
+    if (stats.family == comparison_family_t::exact_k) return stats.max_ulp > 0;
+    return !(stats.max_bound_ratio <= 1);
 }
 
-/** Prints @p stats under their case's verdict, each figure after the name of its family's
- *  column. */
+/** Prints @p stats under their case's verdict, each figure after the name of its column. */
 inline void print_stats_row(error_stats_t const &stats) noexcept {
-    std::array<char const *, 5> const &names = comparison_family_spec(stats.family).column_labels;
-    switch (stats.family) {
-    case comparison_family_t::exact_k:
-        fmt::println("    {} {}, {} {:.1f}, {} {:.2e}, {} {}, {} {}", names[0], stats.max_ulp, names[1],
-                     stats.mean_ulp(), names[2], stats.max_absolute_error, names[3], stats.mismatches(), names[4],
+    if (stats.family == comparison_family_t::exact_k)
+        fmt::println("    max_dist {}, mean_dist {:.1f}, max_abs {:.2e}, mismatch {}, exact {}", stats.max_ulp,
+                     stats.mean_ulp(), stats.max_absolute_error, stats.mismatches(), stats.exact_matches);
+    else
+        fmt::println("    max_abs {:.2e}, max_rel {:.2e}, max_bound {:.2e}, max_ulp {}, exact {}",
+                     stats.max_absolute_error, stats.max_relative_error, stats.max_bound_ratio, stats.max_ulp,
                      stats.exact_matches);
-        break;
-    case comparison_family_t::approximate_k:
-    case comparison_family_t::normalized_reduction_k:
-        fmt::println("    {} {:.2e}, {} {:.2e}, {} {:.2e}, {} {}, {} {}", names[0], stats.max_absolute_error, names[1],
-                     stats.max_relative_error, names[2], stats.mean_ulp(), names[3], stats.max_ulp, names[4],
-                     stats.exact_matches);
-        break;
-    case comparison_family_t::bounded_k:
-        fmt::println("    {} {:.2e}, {} {:.2e}, {} {:.2e}, {} {}, {} {}", names[0], stats.max_absolute_error, names[1],
-                     stats.max_relative_error, names[2], stats.max_bound_ratio, names[3], stats.max_ulp, names[4],
-                     stats.exact_matches);
-        break;
-    }
     // The counters say how many properties failed; this says which one.
     if (stats.first_failure && (stats.mismatches() || stats.failed_expectations))
         fmt::println("    first failure: {}", stats.first_failure);
@@ -1908,7 +1671,7 @@ double block_scaled_value_at(void const *codes_bytes, void const *scales_bytes, 
 template <typename scalar_type_>
 double block_scaled_value_at(typename scalar_type_::cref_t row, std::size_t index) noexcept {
     float tensor_scale = 1;
-    if constexpr (std::is_same_v<typename scalar_type_::tensor_scale_t, f32_t>)
+    if constexpr (scalar_type_::has_tensor_scale())
         if (row.tensor_scale) tensor_scale = *row.tensor_scale;
     return block_scaled_value_at<scalar_type_>(row.elements, row.scales, tensor_scale, index);
 }
@@ -1945,25 +1708,26 @@ nk_u8_t element_code_reference(float value) noexcept {
 
 /** Encodes @p count F32 @p values into a planar block-scaled row as its format specifies, element
  *  by element through the scalar conversions: each block's scale from its largest magnitude, then
- *  each element over that scale, clamped to the element's largest finite magnitude. A zero NVFP4
- *  tensor scale is first derived as the largest finite magnitude over 6 × 448, a null one as 1. */
+ *  each element over that scale, clamped to the element's largest finite magnitude. A zero tensor
+ *  scale is first derived as the largest finite magnitude over the largest element times the
+ *  largest block scale, 6 × 448 for NVFP4, and a null one as 1. */
 template <typename scalar_type_>
 void block_scaled_encode_reference(float const *values, std::size_t count, void *codes_bytes, void *scales_bytes,
                                    float *tensor_scale) noexcept {
     using element_t = typename scalar_type_::element_t;
     using scale_t = typename scalar_type_::scale_t;
     constexpr std::size_t block = scalar_type_::dimensions_per_value();
-    constexpr bool scaled_by_tensor = std::is_same_v<scale_t, ue4m3_t>;
-    float const element_max = static_cast<float>(
-        std::is_same_v<element_t, e2m1x2_t> ? 6.0 : to_double(element_t::finite_max()));
+    float const element_max = static_cast<float>(to_double(scalar_type_::component_max()));
     auto *const codes = static_cast<nk_u8_t *>(codes_bytes);
     auto *const scales = static_cast<nk_u8_t *>(scales_bytes);
     float multiplier_scale = 1.0f;
-    if constexpr (scaled_by_tensor) {
+    if constexpr (scalar_type_::has_tensor_scale()) {
         if (tensor_scale && *tensor_scale == 0.0f) {
             float largest = 0.0f;
             for (std::size_t index = 0; index != count; ++index) largest = std::fmax(largest, std::fabs(values[index]));
-            *tensor_scale = largest > 0.0f ? largest / (6.0f * 448.0f) : 1.0f;
+            *tensor_scale = largest > 0.0f
+                                ? largest / (element_max * static_cast<float>(to_double(scale_t::finite_max())))
+                                : 1.0f;
         }
         multiplier_scale = tensor_scale ? *tensor_scale : 1.0f;
     }
@@ -1978,8 +1742,8 @@ void block_scaled_encode_reference(float const *values, std::size_t count, void 
             largest = std::fmax(largest, magnitude);
         }
         float effective = 0.0f;
-        if constexpr (scaled_by_tensor) {
-            scale_t const scale = narrow<scale_t>(largest / 6.0f / multiplier_scale);
+        if constexpr (scalar_type_::has_tensor_scale()) {
+            scale_t const scale = narrow<scale_t>(largest / element_max / multiplier_scale);
             scales[first / block] = scale.raw_;
             effective = static_cast<float>(to_double(scale)) * multiplier_scale;
         }
@@ -2290,29 +2054,12 @@ inline std::size_t special_width(special_case_t const &sweep) noexcept {
     return sweep.position == special_position_t::tail_k ? 65 + sweep.index % 31 : 64;
 }
 
-/** Whether @p result keeps the special-values contract of its F64 @p reference: NaN exactly where
- *  the reference is NaN, or what the cast gives in a type without one; past @p result_type_'s
- *  finite range, the cast's infinity or saturation, or the finite extreme of the reference's sign
- *  while the reference less @p bound stays under the overflow midpoint, as
- *  @c error_stats_t::accumulate_bounded takes it; and otherwise a finite value within @p bound
- *  plus the rounding into @p result_type_ and one step of its subnormals. */
+/** Whether @p result keeps the special-values contract of its F64 @p reference, per @c bound_ratio
+ *  within @p bound and one step of the subnormals of @p result_type_. */
 template <typename result_type_>
 bool special_value_holds(result_type_ result, double reference, double bound) noexcept {
-    double const observed = to_double(result), rounded = to_double(narrow<result_type_>(reference));
-    if (std::isnan(reference)) return std::isnan(observed) || (!result_type_::has_nan() && observed == rounded);
-    double const largest = to_double(nk::finite_max<result_type_>()),
-                 smallest = to_double(nk::finite_min<result_type_>());
-    if (reference > largest || reference < smallest) {
-        double const midpoint = largest + half_ulp<result_type_>(largest);
-        // Past the midpoint, the finite extreme stands only while the bound reaches back across it
-        return observed == rounded ||
-               (observed == (reference > 0 ? largest : smallest) &&
-                (std::isfinite(rounded) || (std::isfinite(bound) && std::fabs(reference) - bound < midpoint)));
-    }
     // A result below the normals rounds there once more for each intermediate that does
-    double const subnormal_step = 2 * half_ulp<result_type_>(0);
-    return std::isfinite(observed) &&
-           std::fabs(observed - reference) <= bound + half_ulp<result_type_>(reference) + subnormal_step;
+    return bound_ratio(result, reference, bound + 2 * half_ulp<result_type_>(0)) <= 1;
 }
 
 /** Fails the case in progress for sweep case @p sweep of @p operation, printing its value,

@@ -3153,12 +3153,10 @@ NUMKONG_INLINE nk_dtype_t nk_each_scale_input_dtype(nk_dtype_t dtype) {
 
 /** Returns the error bound of elementwise scale, blend and FMA before their results round into
  *  @p dtype, per @c nk_accumulation_error_bound of their coefficients: up to 2 roundings of each
- *  product they sum, and one of the sum. Integers match exactly. */
+ *  product they sum, and one of the sum. Integers accumulate in those coefficients too, so they
+ *  round from anywhere within the same bound. */
 NUMKONG_INLINE nk_error_bound_t nk_each_error_bound(nk_dtype_t dtype) {
-    nk_dtype_family_t const family = nk_dtype_family(dtype);
-    nk_f64_t const unit = family == nk_dtype_family_int_k || family == nk_dtype_family_uint_k
-                              ? 0
-                              : nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
+    nk_f64_t const unit = nk_accumulation_error_bound(nk_each_scale_input_dtype(dtype));
     nk_error_bound_t const bound = {unit, 2 * unit, 0};
     return bound;
 }

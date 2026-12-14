@@ -27,17 +27,14 @@ namespace ashvardanian::numkong::test {
 
 #if NUMKONG_ARCH_CUDA_
 static constexpr nk_capability_t alignments_capability_k = nk_cap_cuda_k;
+using alignments_stream_t = cudaStream_t;
 #endif
 #if NUMKONG_ARCH_ROCM_
 static constexpr nk_capability_t alignments_capability_k = nk_cap_rocm_k;
+using alignments_stream_t = hipStream_t;
 #endif
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
-
-/** The dispatch point @p best_ over this vendor's baseline capability alone. */
-template <auto best_>
-static constexpr auto alignments_best =
-    [](auto... arguments) noexcept { return call_best<best_>(alignments_capability_k, arguments...); };
 
 /** Alignment and warping on the device against serial over random, banded and affine programs: the
  *  device sweeps each cell in serial's order, so scores and paths match within the program's bound
@@ -51,7 +48,8 @@ error_stats_t test_alignments_device() {
     std::uniform_real_distribution<nk_f64_t> uniform(-1, 1);
     std::size_t const largest = 96;
     nk_workspace_t record;
-    stats.expect_status(alignments_best<nk_alignment_workspace_f64_best>(largest, largest, &record, backend.stream));
+    stats.expect_status(capability_best<alignments_capability_k, nk_alignment_workspace_f64_best>(
+        largest, largest, &record, backend.stream));
     auto matrix = make_vector<scalar_type_>(backend, largest * largest);
     auto begins = make_vector<nk::u32_t>(backend, largest), ends = make_vector<nk::u32_t>(backend, largest);
     auto path_rows = make_vector<nk::u32_t>(backend, 2 * largest),
@@ -93,23 +91,23 @@ error_stats_t test_alignments_device() {
         nk_u32_t const *device_ends = banded || invalid ? band_ends : nullptr;
         if constexpr (std::is_same_v<raw_t, nk_f64_t>) {
             if (warping)
-                backend.call(alignments_best<nk_warping_f64_best>, cells, rows, columns, columns * sizeof(raw_t),
-                             device_begins, device_ends, rows_out, columns_out, rows + columns, count_out, result_out,
-                             aligned, record.fastest_bytes);
-            else
-                backend.call(alignments_best<nk_alignment_f64_best>, cells, rows, columns, columns * sizeof(raw_t),
-                             device_begins, device_ends, gap_open, gap_extend, rows_out, columns_out, rows + columns,
+                backend.call(capability_best<alignments_capability_k, nk_warping_f64_best>, cells, rows, columns,
+                             columns * sizeof(raw_t), device_begins, device_ends, rows_out, columns_out, rows + columns,
                              count_out, result_out, aligned, record.fastest_bytes);
+            else
+                backend.call(capability_best<alignments_capability_k, nk_alignment_f64_best>, cells, rows, columns,
+                             columns * sizeof(raw_t), device_begins, device_ends, gap_open, gap_extend, rows_out,
+                             columns_out, rows + columns, count_out, result_out, aligned, record.fastest_bytes);
         }
         else {
             if (warping)
-                backend.call(alignments_best<nk_warping_f32_best>, cells, rows, columns, columns * sizeof(raw_t),
-                             device_begins, device_ends, rows_out, columns_out, rows + columns, count_out, result_out,
-                             aligned, record.fastest_bytes);
-            else
-                backend.call(alignments_best<nk_alignment_f32_best>, cells, rows, columns, columns * sizeof(raw_t),
-                             device_begins, device_ends, gap_open, gap_extend, rows_out, columns_out, rows + columns,
+                backend.call(capability_best<alignments_capability_k, nk_warping_f32_best>, cells, rows, columns,
+                             columns * sizeof(raw_t), device_begins, device_ends, rows_out, columns_out, rows + columns,
                              count_out, result_out, aligned, record.fastest_bytes);
+            else
+                backend.call(capability_best<alignments_capability_k, nk_alignment_f32_best>, cells, rows, columns,
+                             columns * sizeof(raw_t), device_begins, device_ends, gap_open, gap_extend, rows_out,
+                             columns_out, rows + columns, count_out, result_out, aligned, record.fastest_bytes);
         }
         if (!stats.expect_status(backend.synchronize())) return stats;
         if (invalid) {
@@ -139,9 +137,8 @@ error_stats_t test_alignments_device() {
                                                           device_ends, gap_open, gap_extend, serial_rows.data(),
                                                           serial_columns.data(), rows + columns, &serial_count,
                                                           &serial_result, serial_aligned, serial_bytes, nullptr));
-        nk_error_bound_t const bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
-        stats.accumulate_bounded(f64_t(*result_out), serial_result,
-                                 bound.relative * std::fabs(serial_result) + bound.magnitude * (nk_f64_t)magnitude);
+        stats.error_bound = nk_alignments_error_bound(scalar_type_::dtype(), rows, columns);
+        stats.accumulate(f64_t(*result_out), tracked<f64_t>(f64_t(serial_result), (nk_f64_t)magnitude));
         bool same_path = *count_out == serial_count;
         for (std::size_t index = 0; same_path && index != serial_count; ++index)
             same_path = rows_out[index] == serial_rows[index] && columns_out[index] == serial_columns[index];
@@ -149,11 +146,11 @@ error_stats_t test_alignments_device() {
     }
     cells[0] = (raw_t)NAN;
     if constexpr (std::is_same_v<raw_t, nk_f64_t>)
-        backend.call(alignments_best<nk_warping_f64_best>, cells, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, rows_out,
-                     columns_out, 4, count_out, result_out, aligned, record.fastest_bytes);
+        backend.call(capability_best<alignments_capability_k, nk_warping_f64_best>, cells, 2, 2, 2 * sizeof(raw_t),
+                     nullptr, nullptr, rows_out, columns_out, 4, count_out, result_out, aligned, record.fastest_bytes);
     else
-        backend.call(alignments_best<nk_warping_f32_best>, cells, 2, 2, 2 * sizeof(raw_t), nullptr, nullptr, rows_out,
-                     columns_out, 4, count_out, result_out, aligned, record.fastest_bytes);
+        backend.call(capability_best<alignments_capability_k, nk_warping_f32_best>, cells, 2, 2, 2 * sizeof(raw_t),
+                     nullptr, nullptr, rows_out, columns_out, 4, count_out, result_out, aligned, record.fastest_bytes);
     if (stats.expect_status(backend.synchronize()))
         stats.expect_true(std::isnan(*result_out) && *count_out == 0, "a NaN cell on a device gave a number");
     return stats;
@@ -186,11 +183,11 @@ error_stats_t test_superposition_device() {
         for (std::size_t index = 0; index != points * 3; ++index)
             b_points[index] = (raw_t)((nk_f64_t)a_points[(index + 1) % (points * 3)] * 0.9 + normal(generator) * 0.1);
         if constexpr (std::is_same_v<raw_t, nk_f64_t>)
-            backend.call(alignments_best<nk_superposition_f64_best>, a_points, points, b_points, points, a_indices,
-                         b_indices, pairs, rotation, rotation + 9, rotation + 12);
+            backend.call(capability_best<alignments_capability_k, nk_superposition_f64_best>, a_points, points,
+                         b_points, points, a_indices, b_indices, pairs, rotation, rotation + 9, rotation + 12);
         else
-            backend.call(alignments_best<nk_superposition_f32_best>, a_points, points, b_points, points, a_indices,
-                         b_indices, pairs, rotation, rotation + 9, rotation + 12);
+            backend.call(capability_best<alignments_capability_k, nk_superposition_f32_best>, a_points, points,
+                         b_points, points, a_indices, b_indices, pairs, rotation, rotation + 9, rotation + 12);
         if (!stats.expect_status(backend.synchronize())) return stats;
         nk_f64_t serial_rotation[9], serial_translation[3], serial_rmsd;
         if constexpr (std::is_same_v<raw_t, nk_f64_t>)
@@ -220,21 +217,23 @@ nk_status_t warpingprocrustes_batched(backend_type_ &backend, void const *const 
     nk_workspace_t record;
     nk_status_t status;
     if constexpr (std::is_same_v<scalar_type_, f16_t>)
-        status = alignments_best<nk_warpingprocrustes_packed_workspace_f16_best>(largest, largest, &record,
-                                                                                 backend.stream);
+        status = capability_best<alignments_capability_k, nk_warpingprocrustes_packed_workspace_f16_best>(
+            largest, largest, &record, backend.stream);
     else
-        status = alignments_best<nk_warpingprocrustes_packed_workspace_f32_best>(largest, largest, &record,
-                                                                                 backend.stream);
+        status = capability_best<alignments_capability_k, nk_warpingprocrustes_packed_workspace_f32_best>(
+            largest, largest, &record, backend.stream);
     if (status != nk_success_k) return status;
     auto workspace = make_vector<nk::u8_t>(backend, record.fastest_bytes + nk_default_alignment_k);
     void *aligned = (void *)(((std::uintptr_t)workspace.raw_values_data() + nk_default_alignment_k - 1) &
                              ~(std::uintptr_t)(nk_default_alignment_k - 1));
     if constexpr (std::is_same_v<scalar_type_, f16_t>)
-        backend.call(alignments_best<nk_warpingprocrustes_packed_f16_best>, packs, chains, packs, chains, largest,
-                     largest, results, chains * sizeof(*results), nullptr, aligned, record.fastest_bytes);
+        backend.call(capability_best<alignments_capability_k, nk_warpingprocrustes_packed_f16_best>, packs, chains,
+                     packs, chains, largest, largest, results, chains * sizeof(*results), nullptr, aligned,
+                     record.fastest_bytes);
     else
-        backend.call(alignments_best<nk_warpingprocrustes_packed_f32_best>, packs, chains, packs, chains, largest,
-                     largest, results, chains * sizeof(*results), nullptr, aligned, record.fastest_bytes);
+        backend.call(capability_best<alignments_capability_k, nk_warpingprocrustes_packed_f32_best>, packs, chains,
+                     packs, chains, largest, largest, results, chains * sizeof(*results), nullptr, aligned,
+                     record.fastest_bytes);
     return backend.synchronize();
 }
 
@@ -299,42 +298,40 @@ error_stats_t test_warpingprocrustes_device() {
     return stats;
 }
 
-#endif // NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
-
-#if NUMKONG_ARCH_ROCM_
-
-/** Scores every pair of @p chains packs on one wavefront each through @p kernel , each over its
- *  own @p scratch_bytes of scratch, and waits for it. */
-template <typename distance_type_>
-nk_status_t warpingprocrustes_warps_rocm_(void (*kernel)(void const *const *, std::size_t, unsigned char *, std::size_t,
-                                                         distance_type_ *),
-                                          std::size_t scratch_bytes, void const *const *packs, std::size_t chains,
-                                          distance_type_ *results) noexcept {
+/** Scores every pair of @p chains packs on one warp or wavefront each through @p kernel on the
+ *  stream of @p backend , each over its own @p scratch_bytes of scratch, and waits for it. */
+template <typename distance_type_, typename backend_type_>
+static nk_status_t warpingprocrustes_warps_(backend_type_ &backend,
+                                            void (*kernel)(void const *const *, std::size_t, unsigned char *,
+                                                           std::size_t, distance_type_ *),
+                                            std::size_t scratch_bytes, void const *const *packs, std::size_t chains,
+                                            distance_type_ *results) noexcept {
     std::size_t const slot_bytes = nk_size_round_up_to_multiple_(scratch_bytes, 256);
-    unsigned char *scratch = nullptr;
-    if (hipMalloc(&scratch, chains * chains * slot_bytes) != hipSuccess) return nk_bad_alloc_k;
-    kernel<<<static_cast<unsigned>(chains * chains), 32>>>(packs, chains, scratch, slot_bytes, results);
-    bool const finished = hipDeviceSynchronize() == hipSuccess;
-    static_cast<void>(hipFree(scratch));
-    return finished ? nk_success_k : nk_missing_gpu_k;
+    auto scratch = make_vector<nk::u8_t>(backend, chains * chains * slot_bytes);
+    kernel<<<static_cast<unsigned>(chains * chains), 32, 0, reinterpret_cast<alignments_stream_t>(backend.stream)>>>(
+        packs, chains, reinterpret_cast<unsigned char *>(scratch.raw_values_data()), slot_bytes, results);
+    return backend.synchronize();
 }
 
-nk_status_t warpingprocrustes_warps_f16_rocm(rocm_backend_t &, void const *const *packs, std::size_t chains,
+#endif // NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+#if NUMKONG_ARCH_ROCM_
+
+nk_status_t warpingprocrustes_warps_f16_rocm(rocm_backend_t &backend, void const *const *packs, std::size_t chains,
                                              std::size_t largest, nk_f32_t *results) noexcept {
-    return warpingprocrustes_warps_rocm_(
-        warpingprocrustes_warps_kernel_<nk_f32_t, nk_warpingprocrustes_warp_packed_f16_rocm_>,
+    return warpingprocrustes_warps_(
+        backend, warpingprocrustes_warps_kernel_<nk_f32_t, nk_warpingprocrustes_warp_packed_f16_rocm_>,
         nk_warpingprocrustes_warp_scratch_bytes_f16_simt_(largest), packs, chains, results);
 }
 
-nk_status_t warpingprocrustes_warps_f32_rocm(rocm_backend_t &, void const *const *packs, std::size_t chains,
+nk_status_t warpingprocrustes_warps_f32_rocm(rocm_backend_t &backend, void const *const *packs, std::size_t chains,
                                              std::size_t largest, nk_f64_t *results) noexcept {
-    return warpingprocrustes_warps_rocm_(
-        warpingprocrustes_warps_kernel_<nk_f64_t, nk_warpingprocrustes_warp_packed_f32_rocm_>,
+    return warpingprocrustes_warps_(
+        backend, warpingprocrustes_warps_kernel_<nk_f64_t, nk_warpingprocrustes_warp_packed_f32_rocm_>,
         nk_warpingprocrustes_warp_scratch_bytes_f32_simt_(largest), packs, chains, results);
 }
 
 void run_alignments_rocm_cases() {
-    auto const rocm = nk_cap_rocm_k;
+    nk_capability_t const rocm = alignments_capability_k;
     run_kernel_case("test_alignments_device<f64_t, rocm_backend_t>", test_alignments_device<f64_t, rocm_backend_t>,
                     rocm);
     run_kernel_case("test_alignments_device<f32_t, rocm_backend_t>", test_alignments_device<f32_t, rocm_backend_t>,
@@ -358,38 +355,22 @@ void run_alignments_rocm_cases() {
 #endif // NUMKONG_ARCH_ROCM_
 #if NUMKONG_ARCH_CUDA_
 
-/** Scores every pair of @p chains packs on one warp each through @p kernel , each over its own
- *  @p scratch_bytes of scratch, and waits for it. */
-template <typename distance_type_>
-nk_status_t warpingprocrustes_warps_cuda_(void (*kernel)(void const *const *, std::size_t, unsigned char *, std::size_t,
-                                                         distance_type_ *),
-                                          std::size_t scratch_bytes, void const *const *packs, std::size_t chains,
-                                          distance_type_ *results) noexcept {
-    std::size_t const slot_bytes = nk_size_round_up_to_multiple_(scratch_bytes, 256);
-    unsigned char *scratch = nullptr;
-    if (cudaMalloc(&scratch, chains * chains * slot_bytes) != cudaSuccess) return nk_bad_alloc_k;
-    kernel<<<static_cast<unsigned>(chains * chains), 32>>>(packs, chains, scratch, slot_bytes, results);
-    bool const finished = cudaDeviceSynchronize() == cudaSuccess;
-    static_cast<void>(cudaFree(scratch));
-    return finished ? nk_success_k : nk_missing_gpu_k;
-}
-
-nk_status_t warpingprocrustes_warps_f16_cuda(cuda_backend_t &, void const *const *packs, std::size_t chains,
+nk_status_t warpingprocrustes_warps_f16_cuda(cuda_backend_t &backend, void const *const *packs, std::size_t chains,
                                              std::size_t largest, nk_f32_t *results) noexcept {
-    return warpingprocrustes_warps_cuda_(
-        warpingprocrustes_warps_kernel_<nk_f32_t, nk_warpingprocrustes_warp_packed_f16_cuda_>,
+    return warpingprocrustes_warps_(
+        backend, warpingprocrustes_warps_kernel_<nk_f32_t, nk_warpingprocrustes_warp_packed_f16_cuda_>,
         nk_warpingprocrustes_warp_scratch_bytes_f16_simt_(largest), packs, chains, results);
 }
 
-nk_status_t warpingprocrustes_warps_f32_cuda(cuda_backend_t &, void const *const *packs, std::size_t chains,
+nk_status_t warpingprocrustes_warps_f32_cuda(cuda_backend_t &backend, void const *const *packs, std::size_t chains,
                                              std::size_t largest, nk_f64_t *results) noexcept {
-    return warpingprocrustes_warps_cuda_(
-        warpingprocrustes_warps_kernel_<nk_f64_t, nk_warpingprocrustes_warp_packed_f32_cuda_>,
+    return warpingprocrustes_warps_(
+        backend, warpingprocrustes_warps_kernel_<nk_f64_t, nk_warpingprocrustes_warp_packed_f32_cuda_>,
         nk_warpingprocrustes_warp_scratch_bytes_f32_simt_(largest), packs, chains, results);
 }
 
 void run_alignments_cuda_cases() {
-    auto const cuda = nk_cap_cuda_k;
+    nk_capability_t const cuda = alignments_capability_k;
     run_kernel_case("test_alignments_device<f64_t, cuda_backend_t>", test_alignments_device<f64_t, cuda_backend_t>,
                     cuda);
     run_kernel_case("test_alignments_device<f32_t, cuda_backend_t>", test_alignments_device<f32_t, cuda_backend_t>,

@@ -100,7 +100,7 @@ NUMKONG_API nk_status_t nk_bilinear_bf16_best(nk_bf16_t const *a, nk_bf16_t cons
  *
  *  @note The output value is non-negative when C is PSD.
  *
- *  @note The output value is zero if and only if the two vectors are identical.
+ *  @note The output value is zero, within its error bound, for two identical vectors.
  *  @note The matrix C must be positive semi-definite. If C is not PSD, the quadratic form (a-b)ᵀ C
  *      (a-b) may be negative, and the square root will produce NaN.
  *

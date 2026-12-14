@@ -160,7 +160,7 @@ extern "C" {
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -243,7 +243,7 @@ NUMKONG_API nk_status_t nk_euclidean_u4_best(nk_u4x2_t const *a, nk_u4x2_t const
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -326,7 +326,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u4_best(nk_u4x2_t const *a, nk_u4x2_t con
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.

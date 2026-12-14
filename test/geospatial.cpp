@@ -63,7 +63,7 @@ error_stats_t test_sqeuclideans3d_i32(sqeuclideans3d_i32_kernel_t kernel) {
 
 /** Dot2 squares of doubles against the double-double sum of exact differences. */
 error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
-    error_stats_t stats(nk_error_bound_t {3 * nk_accumulation_error_bound(nk_f64_k), 0, 0});
+    error_stats_t stats(nk_sqeuclidean_error_bound(nk_f64_k, 3));
     split_mix_generator_t generator(case_stream_key());
     std::uniform_real_distribution<double> coordinate(-1e7, 1e7);
     nk::vector<nk_f64_t> a, b, results;
@@ -85,9 +85,9 @@ error_stats_t test_sqeuclideans3d_f64(sqeuclideans3d_f64_kernel_t kernel) {
                         f118_t const difference = f118_t(a[row * 3 + axis]) - f118_t(b[column * 3 + axis]);
                         expected = expected + difference * difference;
                     }
-                    // A difference rounds once, its square doubles that, and Dot2 rounds the sum
-                    stats.accumulate_bounded(f64_t(results[row * shape.columns + column]), expected,
-                                             stats.error_bound.relative * to_double(expected));
+                    // Squares are non-negative, so the distance is its own magnitude
+                    stats.accumulate(f64_t(results[row * shape.columns + column]),
+                                     tracked<f64_t>(f64_t(to_double(expected)), to_double(expected)));
                 }
         }
     return stats;

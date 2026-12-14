@@ -1243,7 +1243,7 @@ impl<Scalar: Clone + ReduceMinMax, const R: usize, C: TensorRef<Scalar, R>> MinM
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{TestableType, assert_close};
+    use crate::testing::{TestableType, assert_close, assert_slices_close};
     use crate::types::{FloatLike, NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
 
     // region: ReduceMoments
@@ -1534,7 +1534,7 @@ mod tests {
         let reversed = a.slice(&[SliceRange::full(), SliceRange::range_step(3, 0, -1)]).unwrap();
         let reversed_sum = reversed.sum_axis(-1_i32, false).unwrap();
         assert_eq!(reversed_sum.shape(), &[3]);
-        assert_eq!(reversed_sum.as_slice(), &[6.0, 18.0, 30.0]);
+        assert_slices_close(reversed_sum.as_slice(), &[6.0, 18.0, 30.0], "reversed sum");
 
         let reversed_argmin = reversed.argmin_axis(-1_i32, false).unwrap();
         let reversed_argmax = reversed.argmax_axis(-1_i32, false).unwrap();

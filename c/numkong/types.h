@@ -2334,58 +2334,12 @@ NUMKONG_CONSTEXPR nk_block_scaled_format_t nk_block_scaled_format_of_dtype(nk_dt
 
 /** True when @p dtype encodes a composite block-scaled format. */
 NUMKONG_CONSTEXPR int nk_dtype_is_block_scaled(nk_dtype_t dtype) {
-    switch (dtype) {
-    case nk_nvfp4_k: return 1;
-    case nk_mxfp4_k: return 1;
-    case nk_mxfp6e2m3_k: return 1;
-    case nk_mxfp6e3m2_k: return 1;
-    case nk_mxfp8e4m3_k: return 1;
-    case nk_mxfp8e5m2_k: return 1;
-    case nk_mxint8_k: return 1;
-    default: return 0;
-    }
+    return nk_block_scaled_format_of_dtype(dtype).block_size != 0;
 }
 
 /** Extracts the element dtype from a composite; returns @p dtype unchanged for plain inputs. */
 NUMKONG_CONSTEXPR nk_dtype_t nk_dtype_element(nk_dtype_t dtype) {
-    switch (dtype) {
-    case nk_nvfp4_k: return nk_e2m1_k;
-    case nk_mxfp4_k: return nk_e2m1_k;
-    case nk_mxfp6e2m3_k: return nk_e2m3_k;
-    case nk_mxfp6e3m2_k: return nk_e3m2_k;
-    case nk_mxfp8e4m3_k: return nk_e4m3_k;
-    case nk_mxfp8e5m2_k: return nk_e5m2_k;
-    case nk_mxint8_k: return nk_i8_k;
-    default: return dtype;
-    }
-}
-
-/** Extracts the scale dtype from a composite; returns @c nk_dtype_unknown_k for plain inputs. */
-NUMKONG_CONSTEXPR nk_dtype_t nk_dtype_scale(nk_dtype_t dtype) {
-    switch (dtype) {
-    case nk_nvfp4_k: return nk_ue4m3_k;
-    case nk_mxfp4_k: return nk_ue8m0_k;
-    case nk_mxfp6e2m3_k: return nk_ue8m0_k;
-    case nk_mxfp6e3m2_k: return nk_ue8m0_k;
-    case nk_mxfp8e4m3_k: return nk_ue8m0_k;
-    case nk_mxfp8e5m2_k: return nk_ue8m0_k;
-    case nk_mxint8_k: return nk_ue8m0_k;
-    default: return nk_dtype_unknown_k;
-    }
-}
-
-/** Block size implied by a composite dtype; 0 for plain inputs. */
-NUMKONG_CONSTEXPR nk_size_t nk_dtype_block_size(nk_dtype_t dtype) {
-    switch (dtype) {
-    case nk_nvfp4_k: return 16;
-    case nk_mxfp4_k: return 32;
-    case nk_mxfp6e2m3_k: return 32;
-    case nk_mxfp6e3m2_k: return 32;
-    case nk_mxfp8e4m3_k: return 32;
-    case nk_mxfp8e5m2_k: return 32;
-    case nk_mxint8_k: return 32;
-    default: return 0;
-    }
+    return nk_block_scaled_format_of_dtype(dtype).element_dtype;
 }
 
 /** Classifies the family of the dtype. */
@@ -2458,16 +2412,31 @@ NUMKONG_CONSTEXPR nk_size_t nk_dtype_bits(nk_dtype_t dtype) {
     case nk_i16_k: return 16;
     case nk_i32_k: return 32;
     case nk_i64_k: return 64;
-    // Composite block-scaled dtypes — bits of the whole block value. One "storage value"
-    // is one block: `sizeof(nk_<composite>_t) * NUMKONG_BITS_PER_BYTE`. Pair with
-    // `nk_dimensions_per_value` to compute storage bytes via `size_values * (bits / 8)`.
-    case nk_nvfp4_k: return 9 * NUMKONG_BITS_PER_BYTE;      // 16 × E2M1 nibbles + 1 UE4M3 scale
-    case nk_mxfp4_k: return 17 * NUMKONG_BITS_PER_BYTE;     // 32 × E2M1 nibbles + 1 UE8M0 scale
-    case nk_mxfp6e2m3_k: return 33 * NUMKONG_BITS_PER_BYTE; // 32 × E2M3 + 1 UE8M0 scale
-    case nk_mxfp6e3m2_k: return 33 * NUMKONG_BITS_PER_BYTE; // 32 × E3M2 + 1 UE8M0 scale
-    case nk_mxfp8e4m3_k: return 33 * NUMKONG_BITS_PER_BYTE; // 32 × E4M3 + 1 UE8M0 scale
-    case nk_mxfp8e5m2_k: return 33 * NUMKONG_BITS_PER_BYTE; // 32 × E5M2 + 1 UE8M0 scale
-    case nk_mxint8_k: return 33 * NUMKONG_BITS_PER_BYTE;    // 32 × i8 + 1 UE8M0 scale
+    default: {
+        // A composite's one storage value is a whole block, its codes and then its scale
+        nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(dtype);
+        return format.block_size ? format.block_bytes * NUMKONG_BITS_PER_BYTE + nk_dtype_bits(format.scale_dtype) : 0;
+    }
+    }
+}
+
+/** Returns 2⁻⁽ᵐ⁺¹⁾, the relative error of one rounding into @p dtype with m mantissa bits, or 0 for
+ *  the dtypes that hold integers. */
+NUMKONG_CONSTEXPR nk_f64_t nk_rounding_error_bound(nk_dtype_t dtype) {
+    switch (dtype) {
+    case nk_f64_k: return 0x1p-53;
+    case nk_f64c_k: return 0x1p-53;
+    case nk_f32_k: return 0x1p-24;
+    case nk_f32c_k: return 0x1p-24;
+    case nk_f16_k: return 0x1p-11;
+    case nk_f16c_k: return 0x1p-11;
+    case nk_bf16_k: return 0x1p-8;
+    case nk_bf16c_k: return 0x1p-8;
+    case nk_e4m3_k: return 0x1p-4;
+    case nk_e5m2_k: return 0x1p-3;
+    case nk_e2m3_k: return 0x1p-4;
+    case nk_e3m2_k: return 0x1p-3;
+    case nk_e2m1_k: return 0x1p-2;
     default: return 0;
     }
 }
@@ -2481,10 +2450,10 @@ NUMKONG_CONSTEXPR nk_size_t nk_dtype_bits(nk_dtype_t dtype) {
  */
 NUMKONG_CONSTEXPR nk_f64_t nk_accumulation_error_bound(nk_dtype_t dtype) {
     switch (dtype) {
-    case nk_f64_k: return 0x1p-51;
-    case nk_f64c_k: return 0x1p-51;
-    case nk_f32_k: return 0x1p-22;
-    case nk_f32c_k: return 0x1p-22;
+    case nk_f64_k:
+    case nk_f64c_k:
+    case nk_f32_k:
+    case nk_f32c_k: return 4 * nk_rounding_error_bound(dtype);
     default: return 0;
     }
 }
@@ -2606,15 +2575,11 @@ NUMKONG_CONSTEXPR nk_size_t nk_dimensions_per_value(nk_dtype_t dtype) {
     case nk_i4_k: return 2;
     case nk_u4_k: return 2;
     case nk_e2m1_k: return 2;
-    // Composite block-scaled dtypes — one value is one whole block of logical elements.
-    case nk_nvfp4_k: return 16;     // 16 nibbles per block
-    case nk_mxfp4_k: return 32;     // 32 nibbles per block
-    case nk_mxfp6e2m3_k: return 32; // 32 E2M3 per block
-    case nk_mxfp6e3m2_k: return 32; // 32 E3M2 per block
-    case nk_mxfp8e4m3_k: return 32; // 32 E4M3 per block
-    case nk_mxfp8e5m2_k: return 32; // 32 E5M2 per block
-    case nk_mxint8_k: return 32;    // 32 i8 per block
-    default: return 1;
+    default: {
+        // A composite's one value is one whole block of logical elements
+        nk_size_t const block_size = nk_block_scaled_format_of_dtype(dtype).block_size;
+        return block_size ? block_size : 1;
+    }
     }
 }
 

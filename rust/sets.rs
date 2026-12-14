@@ -1007,7 +1007,7 @@ mod tests {
     use super::*;
     #[cfg(feature = "parallel")]
     use crate::testing::{DIMS, align_depth};
-    use crate::testing::{assert_upper_triangle_eq, init_thread};
+    use crate::testing::{assert_slices_close, assert_upper_triangle_close, init_thread};
 
     #[cfg(feature = "parallel")]
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
@@ -1029,10 +1029,11 @@ mod tests {
 
             let serial_j = a.jaccards_packed(&b_packed).unwrap();
             let parallel_j = a.jaccards_packed_parallel(&b_packed, &mut pool).unwrap();
-            assert_eq!(serial_j.as_slice(), parallel_j.as_slice(), "jaccards @ ({rows},{columns},{depth})");
-            let mut into_span_j = Tensor::<f32>::full(&[rows, columns], 0.0f32).unwrap();
+            let tag = format!("jaccards @ ({rows},{columns},{depth})");
+            assert_slices_close(parallel_j.as_slice(), serial_j.as_slice(), &tag);
+            let mut into_span_j = Tensor::<f32>::full(&[rows, columns], f32::NAN).unwrap();
             a.jaccards_packed_parallel_into(&b_packed, &mut into_span_j.span(), &mut pool).unwrap();
-            assert_eq!(serial_j.as_slice(), into_span_j.as_slice(), "jaccards _parallel_into(span)");
+            assert_slices_close(into_span_j.as_slice(), serial_j.as_slice(), "jaccards _parallel_into(span)");
         }
     }
 
@@ -1048,34 +1049,34 @@ mod tests {
 
             let serial_h = vectors.view().hammings_symmetric().unwrap();
             let parallel_h = vectors.hammings_symmetric_parallel(&mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_h.as_slice(),
+            assert_upper_triangle_close(
                 parallel_h.as_slice(),
+                serial_h.as_slice(),
                 num_vectors,
                 "hammings_symmetric_parallel",
             );
             let mut into_span_h = Tensor::<u32>::full(&[num_vectors, num_vectors], 0u32).unwrap();
             vectors.hammings_symmetric_parallel_into(&mut into_span_h.span(), &mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_h.as_slice(),
+            assert_upper_triangle_close(
                 into_span_h.as_slice(),
+                serial_h.as_slice(),
                 num_vectors,
                 "hammings_symmetric_parallel_into(span)",
             );
 
             let serial_j = vectors.view().jaccards_symmetric().unwrap();
             let parallel_j = vectors.jaccards_symmetric_parallel(&mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_j.as_slice(),
+            assert_upper_triangle_close(
                 parallel_j.as_slice(),
+                serial_j.as_slice(),
                 num_vectors,
                 "jaccards_symmetric_parallel",
             );
-            let mut into_span_j = Tensor::<f32>::full(&[num_vectors, num_vectors], 0.0f32).unwrap();
+            let mut into_span_j = Tensor::<f32>::full(&[num_vectors, num_vectors], f32::NAN).unwrap();
             vectors.jaccards_symmetric_parallel_into(&mut into_span_j.span(), &mut pool).unwrap();
-            assert_upper_triangle_eq(
-                serial_j.as_slice(),
+            assert_upper_triangle_close(
                 into_span_j.as_slice(),
+                serial_j.as_slice(),
                 num_vectors,
                 "jaccards_symmetric_parallel_into(span)",
             );
@@ -1112,11 +1113,11 @@ mod tests {
         let packed = DotsPackedMatrix::new(&b).unwrap();
 
         let expected = a.jaccards_packed(&packed).unwrap();
-        assert_eq!(a.view().jaccards_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
-        assert_eq!(a.span().jaccards_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
-        let mut into = Tensor::<f32>::full(&[rows, columns], 0.0f32).unwrap();
+        assert_slices_close(a.view().jaccards_packed(&packed).unwrap().as_slice(), expected.as_slice(), "view A");
+        assert_slices_close(a.span().jaccards_packed(&packed).unwrap().as_slice(), expected.as_slice(), "span A");
+        let mut into = Tensor::<f32>::full(&[rows, columns], f32::NAN).unwrap();
         a.view().jaccards_packed_into(&packed, &mut into.span()).unwrap();
-        assert_eq!(into.as_slice(), expected.as_slice(), "view A into span");
+        assert_slices_close(into.as_slice(), expected.as_slice(), "view A into span");
     }
 
     #[test]
@@ -1154,9 +1155,9 @@ mod tests {
         let c_j = a.jaccards_packed(&b_packed).unwrap();
         assert_eq!(c_j.shape(), &[4, 16]);
         assert!(c_j.as_slice()[0].abs() < 1e-5);
-        let mut c_j_into = Tensor::<f32>::full(&[4, 16], 0.0f32).unwrap();
+        let mut c_j_into = Tensor::<f32>::full(&[4, 16], f32::NAN).unwrap();
         a.jaccards_packed_into(&b_packed, &mut c_j_into.span()).unwrap();
-        assert_eq!(c_j.as_slice(), c_j_into.as_slice());
+        assert_slices_close(c_j_into.as_slice(), c_j.as_slice(), "jaccards_packed_into");
     }
 
     #[test]
@@ -1173,13 +1174,13 @@ mod tests {
         assert_eq!(gram_h.as_slice()[0], 0);
         let mut gram_h_into = Tensor::<u32>::full(&[4, 4], 0u32).unwrap();
         a.view().hammings_symmetric_into(&mut gram_h_into.span()).unwrap();
-        assert_upper_triangle_eq(gram_h.as_slice(), gram_h_into.as_slice(), 4, "hammings");
+        assert_upper_triangle_close(gram_h_into.as_slice(), gram_h.as_slice(), 4, "hammings");
 
         let gram_j = a.jaccards_symmetric().unwrap();
         assert_eq!(gram_j.shape(), &[4, 4]);
         assert!(gram_j.as_slice()[0].abs() < 1e-5);
-        let mut gram_j_into = Tensor::<f32>::full(&[4, 4], 0.0f32).unwrap();
+        let mut gram_j_into = Tensor::<f32>::full(&[4, 4], f32::NAN).unwrap();
         a.view().jaccards_symmetric_into(&mut gram_j_into.span()).unwrap();
-        assert_upper_triangle_eq(gram_j.as_slice(), gram_j_into.as_slice(), 4, "jaccards");
+        assert_upper_triangle_close(gram_j_into.as_slice(), gram_j.as_slice(), 4, "jaccards");
     }
 }

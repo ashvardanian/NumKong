@@ -159,10 +159,10 @@ def test_angular_survives_zero_vectors(capabilities, ndim: int, dtype: str, np_r
     b = (np_rng.standard_normal(ndim) + 1).astype(dtype)
 
     result = nk.angular(a, b, capabilities=capabilities)
-    assert result == 1, f"Expected 1, but got {result}"
+    assert_allclose(result, 1, atol=0, rtol=0, err_msg="a zero vector is 1 from a nonzero one")
 
     result = nk.angular(a, a, capabilities=capabilities)
-    assert result == 0, f"Expected 0 distance from itself, but got {result}"
+    assert_allclose(result, 0, atol=0, rtol=0, err_msg="a zero vector is 0 from itself")
 
     result = nk.angular(b, b, capabilities=capabilities)
     assert abs(result) < NUMKONG_ATOL, f"Expected 0 distance from itself, but got {result}"

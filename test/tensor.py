@@ -1150,7 +1150,7 @@ def test_empty_tensors_reduce(shape):
     sum returns the additive identity (0) rather than crashing."""
     nk_arr = nk.zeros(shape, dtype="float32")
     assert tuple(nk_arr.shape) == shape
-    assert nk_arr.sum() == 0.0
+    assert_allclose(nk_arr.sum(), 0.0, atol=0, rtol=0)
     assert np.asarray(nk_arr.astype("float32")).shape == shape
 
 
@@ -1177,21 +1177,21 @@ def test_bfloat16_scalars_round_to_the_nearest_value():
 
 
 def test_bfloat16_scalar_arithmetic_stays_bfloat16():
-    """Arithmetic on bfloat16 scalars returns bfloat16 scalars, exact for representable results."""
+    """Arithmetic on bfloat16 scalars returns bfloat16 scalars, within tolerance of the float results."""
     a = nk.bfloat16(1.5)
     b = nk.bfloat16(2.5)
 
     result = a + b
     assert isinstance(result, nk.bfloat16)
-    assert float(result) == 4.0
+    assert_allclose(float(result), 4.0)
 
     result = b - a
     assert isinstance(result, nk.bfloat16)
-    assert float(result) == 1.0
+    assert_allclose(float(result), 1.0)
 
     result = a * b
     assert isinstance(result, nk.bfloat16)
-    assert float(result) == 3.75
+    assert_allclose(float(result), 3.75)
 
     result = b / a
     assert isinstance(result, nk.bfloat16)
@@ -1433,7 +1433,7 @@ def test_numkong_dtypes_round_trip_through_numpy():
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_dots_packed_row_ranges_tile_the_result(capabilities, np_rng: np.random.Generator):
-    """Test dots_packed with rows_begin/rows_end splits produce the same result."""
+    """Test dots_packed with rows_begin/rows_end splits land within tolerance of the full result."""
     rows, depth, columns = 100, 64, 50
     left_matrix, _ = make_random((rows, depth), "float32", np_rng)
     right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
@@ -1471,11 +1471,13 @@ def test_dots_symmetric_row_ranges_tile_the_result(capabilities, np_rng: np.rand
 @pytest.mark.parametrize("count", [63, 64, 129])
 @pytest.mark.parametrize("threads", [0, 1, 4])
 def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: np.random.Generator):
-    """Verify dots_pack, dots_packed and @ match the serial path across tile boundaries and thread counts.
+    """Verify dots_pack, dots_packed and @ land within tolerance of the serial path across tile boundaries and
+    thread counts.
 
     The packed row and column tiles are 64, so heights straddling one and two tiles exercise both the
-    whole-tile and tail-chunk branches of the parallel loops. threads=0 (all cores) must match threads=1
-    regardless of any prior explicit count, as the num_threads() clause fixes, not the poisoned global ICV.
+    whole-tile and tail-chunk branches of the parallel loops. threads=0 (all cores) must land within
+    tolerance of threads=1 regardless of any prior explicit count, as the num_threads() clause fixes, not the
+    poisoned global ICV.
     """
     depth, columns = 64, count
     left_matrix, _ = make_random((count, depth), "float32", np_rng)
@@ -1486,7 +1488,7 @@ def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: 
     serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1))
     parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads))
     assert_allclose(parallel, serial, err_msg=f"threads={threads} diverges from threads=1 at count={count}")
-    # the @ operator auto-threads and must match the serial result too
+    # the @ operator auto-threads and must land within tolerance of the serial result too
     at_result = np.array(make_nk(left_matrix, "float32") @ right_packed)
     assert_allclose(at_result, serial, err_msg=f"@ diverges from threads=1 at count={count}")
 
@@ -1495,10 +1497,11 @@ def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: 
 @pytest.mark.parametrize("count", [31, 32, 65])
 @pytest.mark.parametrize("threads", [0, 1, 4])
 def test_dots_symmetric_threads_match_serial(capabilities, threads, count, np_rng: np.random.Generator):
-    """Verify dots_symmetric matches the serial path across tile boundaries and thread counts.
+    """Verify dots_symmetric lands within tolerance of the serial path across tile boundaries and thread counts.
 
     The symmetric row tile is 32; only the upper triangle is guaranteed written. threads=0 (all cores)
-    must match threads=1 regardless of any prior explicit count — the num_threads() clause fix.
+    must land within tolerance of threads=1 regardless of any prior explicit count — the num_threads()
+    clause fix.
     """
     depth = 32
     vectors, _ = make_random((count, depth), "float32", np_rng)

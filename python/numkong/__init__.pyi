@@ -1407,7 +1407,8 @@ class VincentysPackedMatrix:
         """Return a string representation."""
         ...
 
-# Pack [points] latitudes and longitudes in radians, cast to float64, the same on every machine.
+# Pack [points] latitudes and longitudes in radians, cast to float64, in the same layout on every
+# machine.
 def haversines_pack(
     latitudes: _BufferType, longitudes: _BufferType, /, **dispatch: Unpack[_Dispatch]
 ) -> HaversinesPackedMatrix:
@@ -2096,7 +2097,8 @@ def rmsnorm_gradients(
 ) -> tuple[Tensor, Tensor | None]:
     """Gradients of rmsnorm() for `x` and `gamma`, in float32, recomputed from the forward's input.
 
-    The gamma gradient sums partials of 256 rows in a fixed order, so its bits do not depend on `threads`.
+    The gamma gradient sums partials of 256 rows, within the float32 accumulation bound on any
+    thread count.
 
     Args:
       x: The forward's input of dtype float32, float16, or bfloat16, with a contiguous last axis.

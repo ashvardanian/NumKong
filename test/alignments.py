@@ -111,8 +111,8 @@ def test_warpingprocrustes_packed_vanishes_between_rigid_copies(dtype: str, np_r
     bound = {"float64": 1e-9, "float32": 1e-4, "float16": 5e-2}[dtype] * 24
     assert distances[0, 0] <= bound
     assert distances[0, 1] <= bound
-    np.testing.assert_array_equal(distances, distances.T)
-    assert distances[3, 3] == 0
+    np.testing.assert_allclose(distances, distances.T, rtol=0, atol=bound)
+    np.testing.assert_allclose(distances[3, 3], 0, rtol=0, atol=0)
     assert math.isinf(distances[2, 3])
     assert distances[0, 2] > 0
     np.testing.assert_allclose(rotations[0, 1, :2, :2], turn[:2, :2].T, atol=max(bound / 24, 2**-22))

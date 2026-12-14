@@ -92,7 +92,7 @@ extern "C" {
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output divergence value is non-negative.
- *  @note The output divergence value is zero if and only if the two distributions are identical.
+ *  @note The output divergence is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -113,7 +113,7 @@ NUMKONG_API nk_status_t nk_kld_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output divergence value is non-negative.
- *  @note The output divergence value is zero if and only if the two distributions are identical.
+ *  @note The output divergence is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -134,7 +134,7 @@ NUMKONG_API nk_status_t nk_kld_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b,
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output divergence value is non-negative.
- *  @note The output divergence value is zero if and only if the two distributions are identical.
+ *  @note The output divergence is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -155,7 +155,7 @@ NUMKONG_API nk_status_t nk_kld_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output divergence value is non-negative.
- *  @note The output divergence value is zero if and only if the two distributions are identical.
+ *  @note The output divergence is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -176,7 +176,7 @@ NUMKONG_API nk_status_t nk_kld_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output distance value is non-negative.
- *  @note The output distance value is zero if and only if the two distributions are identical.
+ *  @note The output distance is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -197,7 +197,7 @@ NUMKONG_API nk_status_t nk_jsd_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output distance value is non-negative.
- *  @note The output distance value is zero if and only if the two distributions are identical.
+ *  @note The output distance is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -218,7 +218,7 @@ NUMKONG_API nk_status_t nk_jsd_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b,
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output distance value is non-negative.
- *  @note The output distance value is zero if and only if the two distributions are identical.
+ *  @note The output distance is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -239,7 +239,7 @@ NUMKONG_API nk_status_t nk_jsd_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk
  *  @note The distributions are assumed to be normalized.
  *
  *  @note The output distance value is non-negative.
- *  @note The output distance value is zero if and only if the two distributions are identical.
+ *  @note The output distance is zero, within its error bound, for two identical distributions.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.

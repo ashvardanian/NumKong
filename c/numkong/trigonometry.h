@@ -433,6 +433,14 @@ NUMKONG_API nk_status_t nk_trigonometry_find_kernel(nk_kernel_kind_t kind, nk_dt
                                                     nk_capability_t capabilities, nk_kernel_punned_t *kernel,
                                                     nk_capability_t *capability);
 
+/** Returns the error bound of sine, cosine and arctangent of @p dtype, relative to the result: the
+ *  ULPs the accuracy section states, each at most 2 unit roundoffs. */
+NUMKONG_INLINE nk_error_bound_t nk_trigonometry_error_bound(nk_dtype_t dtype, nk_kernel_kind_t kind) {
+    nk_f64_t const ulps = dtype == nk_f16_k ? 1 : kind == nk_kernel_trig_atan_k && dtype == nk_f32_k ? 3 : 2;
+    nk_error_bound_t const bound = {2 * ulps * nk_rounding_error_bound(dtype), 0, 0};
+    return bound;
+}
+
 #if defined(__cplusplus)
 } // extern "C"
 #endif

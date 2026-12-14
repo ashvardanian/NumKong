@@ -56,7 +56,7 @@ The `parallel` feature is the intended native orchestration layer.
 | Host-side parallelism        | reusable `ThreadPool` ⁷         | Rayon, optionally              | Rayon, optionally                 |
 
 > ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, reductions, casts and trigonometry.
-> ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.
 > ³ No widening, at standard accuracy.
 > ⁴ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
 > ⁵ Up to 2x faster for self-distances.
@@ -705,7 +705,8 @@ let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
 let workspace = &mut backing[offset..offset + bytes];
 let (count, cost) = f64::warping(&costs, 2, 2, &mut rows, &mut columns, workspace).unwrap();
-assert_eq!((count, cost), (2, 0.0));
+assert_eq!(count, 2);
+assert!(cost.abs() < 1e-12);
 ```
 
 `superposition` takes both chains as slices of `[f64; 3]` points and the path's rows and columns as its pairs, and returns a `Superposition` holding the rotation, the translation and the RMSD.

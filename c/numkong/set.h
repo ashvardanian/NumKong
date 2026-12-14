@@ -150,7 +150,7 @@ NUMKONG_API nk_status_t nk_hamming_u1_best(nk_u1x8_t const *a, nk_u1x8_t const *
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -170,7 +170,7 @@ NUMKONG_API nk_status_t nk_jaccard_u1_best(nk_u1x8_t const *a, nk_u1x8_t const *
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -210,7 +210,7 @@ NUMKONG_API nk_status_t nk_hamming_u8_best(nk_u8_t const *a, nk_u8_t const *b, n
  *
  *  @note The output distance value is non-negative.
  *
- *  @note The output distance value is zero if and only if the two vectors are identical.
+ *  @note The output distance value is zero, within its error bound, for two identical vectors.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
@@ -392,6 +392,13 @@ NUMKONG_INLINE nk_dtype_t nk_jaccard_output_dtype(nk_dtype_t dtype) {
     case nk_u32_k: return nk_f32_k;
     default: return nk_dtype_unknown_k;
     }
+}
+
+/** Returns the error bound of a Jaccard distance of @p dtype, relative to the distance: exact
+ *  counts and one division in the output dtype of a quotient under 1. */
+NUMKONG_INLINE nk_error_bound_t nk_jaccard_error_bound(nk_dtype_t dtype) {
+    nk_error_bound_t const bound = {nk_accumulation_error_bound(nk_jaccard_output_dtype(dtype)), 0, 0};
+    return bound;
 }
 
 /**

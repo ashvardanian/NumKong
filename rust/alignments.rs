@@ -23,7 +23,8 @@
 //! let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
 //! let workspace = &mut backing[offset..offset + bytes];
 //! let (count, cost) = f64::warping(&costs, 2, 2, &mut rows, &mut columns, workspace).unwrap();
-//! assert_eq!((count, cost), (2, 0.0));
+//! assert_eq!(count, 2);
+//! assert!(cost.abs() < 1e-12);
 //! ```
 //!
 //! File: rust/alignments.rs
@@ -407,6 +408,7 @@ fn path_capacity(rows: usize, columns: usize, path_rows: &[u32], path_columns: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{TestableType, assert_close};
 
     /// A workspace for the dynamic programs with room to align it to [`crate::DEFAULT_ALIGNMENT`].
     fn workspace(bytes: usize) -> Vec<u8> {
@@ -424,7 +426,8 @@ mod tests {
         let mut storage = workspace(f64::workspace_bytes(3, 3).unwrap());
         let (mut rows, mut columns) = ([0_u32; 6], [0_u32; 6]);
         let (count, cost) = f64::warping(&costs, 3, 3, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
-        assert_eq!((count, cost), (3, 0.0));
+        assert_eq!(count, 3);
+        assert_close(cost, 0.0, f64::atol(), f64::rtol(), "diagonal cost");
         assert_eq!(&rows[..3], &[0, 1, 2]);
         let mut short = ([0_u32; 5], [0_u32; 5]);
         assert!(f64::warping(&costs, 3, 3, &mut short.0, &mut short.1, aligned(&mut storage)).is_err());

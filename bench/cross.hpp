@@ -80,30 +80,6 @@ bool time_rotating(loop_t &loop, backend_type_ &backend, std::size_t sets_count,
     return succeeded(loop, time_status);
 }
 
-/** A kernel together with the query of the scratch it runs faster with. */
-template <typename kernel_type_, typename workspace_kernel_type_>
-struct scratch_kernel {
-    kernel_type_ kernel;
-    workspace_kernel_type_ workspace;
-};
-
-template <typename kernel_type_, typename workspace_kernel_type_>
-scratch_kernel<kernel_type_, workspace_kernel_type_> with_workspace(kernel_type_ kernel,
-                                                                    workspace_kernel_type_ workspace) noexcept {
-    return {kernel, workspace};
-}
-
-/** @p kernel itself, or the kernel of a @c scratch_kernel. */
-template <typename kernel_type_>
-kernel_type_ kernel_of(kernel_type_ kernel) noexcept {
-    return kernel;
-}
-
-template <typename kernel_type_, typename workspace_kernel_type_>
-kernel_type_ kernel_of(scratch_kernel<kernel_type_, workspace_kernel_type_> scratch) noexcept {
-    return scratch.kernel;
-}
-
 /** Sets @p bytes to the fastest workspace @p kernel reports for @p arguments on the stream of
  *  @p backend, none for a kernel without a query; returns false once skipped. */
 template <typename backend_type_, typename kernel_type_, typename... arguments_types_>

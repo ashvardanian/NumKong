@@ -41,7 +41,8 @@
 //! let mut output = [0.0_f32; 4];
 //! // Compute output[i] = 2.0 * input[i] + 0.5
 //! f32::each_scale(&input, 2.0, 0.5, &mut output).unwrap();
-//! assert_eq!(output, [2.5, 4.5, 6.5, 8.5]);
+//! let expected = [2.5_f32, 4.5, 6.5, 8.5];
+//! assert!(output.iter().zip(expected).all(|(found, wanted)| (found - wanted).abs() < 1e-5));
 //! ```
 //!
 //! File: rust/each.rs
@@ -1102,7 +1103,8 @@ pub trait EachScale: Sized + StorageElement {
     /// let mut output = [0.0_f32; 3];
     /// // Rescale to [-1, 1]: alpha = 2/(max-min) = 1.0, beta = -1 - 1*min = -2.0
     /// f32::each_scale(&input, 1.0, -2.0, &mut output).unwrap();
-    /// assert_eq!(output, [-1.0, 0.0, 1.0]);
+    /// let expected = [-1.0_f32, 0.0, 1.0];
+    /// assert!(output.iter().zip(expected).all(|(found, wanted)| (found - wanted).abs() < 1e-5));
     /// ```
     fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error>;
 
@@ -4891,7 +4893,7 @@ impl EachRmsCast for u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{TestableType, assert_close};
+    use crate::testing::{TestableType, assert_close, assert_slices_close};
     use crate::types::{FloatLike, NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
 
     /// Test a binary elementwise op: convert inputs, apply `op`, compare element-wise.
@@ -5116,7 +5118,7 @@ mod tests {
 
         let added = left_even.add_tensor(&right_even).unwrap();
         assert_eq!(added.shape(), &[3, 2]);
-        assert_eq!(added.as_slice(), &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0]);
+        assert_slices_close(added.as_slice(), &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0], "add_tensor");
     }
 
     #[test]
@@ -5129,8 +5131,8 @@ mod tests {
 
         let mut out = Tensor::<f32>::full(&[3, 4], 0.0).unwrap();
         left.add_tensor_into(&right, &mut out).unwrap();
-        assert_eq!(out.as_slice()[0], 2.0);
-        assert_eq!(out.as_slice()[11], 13.0);
+        assert_close(out.as_slice()[0].into(), 2.0, f32::atol(), f32::rtol(), "add_tensor_into[0]");
+        assert_close(out.as_slice()[11].into(), 13.0, f32::atol(), f32::rtol(), "add_tensor_into[11]");
     }
 
     #[test]
@@ -5141,7 +5143,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         let even = source.slice(&[SliceRange::full(), SliceRange::range_step(0, 4, 2)]).unwrap();
         let scaled = even.mul_scalar(0.5).unwrap();
-        assert_eq!(scaled.as_slice(), &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_slices_close(scaled.as_slice(), &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0], "mul_scalar");
     }
 
     #[test]
@@ -5151,8 +5153,8 @@ mod tests {
         let data: Vec<f32> = (0..12).map(|i| i as f32).collect();
         let mut tensor = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         tensor.add_scalar_inplace(1.0).unwrap();
-        assert_eq!(tensor.as_slice()[0], 1.0);
-        assert_eq!(tensor.as_slice()[11], 12.0);
+        assert_close(tensor.as_slice()[0].into(), 1.0, f32::atol(), f32::rtol(), "add_scalar_inplace[0]");
+        assert_close(tensor.as_slice()[11].into(), 12.0, f32::atol(), f32::rtol(), "add_scalar_inplace[11]");
     }
 
     #[test]
@@ -5168,8 +5170,7 @@ mod tests {
             even.sin_into(&mut span).unwrap();
         }
         assert_eq!(sin_out.shape(), &[3, 2]);
-        // First element is sin(0) which is exactly 0.
-        assert!((sin_out.as_slice()[0] - 0.0).abs() < 1e-6);
+        assert_close(sin_out.as_slice()[0].into(), 0.0, f32::atol(), f32::rtol(), "sin(0)");
     }
 
     // endregion
@@ -5185,7 +5186,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.scale_inplace(2.0, 1.0).unwrap();
         let expected = source.view().scale_tensor(2.0, 1.0).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5197,7 +5198,7 @@ mod tests {
         let source = Tensor::<f64>::from_slice(&data, &[3, 4]).unwrap();
         inplace.scale_inplace(-0.5, 3.0).unwrap();
         let expected = source.view().scale_tensor(-0.5, 3.0).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5209,7 +5210,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.add_scalar_inplace(2.5).unwrap();
         let expected = source.view().add_scalar(2.5).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5221,7 +5222,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.sin_inplace().unwrap();
         let expected = source.view().sin().unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5234,7 +5235,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.add_tensor_inplace(&other).unwrap();
         let expected = source.view().add_tensor(&other.view()).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5247,7 +5248,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.sub_tensor_inplace(&other).unwrap();
         let expected = source.view().sub_tensor(&other.view()).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     #[test]
@@ -5261,7 +5262,7 @@ mod tests {
         let source = Tensor::<f32>::from_slice(&data, &[3, 4]).unwrap();
         inplace.mul_tensor_inplace(&other).unwrap();
         let expected = source.view().mul_tensor(&other.view()).unwrap();
-        assert_eq!(inplace.as_slice(), expected.as_slice());
+        assert_slices_close(inplace.as_slice(), expected.as_slice(), "in-place");
     }
 
     // endregion

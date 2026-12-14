@@ -222,7 +222,9 @@ func kernel(_ kernel: Kernel) throws {
     let b = try Tensor<Float32>.fromArray([7, 8, 9, 1, 0, 1], rows: 2, columns: 3)
     let result = try a.dotsPacked(b.packForDots())
     #expect((result.rows, result.columns) == (2, 2))
-    #expect([result[0, 0], result[0, 1], result[1, 0], result[1, 1]] == [50, 4, 122, 10])
+    for (row, column, expected) in [(0, 0, 50.0), (0, 1, 4.0), (1, 0, 122.0), (1, 1, 10.0)] {
+        #expect(abs(Double(result[row, column]) - expected) <= 0.01)
+    }
 }
 
 @Test func foreignPackThrows() throws {

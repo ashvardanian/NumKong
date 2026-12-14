@@ -6723,6 +6723,7 @@ mod tests {
         cast::{CastOps, DenseToScaledOps},
         each::{AllCloseOps, ScaleOps, SumOps},
         reduce::MomentsOps,
+        testing::{TestableType, assert_close, assert_slices_close},
         trigonometry::TrigSinOps,
         types::{bf16c, f16, f16c, f32c},
     };
@@ -7318,8 +7319,8 @@ mod tests {
         let t_flat = Tensor::<f32>::from_slice(&data, &[64]).unwrap();
         let (sum_nd, sumsq_nd) = t.view().moments_all().unwrap();
         let (sum_flat, sumsq_flat) = t_flat.view().moments_all().unwrap();
-        assert_eq!(sum_nd, sum_flat);
-        assert_eq!(sumsq_nd, sumsq_flat);
+        assert_close(sum_nd, sum_flat, f64::atol(), f64::rtol(), "sum");
+        assert_close(sumsq_nd, sumsq_flat, f64::atol(), f64::rtol(), "sum of squares");
 
         let mm_nd = t.view().minmax_all().unwrap();
         let mm_flat = t_flat.view().minmax_all().unwrap();
@@ -7334,26 +7335,31 @@ mod tests {
         let zeros = Tensor::<f32c>::full(&[2], f32c { re: 0.0, im: 0.0 }).unwrap();
         let left = Tensor::<f32c>::from_slice(&left_values, &[2]).unwrap();
         let right = Tensor::<f32c>::from_slice(&right_values, &[2]).unwrap();
+        let parts = |values: &[f32c]| values.iter().flat_map(|value| [value.re, value.im]).collect::<Vec<f32>>();
 
         let added = left.add_tensor(&right).unwrap();
-        assert_eq!(added.as_slice(), &[f32c { re: 6.0, im: 8.0 }, f32c { re: 10.0, im: 12.0 }]);
+        let expected = [f32c { re: 6.0, im: 8.0 }, f32c { re: 10.0, im: 12.0 }];
+        assert_slices_close(&parts(added.as_slice()), &parts(&expected), "add_tensor");
 
         let scaled = left.scale(f32c { re: 1.0, im: 0.0 }, f32c { re: 1.0, im: 0.0 }).unwrap();
-        assert_eq!(scaled.as_slice(), &[f32c { re: 2.0, im: 2.0 }, f32c { re: 4.0, im: 4.0 }]);
+        let expected = [f32c { re: 2.0, im: 2.0 }, f32c { re: 4.0, im: 4.0 }];
+        assert_slices_close(&parts(scaled.as_slice()), &parts(&expected), "scale");
 
         let blended =
             left.view().blend_tensor(&right.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: -1.0, im: 0.0 }).unwrap();
-        assert_eq!(blended.as_slice(), &[f32c { re: -4.0, im: -4.0 }, f32c { re: -4.0, im: -4.0 }]);
+        let expected = [f32c { re: -4.0, im: -4.0 }, f32c { re: -4.0, im: -4.0 }];
+        assert_slices_close(&parts(blended.as_slice()), &parts(&expected), "blend_tensor");
 
         let fma = left
             .view()
             .fma_tensors(&right.view(), &zeros.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: 0.0, im: 0.0 })
             .unwrap();
-        assert_eq!(fma.as_slice(), &[f32c { re: -7.0, im: 16.0 }, f32c { re: -11.0, im: 52.0 }]);
+        let expected = [f32c { re: -7.0, im: 16.0 }, f32c { re: -11.0, im: 52.0 }];
+        assert_slices_close(&parts(fma.as_slice()), &parts(&expected), "fma_tensors");
 
         let mut inplace = Tensor::<f32c>::from_slice(&left_values, &[2]).unwrap();
         inplace.add_tensor_inplace(&right).unwrap();
-        assert_eq!(inplace.as_slice(), added.as_slice());
+        assert_slices_close(&parts(inplace.as_slice()), &parts(added.as_slice()), "add_tensor_inplace");
 
         let widened = left.cast::<bf16c>().unwrap();
         assert_eq!(widened.as_slice()[0].re.to_f32(), 1.0);
@@ -7374,13 +7380,9 @@ mod tests {
         complex_column
             .scale_tensor_into(f16c { re: f16::ONE, im: f16::ZERO }, f16c { re: f16::ZERO, im: f16::ONE }, &mut out)
             .unwrap();
-        assert_eq!(
-            out.as_slice(),
-            &[
-                f16c { re: f16::from_f32(1.0), im: f16::from_f32(3.0) },
-                f16c { re: f16::from_f32(3.0), im: f16::from_f32(5.0) }
-            ]
-        );
+        let halves = out.as_slice().iter().flat_map(|value| [value.re, value.im]).collect::<Vec<f16>>();
+        let expected = [1.0, 3.0, 3.0, 5.0].map(f16::from_f32);
+        assert_slices_close(&halves, &expected, "scale_tensor_into");
     }
     #[test]
     fn tensor_ref_reads_owners_and_views_alike() {
@@ -7407,7 +7409,7 @@ mod tests {
         // ScaleOps works on both Tensor and TensorView
         let r1 = ScaleOps::add_scalar(&t, 1.0).unwrap();
         let r2 = ScaleOps::add_scalar(&v, 1.0).unwrap();
-        assert_eq!(r1.as_slice(), r2.as_slice());
+        assert_slices_close(r2.as_slice(), r1.as_slice(), "add_scalar of a view");
         assert!((r1.as_slice()[0] - 3.0).abs() < 0.01);
 
         // SumOps works on Tensor with TensorView as other

@@ -59,7 +59,7 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
                                     typename scalar_type_::hausdorffs_packed_kernel_t hausdorffs) {
     using distance_wrapper_t = typename scalar_type_::shapes_distance_t;
     using distance_t = typename distance_wrapper_t::raw_t;
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(comparison_family_t::bounded_k);
     nk::vector<std::byte> row_storage, column_storage;
     distance_t const unbounded = std::numeric_limits<distance_t>::infinity();
     distance_t distance;

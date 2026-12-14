@@ -12,30 +12,6 @@
 
 namespace ashvardanian::numkong::test {
 
-/** Elementwise sin evaluated in @p precision_type_ and rounded once into @p in_type_. */
-template <typename in_type_, typename precision_type_>
-void sin_reference(in_type_ const *in, std::size_t n, in_type_ *out) noexcept {
-    for (std::size_t i = 0; i < n; i++) out[i] = narrow<in_type_>(widen<precision_type_>(in[i]).sin());
-}
-
-/** Elementwise cos evaluated in @p precision_type_ and rounded once into @p in_type_. */
-template <typename in_type_, typename precision_type_>
-void cos_reference(in_type_ const *in, std::size_t n, in_type_ *out) noexcept {
-    for (std::size_t i = 0; i < n; i++) out[i] = narrow<in_type_>(widen<precision_type_>(in[i]).cos());
-}
-
-/** Elementwise arctan evaluated in @p precision_type_ and rounded once into @p in_type_. */
-template <typename in_type_, typename precision_type_>
-void atan_reference(in_type_ const *in, std::size_t n, in_type_ *out) noexcept {
-    for (std::size_t i = 0; i < n; i++) out[i] = narrow<in_type_>(widen<precision_type_>(in[i]).atan());
-}
-
-/** F16 kernels round an F32 result, which can land on the far side of an F16 tie from the exact
- *  value, so each F16 result may sit one F16 ULP from the rounded reference; wider types are held
- *  to the ULP threshold. */
-template <typename scalar_type_>
-constexpr bool trigonometry_bounded = std::is_same_v<scalar_type_, f16_t>;
-
 /** Test sine approximation kernel against the `nk::sin<scalar_t, f118_t>` template. */
 template <typename scalar_type_>
 error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
@@ -43,12 +19,10 @@ error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
     using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
-    error_stats_t stats(trigonometry_bounded<scalar_t> ? comparison_family_t::bounded_k
-                                                       : comparison_family_t::approximate_k);
+    error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_sin_k));
     split_mix_generator_t generator(case_stream_key());
     auto inputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
-    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions),
-         reference = make_vector<scalar_t>(test_run.settings.dense_dimensions);
+    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -f64_t::two_pi_k().raw_,
@@ -56,13 +30,9 @@ error_stats_t test_sin(typename scalar_type_::trigonometry_kernel_t kernel) {
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));
-        sin_reference<scalar_t, reference_t>(inputs.values_data(), test_run.settings.dense_dimensions,
-                                             reference.values_data());
 
         for (std::size_t i = 0; i < test_run.settings.dense_dimensions; i++)
-            if constexpr (trigonometry_bounded<scalar_t>)
-                stats.accumulate_bounded(outputs[i], reference[i], half_ulp<scalar_t>(to_double(reference[i])));
-            else stats.accumulate(outputs[i], reference[i]);
+            stats.accumulate(outputs[i], tracked<reference_t>(widen<reference_t>(inputs[i]).sin(), 0));
     }
     return stats;
 }
@@ -74,12 +44,10 @@ error_stats_t test_cos(typename scalar_type_::trigonometry_kernel_t kernel) {
     using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
-    error_stats_t stats(trigonometry_bounded<scalar_t> ? comparison_family_t::bounded_k
-                                                       : comparison_family_t::approximate_k);
+    error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_cos_k));
     split_mix_generator_t generator(case_stream_key());
     auto inputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
-    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions),
-         reference = make_vector<scalar_t>(test_run.settings.dense_dimensions);
+    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -f64_t::two_pi_k().raw_,
@@ -87,13 +55,9 @@ error_stats_t test_cos(typename scalar_type_::trigonometry_kernel_t kernel) {
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));
-        cos_reference<scalar_t, reference_t>(inputs.values_data(), test_run.settings.dense_dimensions,
-                                             reference.values_data());
 
         for (std::size_t i = 0; i < test_run.settings.dense_dimensions; i++)
-            if constexpr (trigonometry_bounded<scalar_t>)
-                stats.accumulate_bounded(outputs[i], reference[i], half_ulp<scalar_t>(to_double(reference[i])));
-            else stats.accumulate(outputs[i], reference[i]);
+            stats.accumulate(outputs[i], tracked<reference_t>(widen<reference_t>(inputs[i]).cos(), 0));
     }
     return stats;
 }
@@ -105,25 +69,19 @@ error_stats_t test_atan(typename scalar_type_::trigonometry_kernel_t kernel) {
     using raw_t = typename scalar_t::raw_t;
     using reference_t = reference_for<scalar_t>;
 
-    error_stats_t stats(trigonometry_bounded<scalar_t> ? comparison_family_t::bounded_k
-                                                       : comparison_family_t::approximate_k);
+    error_stats_t stats(nk_trigonometry_error_bound(scalar_t::dtype(), nk_kernel_trig_atan_k));
     split_mix_generator_t generator(case_stream_key());
     auto inputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
-    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions),
-         reference = make_vector<scalar_t>(test_run.settings.dense_dimensions);
+    auto outputs = make_vector<scalar_t>(test_run.settings.dense_dimensions);
 
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();) {
         nk::fill_uniform(generator, inputs.values_data(), inputs.size_values(), -10.0, 10.0);
 
         stats.expect_status(
             kernel(inputs.raw_values_data(), test_run.settings.dense_dimensions, outputs.raw_values_data(), nullptr));
-        atan_reference<scalar_t, reference_t>(inputs.values_data(), test_run.settings.dense_dimensions,
-                                              reference.values_data());
 
         for (std::size_t i = 0; i < test_run.settings.dense_dimensions; i++)
-            if constexpr (trigonometry_bounded<scalar_t>)
-                stats.accumulate_bounded(outputs[i], reference[i], half_ulp<scalar_t>(to_double(reference[i])));
-            else stats.accumulate(outputs[i], reference[i]);
+            stats.accumulate(outputs[i], tracked<reference_t>(widen<reference_t>(inputs[i]).atan(), 0));
     }
     return stats;
 }

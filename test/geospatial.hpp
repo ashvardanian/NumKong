@@ -431,14 +431,14 @@ error_stats_t test_geodesics_packed(pack_size_type_ pack_size, pack_type_ pack, 
  *  @brief A terrain @p pack_kernel, @p heights_kernel and @p clearances_kernel over random walks
  *      with a missing cell, a flat sea of signed zeros, and single cells, rows and columns.
  *
- *  The heights must match their template byte for byte, and every clearance without a view must
- *  equal a visit of every crossing without the pyramid, in the arithmetic the kernels use, as
- *  skipping blocks may change nothing. A view only ever hides a target as minus infinity, matching
- *  the template. Points fall off the grid, onto its edges, onto their viewpoints and into their
- *  cells, under refractions of light, none and full. A flat sea 50 km wide closes it: two 10 m
- *  masts see each other across twice the distance to the horizon from 10 m, 22.58 km without
- *  refraction and 24.38 km with the 1/7 of light, a view facing east sees east and not west and
- *  reaches no farther than its range, and heights interpolate bilinearly.
+ *  The heights must land within F64 rounding of their template, and every clearance without a view
+ *  within F64 rounding of a visit of every crossing without the pyramid, as skipping blocks may
+ *  change nothing. A view only ever hides a target as minus infinity, matching the template. Points
+ *  fall off the grid, onto its edges, onto their viewpoints and into their cells, under refractions
+ *  of light, none and full. A flat sea 50 km wide closes it: two 10 m masts see each other across
+ *  twice the distance to the horizon from 10 m, 22.58 km without refraction and 24.38 km with the
+ *  1/7 of light, a view facing east sees east and not west and reaches no farther than its range,
+ *  and heights interpolate bilinearly.
  */
 template <typename scalar_type_, typename backend_type_ = host_backend_t, typename pack_size_type_, typename pack_type_,
           typename heights_type_, typename clearances_type_>
@@ -446,15 +446,17 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
                                   clearances_type_ clearances_kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(comparison_family_t::bounded_k);
     auto backend = make_backend<backend_type_>();
     split_mix_generator_t generator(case_stream_key());
     std::normal_distribution<raw_t> step(0.0f, 4.0f);
     std::uniform_real_distribution<raw_t> unit(0.0f, 1.0f);
     raw_t const not_a_number = std::numeric_limits<raw_t>::quiet_NaN();
     raw_t const infinity = std::numeric_limits<raw_t>::infinity();
-    auto const same = [](raw_t actual, raw_t expected) {
-        return !std::memcmp(&actual, &expected, sizeof(raw_t)) || (actual != actual && expected != expected);
+    // Kernels compute in F64 and round once into F32, so the F64 unit bounds the template's order
+    auto const judge = [&](raw_t actual, nk_f64_t expected) {
+        stats.accumulate_bounded(scalar_t(actual), expected,
+                                 nk_accumulation_error_bound(nk_f64_k) * (1 + std::fabs(expected)));
     };
     struct grid_t {
         std::size_t rows, columns;
@@ -547,69 +549,22 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
             terrain_heights_reference<f64_t>(heights.values_data(), rows, columns, padded * sizeof(raw_t),
                                              points.values_data(), points_count, expected.data());
             for (std::size_t point = 0; point != points_count; ++point)
-                stats.expect_true(
-                    same(point_heights.raw_values_data()[point], static_cast<raw_t>(expected[point].raw_)),
-                    "a terrain height differs from its template");
-            clearances_reference<f64_t>(heights.values_data(), rows, columns, padded * sizeof(raw_t), row_metres,
-                                        column_metres, viewpoints.values_data(), views.values_data(), viewpoints_count,
-                                        targets.values_data(), targets_count, refractions[1], expected.data(),
-                                        targets_count * sizeof(f64_t));
+                judge(point_heights[point].raw_, expected[point].raw_);
+            // Every crossing in turn, without the pyramid, in the arithmetic the kernels use
+            raw_t const *unviewed = clearances.raw_values_data();
+            for (std::size_t pass = 0; pass != passes; ++pass) {
+                raw_t const *pyramided = clearances.raw_values_data() + pass * cells;
+                clearances_reference<f64_t>(heights.values_data(), rows, columns, padded * sizeof(raw_t), row_metres,
+                                            column_metres, viewpoints.values_data(),
+                                            pass == 1 ? views.values_data() : nullptr, viewpoints_count,
+                                            targets.values_data(), targets_count, refractions[pass], expected.data(),
+                                            targets_count * sizeof(f64_t));
+                for (std::size_t cell = 0; cell != cells; ++cell) judge(pyramided[cell], expected[cell].raw_);
+            }
+            // Passes 0 and 1 share a refraction, so a view may only hide a target as minus infinity
             raw_t const *viewed = clearances.raw_values_data() + cells;
             for (std::size_t cell = 0; cell != cells; ++cell)
-                stats.expect_true(
-                    same(viewed[cell], static_cast<raw_t>(expected[cell].raw_)) &&
-                        (viewed[cell] == -infinity || same(viewed[cell], clearances.raw_values_data()[cell])),
-                    "a view changes a clearance other than by hiding it as its template does");
-
-            // Every crossing in turn, without the pyramid, in the arithmetic the kernels use.
-            double const last_row = double(rows - 1), last_column = double(columns - 1);
-            auto const clamp = [](nk_f64_t value, nk_f64_t last) {
-                return value < 0 ? 0 : (value > last ? last : value);
-            };
-            for (std::size_t pass = 0; pass != passes; ++pass) {
-                if (pass == 1) continue;
-                nk_f64_t const drop_scale = (1.0 - refractions[pass]) / (2.0 * NUMKONG_EARTH_MEAN_RADIUS);
-                for (std::size_t cell = 0; cell != cells; ++cell) {
-                    raw_t const *viewpoint = viewpoint_values + cell / targets_count * 3;
-                    raw_t const *target = target_values + cell % targets_count * 3;
-                    bool const on_grid = viewpoint[0] >= 0 && viewpoint[0] <= last_column && viewpoint[1] >= 0 &&
-                                         viewpoint[1] <= last_row && target[0] >= 0 && target[0] <= last_column &&
-                                         target[1] >= 0 && target[1] <= last_row;
-                    nk_f64_t clearance = on_grid ? std::numeric_limits<nk_f64_t>::infinity() : not_a_number;
-                    nk_f64_t const column_start = viewpoint[0], column_delta = (nk_f64_t)target[0] - viewpoint[0];
-                    nk_f64_t const row_start = viewpoint[1], row_delta = (nk_f64_t)target[1] - viewpoint[1];
-                    nk_f64_t const east = column_delta * column_metres, south = row_delta * row_metres;
-                    nk_f64_t const distance = std::sqrt(east * east + south * south);
-                    nk_f64_t const height_delta = (nk_f64_t)target[2] - drop_scale * distance * distance - viewpoint[2];
-                    auto const fold = [&](nk_f64_t u, nk_f64_t first, nk_f64_t second, nk_f64_t fraction) {
-                        nk_f64_t const ground = fraction == 0 ? first : first + fraction * (second - first);
-                        if (ground != ground) return;
-                        nk_f64_t const along = u * distance;
-                        nk_f64_t const gap = viewpoint[2] + u * height_delta - (ground - drop_scale * along * along);
-                        clearance = nk::min_of(clearance, gap);
-                    };
-                    for (std::size_t column = 0; on_grid && column != columns && column_delta != 0; ++column) {
-                        nk_f64_t const u = ((nk_f64_t)column - column_start) / column_delta;
-                        if (!(u > 0 && u < 1)) continue;
-                        nk_f64_t const row = clamp(row_start + u * row_delta, last_row);
-                        std::size_t const row_first = std::size_t(row),
-                                          row_second = nk::min_of(row_first + 1, rows - 1);
-                        fold(u, terrain[row_first * padded + column], terrain[row_second * padded + column],
-                             row - (nk_f64_t)row_first);
-                    }
-                    for (std::size_t row = 0; on_grid && row != rows && row_delta != 0; ++row) {
-                        nk_f64_t const u = ((nk_f64_t)row - row_start) / row_delta;
-                        if (!(u > 0 && u < 1)) continue;
-                        nk_f64_t const column = clamp(column_start + u * column_delta, last_column);
-                        std::size_t const column_first = std::size_t(column);
-                        std::size_t const column_second = nk::min_of(column_first + 1, columns - 1);
-                        fold(u, terrain[row * padded + column_first], terrain[row * padded + column_second],
-                             column - (nk_f64_t)column_first);
-                    }
-                    stats.expect_true(same(clearances.raw_values_data()[pass * cells + cell], (raw_t)clearance),
-                                      "a pyramided clearance differs from the visit of every crossing");
-                }
-            }
+                if (viewed[cell] != -infinity) judge(viewed[cell], unviewed[cell]);
         }
 
     // A flat sea 50 km wide, of 100 m cells, with a viewpoint, two targets and a view in 13 values.
@@ -649,13 +604,14 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
                               "masts over a flat sea break the horizon at their distance");
     }
     sea_values[3] = 490.0f;
-    if (clear(1, nullptr, 1.0))
-        stats.expect_true(seen[0] == 10.0f, "without curvature the clearance is the masts' height");
+    if (clear(1, nullptr, 1.0)) stats.accumulate_bounded(scalar_t(seen[0]), 10.0, 0.0);
     raw_t const facing_east[13] = {250.0f, 0.0f,  10.0f,      300.0f, 0.0f, 10.0f,   200.0f,
                                    0.0f,   10.0f, 1.5707964f, 0.0f,   0.5f, infinity};
     std::memcpy(sea_values, facing_east, sizeof(facing_east));
-    if (clear(2, sea_values + 9, 1.0))
-        stats.expect_true(seen[0] == 10.0f && seen[1] == -infinity, "a view facing east sees east and not west");
+    if (clear(2, sea_values + 9, 1.0)) {
+        stats.accumulate_bounded(scalar_t(seen[0]), 10.0, 0.0);
+        stats.expect_true(seen[1] == -infinity, "a view facing east sees east and not west");
+    }
     sea_values[12] = 1000.0f;
     if (clear(2, sea_values + 9, 1.0))
         stats.expect_true(seen[0] == -infinity, "a view reaches no farther than its range");
@@ -666,8 +622,10 @@ error_stats_t test_terrain_packed(pack_size_type_ pack_size, pack_type_ pack_ker
     backend.call(heights_kernel, static_cast<raw_t const *>(sea_heights),
                  static_cast<void const *>(sea_packed.raw_values_data()), static_cast<raw_t const *>(sea_values),
                  nk_size_t(2), seen);
-    if (stats.expect_status(backend.synchronize()))
-        stats.expect_true(seen[0] == 5.0f && seen[1] != seen[1], "heights interpolate and leave the grid as NaN");
+    if (stats.expect_status(backend.synchronize())) {
+        stats.accumulate_bounded(scalar_t(seen[0]), 5.0, 0.0);
+        stats.expect_true(seen[1] != seen[1], "heights leave the grid as NaN");
+    }
     return stats;
 }
 

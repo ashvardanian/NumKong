@@ -14,12 +14,13 @@
 namespace ashvardanian::numkong::test {
 
 /** Batched Hamming or Jaccard distances, as @p kind_ picks, through the SDK's own pack and
- *  @c nk::packed_matrix over the default capabilities, exact against the packed reference loops. */
+ *  @c nk::packed_matrix over the default capabilities, exact for Hamming and within F32 rounding
+ *  for Jaccard against the packed reference loops. */
 template <nk_kernel_kind_t kind_>
 static error_stats_t test_sets_packed_sdk() {
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
     using result_t = std::conditional_t<jaccard, f32_t, u32_t>;
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(jaccard ? nk_jaccard_error_bound(u1x8_t::dtype()) : nk_error_bound_t {0, 0, 0});
     split_mix_generator_t generator(case_stream_key());
     for (deadline_t const deadline = test_run.settings.deadline(); deadline.ahead();)
         for (matrix_shape_t const &shape : matrix_shapes()) {
@@ -52,57 +53,33 @@ static error_stats_t test_sets_packed_sdk() {
 void run_cross_runtime_cases() {
     auto const serial = nk_cap_serial_k;
     run_kernel_case("nk_dots_packed_f64_best", test_dots_packed<f64_t>, serial, cpu_best<nk_dots_pack_size_f64_best>,
-                    cpu_best<nk_dots_pack_f64_best>,
+                    cpu_best<nk_dots_packed_shape_f64_best>, cpu_best<nk_dots_pack_f64_best>,
                     with_workspace(cpu_best<nk_dots_packed_f64_best>, cpu_best<nk_dots_packed_workspace_f64_best>));
-    run_kernel_case("nk_dots_pack_f64_best", test_dots_pack_layout<f64_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_f64_best>, cpu_best<nk_dots_packed_shape_f64_best>,
-                    cpu_best<nk_dots_pack_f64_best>);
     run_kernel_case("nk_dots_packed_f32_best", test_dots_packed<f32_t>, serial, cpu_best<nk_dots_pack_size_f32_best>,
-                    cpu_best<nk_dots_pack_f32_best>,
+                    cpu_best<nk_dots_packed_shape_f32_best>, cpu_best<nk_dots_pack_f32_best>,
                     with_workspace(cpu_best<nk_dots_packed_f32_best>, cpu_best<nk_dots_packed_workspace_f32_best>));
-    run_kernel_case("nk_dots_pack_f32_best", test_dots_pack_layout<f32_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_f32_best>, cpu_best<nk_dots_packed_shape_f32_best>,
-                    cpu_best<nk_dots_pack_f32_best>);
     run_kernel_case("nk_dots_packed_bf16_best", test_dots_packed<bf16_t>, serial, cpu_best<nk_dots_pack_size_bf16_best>,
-                    cpu_best<nk_dots_pack_bf16_best>,
+                    cpu_best<nk_dots_packed_shape_bf16_best>, cpu_best<nk_dots_pack_bf16_best>,
                     with_workspace(cpu_best<nk_dots_packed_bf16_best>, cpu_best<nk_dots_packed_workspace_bf16_best>));
-    run_kernel_case("nk_dots_pack_bf16_best", test_dots_pack_layout<bf16_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_bf16_best>, cpu_best<nk_dots_packed_shape_bf16_best>,
-                    cpu_best<nk_dots_pack_bf16_best>);
     run_kernel_case("nk_dots_packed_f16_best", test_dots_packed<f16_t>, serial, cpu_best<nk_dots_pack_size_f16_best>,
-                    cpu_best<nk_dots_pack_f16_best>,
+                    cpu_best<nk_dots_packed_shape_f16_best>, cpu_best<nk_dots_pack_f16_best>,
                     with_workspace(cpu_best<nk_dots_packed_f16_best>, cpu_best<nk_dots_packed_workspace_f16_best>));
-    run_kernel_case("nk_dots_pack_f16_best", test_dots_pack_layout<f16_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_f16_best>, cpu_best<nk_dots_packed_shape_f16_best>,
-                    cpu_best<nk_dots_pack_f16_best>);
     run_kernel_case("nk_dots_packed_gradients_bf16_best", test_dots_packed_gradients<bf16_t>, serial,
                     cpu_best<nk_dots_packed_gradients_bf16_best>);
     run_kernel_case("nk_dots_packed_gradients_f16_best", test_dots_packed_gradients<f16_t>, serial,
                     cpu_best<nk_dots_packed_gradients_f16_best>);
     run_kernel_case("nk_dots_packed_i8_best", test_dots_packed<i8_t>, serial, cpu_best<nk_dots_pack_size_i8_best>,
-                    cpu_best<nk_dots_pack_i8_best>,
+                    cpu_best<nk_dots_packed_shape_i8_best>, cpu_best<nk_dots_pack_i8_best>,
                     with_workspace(cpu_best<nk_dots_packed_i8_best>, cpu_best<nk_dots_packed_workspace_i8_best>));
-    run_kernel_case("nk_dots_pack_i8_best", test_dots_pack_layout<i8_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_i8_best>, cpu_best<nk_dots_packed_shape_i8_best>,
-                    cpu_best<nk_dots_pack_i8_best>);
     run_kernel_case("nk_dots_packed_i4_best", test_dots_packed<i4x2_t>, serial, cpu_best<nk_dots_pack_size_i4_best>,
-                    cpu_best<nk_dots_pack_i4_best>,
+                    cpu_best<nk_dots_packed_shape_i4_best>, cpu_best<nk_dots_pack_i4_best>,
                     with_workspace(cpu_best<nk_dots_packed_i4_best>, cpu_best<nk_dots_packed_workspace_i4_best>));
-    run_kernel_case("nk_dots_pack_i4_best", test_dots_pack_layout<i4x2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_i4_best>, cpu_best<nk_dots_packed_shape_i4_best>,
-                    cpu_best<nk_dots_pack_i4_best>);
     run_kernel_case("nk_dots_packed_u4_best", test_dots_packed<u4x2_t>, serial, cpu_best<nk_dots_pack_size_u4_best>,
-                    cpu_best<nk_dots_pack_u4_best>,
+                    cpu_best<nk_dots_packed_shape_u4_best>, cpu_best<nk_dots_pack_u4_best>,
                     with_workspace(cpu_best<nk_dots_packed_u4_best>, cpu_best<nk_dots_packed_workspace_u4_best>));
-    run_kernel_case("nk_dots_pack_u4_best", test_dots_pack_layout<u4x2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_u4_best>, cpu_best<nk_dots_packed_shape_u4_best>,
-                    cpu_best<nk_dots_pack_u4_best>);
     run_kernel_case("nk_dots_packed_u1_best", test_dots_packed<u1x8_t>, serial, cpu_best<nk_dots_pack_size_u1_best>,
-                    cpu_best<nk_dots_pack_u1_best>,
+                    cpu_best<nk_dots_packed_shape_u1_best>, cpu_best<nk_dots_pack_u1_best>,
                     with_workspace(cpu_best<nk_dots_packed_u1_best>, cpu_best<nk_dots_packed_workspace_u1_best>));
-    run_kernel_case("nk_dots_pack_u1_best", test_dots_pack_layout<u1x8_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_u1_best>, cpu_best<nk_dots_packed_shape_u1_best>,
-                    cpu_best<nk_dots_pack_u1_best>);
 
     run_kernel_case(
         "nk_dots_symmetric_f64_best", test_dots_symmetric<f64_t>, serial,
@@ -152,81 +129,52 @@ void run_cross_runtime_cases() {
     run_kernel_case("nk::jaccards_packed<u1x8_t>", test_sets_packed_sdk<nk_kernel_jaccard_k>, serial);
 
     run_kernel_case("nk_dots_packed_e5m2_best", test_dots_packed<e5m2_t>, serial, cpu_best<nk_dots_pack_size_e5m2_best>,
-                    cpu_best<nk_dots_pack_e5m2_best>,
+                    cpu_best<nk_dots_packed_shape_e5m2_best>, cpu_best<nk_dots_pack_e5m2_best>,
                     with_workspace(cpu_best<nk_dots_packed_e5m2_best>, cpu_best<nk_dots_packed_workspace_e5m2_best>));
-    run_kernel_case("nk_dots_pack_e5m2_best", test_dots_pack_layout<e5m2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_e5m2_best>, cpu_best<nk_dots_packed_shape_e5m2_best>,
-                    cpu_best<nk_dots_pack_e5m2_best>);
     run_kernel_case("nk_dots_packed_e4m3_best", test_dots_packed<e4m3_t>, serial, cpu_best<nk_dots_pack_size_e4m3_best>,
-                    cpu_best<nk_dots_pack_e4m3_best>,
+                    cpu_best<nk_dots_packed_shape_e4m3_best>, cpu_best<nk_dots_pack_e4m3_best>,
                     with_workspace(cpu_best<nk_dots_packed_e4m3_best>, cpu_best<nk_dots_packed_workspace_e4m3_best>));
-    run_kernel_case("nk_dots_pack_e4m3_best", test_dots_pack_layout<e4m3_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_e4m3_best>, cpu_best<nk_dots_packed_shape_e4m3_best>,
-                    cpu_best<nk_dots_pack_e4m3_best>);
     run_kernel_case("nk_dots_packed_e3m2_best", test_dots_packed<e3m2_t>, serial, cpu_best<nk_dots_pack_size_e3m2_best>,
-                    cpu_best<nk_dots_pack_e3m2_best>,
+                    cpu_best<nk_dots_packed_shape_e3m2_best>, cpu_best<nk_dots_pack_e3m2_best>,
                     with_workspace(cpu_best<nk_dots_packed_e3m2_best>, cpu_best<nk_dots_packed_workspace_e3m2_best>));
-    run_kernel_case("nk_dots_pack_e3m2_best", test_dots_pack_layout<e3m2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_e3m2_best>, cpu_best<nk_dots_packed_shape_e3m2_best>,
-                    cpu_best<nk_dots_pack_e3m2_best>);
     run_kernel_case("nk_dots_packed_e2m3_best", test_dots_packed<e2m3_t>, serial, cpu_best<nk_dots_pack_size_e2m3_best>,
-                    cpu_best<nk_dots_pack_e2m3_best>,
+                    cpu_best<nk_dots_packed_shape_e2m3_best>, cpu_best<nk_dots_pack_e2m3_best>,
                     with_workspace(cpu_best<nk_dots_packed_e2m3_best>, cpu_best<nk_dots_packed_workspace_e2m3_best>));
-    run_kernel_case("nk_dots_pack_e2m3_best", test_dots_pack_layout<e2m3_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_e2m3_best>, cpu_best<nk_dots_packed_shape_e2m3_best>,
-                    cpu_best<nk_dots_pack_e2m3_best>);
     run_kernel_case("nk_dots_packed_e2m1_best", test_dots_packed<e2m1x2_t>, serial,
-                    cpu_best<nk_dots_pack_size_e2m1_best>, cpu_best<nk_dots_pack_e2m1_best>,
-                    with_workspace(cpu_best<nk_dots_packed_e2m1_best>, cpu_best<nk_dots_packed_workspace_e2m1_best>));
-    run_kernel_case("nk_dots_pack_e2m1_best", test_dots_pack_layout<e2m1x2_t, host_backend_t>, serial,
                     cpu_best<nk_dots_pack_size_e2m1_best>, cpu_best<nk_dots_packed_shape_e2m1_best>,
-                    cpu_best<nk_dots_pack_e2m1_best>);
+                    cpu_best<nk_dots_pack_e2m1_best>,
+                    with_workspace(cpu_best<nk_dots_packed_e2m1_best>, cpu_best<nk_dots_packed_workspace_e2m1_best>));
     run_kernel_case("nk_dots_packed_u8_best", test_dots_packed<u8_t>, serial, cpu_best<nk_dots_pack_size_u8_best>,
-                    cpu_best<nk_dots_pack_u8_best>,
+                    cpu_best<nk_dots_packed_shape_u8_best>, cpu_best<nk_dots_pack_u8_best>,
                     with_workspace(cpu_best<nk_dots_packed_u8_best>, cpu_best<nk_dots_packed_workspace_u8_best>));
-    run_kernel_case("nk_dots_pack_u8_best", test_dots_pack_layout<u8_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_u8_best>, cpu_best<nk_dots_packed_shape_u8_best>,
-                    cpu_best<nk_dots_pack_u8_best>);
     run_kernel_case(
         "nk_dots_packed_mxfp6e2m3_best", test_dots_packed<mxfp6e2m3_t>, serial,
-        cpu_best<nk_dots_pack_size_mxfp6e2m3_best>, cpu_best<nk_dots_pack_mxfp6e2m3_best>,
+        cpu_best<nk_dots_pack_size_mxfp6e2m3_best>, cpu_best<nk_dots_packed_shape_mxfp6e2m3_best>,
+        cpu_best<nk_dots_pack_mxfp6e2m3_best>,
         with_workspace(cpu_best<nk_dots_packed_mxfp6e2m3_best>, cpu_best<nk_dots_packed_workspace_mxfp6e2m3_best>));
-    run_kernel_case("nk_dots_pack_mxfp6e2m3_best", test_dots_pack_layout<mxfp6e2m3_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_mxfp6e2m3_best>, cpu_best<nk_dots_packed_shape_mxfp6e2m3_best>,
-                    cpu_best<nk_dots_pack_mxfp6e2m3_best>);
     run_kernel_case(
         "nk_dots_packed_mxfp6e3m2_best", test_dots_packed<mxfp6e3m2_t>, serial,
-        cpu_best<nk_dots_pack_size_mxfp6e3m2_best>, cpu_best<nk_dots_pack_mxfp6e3m2_best>,
+        cpu_best<nk_dots_pack_size_mxfp6e3m2_best>, cpu_best<nk_dots_packed_shape_mxfp6e3m2_best>,
+        cpu_best<nk_dots_pack_mxfp6e3m2_best>,
         with_workspace(cpu_best<nk_dots_packed_mxfp6e3m2_best>, cpu_best<nk_dots_packed_workspace_mxfp6e3m2_best>));
-    run_kernel_case("nk_dots_pack_mxfp6e3m2_best", test_dots_pack_layout<mxfp6e3m2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_mxfp6e3m2_best>, cpu_best<nk_dots_packed_shape_mxfp6e3m2_best>,
-                    cpu_best<nk_dots_pack_mxfp6e3m2_best>);
     run_kernel_case("nk_dots_packed_nvfp4_best", test_dots_packed<nvfp4_t>, serial,
-                    cpu_best<nk_dots_pack_size_nvfp4_best>, cpu_best<nk_dots_pack_nvfp4_best>,
-                    with_workspace(cpu_best<nk_dots_packed_nvfp4_best>, cpu_best<nk_dots_packed_workspace_nvfp4_best>));
-    run_kernel_case("nk_dots_pack_nvfp4_best", test_dots_pack_layout<nvfp4_t, host_backend_t>, serial,
                     cpu_best<nk_dots_pack_size_nvfp4_best>, cpu_best<nk_dots_packed_shape_nvfp4_best>,
-                    cpu_best<nk_dots_pack_nvfp4_best>);
+                    cpu_best<nk_dots_pack_nvfp4_best>,
+                    with_workspace(cpu_best<nk_dots_packed_nvfp4_best>, cpu_best<nk_dots_packed_workspace_nvfp4_best>));
     run_kernel_case("nk_dots_packed_mxfp4_best", test_dots_packed<mxfp4_t>, serial,
-                    cpu_best<nk_dots_pack_size_mxfp4_best>, cpu_best<nk_dots_pack_mxfp4_best>,
-                    with_workspace(cpu_best<nk_dots_packed_mxfp4_best>, cpu_best<nk_dots_packed_workspace_mxfp4_best>));
-    run_kernel_case("nk_dots_pack_mxfp4_best", test_dots_pack_layout<mxfp4_t, host_backend_t>, serial,
                     cpu_best<nk_dots_pack_size_mxfp4_best>, cpu_best<nk_dots_packed_shape_mxfp4_best>,
-                    cpu_best<nk_dots_pack_mxfp4_best>);
+                    cpu_best<nk_dots_pack_mxfp4_best>,
+                    with_workspace(cpu_best<nk_dots_packed_mxfp4_best>, cpu_best<nk_dots_packed_workspace_mxfp4_best>));
     run_kernel_case(
         "nk_dots_packed_mxfp8e4m3_best", test_dots_packed<mxfp8e4m3_t>, serial,
-        cpu_best<nk_dots_pack_size_mxfp8e4m3_best>, cpu_best<nk_dots_pack_mxfp8e4m3_best>,
+        cpu_best<nk_dots_pack_size_mxfp8e4m3_best>, cpu_best<nk_dots_packed_shape_mxfp8e4m3_best>,
+        cpu_best<nk_dots_pack_mxfp8e4m3_best>,
         with_workspace(cpu_best<nk_dots_packed_mxfp8e4m3_best>, cpu_best<nk_dots_packed_workspace_mxfp8e4m3_best>));
-    run_kernel_case("nk_dots_pack_mxfp8e4m3_best", test_dots_pack_layout<mxfp8e4m3_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_mxfp8e4m3_best>, cpu_best<nk_dots_packed_shape_mxfp8e4m3_best>,
-                    cpu_best<nk_dots_pack_mxfp8e4m3_best>);
     run_kernel_case(
         "nk_dots_packed_mxfp8e5m2_best", test_dots_packed<mxfp8e5m2_t>, serial,
-        cpu_best<nk_dots_pack_size_mxfp8e5m2_best>, cpu_best<nk_dots_pack_mxfp8e5m2_best>,
+        cpu_best<nk_dots_pack_size_mxfp8e5m2_best>, cpu_best<nk_dots_packed_shape_mxfp8e5m2_best>,
+        cpu_best<nk_dots_pack_mxfp8e5m2_best>,
         with_workspace(cpu_best<nk_dots_packed_mxfp8e5m2_best>, cpu_best<nk_dots_packed_workspace_mxfp8e5m2_best>));
-    run_kernel_case("nk_dots_pack_mxfp8e5m2_best", test_dots_pack_layout<mxfp8e5m2_t, host_backend_t>, serial,
-                    cpu_best<nk_dots_pack_size_mxfp8e5m2_best>, cpu_best<nk_dots_packed_shape_mxfp8e5m2_best>,
-                    cpu_best<nk_dots_pack_mxfp8e5m2_best>);
 
     run_kernel_case(
         "nk_dots_symmetric_e3m2_best", test_dots_symmetric<e3m2_t>, serial,

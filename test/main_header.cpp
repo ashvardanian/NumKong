@@ -44,16 +44,9 @@ error_stats_t test_exp2(kernel_type_ kernel) {
     double const largest = (std::numeric_limits<nk_f32_t>::max)();
     for (std::size_t index = 0; index != inputs.size(); ++index) {
         double const x = inputs[index], expected = std::exp2(x), result = outputs[index];
-        if (std::isnan(x)) {
-            stats.expect_true(std::isnan(result), "exp2 of NaN gave a number");
-            continue;
-        }
-        if (expected > largest) {
-            stats.expect_true(result == infinity, "exp2 past F32 gave a number");
-            continue;
-        }
-        stats.expect_true(x <= -150 ? result == 0 && !std::signbit(result) : result > 0 && std::isfinite(result),
-                          "exp2 missed its finite range or its zero cutoff");
+        if (x <= -150) stats.expect_signed_zero(f32_t(outputs[index]), 0.0, "exp2 missed its zero cutoff");
+        else if (expected <= largest)
+            stats.expect_true(result > 0 && std::isfinite(result), "exp2 missed its finite range");
         double const bound = stats.error_bound.relative * expected + stats.error_bound.absolute;
         stats.accumulate_bounded(f32_t(outputs[index]), expected, bound - half_ulp<f32_t>(expected));
     }

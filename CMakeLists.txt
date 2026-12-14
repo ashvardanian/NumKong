@@ -512,6 +512,8 @@ if (NUMKONG_BUILD_BENCH AND NOT (numkong_FAMILIES_left_out_ OR numkong_DTYPES_le
         bench/cross_ppc64.cpp bench/cross_wasm.cpp bench/cross_loongarch64.cpp bench/cross_metal.cpp bench/maxsim.cpp
     )
     target_link_libraries(numkong_bench numkong_cpp numkong_warnings fmt::fmt)
+    # The settings and seeded streams come from the test harness's own header
+    target_include_directories(numkong_bench PRIVATE "${PROJECT_SOURCE_DIR}/test")
 
     # Mirror the shipped Release codegen.
     if (numkong_ipo_supported_ AND NOT NUMKONG_MULTIVERSIONED)
@@ -1154,6 +1156,8 @@ if (TARGET numkong_bench)
         numkong_bench_rocm "${NUMKONG_ROCM_ARCH}" numkong_rocm_capabilities_compiled_ bench/cross_rocm.hip
         bench/each_rocm.hip
     )
+    target_include_directories(numkong_bench_cuda PRIVATE "${PROJECT_SOURCE_DIR}/test")
+    target_include_directories(numkong_bench_rocm PRIVATE "${PROJECT_SOURCE_DIR}/test")
     target_sources(numkong_bench PRIVATE $<TARGET_OBJECTS:numkong_bench_cuda> $<TARGET_OBJECTS:numkong_bench_rocm>)
 
     # CUDA rows in the same `numkong_bench`, from bench/*_cuda.cu, with optional cuBLAS, cuDNN and cuVS baselines.

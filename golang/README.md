@@ -59,7 +59,7 @@ You can inspect the runtime SIMD surface from Go.
 | Host-side parallelism        | reusable `WorkerPool` ⁷    | partial, in `gonum/optimize`            |
 
 > ¹ Dots, distances, binary, probability, geospatial and MaxSim.
-> ² BFloat16 through sub-byte types widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.
 > ³ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
 > ⁴ Pack once, then reuse the packed form across query batches.
 > ⁵ Up to 2x faster for self-distances.

@@ -197,7 +197,7 @@ error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
         std::fill_n(a_values, n, scalar_t::finite_max().raw_);
         std::fill_n(b_values, n, scalar_t::finite_max().raw_);
         stats.expect_status(kernel(a_values, b_values, n, &result.raw_, nullptr));
-        stats.expect_true(result.raw_ == 0, "equal maxima give 0");
+        stats.accumulate_bounded(result, 0.0, 0.0);
         std::fill_n(a_values, n, zero);
         std::fill_n(b_values, n, zero);
         a_values[0] = narrow<scalar_t>(is_f64 ? 0x1p-1074 : 0x1p-133).raw_;

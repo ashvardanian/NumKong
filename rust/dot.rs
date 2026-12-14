@@ -624,9 +624,9 @@ impl Dot for f64c {
 /// textbooks — BLAS `cdotc`, NumPy `vdot`.
 ///
 /// Unlike an ordinary complex dot product, the Hermitian form produces a proper inner product:
-/// `vdot(x, x)` is always a non-negative real number equal to ‖x‖², and `vdot(x, y) == conj(vdot(y,
-/// x))`. This matters in retrieval and signal-processing pipelines where cancellation between a
-/// vector and its conjugate should leave the norm intact.
+/// `vdot(x, x)` is always a non-negative real number equal to ‖x‖², and `vdot(x, y)` equals
+/// `conj(vdot(y, x))` up to rounding. This matters in retrieval and signal-processing pipelines
+/// where cancellation between a vector and its conjugate should leave the norm intact.
 pub trait VDot: Dot {
     /// Hermitian inner product. On real-valued types this falls back to `Dot::dot`; on complex
     /// types it returns ∑ᵢ conj(aᵢ) × bᵢ computed in the widened accumulator described by

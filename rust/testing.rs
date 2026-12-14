@@ -125,8 +125,14 @@ pub(crate) trait TestableType: FloatLike {
 }
 
 /// Asserts `actual` lies within `atol + rtol * |expected|` of `expected`, naming `msg` on failure.
+/// A NaN `expected` demands a NaN, an infinite one the same infinity, and a zero takes either zero.
 #[track_caller]
 pub(crate) fn assert_close(actual: f64, expected: f64, atol: f64, rtol: f64, msg: &str) {
+    if !expected.is_finite() {
+        let held = actual == expected || (expected.is_nan() && actual.is_nan());
+        assert!(held, "{msg}: expected {expected} but got {actual}");
+        return;
+    }
     let tol = atol + rtol * expected.abs();
     assert!(
         (actual - expected).abs() <= tol,
@@ -178,18 +184,26 @@ pub(crate) fn align_depth<Scalar: StorageElement>(depth: usize) -> usize {
     depth.div_ceil(dims_per_value) * dims_per_value
 }
 
-/// Compare only the upper-triangle elements of two __\[n,n\]__ buffers; symmetric kernels do not
-/// write the lower triangle.
-pub(crate) fn assert_upper_triangle_eq<X: Copy + PartialEq + core::fmt::Debug>(
-    left: &[X],
-    right: &[X],
-    n: usize,
-    tag: &str,
-) {
+/// Asserts each of `actual` is close to its `expected` at the tolerance of `X`, the output type,
+/// and equal for integers, the outputs without NaN.
+#[track_caller]
+pub(crate) fn assert_slices_close<X: TestableType>(actual: &[X], expected: &[X], tag: &str) {
+    assert_eq!(actual.len(), expected.len(), "{tag}: lengths differ");
+    let (atol, rtol) = if X::has_nan() { (X::atol(), X::rtol()) } else { (0.0, 0.0) };
+    for (index, (found, wanted)) in actual.iter().zip(expected).enumerate() {
+        assert_close(found.to_f64(), wanted.to_f64(), atol, rtol, &format!("{tag}[{index}]"));
+    }
+}
+
+/// Asserts only the upper triangles of two __\[n,n\]__ buffers close, as `assert_slices_close`
+/// does; symmetric kernels do not write the lower triangle.
+#[track_caller]
+pub(crate) fn assert_upper_triangle_close<X: TestableType>(actual: &[X], expected: &[X], n: usize, tag: &str) {
+    let (atol, rtol) = if X::has_nan() { (X::atol(), X::rtol()) } else { (0.0, 0.0) };
     for i in 0..n {
         for j in i..n {
             let index = i * n + j;
-            assert_eq!(left[index], right[index], "{tag}[{i},{j}]");
+            assert_close(actual[index].to_f64(), expected[index].to_f64(), atol, rtol, &format!("{tag}[{i},{j}]"));
         }
     }
 }

@@ -89,8 +89,8 @@
  *
  *      loss(P) = ½ × √( Σᵢⱼₖₗ (‖aᵢ − aₖ‖ − ‖bⱼ − bₗ‖)² × Pᵢⱼ × Pₖₗ )
  *
- *  Both transport kinds solve each pair in a canonical order, so swapping the sides returns the
- *  same distance bit for bit and the transposed rotation.
+ *  Both transport kinds solve each pair in a canonical order, so swapping the sides solves the
+ *  same problem, returning its distance within its error bound and the transposed rotation.
  *
  *  @section shapes_outputs Outputs
  *
@@ -2102,8 +2102,7 @@ NUMKONG_INLINE nk_error_bound_t nk_shapes_sum_error_bound(nk_dtype_t dtype) {
 /** Returns how far packing moves a point, relative to its cloud's radius: one rounding into
  *  @p dtype on each of 3 axes. */
 NUMKONG_INLINE nk_error_bound_t nk_shapes_pack_error_bound(nk_dtype_t dtype) {
-    nk_f64_t const unit = dtype == nk_f64_k ? 0x1p-53 : dtype == nk_f32_k ? 0x1p-24 : 0x1p-11;
-    nk_error_bound_t const bound = {0, 2 * 1.7320508075688772 * unit, 0};
+    nk_error_bound_t const bound = {0, 2 * 1.7320508075688772 * nk_rounding_error_bound(dtype), 0};
     return bound;
 }
 
@@ -2184,7 +2183,10 @@ NUMKONG_INLINE nk_error_bound_t nk_rmsds_error_bound(nk_dtype_t dtype, nk_size_t
 NUMKONG_INLINE nk_error_bound_t nk_shapes_rotation_error_bound(nk_dtype_t dtype, nk_kernel_kind_t kind) {
     int const flips = kind == nk_kernel_chamfers_packed_k || kind == nk_kernel_hausdorffs_packed_k;
     nk_error_bound_t const bound = {
-        0, 0x1p-24 + (flips ? 32 : 4096) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)), 0};
+        0,
+        nk_rounding_error_bound(nk_f32_k) +
+            (flips ? 32 : 4096) * nk_accumulation_error_bound(nk_shapes_reduction_dtype(dtype)),
+        0};
     return bound;
 }
 

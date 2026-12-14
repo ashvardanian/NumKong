@@ -496,7 +496,7 @@ def test_cdist_returns_every_matrix_shape(rows, columns, depth, np_rng: np.rando
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("count", [31, 64, 129])
 def test_cdist_threads_match_serial(count, np_rng: np.random.Generator):
-    """Verify OpenMP-parallel cdist matches the serial path across tile boundaries.
+    """Verify OpenMP-parallel cdist lands within tolerance of the serial path across tile boundaries.
 
     Exercises both the symmetric batch path (A vs A) and the packed batch path
     (A vs B). Packed tile is 64, symmetric tile is 32, so ``count`` values are
@@ -525,7 +525,7 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
     1. **Scalar return** — passing two 1D vectors ``(D,)`` must return a scalar
        float, not a ``(1, 1)`` matrix.
     2. **Accepted kwargs** — ``threads=`` controls OpenMP parallelism and must
-       produce results identical to the single-threaded path.
+       land within tolerance of the single-threaded path.
     3. **Rejected kwargs** — unknown keywords must raise ``TypeError`` with
        "unexpected keyword" so callers get a clear error.
     4. **Input validation** — mismatched dimensions and empty matrices must
@@ -541,7 +541,7 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
     result = nk.cdist(a_vec, b_vec, "euclidean")
     assert isinstance(result, (int, float)), f"Expected scalar for 1D inputs, got {type(result)}"
 
-    # threads= is accepted and must match the single-threaded result
+    # threads= is accepted and must land within tolerance of the single-threaded result
     a_matrix = nk.ones((4, ndim), dtype="float32")
     b_matrix = nk.ones((4, ndim), dtype="float32")
     result_serial = nk.cdist(a_matrix, b_matrix, "euclidean", threads=1)

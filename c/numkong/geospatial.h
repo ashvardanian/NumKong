@@ -95,12 +95,11 @@
  *  - NaN when either end lies off the grid
  *
  *  Being a minimum over a fixed set of samples, the result does not depend on the order samples are
- *  visited in, so every capability returns the same clearance. A view is a circular cone of a full
- *  @c field angle around an @c azimuth, clockwise from the grid's north, and an @c elevation above
- *  the horizon, reaching @c range metres along the slant; a NaN azimuth looks everywhere, a NaN
- *  elevation tests the azimuth alone, and an infinite or NaN range reaches without limit. The
- *  pack's maxima only let a traversal skip blocks that cannot lower the running minimum, so they
- *  change the cost and never the result.
+ *  visited in. A view is a circular cone of a full @c field angle around an @c azimuth, clockwise
+ *  from the grid's north, and an @c elevation above the horizon, reaching @c range metres along the
+ *  slant; a NaN azimuth looks everywhere, a NaN elevation tests the azimuth alone, and an infinite
+ *  or NaN range reaches without limit. The pack's maxima only let a traversal skip blocks that
+ *  cannot lower the running minimum, so they change the cost and never the result.
  *
  *  @section geospatial_x86_instructions Relevant x86 Instructions
  *

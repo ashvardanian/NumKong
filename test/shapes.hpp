@@ -808,6 +808,13 @@ int shapes_compare_(shapes_reference_cloud_<math_type_> const &a,
     return 0;
 }
 
+/** The roundings of its total a shape sum of @p points terms keeps: 8 for compensated @c f64 sums,
+ *  whatever their length, and one per term otherwise. */
+template <typename scalar_type_>
+nk_f64_t shapes_sum_terms(std::size_t points) noexcept {
+    return std::is_same_v<scalar_type_, f64_t> ? 8 : to_double(points);
+}
+
 /**
  *  @brief How far a kernel's packing may move each point of @p cloud from where the reference packs
  *      it, in packed units.
@@ -822,7 +829,7 @@ int shapes_compare_(shapes_reference_cloud_<math_type_> const &a,
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename math_type_>
 nk_f64_t shapes_storage_bound(shapes_reference_cloud_<math_type_> const &cloud) noexcept {
     nk_f64_t const roundoff = half_ulp<typename scalar_type_::shapes_distance_t>(1.0);
-    nk_f64_t const terms = std::is_same_v<scalar_type_, f64_t> ? 8 : to_double(cloud.points);
+    nk_f64_t const terms = shapes_sum_terms<scalar_type_>(cloud.points);
     nk_f64_t const radius = to_double(cloud.max_radius), scale = to_double(cloud.scale);
     nk_f64_t largest_input = 0;
     for (std::size_t axis = 0; axis != 3; ++axis)

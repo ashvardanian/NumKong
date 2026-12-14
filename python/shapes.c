@@ -609,7 +609,7 @@ char const doc_shapes_pack[] =                                                  
     "shapes_pack(points, /, dtype=None, *, threads=1) -> ShapesPackedMatrix\n\n"       //
     "Pack 3D point clouds for the many-to-many shape distances.\n\n"                   //
     "Each cloud is packed on its own: centered on its centroid and rotated onto its\n" //
-    "principal axes, so a pack is the same on every machine.\n\n"                      //
+    "principal axes, so a pack is in the same layout on every machine.\n\n"            //
     "Args:\n"                                                                          //
     "  points (array_like or list): One cloud of shape [points,3], or a list or\n"     //
     "    tuple of clouds of any sizes.\n"                                              //

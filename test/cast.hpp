@@ -396,6 +396,62 @@ error_stats_t test_cast_block_scaled(cast_t kernel) {
     return stats;
 }
 
+/** Every encoding of the float @p source_type_, 2^32 or 2^16 of them in 1M batches, into the FP8
+ *  or FP6 @p destination_dtype through @p kernel and through @p convert, which @p run_on_device
+ *  applies to @p device_source_type_ values, comparing the low @p mask bits. NaN inputs are
+ *  skipped, as the device and NumKong pick different NaN codes. */
+template <typename source_type_, typename device_source_type_, typename run_type_, typename convert_type_>
+bool sweep_narrowing_(char const *label, nk_dtype_t destination_dtype, unsigned mask, cast_t kernel,
+                      run_type_ run_on_device, convert_type_ convert) {
+    using bits_t = typename source_type_::uint_t;
+    constexpr std::uint64_t total = std::uint64_t(1) << (8 * sizeof(bits_t));
+    constexpr std::size_t batch = static_cast<std::size_t>(nk::min_of<std::uint64_t>(total, 1u << 20));
+    std::vector<bits_t> source(batch);
+    std::vector<unsigned char> device(batch), numkong(batch);
+    std::size_t mismatches = 0;
+    for (std::uint64_t first = 0; first < total; first += batch) {
+        for (std::size_t i = 0; i != batch; ++i) source[i] = static_cast<bits_t>(first + i);
+        if (!run_on_device(reinterpret_cast<device_source_type_ const *>(source.data()), device.data(), batch, convert))
+            return false;
+        if (kernel(source.data(), source_type_::dtype(), numkong.data(), destination_dtype, batch, nullptr) !=
+            nk_success_k)
+            return false;
+        for (std::size_t i = 0; i != batch; ++i) {
+            if (source_type_::from_bits(source[i]).is_nan() || (device[i] & mask) == (numkong[i] & mask)) continue;
+            if (mismatches++ < 4)
+                fmt::println(stderr, "  [{}] input 0x{:x} → device 0x{:02x} NumKong 0x{:02x}", label, source[i],
+                             device[i], numkong[i]);
+        }
+    }
+    if (mismatches > 0) fmt::println(stderr, "  [{}] total mismatches: {}", label, mismatches);
+    return mismatches == 0;
+}
+
+/** All @p codes FP8 or FP6 codes of @p source_dtype into the float @p destination_type_ through
+ *  @p kernel and through @p convert, which @p run_on_device applies into values of
+ *  @p device_destination_type_ , any NaN matching any other. */
+template <typename destination_type_, typename device_destination_type_, typename run_type_, typename convert_type_>
+bool sweep_widening_(char const *label, nk_dtype_t source_dtype, std::size_t codes, cast_t kernel,
+                     run_type_ run_on_device, convert_type_ convert) {
+    using bits_t = typename destination_type_::uint_t;
+    std::vector<unsigned char> source(codes);
+    std::vector<bits_t> device(codes), numkong(codes);
+    for (std::size_t i = 0; i != codes; ++i) source[i] = static_cast<unsigned char>(i);
+    if (!run_on_device(source.data(), reinterpret_cast<device_destination_type_ *>(device.data()), codes, convert))
+        return false;
+    if (kernel(source.data(), source_dtype, numkong.data(), destination_type_::dtype(), codes, nullptr) != nk_success_k)
+        return false;
+    std::size_t mismatches = 0;
+    for (std::size_t i = 0; i != codes; ++i) {
+        bool const both_nan = destination_type_::from_bits(device[i]).is_nan() &&
+                              destination_type_::from_bits(numkong[i]).is_nan();
+        if (both_nan || device[i] == numkong[i]) continue;
+        if (mismatches++ < 4) fmt::println(stderr, "  [{}] input 0x{:02x} mismatch", label, i);
+    }
+    if (mismatches > 0) fmt::println(stderr, "  [{}] total mismatches: {}", label, mismatches);
+    return mismatches == 0;
+}
+
 } // namespace ashvardanian::numkong::test
 
 #endif // NUMKONG_TEST_CAST_HPP

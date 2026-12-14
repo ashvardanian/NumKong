@@ -433,7 +433,7 @@ def test_transposed_pack_multiplies_like_a_pack_of_the_copy(capabilities, dtype,
     a = make_nk(a_raw, dtype)
     direct = nk.dots_pack(make_nk(w_raw, dtype), transposed=True, capabilities=capabilities)
     copied = nk.dots_pack(make_nk(np.ascontiguousarray(w_raw.T), dtype), capabilities=capabilities)
-    np.testing.assert_array_equal(np.asarray(nk.dots_packed(a, direct)), np.asarray(nk.dots_packed(a, copied)))
+    assert_allclose(np.asarray(nk.dots_packed(a, direct)), np.asarray(nk.dots_packed(a, copied)))
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

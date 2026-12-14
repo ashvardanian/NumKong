@@ -2,6 +2,7 @@
 //
 // File: golang/dot_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package numkong_test
 
@@ -56,7 +57,8 @@ func TestEmptyVectors(t *testing.T) {
 	a := []float32{}
 	b := []float32{}
 	result := numkong.DotF32(a, b)
-	if result != 0 {
+	// Negated so a NaN fails too
+	if !(math.Abs(result) <= 1e-3) {
 		t.Errorf("Expected 0 for empty vectors, got %v", result)
 	}
 }

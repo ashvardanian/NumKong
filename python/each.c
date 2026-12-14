@@ -2161,7 +2161,7 @@ cleanup:
 }
 
 /** Bytes of RMSNorm gain partials one call keeps on its stack, small enough for any thread's stack:
- *  tiles past the first run in batches, each folded in tile order, so the sum ignores the batch. */
+ *  tiles past the first run in batches, folded in tile order, within one bound for any batch. */
 enum { each_gamma_partials_bytes_k = 16 * 1024 };
 
 /** One RMSNorm gradients call over rows. With @c gamma_gradient, every slice is one tile of
@@ -2238,7 +2238,8 @@ char const doc_rmsnorm_gradients[] =                                            
     "  epsilon (float, optional): The forward's variance epsilon, 1e-6 by default.\n"                        //
     "  threads (int, optional): Threads over tiles of 256 rows, 1 by default, 0 for every allowed core.\n\n" //
     "Notes:\n"                                                                                               //
-    "  The gamma gradient sums 256-row partials in a fixed order, so its bits do not depend on threads.\n\n" //
+    "  The gamma gradient sums partials of 256 rows, within the float32 accumulation bound on any\n"         //
+    "  thread count.\n\n"                                                                                    //
     "Returns:\n"                                                                                             //
     "  tuple[Tensor, Optional[Tensor]]: The gradients of x and gamma, the given ones or new ones,\n"         //
     "    with None for gamma when gamma is None.\n\n"                                                        //

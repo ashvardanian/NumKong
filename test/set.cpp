@@ -67,7 +67,7 @@ error_stats_t test_jaccard(typename scalar_type_::jaccard_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using result_t = typename scalar_t::jaccard_result_t;
 
-    error_stats_t stats(comparison_family_t::exact_k);
+    error_stats_t stats(nk_jaccard_error_bound(scalar_t::dtype()));
     split_mix_generator_t generator(case_stream_key());
 
     auto a = make_vector<scalar_t>(test_run.settings.dense_dimensions),

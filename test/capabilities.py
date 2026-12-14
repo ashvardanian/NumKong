@@ -73,7 +73,7 @@ def test_masks_past_this_cpu_are_clamped():
     """
     detected, compiled = nk.capabilities_detected_cpu(), nk.capabilities_compiled_cpu()
     a, b = array.array("f", [0.25] * 64), array.array("f", [0.5] * 64)
-    assert nk.dot(a, b, capabilities=detected | compiled) == 8.0
+    assert nk.dot(a, b, capabilities=detected | compiled) == pytest.approx(8.0)
     assert nk.capabilities_enabled_cpu() == detected & compiled
     assert nk.Capability.SERIAL in detected & compiled, "the serial fallback is always both detected and compiled in"
 
@@ -139,7 +139,8 @@ def test_capabilities_keyword_narrows_one_call():
     """
     a, b = array.array("f", [0.25] * 64), array.array("f", [0.5] * 64)
     enabled = nk.capabilities_enabled_cpu()
-    assert nk.dot(a, b, capabilities=nk.Capability.SERIAL) == nk.dot(a, b) == 8.0
+    assert nk.dot(a, b, capabilities=nk.Capability.SERIAL) == pytest.approx(8.0)
+    assert nk.dot(a, b) == pytest.approx(8.0)
     assert nk.capabilities_enabled_cpu() == enabled
     with pytest.raises(LookupError):
         nk.dot(a, b, capabilities=nk.Capability(0))

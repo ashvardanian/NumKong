@@ -16,13 +16,10 @@ namespace ashvardanian::numkong::test {
 
 #if NUMKONG_ARCH_METAL_
 
-/** The dispatch point @p best_ over the Metal baseline alone. */
-template <auto best_>
-static constexpr auto alignments_metal_best =
-    [](auto... arguments) noexcept { return call_best<best_>(nk_cap_metal_k, arguments...); };
-
 /** γ(n) of @c f32 arithmetic, the Metal programs' reduction type. */
-inline nk_f64_t alignments_metal_gamma(std::size_t terms) noexcept { return nk_error_gamma_((nk_f64_t)terms, 0x1p-22); }
+inline nk_f64_t alignments_metal_gamma(std::size_t terms) noexcept {
+    return nk_error_gamma_((nk_f64_t)terms, nk_accumulation_error_bound(nk_f32_k));
+}
 
 /** Alignment and warping of @c f32 cells on Metal against serial: scores within @c f32 sums over
  *  the matrix's magnitude, monotone paths, and NaN for a NaN cell or a band past the columns. */
@@ -34,7 +31,7 @@ error_stats_t test_alignments_metal() {
     std::size_t const largest = 96;
     nk_workspace_t record;
     stats.expect_status(
-        alignments_metal_best<nk_alignment_workspace_f32_best>(largest, largest, &record, backend.stream));
+        capability_best<nk_cap_metal_k, nk_alignment_workspace_f32_best>(largest, largest, &record, backend.stream));
     auto matrix = make_vector<f32_t>(backend, largest * largest);
     auto begins = make_vector<nk::u32_t>(backend, largest), ends = make_vector<nk::u32_t>(backend, largest);
     auto path_rows = make_vector<nk::u32_t>(backend, 2 * largest);
@@ -74,13 +71,13 @@ error_stats_t test_alignments_metal() {
         nk_u32_t const *device_begins = banded || invalid ? band_begins : nullptr;
         nk_u32_t const *device_ends = banded || invalid ? band_ends : nullptr;
         if (warping)
-            backend.call(alignments_metal_best<nk_warping_f32_best>, cells, rows, columns, columns * sizeof(nk_f32_t),
-                         device_begins, device_ends, rows_out, columns_out, rows + columns, count_out, result_out,
-                         memory, record.fastest_bytes);
-        else
-            backend.call(alignments_metal_best<nk_alignment_f32_best>, cells, rows, columns, columns * sizeof(nk_f32_t),
-                         device_begins, device_ends, gap_open, gap_extend, rows_out, columns_out, rows + columns,
+            backend.call(capability_best<nk_cap_metal_k, nk_warping_f32_best>, cells, rows, columns,
+                         columns * sizeof(nk_f32_t), device_begins, device_ends, rows_out, columns_out, rows + columns,
                          count_out, result_out, memory, record.fastest_bytes);
+        else
+            backend.call(capability_best<nk_cap_metal_k, nk_alignment_f32_best>, cells, rows, columns,
+                         columns * sizeof(nk_f32_t), device_begins, device_ends, gap_open, gap_extend, rows_out,
+                         columns_out, rows + columns, count_out, result_out, memory, record.fastest_bytes);
         if (!stats.expect_status(backend.synchronize())) return stats;
         if (invalid) {
             stats.expect_true(std::isnan(*result_out) && *count_out == 0, "an invalid band on Metal gave a number");
@@ -97,7 +94,7 @@ error_stats_t test_alignments_metal() {
                           cells, rows, columns, columns * sizeof(nk_f32_t), device_begins, device_ends, gap_open,
                           gap_extend, serial_rows.data(), serial_columns.data(), rows + columns, &serial_count,
                           &serial_result, serial_aligned, baseline_record.fastest_bytes, nullptr));
-        nk_f64_t const bound = 4 * 0x1p-24 * std::fabs(serial_result) +
+        nk_f64_t const bound = nk_accumulation_error_bound(nk_f32_k) * std::fabs(serial_result) +
                                alignments_metal_gamma(rows + columns) *
                                    (magnitude + rows * columns * (gap_open + gap_extend));
         stats.accumulate_bounded(f64_t(*result_out), serial_result, bound);
@@ -106,8 +103,8 @@ error_stats_t test_alignments_metal() {
                               "a Metal path stepped backwards");
     }
     cells[0] = std::numeric_limits<nk_f32_t>::quiet_NaN();
-    backend.call(alignments_metal_best<nk_warping_f32_best>, cells, 2, 2, 2 * sizeof(nk_f32_t), nullptr, nullptr,
-                 rows_out, columns_out, 4, count_out, result_out, memory, record.fastest_bytes);
+    backend.call(capability_best<nk_cap_metal_k, nk_warping_f32_best>, cells, 2, 2, 2 * sizeof(nk_f32_t), nullptr,
+                 nullptr, rows_out, columns_out, 4, count_out, result_out, memory, record.fastest_bytes);
     if (stats.expect_status(backend.synchronize()))
         stats.expect_true(std::isnan(*result_out) && *count_out == 0, "a NaN cell on Metal gave a number");
     return stats;
@@ -134,14 +131,16 @@ error_stats_t test_superposition_metal() {
             b_points[index] = (nk_f32_t)(a_points[(index + 1) % (points * 3)] * 0.9 + normal(generator) * 0.1);
         for (std::size_t index = 0; index != pairs; ++index)
             a_indices[index] = (nk_u32_t)(generator() % points), b_indices[index] = a_indices[index];
-        backend.call(alignments_metal_best<nk_superposition_f32_best>, a_points, points, b_points, points, a_indices,
-                     b_indices, pairs, rotation, rotation + 9, rotation + 12);
+        backend.call(capability_best<nk_cap_metal_k, nk_superposition_f32_best>, a_points, points, b_points, points,
+                     a_indices, b_indices, pairs, rotation, rotation + 9, rotation + 12);
         if (!stats.expect_status(backend.synchronize())) return stats;
         nk_f64_t serial_rotation[9], serial_translation[3], serial_rmsd;
         stats.expect_status(cpu_best<nk_superposition_f32_best>(a_points, points, b_points, points, a_indices,
                                                                 b_indices, pairs, serial_rotation, serial_translation,
                                                                 &serial_rmsd, nullptr));
-        nk_f64_t const bound = ((nk_f64_t)pairs + 4096) * 0x1p-22;
+        // Metal reduces in F32 where the family reduces in F64, so each rounding takes F32's unit
+        nk_f64_t const bound = nk_superposition_error_bound(nk_f32_k, pairs).magnitude /
+                               nk_accumulation_error_bound(nk_f64_k) * nk_accumulation_error_bound(nk_f32_k);
         for (std::size_t cell = 0; cell != 9; ++cell)
             stats.accumulate_bounded(f64_t(rotation[cell]), serial_rotation[cell], bound);
         for (std::size_t axis = 0; axis != 3; ++axis)
@@ -168,12 +167,12 @@ error_stats_t test_warpingprocrustes_metal() {
     auto const [packs, packs_status] = device_packs<f16_t, host_pack<f16_t>>(backend, clouds);
     stats.expect_status(packs_status);
     nk_workspace_t record;
-    stats.expect_status(alignments_metal_best<nk_warpingprocrustes_packed_workspace_f16_best>(largest, largest, &record,
-                                                                                              backend.stream));
+    stats.expect_status(capability_best<nk_cap_metal_k, nk_warpingprocrustes_packed_workspace_f16_best>(
+        largest, largest, &record, backend.stream));
     auto workspace = make_vector<std::byte>(backend, record.fastest_bytes);
     auto results = make_vector<f32_t>(backend, chains * chains);
-    backend.call(alignments_metal_best<nk_warpingprocrustes_packed_f16_best>, packs.data(), chains, packs.data(),
-                 chains, largest, largest, results.raw_values_data(), chains * sizeof(nk_f32_t), nullptr,
+    backend.call(capability_best<nk_cap_metal_k, nk_warpingprocrustes_packed_f16_best>, packs.data(), chains,
+                 packs.data(), chains, largest, largest, results.raw_values_data(), chains * sizeof(nk_f32_t), nullptr,
                  static_cast<void *>(workspace.raw_values_data()), record.fastest_bytes);
     if (!stats.expect_status(backend.synchronize())) return stats;
     nk_workspace_t serial_record;

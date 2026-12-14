@@ -22,7 +22,7 @@ Low-precision dtypes (BFloat16, Float8, Float6, packed bits) flow through the sa
 
 > ¹ Dots, distances, binary, probability, geospatial, curved, shapes, alignments, sparse, MaxSim, attention, elementwise, gradients, reductions, casts and trigonometry.
 > ² Elementwise, reductions, and some probability through `cdist`.
-> ³ Float8, Float6, Int4 and packed bits widen automatically, sums are Kahan-compensated, and Float32 and Float64 results are exact to 0 ULP.
+> ³ Float8, Float6, Int4 and packed bits widen automatically, and sums are Kahan-compensated.
 > ⁴ Explicit AMP is required.
 > ⁵ The best ISA from a capability mask, at runtime on x86, Arm and RISC-V.
 > ⁶ Up to 2x faster for self-distances.
