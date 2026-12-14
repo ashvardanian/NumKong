@@ -612,12 +612,13 @@ struct attention_shape_t {
     std::size_t keys;
 };
 
-/** The prefill and decode segments every backend times: 32 query heads over 8 key-value heads of
- *  @c NUMWARS_DIMS_WIDTH dimensions, @c NUMWARS_DIMS_DEPTH queries or one, against
- *  @c NUMWARS_DIMS_HEIGHT keys. */
+/** The prefill and decode segments every backend times: @c NUMWARS_HEADS_QUERY heads over
+ *  @c NUMWARS_HEADS_SHARED key-value heads of @c NUMWARS_DIMS_WIDTH dimensions,
+ *  @c NUMWARS_DIMS_DEPTH queries or one, against @c NUMWARS_DIMS_HEIGHT keys. */
 inline std::vector<attention_shape_t> attention_shapes(bench_settings_t const &env) {
     std::size_t const depth = env.matrix_width, keys = env.matrix_height;
-    return {{"prefill", 32, 8, depth, env.matrix_depth, keys}, {"decode", 32, 8, depth, 1, keys}};
+    std::size_t const query = env.heads_query, shared = env.heads_shared;
+    return {{"prefill", query, shared, depth, env.matrix_depth, keys}, {"decode", query, shared, depth, 1, keys}};
 }
 
 /** Attention visibility: every key, the keys up to the query's own position, or the last 1024 of

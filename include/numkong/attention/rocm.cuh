@@ -374,7 +374,7 @@ NUMKONG_DEVICE nk_f32_t nk_attention_score_nvfp4_rocm_(nk_byte_t const *query_ro
 /** The whole NVFP4 kernel of every ROCm capability: one wavefront per row attending to its keys in
  *  the serial backend's two sweeps, the largest score first, then the weighted V elements summed
  *  into the output row, every element decoded exactly to F32. The query and key tensor scales
- *  enter the scores as an F32 mantissa product and a power of two, and the value tensor scale
+ *  enter the scores as an F32 mantissa product and 3 powers of two, and the value tensor scale
  *  multiplies each output once the partition divides it. */
 NUMKONG_DEVICE void nk_attention_fallback_nvfp4_rocm_(nk_attention_arguments_t const *arguments) {
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
@@ -388,7 +388,8 @@ NUMKONG_DEVICE void nk_attention_fallback_nvfp4_rocm_(nk_attention_arguments_t c
     nk_f32_t const query_mantissa = nk_f32_split_simt_(query_tensor_scale, &query_exponent);
     nk_f32_t const scale2 = arguments->scale2 * query_mantissa *
                             nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
-    nk_i32_t const exponent = query_exponent + key_exponent;
+    nk_f32_t score_powers[3];
+    nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
     nk_f32_t const value_tensor_scale = header->value_tensor_scale;
     nk_attention_schedule_t schedule;
     if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
@@ -414,13 +415,13 @@ NUMKONG_DEVICE void nk_attention_fallback_nvfp4_rocm_(nk_attention_arguments_t c
             for (nk_size_t position = key_begin; position < key_end; ++position) {
                 nk_f32_t const score = nk_attention_score_nvfp4_rocm_(
                     query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
-                row_max = fmaxf(row_max, nk_f32_scale_simt_(score * scale2, exponent));
+                row_max = fmaxf(row_max, nk_f32_scale_powers_simt_(score * scale2, score_powers));
             }
             for (nk_size_t element = lane; element < depth; element += lanes) output_row[element] = 0;
             for (nk_size_t position = key_begin; position < key_end; ++position) {
                 nk_f32_t const score = nk_attention_score_nvfp4_rocm_(
                     query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
-                nk_f32_t const weight = exp2f(nk_f32_scale_simt_(score * scale2, exponent) - row_max);
+                nk_f32_t const weight = exp2f(nk_f32_scale_powers_simt_(score * scale2, score_powers) - row_max);
                 weights_sum += weight;
                 nk_attention_add_values_nvfp4_simt_(output_row, weight, values_plane, positions_padded, depth, position,
                                                     lane, lanes);

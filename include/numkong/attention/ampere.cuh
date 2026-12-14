@@ -43,6 +43,8 @@ enum {
     nk_attention_narrow_depth_ampere_k = 128,
     nk_attention_wide_depth_ampere_k = 256,
     nk_attention_tiles_ampere_k = nk_attention_wide_depth_ampere_k / 8,
+    nk_attention_merge_tiles_ampere_k = nk_attention_narrow_depth_ampere_k / 8,
+    nk_attention_merge_rounds_ampere_k = nk_attention_tiles_ampere_k / nk_attention_merge_tiles_ampere_k,
     nk_attention_position_groups_ampere_k = nk_attention_panel_k / nk_attention_group_ampere_k,
     nk_attention_query_steps_ampere_k = nk_attention_narrow_depth_ampere_k * 2 / nk_attention_step_bytes_k,
     nk_attention_padded_panel_ampere_k = nk_attention_panel_k + nk_attention_row_padding_ampere_k,
@@ -165,6 +167,27 @@ NUMKONG_DEVICE nk_f32_t nk_attention_weight_unit_u8_ampere_(void) {
     nk_f32_t unit = 0;
     nk_attention_weights_u8_ampere_(probabilities, packed, &unit);
     return unit;
+}
+
+/** Packs a chunk's exponentials in @p tile_scores into F16 A fragments of P · V per position group,
+ *  adding the weights to @p row_sum. */
+NUMKONG_DEVICE void nk_attention_pack_weights_f16_ampere_(
+    nk_fui32_t const tile_scores[2 * nk_attention_position_groups_ampere_k][4], unsigned groups, nk_f32_t row_sum[2],
+    nk_u32_t probabilities[nk_attention_position_groups_ampere_k][4]) {
+#pragma unroll nk_attention_position_groups_ampere_k
+    for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k; ++position_group) {
+        if (position_group >= groups) continue;
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            nk_f32_t const four[4] = {
+                tile_scores[position_group * 2][half * 2].f, tile_scores[position_group * 2][half * 2 + 1].f,
+                tile_scores[position_group * 2 + 1][half * 2].f, tile_scores[position_group * 2 + 1][half * 2 + 1].f};
+            nk_u32_t packed[2];
+            nk_attention_weights_f16_ampere_(four, packed, &row_sum[half]);
+            probabilities[position_group][half] = packed[0];
+            probabilities[position_group][half + 2] = packed[1];
+        }
+    }
 }
 
 #pragma endregion Fragments
@@ -351,31 +374,34 @@ NUMKONG_DEVICE void nk_attention_rescale_ampere_(nk_fui32_t output[][4], unsigne
     }
 }
 
-/** Copies this warp's output tiles into exchange slot @p slot of @p combined. */
+/** Copies a round of this warp's output tiles from tile @p first, those under @p depth_tiles, into
+ *  exchange slot @p slot of @p combined. */
 NUMKONG_DEVICE void nk_attention_stash_output_ampere_(nk_f32_t *combined, nk_fui32_t const output[][4], unsigned slot,
-                                                      unsigned max_tiles, unsigned depth_tiles) {
+                                                      unsigned first, unsigned depth_tiles) {
     unsigned const lane = threadIdx.x & 31;
-#pragma unroll nk_attention_tiles_ampere_k
-    for (unsigned tile = 0; tile != nk_attention_tiles_ampere_k; ++tile) {
-        if (tile >= max_tiles || tile >= depth_tiles) continue;
+#pragma unroll nk_attention_merge_tiles_ampere_k
+    for (unsigned tile = 0; tile != nk_attention_merge_tiles_ampere_k; ++tile) {
+        if (first + tile >= depth_tiles) continue;
 #pragma unroll 4
         for (unsigned element = 0; element != 4; ++element)
-            combined[((slot * depth_tiles + tile) * 4 + element) * 32 + lane] = output[tile][element].f;
+            combined[((slot * nk_attention_merge_tiles_ampere_k + tile) * 4 + element) * 32 + lane] =
+                output[first + tile][element].f;
     }
 }
 
-/** Adds exchange slot @p slot of @p combined, scaled by @p factor, to this warp's output tiles. */
+/** Adds exchange slot @p slot of @p combined, scaled by @p factor, to a round of this warp's output
+ *  tiles from tile @p first, those under @p depth_tiles. */
 NUMKONG_DEVICE void nk_attention_add_stashed_ampere_(nk_fui32_t output[][4], nk_f32_t const *combined, unsigned slot,
-                                                     unsigned max_tiles, unsigned depth_tiles,
-                                                     nk_f32_t const factor[2]) {
+                                                     unsigned first, unsigned depth_tiles, nk_f32_t const factor[2]) {
     unsigned const lane = threadIdx.x & 31;
-#pragma unroll nk_attention_tiles_ampere_k
-    for (unsigned tile = 0; tile != nk_attention_tiles_ampere_k; ++tile) {
-        if (tile >= max_tiles || tile >= depth_tiles) continue;
+#pragma unroll nk_attention_merge_tiles_ampere_k
+    for (unsigned tile = 0; tile != nk_attention_merge_tiles_ampere_k; ++tile) {
+        if (first + tile >= depth_tiles) continue;
 #pragma unroll 4
         for (unsigned element = 0; element != 4; ++element)
-            output[tile][element].f = fmaf(combined[((slot * depth_tiles + tile) * 4 + element) * 32 + lane],
-                                           factor[element >> 1], output[tile][element].f);
+            output[first + tile][element].f = fmaf(
+                combined[((slot * nk_attention_merge_tiles_ampere_k + tile) * 4 + element) * 32 + lane],
+                factor[element >> 1], output[first + tile][element].f);
     }
 }
 
@@ -396,6 +422,71 @@ NUMKONG_DEVICE void nk_attention_store_output_ampere_(nk_f32_t *destination, nk_
     }
 }
 
+/** Folds the maxima and sums that warps 1-3 left in @p statistics into warp 0's @p row_max and
+ *  @p row_sum, rescales its @p output, and gives in @p factors each stashed output's weight. */
+NUMKONG_DEVICE void nk_attention_merge_statistics_ampere_(nk_f32_t const *statistics, unsigned max_tiles,
+                                                          nk_fui32_t output[][4], nk_f32_t row_max[2],
+                                                          nk_f32_t row_sum[2], nk_f32_t factors[3][2]) {
+    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
+    unsigned const lane = threadIdx.x & 31;
+    nk_f32_t merged_max[2] = {row_max[0], row_max[1]};
+#pragma unroll 3
+    for (unsigned other = 0; other != 3; ++other)
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half)
+            merged_max[half] = fmaxf(merged_max[half], statistics[((other * 2 + half) * 2 + 0) * 32 + lane]);
+    nk_f32_t subtrahend[2], own_factor[2];
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        subtrahend[half] = merged_max[half] == negative_infinity ? 0.0f : merged_max[half];
+        own_factor[half] = nk_f32_exp2_cuda_(row_max[half] - subtrahend[half]);
+        row_sum[half] *= own_factor[half];
+        row_max[half] = merged_max[half];
+    }
+    nk_attention_rescale_ampere_(output, max_tiles, max_tiles, own_factor);
+#pragma unroll 3
+    for (unsigned other = 0; other != 3; ++other)
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            factors[other][half] = nk_f32_exp2_cuda_(statistics[((other * 2 + half) * 2 + 0) * 32 + lane] -
+                                                     subtrahend[half]);
+            row_sum[half] += statistics[((other * 2 + half) * 2 + 1) * 32 + lane] * factors[other][half];
+        }
+}
+
+/** Merges the warps of a position split into warp 0 through @p shared, in rounds of a narrow head's
+ *  tiles so that a wide head needs no more memory than a narrow one; true on warp 0 alone. */
+NUMKONG_DEVICE int nk_attention_merge_warps_ampere_(nk_byte_t *shared, unsigned max_tiles, unsigned depth_tiles,
+                                                    nk_fui32_t output[][4], nk_f32_t row_max[2], nk_f32_t row_sum[2]) {
+    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    nk_f32_t *combined = (nk_f32_t *)shared;
+    nk_f32_t *statistics = combined + 3 * nk_attention_merge_tiles_ampere_k * 128;
+    nk_f32_t factors[3][2];
+    // Warps 1-3 hand their states to warp 0 in the retired panel buffers.
+    __syncthreads();
+    if (warp != 0)
+#pragma unroll 2
+        for (unsigned half = 0; half != 2; ++half) {
+            statistics[(((warp - 1) * 2 + half) * 2 + 0) * 32 + lane] = row_max[half];
+            statistics[(((warp - 1) * 2 + half) * 2 + 1) * 32 + lane] = row_sum[half];
+        }
+#pragma unroll nk_attention_merge_rounds_ampere_k
+    for (unsigned round = 0; round != nk_attention_merge_rounds_ampere_k; ++round) {
+        unsigned const first = round * nk_attention_merge_tiles_ampere_k;
+        if (first >= max_tiles) continue;
+        if (first != 0) __syncthreads();
+        if (warp != 0) nk_attention_stash_output_ampere_(combined, output, warp - 1, first, depth_tiles);
+        __syncthreads();
+        if (warp == 0 && first == 0)
+            nk_attention_merge_statistics_ampere_(statistics, max_tiles, output, row_max, row_sum, factors);
+        if (warp == 0)
+#pragma unroll 3
+            for (unsigned other = 0; other != 3; ++other)
+                nk_attention_add_stashed_ampere_(output, combined, other, first, depth_tiles, factors[other]);
+    }
+    return warp == 0;
+}
+
 /**
  *  @brief Merges the warps of a position split, then writes the rows' outputs and log-sum-exps.
  *  @param[in] unit What the dtype's weights add for a probability of one, the log-sum-exp's unit.
@@ -406,8 +497,7 @@ NUMKONG_DEVICE void nk_attention_finish_ampere_(nk_attention_split_t split, nk_a
                                                 nk_f32_t row_sum[2], nk_f32_t unit, nk_f32_t output_scale,
                                                 nk_byte_t *shared, nk_attention_arguments_t const *arguments,
                                                 nk_attention_work_t const *work) {
-    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
-    unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
+    unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
     unsigned const depth_tiles = frame->depth_tiles;
     nk_size_t const depth = arguments->depth;
 #pragma unroll 2
@@ -416,53 +506,9 @@ NUMKONG_DEVICE void nk_attention_finish_ampere_(nk_attention_split_t split, nk_a
         row_sum[half] += __shfl_xor_sync(0xFFFFFFFFu, row_sum[half], 2);
     }
 
-    if (split == nk_attention_split_positions_k) {
-        // Warps 1-3 hand their states to warp 0 through the retired panel buffers.
-        nk_f32_t *combined = (nk_f32_t *)shared;
-        nk_f32_t *statistics = combined + 3 * depth_tiles * 128;
-        __syncthreads();
-        if (warp != 0) {
-            nk_attention_stash_output_ampere_(combined, output, warp - 1, max_tiles, depth_tiles);
-#pragma unroll 2
-            for (unsigned half = 0; half != 2; ++half) {
-                statistics[(((warp - 1) * 2 + half) * 2 + 0) * 32 + lane] = row_max[half];
-                statistics[(((warp - 1) * 2 + half) * 2 + 1) * 32 + lane] = row_sum[half];
-            }
-        }
-        __syncthreads();
-        if (warp != 0) return;
-        nk_f32_t merged_max[2] = {row_max[0], row_max[1]};
-#pragma unroll 3
-        for (unsigned other = 0; other != 3; ++other)
-#pragma unroll 2
-            for (unsigned half = 0; half != 2; ++half)
-                merged_max[half] = fmaxf(merged_max[half], statistics[((other * 2 + half) * 2 + 0) * 32 + lane]);
-        nk_f32_t subtrahend[2], own_factor[2];
-#pragma unroll 2
-        for (unsigned half = 0; half != 2; ++half) {
-            subtrahend[half] = merged_max[half] == negative_infinity ? 0.0f : merged_max[half];
-            own_factor[half] = nk_f32_exp2_cuda_(row_max[half] - subtrahend[half]);
-            row_sum[half] *= own_factor[half];
-            row_max[half] = merged_max[half];
-        }
-#pragma unroll nk_attention_tiles_ampere_k
-        for (unsigned tile = 0; tile != nk_attention_tiles_ampere_k; ++tile) {
-            if (tile >= max_tiles) continue;
-#pragma unroll 4
-            for (unsigned element = 0; element != 4; ++element) output[tile][element].f *= own_factor[element >> 1];
-        }
-#pragma unroll 3
-        for (unsigned other = 0; other != 3; ++other) {
-            nk_f32_t factor[2];
-#pragma unroll 2
-            for (unsigned half = 0; half != 2; ++half) {
-                factor[half] = nk_f32_exp2_cuda_(statistics[((other * 2 + half) * 2 + 0) * 32 + lane] -
-                                                 subtrahend[half]);
-                row_sum[half] += statistics[((other * 2 + half) * 2 + 1) * 32 + lane] * factor[half];
-            }
-            nk_attention_add_stashed_ampere_(output, combined, other, max_tiles, depth_tiles, factor);
-        }
-    }
+    if (split == nk_attention_split_positions_k &&
+        !nk_attention_merge_warps_ampere_(shared, max_tiles, depth_tiles, output, row_max, row_sum))
+        return;
 
     // The partition divides first, so an output scale near F32's smallest keeps its outputs
     nk_f32_t const inverses[2] = {row_sum[0] > 0 ? 1.0f / row_sum[0] : 0.0f, row_sum[1] > 0 ? 1.0f / row_sum[1] : 0.0f};
@@ -1249,6 +1295,506 @@ NUMKONG_DEVICE void nk_attention_block_i8_ampere_(nk_attention_width_t width, nk
                                 work);
 }
 
+/** Bytes of dynamic shared memory the launch gave this block, which tells the backward kernels
+ *  whether their launcher picked the tensor-core path. */
+NUMKONG_DEVICE nk_u32_t nk_dynamic_shared_bytes_ampere_(void) {
+    nk_u32_t bytes;
+    asm("mov.u32 %0, %%dynamic_smem_size;" : "=r"(bytes));
+    return bytes;
+}
+
+/** Four UE4M3 scales, the lowest in the low byte, as two F16 pairs, the lower two first: exact, as
+ *  F16 holds every UE4M3 value. */
+NUMKONG_DEVICE void nk_ue4m3x4_to_f16x4_ampere_(nk_u32_t scales, nk_u32_t *low, nk_u32_t *high) {
+    // The shifted codes are the scales times 2⁻⁸, which one F16 product by 2⁸ undoes exactly
+    nk_e4m3x4_to_f16x4_ampere_(scales & 0x7F7F7F7Fu, low, high);
+    *low = nk_f16x2_multiply_ampere_(*low, 0x5C005C00u), *high = nk_f16x2_multiply_ampere_(*high, 0x5C005C00u);
+}
+
+/** Stages the block's NVFP4 query rows as the pack lays out K rows: E2M1 codes, the UE4M3 scales
+ *  of their 16-element blocks, then zeros. */
+NUMKONG_DEVICE void nk_attention_stage_queries_nvfp4_ampere_(nk_attention_arguments_t const *arguments,
+                                                             nk_attention_work_t const *work, nk_byte_t *queries,
+                                                             unsigned rows, unsigned row_stride, unsigned row_bytes) {
+    nk_size_t const depth = arguments->depth;
+    for (unsigned index = threadIdx.x; index < rows * row_bytes; index += nk_attention_threads_k) {
+        unsigned const local = index / row_bytes, byte = index - local * row_bytes;
+        nk_byte_t code = 0;
+        if (local < work->row_count) {
+            nk_size_t const row = work->row_first + local;
+            nk_size_t const token = work->query_first + row / work->heads_selected;
+            nk_size_t const head = work->head_first + row % work->heads_selected;
+            code = nk_attention_key_byte_nvfp4_simt_(
+                arguments->queries + token * arguments->query_stride + head * depth / 2,
+                arguments->query_scales + token * arguments->query_scales_stride + head * depth / 16, depth, byte);
+        }
+        queries[local * row_stride + byte] = code;
+    }
+}
+
+/** The UE4M3 scales of the 4 fragment registers of depth step @p step that @c ldmatrix.x4 gives
+ *  this lane from staged NVFP4 rows @p first and @p second, 8 codes from depth 8 · quad of each
+ *  32-deep chunk: @p first then @p second for chunk 0, then for chunk 1, zero past the rows' last
+ *  block so the codes there add nothing. */
+NUMKONG_DEVICE nk_u32_t nk_attention_fragment_scales_nvfp4_ampere_(nk_byte_t const *first, nk_byte_t const *second,
+                                                                   unsigned depth, unsigned step) {
+    unsigned const blocks = depth / 16, block = step * 4 + ((threadIdx.x & 3) >> 1);
+    nk_byte_t const *first_scales = first + depth / 2, *second_scales = second + depth / 2;
+    nk_u32_t scales = 0;
+    if (block < blocks) scales = first_scales[block] | ((nk_u32_t)second_scales[block] << 8);
+    if (block + 2 < blocks)
+        scales |= ((nk_u32_t)first_scales[block + 2] << 16) | ((nk_u32_t)second_scales[block + 2] << 24);
+    return scales;
+}
+
+/** Bytes between the rows of a decoded K panel: whole 64-deep steps of F16, padded so the 8 rows an
+ *  @c ldmatrix reads take 8 distinct bank groups. */
+NUMKONG_CONSTEXPR unsigned nk_attention_decoded_stride_nvfp4_ampere_(nk_size_t depth) {
+    return (unsigned)(nk_size_round_up_to_multiple_(depth, 64) * 2 + nk_attention_row_padding_ampere_k);
+}
+
+/** Adds 32-deep chunk @p chunk of an 8-position tile's scores to @p scores, the F16 B registers
+ *  @p keys against the Q pairs @p query_pairs widened to F16. */
+NUMKONG_DEVICE void nk_attention_chunk_mma_nvfp4_ampere_(nk_u32_t const query_pairs[4][4], unsigned chunk,
+                                                         nk_u32_t const keys[4], nk_fui32_t scores[4]) {
+#pragma unroll 2
+    for (unsigned half = 0; half != 2; ++half) {
+        nk_u32_t const fragment[4] = {query_pairs[chunk * 2][half], query_pairs[chunk * 2 + 1][half],
+                                      query_pairs[chunk * 2][half + 2], query_pairs[chunk * 2 + 1][half + 2]};
+        nk_mma_f16_ampere_(scores, fragment, keys[half], keys[half + 2]);
+    }
+}
+
+/** Adds one 64-element depth step of Q · Kᵀ to @p tile_scores over every position group on F16
+ *  MMAs, the codes of this lane's Q fragment @p query widened by table times their block scales,
+ *  exact in F16, as the NVFP4 dots tile does; @p query_scales are the fragment's scales. K comes
+ *  from @p decoded_keys as @c nk_attention_decode_keys_nvfp4_ampere_ widened it, or else is
+ *  widened from the staged codes per fragment. */
+NUMKONG_DEVICE void nk_attention_step_scores_nvfp4_ampere_(
+    nk_attention_frame_ampere_t const *frame, unsigned groups, unsigned depth, unsigned step, nk_u32_t const query[4],
+    nk_u32_t query_scales, nk_byte_t const *decoded_keys,
+    nk_fui32_t tile_scores[2 * nk_attention_position_groups_ampere_k][4]) {
+    unsigned const lane = threadIdx.x & 31;
+    unsigned const key_row = frame->chunk_offset + (lane & 7) + (lane >> 4) * 8;
+    unsigned const key_column = ((lane >> 3) & 1) * 16, scale_row = frame->chunk_offset + (lane >> 2);
+    nk_u32_t query_low, query_high, query_pairs[4][4];
+    nk_ue4m3x4_to_f16x4_ampere_(query_scales, &query_low, &query_high);
+    nk_u32_t const query_pair_scales[4] = {query_low, query_low >> 16, query_high, query_high >> 16};
+#pragma unroll 4
+    for (unsigned index = 0; index != 4; ++index)
+        nk_e2m1x8_scaled_to_f16x8_ampere_(query[index], query_pair_scales[index], query_pairs[index]);
+    if (decoded_keys) {
+        unsigned const decoded_stride = nk_attention_decoded_stride_nvfp4_ampere_(depth);
+#pragma unroll nk_attention_position_groups_ampere_k
+        for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k; ++position_group) {
+            if (position_group >= groups) continue;
+#pragma unroll 4
+            for (unsigned index = 0; index != 4; ++index) {
+                unsigned const tile = index >> 1, chunk = index & 1;
+                nk_u32_t keys[4];
+                nk_load_matrices_x4_ampere_(
+                    nk_shared_address_ampere_(decoded_keys +
+                                              (position_group * 16 + tile * 8 + (lane & 7)) * decoded_stride +
+                                              (step * 2 + chunk) * 64 + (lane >> 3) * 16),
+                    keys);
+                nk_attention_chunk_mma_nvfp4_ampere_(query_pairs, chunk, keys, tile_scores[position_group * 2 + tile]);
+            }
+        }
+        return;
+    }
+#pragma unroll nk_attention_position_groups_ampere_k
+    for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k; ++position_group) {
+        if (position_group >= groups) continue;
+        nk_u32_t keys[4], key_low, key_high;
+        nk_load_matrices_x4_ampere_(
+            nk_shared_address_ampere_(frame->keys_shared + (key_row + position_group * 16) * frame->row_stride +
+                                      step * 32 + key_column),
+            keys);
+        nk_byte_t const *scales = frame->keys_shared + (scale_row + position_group * 16) * frame->row_stride;
+        nk_ue4m3x4_to_f16x4_ampere_(
+            nk_attention_fragment_scales_nvfp4_ampere_(scales, scales + 8 * frame->row_stride, depth, step), &key_low,
+            &key_high);
+        // K registers run tile by tile, the scales chunk by chunk
+        nk_u32_t const key_pair_scales[4] = {key_low, key_high, key_low >> 16, key_high >> 16};
+#pragma unroll 2
+        for (unsigned tile = 0; tile != 2; ++tile)
+#pragma unroll 2
+            for (unsigned chunk = 0; chunk != 2; ++chunk) {
+                nk_u32_t key_pairs[4];
+                nk_e2m1x8_scaled_to_f16x8_ampere_(keys[tile * 2 + chunk], key_pair_scales[tile * 2 + chunk], key_pairs);
+                nk_attention_chunk_mma_nvfp4_ampere_(query_pairs, chunk, key_pairs,
+                                                     tile_scores[position_group * 2 + tile]);
+            }
+    }
+}
+
+/**
+ *  @brief Widens the staged NVFP4 K panel into @p decoded as exact F16, a row per position
+ *      @c nk_attention_decoded_stride_nvfp4_ampere_ bytes apart, zero past the depth.
+ *
+ *  Each 32-deep chunk stores its 16 pairs transposed, depths 8q + 2w and 8q + 2w + 1 as pair 4w +
+ *  q, so one @c ldmatrix.x4 gives the B fragments of both 16-deep MMAs that meet Q widened by
+ *  @c nk_e2m1x8_scaled_to_f16x8_ampere_, whose step h takes pairs h and h + 2 of each register.
+ */
+NUMKONG_DEVICE void nk_attention_decode_keys_nvfp4_ampere_(nk_attention_frame_ampere_t const *frame, unsigned depth,
+                                                           nk_byte_t *decoded) {
+    unsigned const chunks = (unsigned)nk_size_divide_round_up_(depth, 64) * 2, units = frame->panel * chunks;
+    unsigned const decoded_stride = nk_attention_decoded_stride_nvfp4_ampere_(depth), blocks = depth / 16;
+    for (unsigned unit = threadIdx.x; unit < units; unit += nk_attention_threads_k) {
+        // Neighbouring threads take neighbouring positions, so each store phase spans every bank.
+        unsigned const position = unit % frame->panel, chunk = unit / frame->panel;
+        nk_byte_t const *row = frame->keys_shared + position * frame->row_stride;
+        nk_u32_t words[4] = {0, 0, 0, 0}, scales = 0;
+        if (chunk * 2 < blocks) {
+            uint4 const codes = *(uint4 const *)(row + chunk * 16);
+            words[0] = codes.x, words[1] = codes.y, scales = row[depth / 2 + chunk * 2];
+            if (chunk * 2 + 1 < blocks)
+                words[2] = codes.z, words[3] = codes.w, scales |= (nk_u32_t)row[depth / 2 + chunk * 2 + 1] << 8;
+        }
+        nk_u32_t scale_pairs, unused;
+        nk_ue4m3x4_to_f16x4_ampere_(scales, &scale_pairs, &unused);
+        nk_u32_t pairs[4][4];
+#pragma unroll 4
+        for (unsigned quad = 0; quad != 4; ++quad)
+            nk_e2m1x8_scaled_to_f16x8_ampere_(words[quad], quad < 2 ? scale_pairs : scale_pairs >> 16, pairs[quad]);
+        nk_byte_t *destination = decoded + position * decoded_stride + chunk * 64;
+#pragma unroll 4
+        for (unsigned pair = 0; pair != 4; ++pair)
+            *(uint4 *)(destination + pair * 16) = make_uint4(pairs[0][pair], pairs[1][pair], pairs[2][pair],
+                                                             pairs[3][pair]);
+    }
+}
+
+/** Byte offset of 16-byte chunk @p chunk in a decoded V panel in the shared 128-byte swizzle,
+ *  so the 8 rows an @c ldmatrix reads, or a store phase writes, take 8 distinct bank groups. */
+NUMKONG_DEVICE unsigned nk_attention_decoded_offset_ampere_(unsigned chunk) {
+    return nk_swizzled_offset_simt_(chunk >> 3, (chunk & 7) << 4, 128);
+}
+
+/**
+ *  @brief Decodes the staged NVFP4 V panel into @p decoded as exact F16, a depth row of @p panel
+ *      positions in order per 2 · @p panel bytes, its chunks placed by
+ *      @c nk_attention_decoded_offset_ampere_.
+ *
+ *  Each unit of work takes 16 positions and 4 depth rows of one 16-element block, so it converts
+ *  the 16 block scales once for 4 rows. A code byte holds slots 2k and 2k + 1, which
+ *  @c nk_attention_slot_simt_ fills with positions 2t + 8h and 2t + 8h + 1 for k = 2t + h.
+ */
+NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_ampere_(nk_byte_t const *codes, unsigned value_stride,
+                                                             nk_byte_t const *value_scales, unsigned depth,
+                                                             unsigned panel, nk_byte_t *decoded) {
+    unsigned const blocks = depth / 16, position_groups = panel / 16, units = blocks * position_groups * 4;
+    for (unsigned unit = threadIdx.x; unit < units; unit += nk_attention_threads_k) {
+        unsigned const quarter = unit & 3, block = (unit >> 2) % blocks, position_group = (unit >> 2) / blocks;
+        nk_byte_t const *scales = value_scales + position_group * 16 * blocks + block;
+        nk_u32_t scale_pairs[8];
+#pragma unroll 4
+        for (unsigned four = 0; four != 4; ++four)
+            nk_ue4m3x4_to_f16x4_ampere_(scales[four * 4 * blocks] | ((nk_u32_t)scales[(four * 4 + 1) * blocks] << 8) |
+                                            ((nk_u32_t)scales[(four * 4 + 2) * blocks] << 16) |
+                                            ((nk_u32_t)scales[(four * 4 + 3) * blocks] << 24),
+                                        &scale_pairs[four * 2], &scale_pairs[four * 2 + 1]);
+#pragma unroll 4
+        for (unsigned row = 0; row != 4; ++row) {
+            unsigned const element = block * 16 + quarter * 4 + row;
+            uint2 const packed = *(uint2 const *)(codes + element * value_stride + position_group * 8);
+            nk_u32_t low[4], high[4];
+            nk_e2m1x4_to_f16x4_ampere_(packed.x, &low[0], &low[1]);
+            nk_e2m1x4_to_f16x4_ampere_(packed.x >> 16, &low[2], &low[3]);
+            nk_e2m1x4_to_f16x4_ampere_(packed.y, &high[0], &high[1]);
+            nk_e2m1x4_to_f16x4_ampere_(packed.y >> 16, &high[2], &high[3]);
+            uint4 first, second;
+            first.x = nk_f16x2_multiply_ampere_(low[0], scale_pairs[0]);
+            first.y = nk_f16x2_multiply_ampere_(low[2], scale_pairs[1]);
+            first.z = nk_f16x2_multiply_ampere_(high[0], scale_pairs[2]);
+            first.w = nk_f16x2_multiply_ampere_(high[2], scale_pairs[3]);
+            second.x = nk_f16x2_multiply_ampere_(low[1], scale_pairs[4]);
+            second.y = nk_f16x2_multiply_ampere_(low[3], scale_pairs[5]);
+            second.z = nk_f16x2_multiply_ampere_(high[1], scale_pairs[6]);
+            second.w = nk_f16x2_multiply_ampere_(high[3], scale_pairs[7]);
+            unsigned const chunk = element * (panel / 8) + position_group * 2;
+            *(uint4 *)(decoded + nk_attention_decoded_offset_ampere_(chunk)) = first;
+            *(uint4 *)(decoded + nk_attention_decoded_offset_ampere_(chunk + 1)) = second;
+        }
+    }
+}
+
+/** @c nk_attention_fragment_values_nvfp4_blackwellrtx_ with the codes widened by table. */
+NUMKONG_DEVICE void nk_attention_fragment_values_nvfp4_ampere_(nk_byte_t const *codes, unsigned code_stride,
+                                                               nk_byte_t const *scales, unsigned scale_stride,
+                                                               nk_u32_t values[4]) {
+    unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
+    nk_byte_t const *quad_scales = scales + quad * 2 * scale_stride;
+    nk_u32_t low_scales, high_scales;
+    nk_ue4m3x4_to_f16x4_ampere_(quad_scales[0] | ((nk_u32_t)quad_scales[scale_stride] << 8) |
+                                    ((nk_u32_t)quad_scales[8 * scale_stride] << 16) |
+                                    ((nk_u32_t)quad_scales[9 * scale_stride] << 24),
+                                &low_scales, &high_scales);
+#pragma unroll 2
+    for (unsigned tile = 0; tile != 2; ++tile) {
+        nk_u32_t low, high;
+        nk_e2m1x4_to_f16x4_ampere_(*(unsigned short const *)(codes + (tile * 8 + group) * code_stride + quad * 2), &low,
+                                   &high);
+        values[tile * 2] = nk_f16x2_multiply_ampere_(low, low_scales);
+        values[tile * 2 + 1] = nk_f16x2_multiply_ampere_(high, high_scales);
+    }
+}
+
+/** Adds P · V of this warp's position groups to @p output on F16 MMAs, from the V panel that
+ *  @c nk_attention_decode_values_nvfp4_ampere_ or its Blackwell RTX twin decoded. */
+NUMKONG_DEVICE void nk_attention_panel_values_nvfp4_ampere_(nk_attention_frame_ampere_t const *frame, unsigned groups,
+                                                            unsigned depth, unsigned max_tiles,
+                                                            nk_byte_t const *decoded,
+                                                            nk_u32_t const probabilities[4][4],
+                                                            nk_fui32_t output[][4]) {
+    unsigned const lane = threadIdx.x & 31, chunks = frame->panel / 8;
+#pragma unroll nk_attention_tiles_ampere_k / 2
+    for (unsigned pair = 0; pair != nk_attention_tiles_ampere_k / 2; ++pair) {
+        if (pair >= max_tiles / 2 || pair * 16 >= depth) continue;
+        unsigned const row = pair * 16 + (lane & 7) + (lane >> 4) * 8;
+#pragma unroll nk_attention_position_groups_ampere_k
+        for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k; ++position_group) {
+            if (position_group >= groups) continue;
+            unsigned const chunk = row * chunks + frame->chunk_offset / 8 + position_group * 2 + ((lane >> 3) & 1);
+            nk_u32_t values[4];
+            nk_load_matrices_x4_ampere_(nk_shared_address_ampere_(decoded + nk_attention_decoded_offset_ampere_(chunk)),
+                                        values);
+            nk_mma_f16_ampere_(output[pair * 2], probabilities[position_group], values[0], values[1]);
+            nk_mma_f16_ampere_(output[pair * 2 + 1], probabilities[position_group], values[2], values[3]);
+        }
+    }
+}
+
+/** Bytes of a staged NVFP4 V panel of @p panel positions: transposed codes, then their scales. */
+NUMKONG_CONSTEXPR nk_size_t nk_attention_values_bytes_nvfp4_ampere_(nk_size_t depth, nk_size_t panel) {
+    return depth * (panel / 2 + nk_attention_row_padding_ampere_k) + panel * (depth / 16);
+}
+
+/** NVFP4 depth steps of 64 elements that a narrow head keeps in registers. */
+enum { nk_attention_query_steps_nvfp4_ampere_k = nk_attention_narrow_depth_ampere_k / 64 };
+
+/** Scores this warp's rows against the chunk's position groups into @p tile_scores on F16 MMAs,
+ *  taking Q from @p query_registers when @p queries_in_registers and from shared memory otherwise,
+ *  scaled by the tensor scales and the softmax scale as a mantissa product and 3 powers of two. */
+NUMKONG_DEVICE void nk_attention_chunk_scores_nvfp4_ampere_(
+    nk_attention_frame_ampere_t const *frame, unsigned groups, unsigned depth, int queries_in_registers,
+    nk_u32_t const query_registers[nk_attention_query_steps_nvfp4_ampere_k][4],
+    nk_u32_t const query_scale_registers[nk_attention_query_steps_nvfp4_ampere_k], unsigned query_row,
+    nk_byte_t const *query_scales_row, nk_byte_t const *decoded_keys, nk_f32_t score_multiplier,
+    nk_f32_t const score_powers[3], nk_fui32_t tile_scores[2 * nk_attention_position_groups_ampere_k][4]) {
+    unsigned const lane = threadIdx.x & 31, steps = (unsigned)nk_size_divide_round_up_(depth, 64);
+#pragma unroll 2 * nk_attention_position_groups_ampere_k
+    for (unsigned tile = 0; tile != 2 * nk_attention_position_groups_ampere_k; ++tile)
+#pragma unroll 4
+        for (unsigned element = 0; element != 4; ++element) tile_scores[tile][element].u = 0;
+    if (queries_in_registers) {
+#pragma unroll nk_attention_query_steps_nvfp4_ampere_k
+        for (unsigned step = 0; step != nk_attention_query_steps_nvfp4_ampere_k; ++step)
+            if (step < steps)
+                nk_attention_step_scores_nvfp4_ampere_(frame, groups, depth, step, query_registers[step],
+                                                       query_scale_registers[step], decoded_keys, tile_scores);
+    }
+    else {
+        for (unsigned step = 0; step < steps; ++step) {
+            nk_u32_t query[4];
+            nk_load_matrices_x4_ampere_(
+                nk_shared_address_ampere_(frame->queries_shared + query_row * frame->row_stride + step * 32 +
+                                          (lane >> 4) * 16),
+                query);
+            nk_attention_step_scores_nvfp4_ampere_(
+                frame, groups, depth, step, query,
+                nk_attention_fragment_scales_nvfp4_ampere_(query_scales_row, query_scales_row + 8 * frame->row_stride,
+                                                           depth, step),
+                decoded_keys, tile_scores);
+        }
+    }
+#pragma unroll 2 * nk_attention_position_groups_ampere_k
+    for (unsigned tile = 0; tile != 2 * nk_attention_position_groups_ampere_k; ++tile)
+#pragma unroll 4
+        for (unsigned element = 0; element != 4; ++element)
+            tile_scores[tile][element].f = nk_f32_scale_powers_simt_(tile_scores[tile][element].f * score_multiplier,
+                                                                     score_powers);
+}
+
+/** Adds P · V of this warp's 16 positions to @p output on F16 MMAs, decoding the staged NVFP4 V
+ *  panel in registers by table. */
+NUMKONG_DEVICE void nk_attention_warp_values_nvfp4_ampere_(nk_attention_frame_ampere_t const *frame, unsigned depth,
+                                                           unsigned max_tiles, nk_byte_t const *values,
+                                                           unsigned value_stride, nk_byte_t const *value_scales,
+                                                           nk_u32_t const probabilities[4], nk_fui32_t output[][4]) {
+    unsigned const blocks = depth / 16;
+#pragma unroll nk_attention_tiles_ampere_k / 2
+    for (unsigned pair = 0; pair != nk_attention_tiles_ampere_k / 2; ++pair) {
+        if (pair >= max_tiles / 2 || pair >= blocks) continue;
+        nk_u32_t fragment[4];
+        nk_attention_fragment_values_nvfp4_ampere_(values + pair * 16 * value_stride + frame->chunk_offset / 2,
+                                                   value_stride, value_scales + frame->chunk_offset * blocks + pair,
+                                                   blocks, fragment);
+        nk_mma_f16_ampere_(output[pair * 2], probabilities, fragment[0], fragment[1]);
+        nk_mma_f16_ampere_(output[pair * 2 + 1], probabilities, fragment[2], fragment[3]);
+    }
+}
+
+/**
+ *  @brief One NVFP4 work item on one block, on F16 MMAs over codes widened exactly by table: Q and
+ *      K in registers per fragment for the scores, V decoded once per panel for P · V.
+ *  @sa nk_attention_block_bf16_ampere_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_block_nvfp4_ampere_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                     nk_attention_split_t split,
+                                                     nk_attention_arguments_t const *arguments,
+                                                     nk_attention_work_t const *work, nk_byte_t *shared) {
+
+    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
+    unsigned const lane = threadIdx.x & 31;
+    nk_attention_frame_ampere_t const frame = nk_attention_frame_ampere_(
+        width, mask, split, 1, (unsigned)nk_attention_row_bytes_simt_(nk_nvfp4_k, arguments->depth), arguments, work,
+        shared);
+    unsigned const depth = (unsigned)arguments->depth, blocks = depth / 16;
+    unsigned const steps = (unsigned)nk_size_divide_round_up_(depth, 64);
+    unsigned const groups = split == nk_attention_split_positions_k ? 1 : frame.panel / nk_attention_group_ampere_k;
+    unsigned const max_tiles = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 8
+                                                                 : nk_attention_tiles_ampere_k;
+    // V rows hold half a byte per position, and the panel's V scales follow them; the positions
+    // split decodes V in registers from two such panels in turn, the rows split K then V into one
+    // F16 panel that every warp reads.
+    int const positions = split == nk_attention_split_positions_k;
+    unsigned const value_stride = frame.panel / 2 + nk_attention_row_padding_ampere_k;
+    unsigned const values_bytes = (unsigned)nk_attention_values_bytes_nvfp4_ampere_(depth, frame.panel);
+    nk_byte_t const *value_scales_plane = frame.values_plane + depth * (frame.positions_padded / 2);
+    nk_byte_t *decoded = shared + nk_dynamic_shared_bytes_ampere_() -
+                         frame.panel * nk_attention_decoded_stride_nvfp4_ampere_(depth);
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
+    nk_i32_t query_exponent, key_exponent;
+    nk_f32_t const query_mantissa = nk_f32_split_simt_(
+        arguments->query_tensor_scale ? *arguments->query_tensor_scale : 1.0f, &query_exponent);
+    nk_f32_t const score_multiplier = arguments->scale2 * query_mantissa *
+                                      nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
+    nk_f32_t score_powers[3];
+    nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
+    // Retires the previous item's reads of every buffer this item refills.
+    __syncthreads();
+
+    if (frame.panel_first < frame.panel_end)
+        nk_attention_stage_rows_ampere_(frame.keys_shared, frame.keys_plane, (nk_size_t)frame.panel_first * frame.panel,
+                                        frame.panel, frame.row_bytes);
+    nk_commit_async_ampere_();
+
+    nk_attention_stage_queries_nvfp4_ampere_(arguments, work, frame.queries_shared, frame.block_rows, frame.row_stride,
+                                             frame.row_bytes);
+    __syncthreads();
+
+    nk_u32_t query_registers[nk_attention_query_steps_nvfp4_ampere_k][4];
+    nk_u32_t query_scale_registers[nk_attention_query_steps_nvfp4_ampere_k];
+    unsigned const query_row = frame.warp_row_base + (lane & 7) + ((lane >> 3) & 1) * 8;
+    nk_byte_t const *query_scales_row = frame.queries_shared + (frame.warp_row_base + (lane >> 2)) * frame.row_stride;
+    int const queries_in_registers = width == nk_attention_width_128_k;
+    if (queries_in_registers) {
+#pragma unroll nk_attention_query_steps_nvfp4_ampere_k
+        for (unsigned step = 0; step != nk_attention_query_steps_nvfp4_ampere_k; ++step)
+            if (step < steps) {
+                nk_load_matrices_x4_ampere_(
+                    nk_shared_address_ampere_(frame.queries_shared + query_row * frame.row_stride + step * 32 +
+                                              (lane >> 4) * 16),
+                    query_registers[step]);
+                query_scale_registers[step] = nk_attention_fragment_scales_nvfp4_ampere_(
+                    query_scales_row, query_scales_row + 8 * frame.row_stride, depth, step);
+            }
+    }
+    // Every warp holds its Q, so V may refill the buffer a narrow head stages Q in.
+    __syncthreads();
+    if (frame.panel_first < frame.panel_end) {
+        nk_size_t const panel_position = (nk_size_t)frame.panel_first * frame.panel;
+        nk_attention_stage_columns_ampere_(frame.values_shared, frame.values_plane, frame.positions_padded / 2,
+                                           panel_position / 2, frame.panel / 2, depth);
+        nk_attention_stage_rows_ampere_(frame.values_shared + depth * value_stride,
+                                        value_scales_plane + panel_position * blocks, 0, 1, frame.panel * blocks);
+    }
+    nk_commit_async_ampere_();
+
+    nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
+    nk_fui32_t output[nk_attention_tiles_ampere_k][4];
+#pragma unroll nk_attention_tiles_ampere_k
+    for (unsigned tile = 0; tile != nk_attention_tiles_ampere_k; ++tile) {
+        if (tile >= max_tiles) continue;
+#pragma unroll 4
+        for (unsigned element = 0; element != 4; ++element) output[tile][element].u = 0;
+    }
+
+    for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
+        nk_byte_t *values = frame.values_shared +
+                            (positions && ((panel_index - frame.panel_first) & 1) ? values_bytes : 0);
+        nk_byte_t *value_scales = values + depth * value_stride;
+        nk_wait_async_ampere_(0);
+        // K and V have landed, and every warp is done with the panel buffers this refills.
+        __syncthreads();
+        nk_size_t const panel_position = (nk_size_t)panel_index * frame.panel;
+        nk_size_t const next_position = panel_position + frame.panel;
+        if (!positions) {
+            nk_attention_decode_keys_nvfp4_ampere_(&frame, depth, decoded);
+            // Every warp sees the widened K, and none reads the K codes this refills.
+            __syncthreads();
+            if (panel_index + 1 < frame.panel_end)
+                nk_attention_stage_rows_ampere_(frame.keys_shared, frame.keys_plane, next_position, frame.panel,
+                                                frame.row_bytes);
+            nk_commit_async_ampere_();
+        }
+        else if (panel_index + 1 < frame.panel_end) {
+            nk_byte_t *next_values = values == frame.values_shared ? values + values_bytes : frame.values_shared;
+            nk_attention_stage_columns_ampere_(next_values, frame.values_plane, frame.positions_padded / 2,
+                                               next_position / 2, frame.panel / 2, depth);
+            nk_attention_stage_rows_ampere_(next_values + depth * value_stride,
+                                            value_scales_plane + next_position * blocks, 0, 1, frame.panel * blocks);
+            nk_commit_async_ampere_();
+        }
+
+        unsigned const chunk_begin = (unsigned)panel_position + frame.chunk_offset;
+        nk_diagonal_band_coverage_t const coverage = nk_attention_tile_coverage_simt_(
+            frame.band, frame.warp_first, frame.warp_rows, chunk_begin, groups * nk_attention_group_ampere_k,
+            frame.length);
+        int const active = coverage != nk_diagonal_band_outside_k;
+        nk_u32_t probabilities[4][4];
+        if (active) {
+            nk_fui32_t tile_scores[2 * nk_attention_position_groups_ampere_k][4];
+            nk_attention_chunk_scores_nvfp4_ampere_(
+                &frame, groups, depth, queries_in_registers, query_registers, query_scale_registers, query_row,
+                query_scales_row, positions ? NUMKONG_NULL : decoded, score_multiplier, score_powers, tile_scores);
+            nk_f32_t correction[2] = {1.0f, 1.0f};
+            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, 1.0f, coverage,
+                                         chunk_begin, row_max, row_sum, correction);
+            nk_attention_pack_weights_f16_ampere_(tile_scores, groups, row_sum, probabilities);
+            nk_attention_rescale_ampere_(output, max_tiles, frame.depth_tiles, correction);
+        }
+
+        // Every warp is done with the widened K, or with the K codes this refills.
+        __syncthreads();
+        if (!positions) {
+            nk_attention_decode_values_nvfp4_ampere_(values, value_stride, value_scales, depth, frame.panel, decoded);
+            // Every warp sees the widened V, and none reads the V codes this refills.
+            __syncthreads();
+            if (panel_index + 1 < frame.panel_end) {
+                nk_attention_stage_columns_ampere_(values, frame.values_plane, frame.positions_padded / 2,
+                                                   next_position / 2, frame.panel / 2, depth);
+                nk_attention_stage_rows_ampere_(value_scales, value_scales_plane + next_position * blocks, 0, 1,
+                                                frame.panel * blocks);
+            }
+        }
+        else if (panel_index + 1 < frame.panel_end)
+            nk_attention_stage_rows_ampere_(frame.keys_shared, frame.keys_plane, next_position, frame.panel,
+                                            frame.row_bytes);
+        nk_commit_async_ampere_();
+        if (!active) continue;
+        if (positions)
+            nk_attention_warp_values_nvfp4_ampere_(&frame, depth, max_tiles, values, value_stride, value_scales,
+                                                   probabilities[0], output);
+        else nk_attention_panel_values_nvfp4_ampere_(&frame, groups, depth, max_tiles, decoded, probabilities, output);
+    }
+
+    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                nk_attention_weight_unit_f16_ampere_(), header->value_tensor_scale, shared, arguments,
+                                work);
+}
+
 /** Dynamic shared memory of a launch, the panel buffers of every work item a block walks. */
 NUMKONG_DEVICE unsigned char *nk_attention_dynamic_shared_ampere_(void) {
     extern __shared__ __align__(128) unsigned char nk_attention_shared_ampere_[];
@@ -1355,6 +1901,31 @@ NUMKONG_DEVICE void nk_attention_tile_i8_ampere_(nk_attention_width_t width, nk_
     }
 }
 
+/**
+ *  @brief Every NVFP4 work item of a launch, walked with a stride of the grid, each on the split
+ *      the row count of its block calls for.
+ *  @sa nk_attention_block_nvfp4_ampere_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_tile_nvfp4_ampere_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                    nk_attention_arguments_t const *arguments) {
+    __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
+    __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
+    nk_attention_schedule_t schedule;
+    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    nk_attention_work_t work;
+    for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
+         item += gridDim.x) {
+        // The whole block's rows pick the split, so a window that cuts the block splits it alike.
+        nk_size_t const block_first = work.row_first / nk_attention_block_rows_k * nk_attention_block_rows_k;
+        if (work.query_count * work.heads_selected - block_first <= nk_attention_warp_rows_ampere_k)
+            nk_attention_block_nvfp4_ampere_(width, mask, nk_attention_split_positions_k, arguments, &work,
+                                             nk_attention_dynamic_shared_ampere_());
+        else
+            nk_attention_block_nvfp4_ampere_(width, mask, nk_attention_split_rows_k, arguments, &work,
+                                             nk_attention_dynamic_shared_ampere_());
+    }
+}
+
 #pragma endregion Tile
 
 #pragma region Backward
@@ -1367,14 +1938,6 @@ enum {
     nk_attention_backward_slice_ampere_k = 128,
     nk_attention_backward_tiles_ampere_k = nk_attention_backward_slice_ampere_k / 8,
 };
-
-/** Bytes of dynamic shared memory the launch gave this block, which tells the backward kernels
- *  whether their launcher picked the tensor-core path. */
-NUMKONG_DEVICE nk_u32_t nk_dynamic_shared_bytes_ampere_(void) {
-    nk_u32_t bytes;
-    asm("mov.u32 %0, %%dynamic_smem_size;" : "=r"(bytes));
-    return bytes;
-}
 
 /** Per-row state of the folded rows a backward block holds, at most 128. */
 typedef struct {
@@ -1833,6 +2396,11 @@ NUMKONG_DEVICE void nk_attention_backward_queries_ampere_(nk_attention_backward_
 
 #pragma region Launch
 
+/** Bytes a position split's warps merge their outputs through, a narrow head's tiles at once. */
+NUMKONG_INLINE nk_size_t nk_attention_merge_bytes_ampere_(void) {
+    return 3 * nk_attention_merge_tiles_ampere_k * 4 * 32 * sizeof(nk_f32_t) + 3 * 2 * 2 * 32 * sizeof(nk_f32_t);
+}
+
 /** Places the panel buffers of a width in dynamic shared memory, returning the bytes
  *  a block needs. */
 NUMKONG_INLINE nk_size_t nk_attention_shared_layout_ampere_(nk_size_t element_bytes, nk_size_t row_bytes, int native,
@@ -1850,7 +2418,7 @@ NUMKONG_INLINE nk_size_t nk_attention_shared_layout_ampere_(nk_size_t element_by
                                                                        nk_attention_row_padding_ampere_k);
     nk_size_t const queries_block = nk_attention_block_rows_k * row_stride;
     nk_size_t const queries_warp = nk_attention_warp_rows_ampere_k * row_stride;
-    nk_size_t const combine = 3 * (depth_padded / 8) * 4 * 32 * sizeof(nk_f32_t) + 3 * 2 * 2 * 32 * sizeof(nk_f32_t);
+    nk_size_t const combine = nk_attention_merge_bytes_ampere_();
     nk_size_t pipeline;
     arguments->key_offset[nk_attention_split_rows_k] = arguments->key_offset[nk_attention_split_positions_k] = 0;
     if (width == nk_attention_width_128_k && native) {
@@ -1980,6 +2548,68 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_i8_ampere_(
         query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
 }
 
+/** Places the NVFP4 buffers of a width in dynamic shared memory, returning the bytes a block needs:
+ *  K, V and Q panels sized to NVFP4 rows, the rows split's decoded V panel at the end of the
+ *  block's memory past its own buffers, and the positions split's two V panels. */
+NUMKONG_INLINE nk_size_t nk_attention_shared_layout_nvfp4_ampere_(nk_attention_width_t width, nk_size_t depth,
+                                                                  nk_attention_arguments_t *arguments) {
+    nk_size_t const row_stride = nk_attention_row_bytes_simt_(nk_nvfp4_k, depth) + nk_attention_row_padding_ampere_k;
+    nk_size_t const rows_panel = width == nk_attention_width_128_k ? (nk_size_t)nk_attention_panel_k
+                                                                   : nk_attention_wide_panel_ampere_k;
+    nk_size_t const rows_keys = rows_panel * row_stride, rows_queries = nk_attention_block_rows_k * row_stride;
+    nk_size_t const rows_values = nk_attention_values_bytes_nvfp4_ampere_(depth, rows_panel);
+    nk_size_t const positions_keys = nk_attention_panel_k * row_stride;
+    nk_size_t const positions_queries = nk_attention_warp_rows_ampere_k * row_stride;
+    nk_size_t const positions_values = nk_attention_values_bytes_nvfp4_ampere_(depth, nk_attention_panel_k);
+    // A narrow head's rows split stages Q in the V buffer, read into registers before V lands.
+    int const queries_in_values = width == nk_attention_width_128_k;
+    arguments->key_offset[nk_attention_split_rows_k] = arguments->key_offset[nk_attention_split_positions_k] = 0;
+    arguments->value_offset[nk_attention_split_rows_k] = (nk_u32_t)rows_keys;
+    arguments->query_offset[nk_attention_split_rows_k] = (nk_u32_t)(queries_in_values ? rows_keys
+                                                                                      : rows_keys + rows_values);
+    arguments->query_offset[nk_attention_split_positions_k] = (nk_u32_t)positions_keys;
+    arguments->value_offset[nk_attention_split_positions_k] = (nk_u32_t)(positions_keys + positions_queries);
+    nk_size_t const rows_end = queries_in_values ? rows_keys + (rows_values > rows_queries ? rows_values : rows_queries)
+                                                 : rows_keys + rows_values + rows_queries;
+    nk_size_t const rows_bytes = rows_end + rows_panel * nk_attention_decoded_stride_nvfp4_ampere_(depth);
+    nk_size_t const positions_bytes = positions_keys + positions_queries + 2 * positions_values;
+    nk_size_t const merge_bytes = nk_attention_merge_bytes_ampere_();
+    nk_size_t const pipeline = rows_bytes > positions_bytes ? rows_bytes : positions_bytes;
+    return pipeline > merge_bytes ? pipeline : merge_bytes;
+}
+
+/** The launch for NVFP4 on the Ampere layout, with the query scales the kernels read. */
+NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_ampere_(
+    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, nk_cross_operand_t const *queries,
+    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
+    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
+    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
+    nk_size_t tasks_end, nk_stream_t stream) {
+    if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
+    if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
+    if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
+    nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
+        queries->elements, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
+        query_token_count, query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin,
+        tasks_end);
+    arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
+    arguments.query_tensor_scale = queries->tensor_scale;
+    if (depth > nk_attention_wide_depth_ampere_k)
+        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+                                        stream);
+    nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
+                                                                                   : nk_attention_width_256_k;
+    nk_attention_arguments_t deepest;
+    nk_size_t const shared_bytes = nk_attention_shared_layout_nvfp4_ampere_(width, depth, &arguments);
+    nk_size_t const shared_ceiling = nk_attention_shared_layout_nvfp4_ampere_(
+        width,
+        width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k : nk_attention_wide_depth_ampere_k,
+        &deepest);
+    return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
+                                    nk_attention_threads_k, shared_bytes, shared_ceiling, NUMKONG_SIZE_MAX, &arguments,
+                                    stream);
+}
+
 /** Launches the BF16 backward kernels of Ampere and later with as many blocks as stay resident,
  *  or, with no shared memory, a block per task of the @c cuda loops for heads too deep for the
  *  tensor cores or for the device's shared memory. */
@@ -2056,7 +2686,11 @@ nk_define_attention_append_cuda_(e4m3, ampere, e4m3)
 nk_define_attention_packed_simt_(e4m3, ampere, cuda)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_baseline_cuda_(nvfp4, ampere, nvfp4)
+nk_define_attention_pack_size_simt_(nvfp4, ampere)
+nk_define_attention_packed_shape_cuda_(nvfp4, ampere)
+nk_define_attention_pack_cuda_(nvfp4, ampere, nvfp4)
+nk_define_attention_append_cuda_(nvfp4, ampere, nvfp4)
+nk_define_attention_packed_scaled_simt_(nvfp4, ampere, cuda, nk_attention_launch_nvfp4_ampere_)
 #endif
 
 #if NUMKONG_DTYPE_I8

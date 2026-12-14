@@ -76,6 +76,8 @@ Each benchmark prints one line: its name, calls per second, and its counters.
 | `NUMWARS_DIMS_HEIGHT`          | `--dims-height`          |  `1024` | GEMM M dimension, dataset size in kNN                             |
 | `NUMWARS_DIMS_WIDTH`           | `--dims-width`           |   `128` | GEMM N dimension, query count in kNN                              |
 | `NUMWARS_DIMS_DEPTH`           | `--dims-depth`           |  `1536` | GEMM K dimension, vector dimension in kNN                         |
+| `NUMWARS_HEADS_QUERY`          | `--heads-query`          |    `32` | Query heads for attention benchmarks                              |
+| `NUMWARS_HEADS_SHARED`         | `--heads-shared`         |     `8` | Key-value heads the query heads share, a divisor of the above     |
 | `NUMKONG_CURVED_DIMS`          | `--curved-dims`          |    `64` | Vector dimension for curved / bilinear form benchmarks            |
 | `NUMKONG_SHAPE_POINTS`         | `--shape-points`         |    `32` | Points per cloud for shape benchmarks                             |
 | `NUMKONG_SPARSE_FIRST_LENGTH`  | `--sparse-first-length`  |  `1024` | First set size for sparse benchmarks                              |

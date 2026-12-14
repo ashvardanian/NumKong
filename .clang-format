@@ -189,7 +189,7 @@ StatementMacros:
   - nk_define_attention_baseline_cuda_
   - nk_define_attention_baseline_rocm_
   - nk_define_attention_packed_simt_
-  - nk_define_attention_packed_blackwellrtx_
+  - nk_define_attention_packed_scaled_simt_
   - nk_define_attention_pack_blackwell_
   - nk_define_attention_append_blackwell_
   - nk_define_attention_tma_blackwell_

@@ -12,22 +12,23 @@
  *  @verbatim
  *  Variable                      Flag                    Default  Meaning
  *  NUMWARS_DEVICES               --devices               auto     Comma-separated backend:ordinal, like cuda:0,rocm:1
- *  NUMWARS_FILTER                --filter                none     Regex over benchmark names, or a substring if not a
- * regex NUMWARS_SEED                  --seed                  42       Seed for random inputs, any unsigned 64-bit
- * value, or random NUMWARS_WARMUP                --warmup                1s       Untimed run per benchmark, like
- * 200ms, 1s or 2m NUMWARS_TIME_LIMIT            --time-limit            10s      Timed run per benchmark, like 200ms,
- * 10s or 2m NUMWARS_BATCH_PER_CORE        --batch-per-core        2048     Elements, pairs or points per call of
- * streaming kernels NUMWARS_DIMS                  --dims                  1536     Vector dimension for dot and spatial
- * benchmarks NUMWARS_DIMS_HEIGHT           --dims-height           1024     GEMM M dimension, like the dataset size for
- * kNN NUMWARS_DIMS_WIDTH            --dims-width            128      GEMM N dimension, like the query count for kNN
+ *  NUMWARS_FILTER                --filter                none     Regex over benchmark names, or a substring if invalid
+ *  NUMWARS_SEED                  --seed                  42       Unsigned 64-bit seed for random inputs, or random
+ *  NUMWARS_WARMUP                --warmup                1s       Untimed run per benchmark, like 200ms, 1s or 2m
+ *  NUMWARS_TIME_LIMIT            --time-limit            10s      Timed run per benchmark, like 200ms, 10s or 2m
+ *  NUMWARS_BATCH_PER_CORE        --batch-per-core        2048     Elements, pairs or points per streaming kernel call
+ *  NUMWARS_DIMS                  --dims                  1536     Vector dimension for dot and spatial benchmarks
+ *  NUMWARS_DIMS_HEIGHT           --dims-height           1024     GEMM M dimension, like the dataset size for kNN
+ *  NUMWARS_DIMS_WIDTH            --dims-width            128      GEMM N dimension, like the query count for kNN
  *  NUMWARS_DIMS_DEPTH            --dims-depth            1536     GEMM K dimension, like the vector dimension for kNN
+ *  NUMWARS_HEADS_QUERY           --heads-query           32       Query heads of attention benchmarks
+ *  NUMWARS_HEADS_SHARED          --heads-shared          8        Key-value heads the query heads share
  *  NUMKONG_CURVED_DIMS           --curved-dims           64       Vector dimension for curved benchmarks
  *  NUMKONG_SHAPE_POINTS          --shape-points          32       Points per cloud for shape benchmarks
  *  NUMKONG_SPARSE_FIRST_LENGTH   --sparse-first-length   1024     Elements in the first sparse set
  *  NUMKONG_SPARSE_SECOND_LENGTH  --sparse-second-length  8192     Elements in the second sparse set
- *  NUMKONG_SPARSE_INTERSECTION   --sparse-intersection   0.5      Share of the smaller sparse set both sets hold, in
- * (0, 1] NUMKONG_MAX_COORD_ANGLE       --max-coord-angle       180      Max geospatial angular separation in degrees,
- * in [0, 180]
+ *  NUMKONG_SPARSE_INTERSECTION   --sparse-intersection   0.5      Share of the smaller set both sets hold, in (0, 1]
+ *  NUMKONG_MAX_COORD_ANGLE       --max-coord-angle       180      Max angular separation in degrees, in [0, 180]
  *  @endverbatim
  */
 
@@ -522,6 +523,12 @@ struct bench_settings_t : common_settings_t {
     /** GEMM K dimension. */
     std::size_t matrix_depth = 1536;
 
+    /** Query heads of the attention benchmarks. */
+    std::size_t heads_query = 32;
+
+    /** Key-value heads the query heads share, a divisor of @c heads_query . */
+    std::size_t heads_shared = 8;
+
     /** Curved metric dimensions, quadratic in cost. */
     std::size_t curved_dimensions = 64;
 
@@ -575,6 +582,12 @@ inline bench_settings_t read_bench_settings(int argc, char **argv) noexcept {
                                                 settings.matrix_height);
     settings.matrix_width = read_count_setting(argc, argv, "NUMWARS_DIMS_WIDTH", "--dims-width", settings.matrix_width);
     settings.matrix_depth = read_count_setting(argc, argv, "NUMWARS_DIMS_DEPTH", "--dims-depth", settings.matrix_depth);
+    settings.heads_query = read_count_setting(argc, argv, "NUMWARS_HEADS_QUERY", "--heads-query", settings.heads_query);
+    settings.heads_shared = read_count_setting(argc, argv, "NUMWARS_HEADS_SHARED", "--heads-shared",
+                                               settings.heads_shared);
+    if (!settings.heads_shared || settings.heads_query % settings.heads_shared)
+        exit_unparsed("NUMWARS_HEADS_SHARED", std::to_string(settings.heads_shared).c_str(),
+                      "a divisor of NUMWARS_HEADS_QUERY");
     double const counts = static_cast<double>((std::numeric_limits<std::size_t>::max)());
     settings.curved_dimensions = read_library_setting(argc, argv, "NUMKONG_CURVED_DIMS", "--curved-dims",
                                                       settings.curved_dimensions, 1, counts, "a positive count");
@@ -612,6 +625,8 @@ inline void print(bench_settings_t const &settings) {
     fmt::println("- Dims height: {}", settings.matrix_height);
     fmt::println("- Dims width: {}", settings.matrix_width);
     fmt::println("- Dims depth: {}", settings.matrix_depth);
+    fmt::println("- Heads query: {}", settings.heads_query);
+    fmt::println("- Heads shared: {}", settings.heads_shared);
     fmt::println("- Curved dims: {}", settings.curved_dimensions);
     fmt::println("- Shape points: {}", settings.shape_points);
     fmt::println("- Sparse first length: {}", settings.sparse_first_count);

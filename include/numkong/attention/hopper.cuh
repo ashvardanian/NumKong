@@ -160,6 +160,12 @@ NUMKONG_DEVICE void nk_attention_values_u8i8_hopper_(nk_fui32_t output[32], nk_u
 
 #pragma region Tile
 
+/** Offset of byte @p byte of row @p row in the 64-byte swizzled blocks of 64 rows wgmma reads. */
+NUMKONG_DEVICE unsigned nk_attention_swizzled_offset_hopper_(unsigned row, unsigned byte) {
+    return nk_swizzled_panel_offset_simt_(row, byte, nk_attention_swizzle_bytes_hopper_k,
+                                          nk_attention_block_bytes_hopper_k);
+}
+
 /** Issues 64 rows of a position-major plane from @p first_position into 64-byte swizzled blocks,
  *  depth bytes 64 · b to 64 · b + 63 of every row in block @c b. */
 NUMKONG_DEVICE void nk_attention_stage_rows_hopper_(unsigned char *shared, unsigned char const *plane,
@@ -747,6 +753,236 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
                                 arguments, work);
 }
 
+/** Eight E2M1 codes, the lowest in the low nibble, times the UE4M3 scale @p scale as four BF16
+ *  pairs: exact, as BF16 holds every product. */
+NUMKONG_DEVICE uint4 nk_e2m1x8_scaled_to_bf16x8_hopper_(nk_u32_t codes, unsigned scale) {
+    uint4 pairs;
+    nk_e2m1x8_scaled_to_bf16x8_ampere_(codes, nk_f32_to_bf16_bits_ampere_(nk_attention_scale_ue4m3_simt_(scale)),
+                                       (nk_u32_t *)&pairs);
+    return pairs;
+}
+
+/** Widens the work item's NVFP4 Q rows into BF16 rows of 64-byte swizzled blocks, zero past the
+ *  depth and the rows. */
+NUMKONG_DEVICE void nk_attention_stage_queries_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
+                                                             nk_attention_arguments_t const *arguments,
+                                                             nk_attention_work_t const *work) {
+    unsigned const depth = (unsigned)arguments->depth, chunks_per_row = frame->depth_padded / 8;
+    for (unsigned chunk = threadIdx.x; chunk < nk_attention_block_rows_k * chunks_per_row;
+         chunk += nk_attention_threads_k) {
+        unsigned const local = chunk / chunks_per_row, column = chunk - local * chunks_per_row;
+        uint4 pairs = {0, 0, 0, 0};
+        if (local < work->row_count && column * 8 < depth) {
+            nk_size_t const row = work->row_first + local;
+            nk_size_t const token = work->query_first + row / work->heads_selected;
+            nk_size_t const head = work->head_first + row % work->heads_selected;
+            // Rows need not be 4-byte aligned, so the codes are read byte by byte.
+            nk_byte_t const *codes = arguments->queries + token * arguments->query_stride + head * depth / 2 +
+                                     column * 4;
+            nk_u32_t const word = codes[0] | (codes[1] << 8) | (codes[2] << 16) | ((nk_u32_t)codes[3] << 24);
+            pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(
+                word, arguments->query_scales[token * arguments->query_scales_stride + head * depth / 16 + column / 2]);
+        }
+        *(uint4 *)(frame->queries_shared + nk_attention_swizzled_offset_hopper_(local, column << 4)) = pairs;
+    }
+}
+
+/** Widens 64 staged NVFP4 K rows, @p row_stride apart, into BF16 rows of 64-byte swizzled blocks,
+ *  zero past the depth. */
+NUMKONG_DEVICE void nk_attention_widen_keys_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
+                                                          nk_byte_t const *staged, unsigned row_stride,
+                                                          unsigned depth) {
+    unsigned const chunks_per_row = frame->depth_padded / 8;
+    for (unsigned chunk = threadIdx.x; chunk < nk_attention_panel_k * chunks_per_row; chunk += nk_attention_threads_k) {
+        unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
+        nk_byte_t const *codes = staged + row * row_stride;
+        uint4 pairs = {0, 0, 0, 0};
+        if (column * 8 < depth)
+            pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(*(nk_u32_t const *)(codes + column * 4),
+                                                       codes[depth / 2 + column / 2]);
+        *(uint4 *)(frame->keys_shared + nk_attention_swizzled_offset_hopper_(row, column << 4)) = pairs;
+    }
+}
+
+/** Widens a staged NVFP4 V panel, depth rows of 64 slots @p value_stride apart then a row of block
+ *  scales per position, into position-major BF16 rows of 64-byte swizzled blocks, with zeros past
+ *  the depth of each row. */
+NUMKONG_DEVICE void nk_attention_widen_values_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
+                                                            nk_byte_t const *staged, unsigned value_stride,
+                                                            unsigned depth) {
+    nk_byte_t const *scales = staged + depth * value_stride;
+    unsigned const chunks_per_row = frame->depth_padded / 8;
+    for (unsigned chunk = threadIdx.x; chunk < nk_attention_panel_k * chunks_per_row; chunk += nk_attention_threads_k) {
+        unsigned const position = chunk / chunks_per_row, column = chunk - position * chunks_per_row;
+        unsigned const slot = (unsigned)nk_attention_slot_simt_(position), shift = (slot & 1) * 4;
+        uint4 pairs = {0, 0, 0, 0};
+        if (column * 8 < depth) {
+            nk_byte_t const *codes = staged + column * 8 * value_stride + (slot >> 1);
+            nk_u32_t word = 0;
+#pragma unroll 8
+            for (unsigned element = 0; element != 8; ++element)
+                word |= ((nk_u32_t)(codes[element * value_stride] >> shift) & 0xFu) << (element * 4);
+            pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(word, scales[position * (depth / 16) + column / 2]);
+        }
+        *(uint4 *)(frame->values_shared + nk_attention_swizzled_offset_hopper_(position, column << 4)) = pairs;
+    }
+}
+
+/**
+ *  @brief One NVFP4 work item on one warpgroup, on BF16 MMAs over Q, K and V widened exactly into
+ *      shared memory from the codes staged past them.
+ *  @sa nk_attention_block_bf16_hopper_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_block_nvfp4_hopper_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                     nk_attention_arguments_t const *arguments,
+                                                     nk_attention_work_t const *work, nk_byte_t *shared) {
+
+    nk_f32_t const negative_infinity = nk_attention_negative_infinity_simt_();
+    nk_attention_frame_hopper_t frame = nk_attention_frame_hopper_(mask, 2, arguments, work, shared);
+    unsigned const depth = (unsigned)arguments->depth, blocks = depth / 16;
+    unsigned const row_bytes = (unsigned)nk_attention_row_bytes_simt_(nk_nvfp4_k, depth);
+    nk_size_t plane_bytes;
+    frame.keys_plane = nk_attention_keys_plane_simt_(arguments, work, row_bytes, &frame.length, &plane_bytes);
+    frame.values_plane = frame.keys_plane + arguments->key_value_head_count * plane_bytes;
+    unsigned const max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
+                                                                  : nk_attention_blocks_hopper_k;
+    unsigned const key_stride = row_bytes + nk_attention_row_padding_ampere_k;
+    unsigned const value_stride = nk_attention_panel_k / 2 + nk_attention_row_padding_ampere_k;
+    nk_byte_t *staged_keys = frame.values_shared + frame.depth_blocks * 2 * nk_attention_block_bytes_hopper_k;
+    nk_byte_t *staged_values = staged_keys + nk_attention_panel_k * key_stride;
+    nk_byte_t const *value_scales_plane = frame.values_plane + depth * (frame.positions_padded / 2);
+    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
+    nk_i32_t query_exponent, key_exponent;
+    nk_f32_t const query_mantissa = nk_f32_split_simt_(
+        arguments->query_tensor_scale ? *arguments->query_tensor_scale : 1.0f, &query_exponent);
+    nk_f32_t const score_multiplier = arguments->scale2 * query_mantissa *
+                                      nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
+    nk_f32_t score_powers[3];
+    nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
+    // Retires the previous item's reads of every buffer this item refills.
+    __syncthreads();
+
+    if (frame.panel_first < frame.panel_end)
+        nk_attention_stage_rows_ampere_(staged_keys, frame.keys_plane,
+                                        (nk_size_t)frame.panel_first * nk_attention_panel_k, nk_attention_panel_k,
+                                        row_bytes);
+    nk_commit_async_ampere_();
+
+    nk_attention_stage_queries_nvfp4_hopper_(&frame, arguments, work);
+
+    nk_f32_t row_max[2] = {negative_infinity, negative_infinity}, row_sum[2] = {0, 0};
+    nk_fui32_t output[nk_attention_blocks_hopper_k * 32];
+#pragma unroll nk_attention_blocks_hopper_k * 32
+    for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+        if (index >= max_blocks * 32) continue;
+        output[index].u = 0;
+    }
+
+    for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
+        nk_wait_async_ampere_(0);
+        // K codes have landed, and every warp is done with the V codes this refills and with K.
+        __syncthreads();
+        nk_size_t const panel_position = (nk_size_t)panel_index * nk_attention_panel_k;
+        nk_attention_stage_columns_ampere_(staged_values, frame.values_plane, frame.positions_padded / 2,
+                                           panel_position / 2, nk_attention_panel_k / 2, depth);
+        nk_attention_stage_rows_ampere_(staged_values + depth * value_stride,
+                                        value_scales_plane + panel_position * blocks, 0, 1,
+                                        nk_attention_panel_k * blocks);
+        nk_commit_async_ampere_();
+        nk_attention_widen_keys_nvfp4_hopper_(&frame, staged_keys, key_stride, depth);
+        nk_fence_proxy_async_hopper_();
+        // Every warp's widened K, and Q on the first panel, is visible to the MMAs.
+        __syncthreads();
+
+        nk_fui32_t tile_scores[32];
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index) tile_scores[index].u = 0;
+        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_f32_k);
+        nk_wgmma_fence_hopper_();
+#pragma unroll nk_attention_blocks_hopper_k * 4
+        for (unsigned step = 0; step != nk_attention_blocks_hopper_k * 4; ++step) {
+            if (step >= max_blocks * 4 || step >= frame.depth_steps) continue;
+            nk_u32_t const offset = (step >> 1) * nk_attention_block_bytes_hopper_k + (step & 1) * 32;
+            nk_attention_scores_bf16_hopper_(
+                tile_scores,
+                nk_smem_descriptor_hopper_(frame.queries_address + offset, nk_smem_swizzle_64_hopper_k, 16, 512),
+                nk_smem_descriptor_hopper_(frame.keys_address + offset, nk_smem_swizzle_64_hopper_k, 16, 512),
+                step != 0);
+        }
+        nk_wgmma_commit_hopper_();
+        nk_wgmma_wait_hopper_();
+        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_f32_k);
+#pragma unroll 32
+        for (unsigned index = 0; index != 32; ++index)
+            tile_scores[index].f = nk_f32_scale_powers_simt_(tile_scores[index].f * score_multiplier, score_powers);
+
+        nk_f32_t correction[2];
+        nk_attention_softmax_hopper_(nk_cross_epilogue_f32_k, tile_scores, &frame, work, 1.0f, panel_position, row_max,
+                                     row_sum, correction);
+        nk_u32_t probabilities[4][4];
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
+#pragma unroll 2
+            for (unsigned half = 0; half != 2; ++half) {
+                nk_f32_t const four[4] = {tile_scores[position_group * 8 + half * 2].f,
+                                          tile_scores[position_group * 8 + half * 2 + 1].f,
+                                          tile_scores[position_group * 8 + 4 + half * 2].f,
+                                          tile_scores[position_group * 8 + 4 + half * 2 + 1].f};
+                nk_u32_t packed[2];
+                nk_attention_weights_bf16_ampere_(four, packed, &row_sum[half]);
+                probabilities[position_group][half] = packed[0];
+                probabilities[position_group][half + 2] = packed[1];
+            }
+#pragma unroll nk_attention_blocks_hopper_k * 32
+        for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+            if (index >= max_blocks * 32) continue;
+            output[index].f *= correction[(index >> 1) & 1];
+        }
+
+        nk_wait_async_ampere_(0);
+        // V codes have landed, and every warp is done with the K codes this refills and with V.
+        __syncthreads();
+        if (panel_index + 1 < frame.panel_end)
+            nk_attention_stage_rows_ampere_(staged_keys, frame.keys_plane, panel_position + nk_attention_panel_k,
+                                            nk_attention_panel_k, row_bytes);
+        nk_commit_async_ampere_();
+        nk_attention_widen_values_nvfp4_hopper_(&frame, staged_values, value_stride, depth);
+        nk_fence_proxy_async_hopper_();
+        // Every warp's widened V is visible to the MMAs.
+        __syncthreads();
+
+#pragma unroll 4
+        for (unsigned position_group = 0; position_group != 4; ++position_group)
+            nk_wgmma_fence_operands_hopper_((nk_fui32_t *)probabilities[position_group], 4, nk_cross_epilogue_i32_k);
+        nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
+        nk_wgmma_fence_hopper_();
+#pragma unroll nk_attention_blocks_hopper_k
+        for (unsigned block = 0; block != nk_attention_blocks_hopper_k; ++block) {
+            if (block >= max_blocks || block >= frame.depth_blocks) continue;
+#pragma unroll 4
+            for (unsigned position_group = 0; position_group != 4; ++position_group) {
+                nk_u32_t const address = frame.values_address + block * 2 * nk_attention_block_bytes_hopper_k +
+                                         position_group * 16 * nk_attention_swizzle_bytes_hopper_k;
+                nk_attention_values_bf16_hopper_(output + block * 32, probabilities[position_group],
+                                                 nk_smem_descriptor_hopper_(address, nk_smem_swizzle_64_hopper_k,
+                                                                            nk_attention_block_bytes_hopper_k, 512),
+                                                 1);
+            }
+        }
+        nk_wgmma_commit_hopper_();
+        nk_wgmma_wait_hopper_();
+        nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
+    }
+
+#pragma unroll nk_attention_blocks_hopper_k * 32
+    for (unsigned index = 0; index != nk_attention_blocks_hopper_k * 32; ++index) {
+        if (index >= max_blocks * 32) continue;
+        output[index].f *= header->value_tensor_scale;
+    }
+    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
+                                arguments, work);
+}
+
 /** Dynamic shared memory of a launch, aligned up to the 512-byte boundary the 64-byte swizzle
  *  repeats on. */
 NUMKONG_DEVICE unsigned char *nk_attention_dynamic_shared_hopper_(void) {
@@ -806,6 +1042,24 @@ NUMKONG_DEVICE void nk_attention_tile_i8_hopper_(nk_attention_width_t width, nk_
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
         nk_attention_block_i8_hopper_(width, mask, arguments, &work, shared);
+}
+
+/**
+ *  @brief Every @c nvfp4 work item of a launch, walked with a stride of the grid, on a dynamic
+ *      shared buffer aligned up to the 512-byte boundary the 64-byte swizzle repeats on.
+ *  @sa nk_attention_block_nvfp4_hopper_ for the parameters.
+ */
+NUMKONG_DEVICE void nk_attention_tile_nvfp4_hopper_(nk_attention_width_t width, nk_attention_mask_t mask,
+                                                    nk_attention_arguments_t const *arguments) {
+    __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
+    __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
+    nk_byte_t *shared = nk_attention_dynamic_shared_hopper_();
+    nk_attention_schedule_t schedule;
+    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    nk_attention_work_t work;
+    for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
+         item += gridDim.x)
+        nk_attention_block_nvfp4_hopper_(width, mask, arguments, &work, shared);
 }
 
 #pragma endregion Tile
@@ -904,6 +1158,47 @@ NUMKONG_INLINE nk_status_t nk_attention_launch_i8_hopper_(
                                        keys_after, tasks_begin, tasks_end, stream);
 }
 
+/** Places NVFP4 Q, K and V widened to BF16 as @c nk_attention_shared_layout_hopper_ does, then the
+ *  K rows and V panel of codes they widen from, returning the bytes a block needs. */
+NUMKONG_INLINE nk_size_t nk_attention_shared_layout_nvfp4_hopper_(nk_size_t depth,
+                                                                  nk_attention_arguments_t *arguments) {
+    nk_size_t const staged_keys = nk_attention_panel_k *
+                                  (nk_attention_row_bytes_simt_(nk_nvfp4_k, depth) + nk_attention_row_padding_ampere_k);
+    return nk_attention_shared_layout_hopper_(2, depth, arguments) + staged_keys +
+           nk_attention_values_bytes_nvfp4_ampere_(depth, nk_attention_panel_k);
+}
+
+/** The launch for NVFP4, with the query scales the kernels read. */
+NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_hopper_(
+    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, nk_cross_operand_t const *queries,
+    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
+    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
+    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
+    nk_size_t tasks_end, nk_stream_t stream) {
+    if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
+    if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
+    if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
+    nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
+        queries->elements, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
+        query_token_count, query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin,
+        tasks_end);
+    arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
+    arguments.query_tensor_scale = queries->tensor_scale;
+    if (depth > nk_attention_wide_depth_ampere_k)
+        return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, 0, NUMKONG_SIZE_MAX, &arguments,
+                                        stream);
+    nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
+                                                                                   : nk_attention_width_256_k;
+    nk_attention_arguments_t deepest;
+    nk_size_t const shared_bytes = nk_attention_shared_layout_nvfp4_hopper_(depth, &arguments);
+    nk_size_t const shared_ceiling = nk_attention_shared_layout_nvfp4_hopper_(
+        width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k : nk_attention_wide_depth_ampere_k,
+        &deepest);
+    return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
+                                    nk_attention_threads_k, shared_bytes, shared_ceiling, NUMKONG_SIZE_MAX, &arguments,
+                                    stream);
+}
+
 #pragma endregion Launch
 
 #if NUMKONG_TARGET_HOPPER
@@ -952,7 +1247,11 @@ nk_define_attention_append_cuda_(e4m3, hopper, e4m3)
 nk_define_attention_packed_simt_(e4m3, hopper, cuda)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_baseline_cuda_(nvfp4, hopper, nvfp4)
+nk_define_attention_pack_size_simt_(nvfp4, hopper)
+nk_define_attention_packed_shape_cuda_(nvfp4, hopper)
+nk_define_attention_pack_cuda_(nvfp4, hopper, nvfp4)
+nk_define_attention_append_cuda_(nvfp4, hopper, nvfp4)
+nk_define_attention_packed_scaled_simt_(nvfp4, hopper, cuda, nk_attention_launch_nvfp4_hopper_)
 #endif
 
 #if NUMKONG_DTYPE_I8

@@ -1298,6 +1298,71 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             stream);                                                                                                   \
     }
 
+/**
+ *  @brief Generates the narrow and wide kernels of one block-scaled dtype, unmasked and masked by
+ *      the band, and the fallback kernel, then the public attention entry point over them, taking
+ *      the queries with their scales, through the tier's @p launch.
+ *  @sa nk_define_attention_packed_simt_ for the kernels and the pack the entry point trusts.
+ */
+#define nk_define_attention_packed_scaled_simt_(input_type, isa_suffix, vendor, launch)                               \
+    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
+        nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {        \
+        nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_none_k,          \
+                                                         &arguments);                                                 \
+    }                                                                                                                 \
+    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
+        nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {          \
+        nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_none_k,          \
+                                                         &arguments);                                                 \
+    }                                                                                                                 \
+    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
+        nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) { \
+        nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_diagonal_band_k, \
+                                                         &arguments);                                                 \
+    }                                                                                                                 \
+    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
+        nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {   \
+        nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_diagonal_band_k, \
+                                                         &arguments);                                                 \
+    }                                                                                                                 \
+    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
+        nk_attention_packed_##input_type##_fallback_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {      \
+        nk_attention_fallback_##input_type##_##vendor##_(&arguments);                                                 \
+    }                                                                                                                 \
+    NUMKONG_API nk_status_t nk_attention_packed_workspace_##input_type##_##isa_suffix(                                \
+        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,           \
+        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                 \
+        nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),   \
+            nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                      \
+        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                   \
+        return nk_success_k;                                                                                          \
+    }                                                                                                                 \
+    NUMKONG_API nk_status_t nk_attention_packed_##input_type##_##isa_suffix(                                          \
+        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,         \
+        nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                     \
+        nk_cross_##input_type##_operand_t const *queries, nk_size_t query_stride, void const *key_value_packed,       \
+        nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, \
+        void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                             \
+        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
+        if (!nk_cross_whole_blocks_serial_(nk_##input_type##_k, depth)) return nk_unexpected_dimensions_k;            \
+        nk_cross_operand_t const query = nk_cross_operand_serial_(nk_##input_type##_k, queries, query_stride);        \
+        nk_status_t const reached = nk_attention_accessible_##vendor##_(                                              \
+            head_count, depth, query_offsets, query_token_count, &query, query_stride,                                \
+            nk_attention_codes_bytes_simt_(nk_##input_type##_k, head_count * depth),                                  \
+            nk_cross_scale_blocks_serial_(nk_##input_type##_k, head_count * depth), key_value_packed, output,         \
+            output_stride, log_sum_exp, stream);                                                                      \
+        if (reached != nk_success_k) return reached;                                                                  \
+        int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                         \
+        return launch(masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_  \
+                             : (void const *)nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_,        \
+                      masked ? (void const *)nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_    \
+                             : (void const *)nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_,          \
+                      (void const *)nk_attention_packed_##input_type##_fallback_##isa_suffix##_kernel_, &query,       \
+                      key_value_packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,  \
+                      query_token_count, query_stride, output_stride, scale, keys_before, keys_after, tasks_begin,    \
+                      tasks_end, stream);                                                                             \
+    }
+
 #pragma endregion Attention Macros
 
 #pragma region Rotary Embeddings

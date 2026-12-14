@@ -402,6 +402,8 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
                              nk_attention_pack_e4m3_ampere, nk_attention_packed_e4m3_ampere, backend);
     run_attention<nk_i8_k>(env, "attention_packed_i8_ampere", nk_attention_pack_size_i8_ampere,
                            nk_attention_pack_i8_ampere, nk_attention_packed_i8_ampere, backend);
+    run_attention<nk_nvfp4_k>(env, "attention_packed_nvfp4_ampere", nk_attention_pack_size_nvfp4_ampere,
+                              nk_attention_pack_nvfp4_ampere, nk_attention_packed_nvfp4_ampere, backend);
     run_attention_gradients<nk_bf16_k>(env, "attention_packed_gradients_bf16_ampere",
                                        nk_attention_pack_size_bf16_ampere, nk_attention_pack_bf16_ampere,
                                        nk_attention_packed_bf16_ampere, nk_attention_packed_gradients_bf16_ampere,
@@ -523,6 +525,8 @@ void bench_cross_hopper([[maybe_unused]] bench_settings_t const &env, [[maybe_un
                              nk_attention_pack_e4m3_hopper, nk_attention_packed_e4m3_hopper, backend);
     run_attention<nk_i8_k>(env, "attention_packed_i8_hopper", nk_attention_pack_size_i8_hopper,
                            nk_attention_pack_i8_hopper, nk_attention_packed_i8_hopper, backend);
+    run_attention<nk_nvfp4_k>(env, "attention_packed_nvfp4_hopper", nk_attention_pack_size_nvfp4_hopper,
+                              nk_attention_pack_nvfp4_hopper, nk_attention_packed_nvfp4_hopper, backend);
     run_attention_gradients<nk_bf16_k>(env, "attention_packed_gradients_bf16_hopper",
                                        nk_attention_pack_size_bf16_hopper, nk_attention_pack_bf16_hopper,
                                        nk_attention_packed_bf16_hopper, nk_attention_packed_gradients_bf16_hopper,
@@ -815,6 +819,8 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
 
     run_attention<nk_e4m3_k>(env, "attention_packed_e4m3_blackwellrtx", nk_attention_pack_size_e4m3_blackwellrtx,
                              nk_attention_pack_e4m3_blackwellrtx, nk_attention_packed_e4m3_blackwellrtx, backend);
+    run_attention<nk_nvfp4_k>(env, "attention_packed_nvfp4_blackwellrtx", nk_attention_pack_size_nvfp4_blackwellrtx,
+                              nk_attention_pack_nvfp4_blackwellrtx, nk_attention_packed_nvfp4_blackwellrtx, backend);
 #endif // NUMKONG_TARGET_BLACKWELLRTX
 }
 

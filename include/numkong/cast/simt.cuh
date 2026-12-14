@@ -48,17 +48,44 @@ NUMKONG_DEVICE nk_f32_t nk_f32_split_simt_(nk_f32_t value, nk_i32_t *exponent) {
     return __uint_as_float((bits & 0x807FFFFFu) | 0x3F800000u);
 }
 
+/** The exponents 3 normal F32 powers of two reach together, past which any finite F32 scales to
+ *  zero or infinity. */
+enum {
+    nk_f32_powers_exponent_min_simt_k = 3 * -126,
+    nk_f32_powers_exponent_max_simt_k = 3 * 127,
+};
+
 /** @p value times two to the power of @p exponent, for any exponent, rounding once: the value's own
  *  exponent folds in first, so subnormal results never round through an intermediate. */
 NUMKONG_DEVICE nk_f32_t nk_f32_scale_simt_(nk_f32_t value, nk_i32_t exponent) {
     nk_i32_t own;
     nk_f32_t const unit = nk_f32_split_simt_(value, &own);
     if (unit == 0 || !isfinite(unit)) return unit;
-    exponent = (exponent < -378 ? -378 : exponent > 381 ? 381 : exponent) + own;
+    exponent = (exponent < nk_f32_powers_exponent_min_simt_k   ? nk_f32_powers_exponent_min_simt_k
+                : exponent > nk_f32_powers_exponent_max_simt_k ? nk_f32_powers_exponent_max_simt_k
+                                                               : exponent) +
+               own;
     exponent = exponent < -152 ? -152 : exponent > 129 ? 129 : exponent;
     nk_i32_t const half = exponent / 2;
     return __fmul_rn(__fmul_rn(unit, __uint_as_float((nk_u32_t)(half + 127) << 23)),
                      __uint_as_float((nk_u32_t)(exponent - half + 127) << 23));
+}
+
+/** Splits two to the power of @p exponent into 3 normal powers of two of one sign, so a value that
+ *  @c nk_f32_scale_powers_simt_ multiplies by each in turn rounds only at a subnormal result. */
+NUMKONG_DEVICE void nk_f32_split_powers_simt_(nk_i32_t exponent, nk_f32_t powers[3]) {
+    exponent = exponent < nk_f32_powers_exponent_min_simt_k   ? nk_f32_powers_exponent_min_simt_k
+               : exponent > nk_f32_powers_exponent_max_simt_k ? nk_f32_powers_exponent_max_simt_k
+                                                              : exponent;
+    nk_i32_t const first = exponent / 3, second = (exponent - first) / 2;
+    powers[0] = __uint_as_float((nk_u32_t)(first + 127) << 23);
+    powers[1] = __uint_as_float((nk_u32_t)(second + 127) << 23);
+    powers[2] = __uint_as_float((nk_u32_t)(exponent - first - second + 127) << 23);
+}
+
+/** @p value times the 3 @p powers of @c nk_f32_split_powers_simt_, in that order. */
+NUMKONG_DEVICE nk_f32_t nk_f32_scale_powers_simt_(nk_f32_t value, nk_f32_t const powers[3]) {
+    return value * powers[0] * powers[1] * powers[2];
 }
 
 /** One E4M3 code over 256, its NaN code read as 480. */
