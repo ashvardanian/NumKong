@@ -1003,7 +1003,8 @@ NUMKONG_INLINE void nk_dots_non_finite_symmetric_f64_smef64_( //
     nk_align_(64) nk_i64_t row_exponents[8], column_exponents[8];
     svst1_s64(predicate_all_b64x, row_exponents, row_exponents_i64x);
     svst1_s64(predicate_all_b64x, column_exponents, column_exponents_i64x);
-    for (nk_size_t row = 0; row < rows; row++)
+    for (nk_size_t row = 0; row < rows; row++) {
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row * result_stride);
         for (nk_size_t column = 0; column < columns; column++) {
             if (row_exponents[row] != nk_exponent_non_finite_f64_k &&
                 column_exponents[column] != nk_exponent_non_finite_f64_k)
@@ -1013,12 +1014,9 @@ NUMKONG_INLINE void nk_dots_non_finite_symmetric_f64_smef64_( //
             for (nk_size_t index = 0; index < depth; index++)
                 nk_f64_non_finite_term_(row_vectors[row * stride_elements + index],
                                         column_vectors[column * stride_elements + index], &sum);
-            {
-                nk_f64_t const stored = sum;
-                nk_copy_bytes_((nk_byte_t *)result + row * result_stride + column * sizeof(stored), &stored,
-                               sizeof(stored));
-            }
+            result_row[column] = sum;
         }
+    }
 }
 
 __arm_new("za") NUMKONG_OUTLINED void nk_dots_symmetric_f64_smef64_streaming_( //
@@ -1252,7 +1250,8 @@ NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
     nk_align_(64) nk_i64_t row_exponents[8], column_exponents[8];
     svst1_s64(predicate_all_b64x, row_exponents, row_exponents_i64x);
     svst1_s64(predicate_all_b64x, column_exponents, column_exponents_i64x);
-    for (nk_size_t row = 0; row < rows; row++)
+    for (nk_size_t row = 0; row < rows; row++) {
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)c + row * c_stride);
         for (nk_size_t column = 0; column < columns; column++) {
             if (row_exponents[row] != nk_exponent_non_finite_f64_k &&
                 column_exponents[column] != nk_exponent_non_finite_f64_k)
@@ -1262,11 +1261,9 @@ NUMKONG_INLINE void nk_dots_non_finite_packed_f64_smef64_( //
                 nk_f64_non_finite_term_(
                     ((nk_f64_t const *)((nk_byte_t const *)a + row * a_stride))[index],
                     nk_dots_unpack_f64_smef64_(tile + (1 + 5 *index) *tile_dimension + column, tile_dimension), &sum);
-            {
-                nk_f64_t const stored = sum;
-                nk_copy_bytes_((nk_byte_t *)c + row * c_stride + column * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[column] = sum;
         }
+    }
 }
 
 __arm_new("za") NUMKONG_OUTLINED void nk_dots_packed_f64_smef64_streaming_( //

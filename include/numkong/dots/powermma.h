@@ -169,10 +169,10 @@ NUMKONG_INLINE void nk_dots_pack_panels_b32_powermma_(void const *b, nk_size_t c
  *  past them as @c nk_dots_clamped_rows_powermma_ repeats the last column. */
 NUMKONG_INLINE nk_vu16x8_t nk_dots_load_clamped_b16x8_powermma_(nk_byte_t const *row, nk_size_t count) {
     nk_vu16x8_t const lanes_u16x8 = {0, 1, 2, 3, 4, 5, 6, 7};
-    nk_u16_t last;
-    nk_copy_bytes_(&last, row + (count - 1) * sizeof(last), sizeof(last));
-    nk_vu16x8_t const values_u16x8 = (nk_vu16x8_t)vec_xl_len((nk_byte_t *)row, count * sizeof(last));
-    return vec_sel(vec_splats(last), values_u16x8, vec_cmplt(lanes_u16x8, vec_splats((nk_u16_t)count)));
+    nk_vu16x8_t const last_u16x8 = vec_splat(
+        (nk_vu16x8_t)vec_xl_len((nk_byte_t *)row + (count - 1) * sizeof(nk_u16_t), sizeof(nk_u16_t)), 0);
+    nk_vu16x8_t const values_u16x8 = (nk_vu16x8_t)vec_xl_len((nk_byte_t *)row, count * sizeof(nk_u16_t));
+    return vec_sel(last_u16x8, values_u16x8, vec_cmplt(lanes_u16x8, vec_splats((nk_u16_t)count)));
 }
 
 /** Loads the first @p count of 8 32-bit values from @p row into two halves, repeating value
@@ -180,13 +180,12 @@ NUMKONG_INLINE nk_vu16x8_t nk_dots_load_clamped_b16x8_powermma_(nk_byte_t const 
 NUMKONG_INLINE void nk_dots_load_clamped_b32x8_powermma_(nk_byte_t const *row, nk_size_t count,
                                                          nk_vu32x4_t *halves_u32x4) {
     nk_vu32x4_t const lanes_u32x4 = {0, 1, 2, 3}, count_u32x4 = vec_splats((nk_u32_t)count);
-    nk_u32_t last;
-    nk_copy_bytes_(&last, row + (count - 1) * sizeof(last), sizeof(last));
-    nk_vu32x4_t const last_u32x4 = vec_splats(last);
+    nk_vu32x4_t const last_u32x4 = vec_splat(
+        (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row + (count - 1) * sizeof(nk_u32_t), sizeof(nk_u32_t)), 0);
     nk_vu32x4_t const left_u32x4 = (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row,
-                                                           nk_min_of_two(count, (nk_size_t)4) * sizeof(last));
-    nk_vu32x4_t const right_u32x4 = count > 4 ? (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row + 4 * sizeof(last),
-                                                                        (count - 4) * sizeof(last))
+                                                           nk_min_of_two(count, (nk_size_t)4) * sizeof(nk_u32_t));
+    nk_vu32x4_t const right_u32x4 = count > 4 ? (nk_vu32x4_t)vec_xl_len((nk_byte_t *)row + 4 * sizeof(nk_u32_t),
+                                                                        (count - 4) * sizeof(nk_u32_t))
                                               : last_u32x4;
     halves_u32x4[0] = vec_sel(last_u32x4, left_u32x4, vec_cmplt(lanes_u32x4, count_u32x4));
     halves_u32x4[1] = vec_sel(last_u32x4, right_u32x4,

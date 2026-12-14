@@ -281,6 +281,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f32_rvv_(nk_f32_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + i * result_stride);
         nk_f32_t const *a_i = vectors + i * stride_elements;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_f32_t const *a_j = vectors + j * stride_elements;
@@ -298,10 +299,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f32_rvv_(nk_f32_t const *vectors, nk
             vfloat64m1_t zero_f64m1 = __riscv_vfmv_v_f_f64m1(0.0, 1);
             nk_f64_t dot = __riscv_vfmv_f_s_f64m1_f64(
                 __riscv_vfredusum_vs_f64m4_f64m1(accumulator_f64m4, zero_f64m1, max_vector_length));
-            {
-                nk_f64_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -334,10 +332,10 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f64_rvv_(nk_f64_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + i * result_stride);
         nk_f64_t const *a_i = vectors + i * stride_elements;
         for (nk_size_t j = i; j < vector_count; ++j) {
-            nk_f64_t const stored = nk_dot2_f64_rvv_(a_i, vectors + j * stride_elements, depth);
-            nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
+            result_row[j] = nk_dot2_f64_rvv_(a_i, vectors + j * stride_elements, depth);
         }
     }
 }
@@ -515,6 +513,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m3_rvv_(nk_e2m3_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -552,10 +551,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m3_rvv_(nk_e2m3_t const *vectors, 
             nk_f32_t dot = (nk_f32_t)__riscv_vmv_x_s_i32m1_i32(
                                __riscv_vredsum_vs_i32m4_i32m1(accumulator_i32m4, zero_i32m1, max_vector_length)) *
                            lut_scale_reciprocal;
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -712,6 +708,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m1_rvv_(nk_e2m1x2_t const *vectors
     nk_size_t const full_bytes = depth / NUMKONG_NIBBLES_PER_BYTE;
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -738,10 +735,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e2m1_rvv_(nk_e2m1x2_t const *vectors
             vint32m1_t zero_i32m1 = __riscv_vmv_v_x_i32m1(0, 1);
             nk_i32_t sum = __riscv_vmv_x_s_i32m1_i32(
                 __riscv_vredsum_vs_i32m4_i32m1(accumulator_i32m4, zero_i32m1, max_vector_length));
-            {
-                nk_f32_t const stored = (nk_f32_t)sum * 0.25f;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = (nk_f32_t)sum * 0.25f;
         }
     }
 }
@@ -893,6 +887,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e3m2_rvv_(nk_e3m2_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -938,10 +933,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e3m2_rvv_(nk_e3m2_t const *vectors, 
             nk_f32_t dot = (nk_f32_t)__riscv_vmv_x_s_i32m1_i32(
                                __riscv_vredsum_vs_i32m4_i32m1(accumulator_i32m4, zero_i32m1, max_vector_length)) *
                            lut_scale_reciprocal;
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1064,6 +1056,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u16_t const *a_i = (nk_u16_t const *)((char const *)vectors + i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
@@ -1083,10 +1076,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_bf16_rvv_(nk_bf16_t const *vectors, 
             vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
             nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
                 __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1209,6 +1199,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f16_rvv_(nk_f16_t const *vectors, nk
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u16_t const *a_i = (nk_u16_t const *)((char const *)vectors + i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u16_t const *a_j = (nk_u16_t const *)((char const *)vectors + j * stride);
@@ -1228,10 +1219,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_f16_rvv_(nk_f16_t const *vectors, nk
             vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
             nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
                 __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1354,6 +1342,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_i8_rvv_(nk_i8_t const *vectors, nk_s
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_i32_t *result_row = (nk_i32_t *)((nk_byte_t *)result + i * result_stride);
         nk_i8_t const *a_i = (nk_i8_t const *)((char const *)vectors + i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_i8_t const *a_j = (nk_i8_t const *)((char const *)vectors + j * stride);
@@ -1372,10 +1361,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_i8_rvv_(nk_i8_t const *vectors, nk_s
             vint32m1_t zero_i32m1 = __riscv_vmv_v_x_i32m1(0, 1);
             nk_i32_t dot = (nk_i32_t)__riscv_vmv_x_s_i32m1_i32(
                 __riscv_vredsum_vs_i32m4_i32m1(accumulator_i32m4, zero_i32m1, max_vector_length));
-            {
-                nk_i32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1498,6 +1484,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_u8_rvv_(nk_u8_t const *vectors, nk_s
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_u32_t *result_row = (nk_u32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)((char const *)vectors + i * stride);
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)((char const *)vectors + j * stride);
@@ -1516,10 +1503,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_u8_rvv_(nk_u8_t const *vectors, nk_s
             vuint32m1_t zero_u32m1 = __riscv_vmv_v_x_u32m1(0, 1);
             nk_u32_t dot = (nk_u32_t)__riscv_vmv_x_s_u32m1_u32(
                 __riscv_vredsum_vs_u32m4_u32m1(accumulator_u32m4, zero_u32m1, max_vector_length));
-            {
-                nk_u32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1707,6 +1691,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e4m3_rvv_(nk_e4m3_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -1749,10 +1734,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e4m3_rvv_(nk_e4m3_t const *vectors, 
             vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
             nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
                 __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }
@@ -1940,6 +1922,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e5m2_rvv_(nk_e5m2_t const *vectors, 
     rows_end = nk_min_of_two(rows_end, vector_count);
 
     for (nk_size_t i = rows_begin; i < rows_end; ++i) {
+        nk_f32_t *result_row = (nk_f32_t *)((nk_byte_t *)result + i * result_stride);
         nk_u8_t const *a_i = (nk_u8_t const *)vectors + i * stride;
         for (nk_size_t j = i; j < vector_count; ++j) {
             nk_u8_t const *a_j = (nk_u8_t const *)vectors + j * stride;
@@ -1982,10 +1965,7 @@ NUMKONG_INLINE void nk_dots_symmetric_upper_e5m2_rvv_(nk_e5m2_t const *vectors, 
             vfloat32m1_t zero_f32m1 = __riscv_vfmv_v_f_f32m1(0.0f, 1);
             nk_f32_t dot = __riscv_vfmv_f_s_f32m1_f32(
                 __riscv_vfredusum_vs_f32m2_f32m1(accumulator_f32m2, zero_f32m1, max_vector_length));
-            {
-                nk_f32_t const stored = dot;
-                nk_copy_bytes_((nk_byte_t *)result + i * result_stride + j * sizeof(stored), &stored, sizeof(stored));
-            }
+            result_row[j] = dot;
         }
     }
 }

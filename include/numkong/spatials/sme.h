@@ -731,7 +731,7 @@ NUMKONG_OUTLINED void nk_cross_rescan_packed_bf16_sme_(nk_kernel_kind_t metric, 
         nk_f32_t const distance = metric == nk_kernel_angular_k
                                       ? nk_angular_rescaled_bf16_serial_(a_row, b_values, depth)
                                       : nk_euclidean_rescaled_bf16_serial_(a_row, b_values, depth);
-        nk_copy_bytes_((nk_byte_t *)results + column * sizeof(distance), &distance, sizeof(distance));
+        results[column] = distance;
     }
 }
 

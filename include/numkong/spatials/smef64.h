@@ -229,7 +229,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f32_smef64_streaming_( //
         nk_f32_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
         nk_f64_t const norm = nk_dots_reduce_sumsq_f32_smef64_streaming_(row_vector, depth);
-        nk_copy_bytes_(result_row + row_index, &norm, sizeof(norm));
+        result_row[row_index] = norm;
     }
     // column-chunked post-processing
     nk_f64_t column_norms[256];
@@ -243,9 +243,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f32_smef64_streaming_( //
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
             nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
-            nk_f64_t row_norm;
-            nk_copy_bytes_(&row_norm, result_row + row_index, sizeof(row_norm));
-            svfloat64_t query_norm_sq_f64x = svdup_n_f64(row_norm);
+            svfloat64_t query_norm_sq_f64x = svdup_n_f64(result_row[row_index]);
             for (nk_size_t col_index = col_start; col_index < chunk_end; col_index += svcntd()) {
                 svbool_t predicate_b64x = svwhilelt_b64_u64(col_index, chunk_end);
                 svfloat64_t dots_f64x = svld1_f64(predicate_b64x, result_row + col_index);
@@ -258,8 +256,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f32_smef64_streaming_( //
     }
     // zero diagonals
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
-        nk_f64_t const zero = 0;
-        nk_copy_bytes_((nk_byte_t *)result + row_index * result_stride + row_index * sizeof(zero), &zero, sizeof(zero));
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
+        result_row[row_index] = 0;
     }
 }
 
@@ -297,7 +295,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f32_smef64_streaming_( //
         nk_f32_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
         nk_f64_t const norm = nk_dots_reduce_sumsq_f32_smef64_streaming_(row_vector, depth);
-        nk_copy_bytes_(result_row + row_index, &norm, sizeof(norm));
+        result_row[row_index] = norm;
     }
     // column-chunked post-processing
     nk_f64_t column_norms[256];
@@ -311,9 +309,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f32_smef64_streaming_( //
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
             nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
-            nk_f64_t row_norm;
-            nk_copy_bytes_(&row_norm, result_row + row_index, sizeof(row_norm));
-            svfloat64_t query_norm_sq_f64x = svdup_n_f64(row_norm);
+            svfloat64_t query_norm_sq_f64x = svdup_n_f64(result_row[row_index]);
             for (nk_size_t col_index = col_start; col_index < chunk_end; col_index += svcntd()) {
                 svbool_t predicate_b64x = svwhilelt_b64_u64(col_index, chunk_end);
                 svfloat64_t dots_f64x = svld1_f64(predicate_b64x, result_row + col_index);
@@ -326,8 +322,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f32_smef64_streaming_( //
     }
     // zero diagonals
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
-        nk_f64_t const zero = 0;
-        nk_copy_bytes_((nk_byte_t *)result + row_index * result_stride + row_index * sizeof(zero), &zero, sizeof(zero));
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
+        result_row[row_index] = 0;
     }
 }
 
@@ -487,7 +483,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f64_smef64_streaming_( //
         nk_f64_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
         nk_f64_t const norm = nk_dots_reduce_sumsq_f64_smef64_streaming_(row_vector, depth);
-        nk_copy_bytes_(result_row + row_index, &norm, sizeof(norm));
+        result_row[row_index] = norm;
     }
     // column-chunked post-processing
     nk_f64_t column_norms[256];
@@ -501,9 +497,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f64_smef64_streaming_( //
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
             nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
-            nk_f64_t row_norm;
-            nk_copy_bytes_(&row_norm, result_row + row_index, sizeof(row_norm));
-            svfloat64_t query_norm_sq_f64x = svdup_n_f64(row_norm);
+            svfloat64_t query_norm_sq_f64x = svdup_n_f64(result_row[row_index]);
             for (nk_size_t col_index = col_start; col_index < chunk_end; col_index += svcntd()) {
                 svbool_t predicate_b64x = svwhilelt_b64_u64(col_index, chunk_end);
                 svfloat64_t dots_f64x = svld1_f64(predicate_b64x, result_row + col_index);
@@ -516,8 +510,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f64_smef64_streaming_( //
     }
     // zero diagonals
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
-        nk_f64_t const zero = 0;
-        nk_copy_bytes_((nk_byte_t *)result + row_index * result_stride + row_index * sizeof(zero), &zero, sizeof(zero));
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
+        result_row[row_index] = 0;
     }
 }
 
@@ -555,7 +549,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f64_smef64_streaming_( //
         nk_f64_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
         nk_f64_t const norm = nk_dots_reduce_sumsq_f64_smef64_streaming_(row_vector, depth);
-        nk_copy_bytes_(result_row + row_index, &norm, sizeof(norm));
+        result_row[row_index] = norm;
     }
     // column-chunked post-processing
     nk_f64_t column_norms[256];
@@ -569,9 +563,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f64_smef64_streaming_( //
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (col_start >= chunk_end) continue;
             nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
-            nk_f64_t row_norm;
-            nk_copy_bytes_(&row_norm, result_row + row_index, sizeof(row_norm));
-            svfloat64_t query_norm_sq_f64x = svdup_n_f64(row_norm);
+            svfloat64_t query_norm_sq_f64x = svdup_n_f64(result_row[row_index]);
             for (nk_size_t col_index = col_start; col_index < chunk_end; col_index += svcntd()) {
                 svbool_t predicate_b64x = svwhilelt_b64_u64(col_index, chunk_end);
                 svfloat64_t dots_f64x = svld1_f64(predicate_b64x, result_row + col_index);
@@ -584,8 +576,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f64_smef64_streaming_( //
     }
     // zero diagonals
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
-        nk_f64_t const zero = 0;
-        nk_copy_bytes_((nk_byte_t *)result + row_index * result_stride + row_index * sizeof(zero), &zero, sizeof(zero));
+        nk_f64_t *result_row = (nk_f64_t *)((nk_byte_t *)result + row_index * result_stride);
+        result_row[row_index] = 0;
     }
 }
 

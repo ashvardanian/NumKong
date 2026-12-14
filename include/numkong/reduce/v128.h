@@ -186,7 +186,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_v128_( //
     nk_size_t index = 0;
     for (; index + 4 <= count; index += 4) {
         nk_b64_vec_t raw;
-        nk_copy_bytes_(&raw.u64, data + index, sizeof(raw.u64));
+        raw.u64 = wasm_i64x2_extract_lane(wasm_v128_load64_zero(data + index), 0);
         v128_t data_f32x4 = nk_bf16x4_to_f32x4_v128_(raw).v128;
         sum_f32x4 = wasm_f32x4_add(sum_f32x4, data_f32x4);
         sumsq_f32x4 = wasm_f32x4_add(sumsq_f32x4, wasm_f32x4_mul(data_f32x4, data_f32x4));
