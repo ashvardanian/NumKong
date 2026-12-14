@@ -234,37 +234,47 @@ void bench_cross_ampere([[maybe_unused]] bench_settings_t const &env, [[maybe_un
     run_dots_packed<nk_f64_k>(env, "dots_packed_f64_ampere", nk_dots_pack_size_f64_ampere, nk_dots_pack_f64_ampere,
                               with_workspace(nk_dots_packed_f64_ampere, nk_dots_packed_workspace_f64_ampere), backend);
     run_dots_packed<nk_f32_k>(env, "dots_packed_f32_ampere", nk_dots_pack_size_f32_ampere, nk_dots_pack_f32_ampere,
-                              nk_dots_packed_f32_ampere, backend);
+                              with_workspace(nk_dots_packed_f32_ampere, nk_dots_packed_workspace_f32_ampere), backend);
     run_dots_packed<nk_bf16_k>(env, "dots_packed_bf16_ampere", nk_dots_pack_size_bf16_ampere, nk_dots_pack_bf16_ampere,
-                               nk_dots_packed_bf16_ampere, backend);
+                               with_workspace(nk_dots_packed_bf16_ampere, nk_dots_packed_workspace_bf16_ampere),
+                               backend);
     run_dots_packed<nk_f16_k>(env, "dots_packed_f16_ampere", nk_dots_pack_size_f16_ampere, nk_dots_pack_f16_ampere,
-                              nk_dots_packed_f16_ampere, backend);
+                              with_workspace(nk_dots_packed_f16_ampere, nk_dots_packed_workspace_f16_ampere), backend);
     run_dots_packed<nk_e5m2_k>(env, "dots_packed_e5m2_ampere", nk_dots_pack_size_e5m2_ampere, nk_dots_pack_e5m2_ampere,
-                               nk_dots_packed_e5m2_ampere, backend);
+                               with_workspace(nk_dots_packed_e5m2_ampere, nk_dots_packed_workspace_e5m2_ampere),
+                               backend);
     run_dots_packed<nk_e4m3_k>(env, "dots_packed_e4m3_ampere", nk_dots_pack_size_e4m3_ampere, nk_dots_pack_e4m3_ampere,
-                               nk_dots_packed_e4m3_ampere, backend);
+                               with_workspace(nk_dots_packed_e4m3_ampere, nk_dots_packed_workspace_e4m3_ampere),
+                               backend);
     run_dots_packed<nk_e3m2_k>(env, "dots_packed_e3m2_ampere", nk_dots_pack_size_e3m2_ampere, nk_dots_pack_e3m2_ampere,
-                               nk_dots_packed_e3m2_ampere, backend);
+                               with_workspace(nk_dots_packed_e3m2_ampere, nk_dots_packed_workspace_e3m2_ampere),
+                               backend);
     run_dots_packed<nk_e2m3_k>(env, "dots_packed_e2m3_ampere", nk_dots_pack_size_e2m3_ampere, nk_dots_pack_e2m3_ampere,
-                               nk_dots_packed_e2m3_ampere, backend);
+                               with_workspace(nk_dots_packed_e2m3_ampere, nk_dots_packed_workspace_e2m3_ampere),
+                               backend);
     run_dots_packed<nk_e2m1_k>(env, "dots_packed_e2m1_ampere", nk_dots_pack_size_e2m1_ampere, nk_dots_pack_e2m1_ampere,
-                               nk_dots_packed_e2m1_ampere, backend);
+                               with_workspace(nk_dots_packed_e2m1_ampere, nk_dots_packed_workspace_e2m1_ampere),
+                               backend);
     run_dots_packed<nk_i8_k>(env, "dots_packed_i8_ampere", nk_dots_pack_size_i8_ampere, nk_dots_pack_i8_ampere,
-                             nk_dots_packed_i8_ampere, backend);
+                             with_workspace(nk_dots_packed_i8_ampere, nk_dots_packed_workspace_i8_ampere), backend);
     run_dots_packed<nk_i4_k>(env, "dots_packed_i4_ampere", nk_dots_pack_size_i4_ampere, nk_dots_pack_i4_ampere,
-                             nk_dots_packed_i4_ampere, backend);
+                             with_workspace(nk_dots_packed_i4_ampere, nk_dots_packed_workspace_i4_ampere), backend);
     run_dots_packed<nk_u8_k>(env, "dots_packed_u8_ampere", nk_dots_pack_size_u8_ampere, nk_dots_pack_u8_ampere,
-                             nk_dots_packed_u8_ampere, backend);
+                             with_workspace(nk_dots_packed_u8_ampere, nk_dots_packed_workspace_u8_ampere), backend);
     run_dots_packed<nk_u4_k>(env, "dots_packed_u4_ampere", nk_dots_pack_size_u4_ampere, nk_dots_pack_u4_ampere,
-                             nk_dots_packed_u4_ampere, backend);
-    run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_ampere", nk_dots_pack_size_nvfp4_ampere,
-                                nk_dots_pack_nvfp4_ampere, nk_dots_packed_nvfp4_ampere, backend);
-    run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_ampere", nk_dots_pack_size_mxfp4_ampere,
-                                nk_dots_pack_mxfp4_ampere, nk_dots_packed_mxfp4_ampere, backend);
-    run_dots_packed<nk_mxfp8e4m3_k>(env, "dots_packed_mxfp8e4m3_ampere", nk_dots_pack_size_mxfp8e4m3_ampere,
-                                    nk_dots_pack_mxfp8e4m3_ampere, nk_dots_packed_mxfp8e4m3_ampere, backend);
-    run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_ampere", nk_dots_pack_size_mxfp8e5m2_ampere,
-                                    nk_dots_pack_mxfp8e5m2_ampere, nk_dots_packed_mxfp8e5m2_ampere, backend);
+                             with_workspace(nk_dots_packed_u4_ampere, nk_dots_packed_workspace_u4_ampere), backend);
+    run_dots_packed<nk_nvfp4_k>(
+        env, "dots_packed_nvfp4_ampere", nk_dots_pack_size_nvfp4_ampere, nk_dots_pack_nvfp4_ampere,
+        with_workspace(nk_dots_packed_nvfp4_ampere, nk_dots_packed_workspace_nvfp4_ampere), backend);
+    run_dots_packed<nk_mxfp4_k>(
+        env, "dots_packed_mxfp4_ampere", nk_dots_pack_size_mxfp4_ampere, nk_dots_pack_mxfp4_ampere,
+        with_workspace(nk_dots_packed_mxfp4_ampere, nk_dots_packed_workspace_mxfp4_ampere), backend);
+    run_dots_packed<nk_mxfp8e4m3_k>(
+        env, "dots_packed_mxfp8e4m3_ampere", nk_dots_pack_size_mxfp8e4m3_ampere, nk_dots_pack_mxfp8e4m3_ampere,
+        with_workspace(nk_dots_packed_mxfp8e4m3_ampere, nk_dots_packed_workspace_mxfp8e4m3_ampere), backend);
+    run_dots_packed<nk_mxfp8e5m2_k>(
+        env, "dots_packed_mxfp8e5m2_ampere", nk_dots_pack_size_mxfp8e5m2_ampere, nk_dots_pack_mxfp8e5m2_ampere,
+        with_workspace(nk_dots_packed_mxfp8e5m2_ampere, nk_dots_packed_workspace_mxfp8e5m2_ampere), backend);
 
     run_dots_symmetric<nk_f64_k>(env, "dots_symmetric_f64_ampere",
                                  with_workspace(nk_dots_symmetric_f64_ampere, nk_dots_symmetric_workspace_f64_ampere),
@@ -417,29 +427,36 @@ void bench_cross_hopper([[maybe_unused]] bench_settings_t const &env, [[maybe_un
 #if NUMKONG_TARGET_HOPPER
     if (!(enabled & nk_cap_hopper_k)) return;
     run_dots_packed<nk_bf16_k>(env, "dots_packed_bf16_hopper", nk_dots_pack_size_bf16_hopper, nk_dots_pack_bf16_hopper,
-                               nk_dots_packed_bf16_hopper, backend);
+                               with_workspace(nk_dots_packed_bf16_hopper, nk_dots_packed_workspace_bf16_hopper),
+                               backend);
     run_dots_packed<nk_f16_k>(env, "dots_packed_f16_hopper", nk_dots_pack_size_f16_hopper, nk_dots_pack_f16_hopper,
-                              nk_dots_packed_f16_hopper, backend);
+                              with_workspace(nk_dots_packed_f16_hopper, nk_dots_packed_workspace_f16_hopper), backend);
     run_dots_packed<nk_e2m3_k>(env, "dots_packed_e2m3_hopper", nk_dots_pack_size_e2m3_hopper, nk_dots_pack_e2m3_hopper,
-                               nk_dots_packed_e2m3_hopper, backend);
+                               with_workspace(nk_dots_packed_e2m3_hopper, nk_dots_packed_workspace_e2m3_hopper),
+                               backend);
     run_dots_packed<nk_e2m1_k>(env, "dots_packed_e2m1_hopper", nk_dots_pack_size_e2m1_hopper, nk_dots_pack_e2m1_hopper,
-                               nk_dots_packed_e2m1_hopper, backend);
+                               with_workspace(nk_dots_packed_e2m1_hopper, nk_dots_packed_workspace_e2m1_hopper),
+                               backend);
     run_dots_packed<nk_i8_k>(env, "dots_packed_i8_hopper", nk_dots_pack_size_i8_hopper, nk_dots_pack_i8_hopper,
-                             nk_dots_packed_i8_hopper, backend);
+                             with_workspace(nk_dots_packed_i8_hopper, nk_dots_packed_workspace_i8_hopper), backend);
     run_dots_packed<nk_i4_k>(env, "dots_packed_i4_hopper", nk_dots_pack_size_i4_hopper, nk_dots_pack_i4_hopper,
-                             nk_dots_packed_i4_hopper, backend);
+                             with_workspace(nk_dots_packed_i4_hopper, nk_dots_packed_workspace_i4_hopper), backend);
     run_dots_packed<nk_u8_k>(env, "dots_packed_u8_hopper", nk_dots_pack_size_u8_hopper, nk_dots_pack_u8_hopper,
-                             nk_dots_packed_u8_hopper, backend);
+                             with_workspace(nk_dots_packed_u8_hopper, nk_dots_packed_workspace_u8_hopper), backend);
     run_dots_packed<nk_u4_k>(env, "dots_packed_u4_hopper", nk_dots_pack_size_u4_hopper, nk_dots_pack_u4_hopper,
-                             nk_dots_packed_u4_hopper, backend);
-    run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_hopper", nk_dots_pack_size_nvfp4_hopper,
-                                nk_dots_pack_nvfp4_hopper, nk_dots_packed_nvfp4_hopper, backend);
-    run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_hopper", nk_dots_pack_size_mxfp4_hopper,
-                                nk_dots_pack_mxfp4_hopper, nk_dots_packed_mxfp4_hopper, backend);
-    run_dots_packed<nk_mxfp8e4m3_k>(env, "dots_packed_mxfp8e4m3_hopper", nk_dots_pack_size_mxfp8e4m3_hopper,
-                                    nk_dots_pack_mxfp8e4m3_hopper, nk_dots_packed_mxfp8e4m3_hopper, backend);
-    run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_hopper", nk_dots_pack_size_mxfp8e5m2_hopper,
-                                    nk_dots_pack_mxfp8e5m2_hopper, nk_dots_packed_mxfp8e5m2_hopper, backend);
+                             with_workspace(nk_dots_packed_u4_hopper, nk_dots_packed_workspace_u4_hopper), backend);
+    run_dots_packed<nk_nvfp4_k>(
+        env, "dots_packed_nvfp4_hopper", nk_dots_pack_size_nvfp4_hopper, nk_dots_pack_nvfp4_hopper,
+        with_workspace(nk_dots_packed_nvfp4_hopper, nk_dots_packed_workspace_nvfp4_hopper), backend);
+    run_dots_packed<nk_mxfp4_k>(
+        env, "dots_packed_mxfp4_hopper", nk_dots_pack_size_mxfp4_hopper, nk_dots_pack_mxfp4_hopper,
+        with_workspace(nk_dots_packed_mxfp4_hopper, nk_dots_packed_workspace_mxfp4_hopper), backend);
+    run_dots_packed<nk_mxfp8e4m3_k>(
+        env, "dots_packed_mxfp8e4m3_hopper", nk_dots_pack_size_mxfp8e4m3_hopper, nk_dots_pack_mxfp8e4m3_hopper,
+        with_workspace(nk_dots_packed_mxfp8e4m3_hopper, nk_dots_packed_workspace_mxfp8e4m3_hopper), backend);
+    run_dots_packed<nk_mxfp8e5m2_k>(
+        env, "dots_packed_mxfp8e5m2_hopper", nk_dots_pack_size_mxfp8e5m2_hopper, nk_dots_pack_mxfp8e5m2_hopper,
+        with_workspace(nk_dots_packed_mxfp8e5m2_hopper, nk_dots_packed_workspace_mxfp8e5m2_hopper), backend);
 
     run_dots_symmetric<nk_bf16_k>(env, "dots_symmetric_bf16_hopper", nk_dots_symmetric_bf16_hopper, backend);
     run_dots_symmetric<nk_f16_k>(env, "dots_symmetric_f16_hopper", nk_dots_symmetric_f16_hopper, backend);
@@ -751,26 +768,37 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                               [[maybe_unused]] nk_capability_t enabled) {
 #if NUMKONG_TARGET_BLACKWELLRTX
     if (!(enabled & nk_cap_blackwellrtx_k)) return;
-    run_dots_packed<nk_e5m2_k>(env, "dots_packed_e5m2_blackwellrtx", nk_dots_pack_size_e5m2_blackwellrtx,
-                               nk_dots_pack_e5m2_blackwellrtx, nk_dots_packed_e5m2_blackwellrtx, backend);
-    run_dots_packed<nk_e4m3_k>(env, "dots_packed_e4m3_blackwellrtx", nk_dots_pack_size_e4m3_blackwellrtx,
-                               nk_dots_pack_e4m3_blackwellrtx, nk_dots_packed_e4m3_blackwellrtx, backend);
-    run_dots_packed<nk_e3m2_k>(env, "dots_packed_e3m2_blackwellrtx", nk_dots_pack_size_e3m2_blackwellrtx,
-                               nk_dots_pack_e3m2_blackwellrtx, nk_dots_packed_e3m2_blackwellrtx, backend);
-    run_dots_packed<nk_e2m3_k>(env, "dots_packed_e2m3_blackwellrtx", nk_dots_pack_size_e2m3_blackwellrtx,
-                               nk_dots_pack_e2m3_blackwellrtx, nk_dots_packed_e2m3_blackwellrtx, backend);
-    run_dots_packed<nk_e2m1_k>(env, "dots_packed_e2m1_blackwellrtx", nk_dots_pack_size_e2m1_blackwellrtx,
-                               nk_dots_pack_e2m1_blackwellrtx, nk_dots_packed_e2m1_blackwellrtx, backend);
-    run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_blackwellrtx", nk_dots_pack_size_nvfp4_blackwellrtx,
-                                nk_dots_pack_nvfp4_blackwellrtx, nk_dots_packed_nvfp4_blackwellrtx, backend);
-    run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_blackwellrtx", nk_dots_pack_size_mxfp4_blackwellrtx,
-                                nk_dots_pack_mxfp4_blackwellrtx, nk_dots_packed_mxfp4_blackwellrtx, backend);
-    run_dots_packed<nk_mxfp8e4m3_k>(env, "dots_packed_mxfp8e4m3_blackwellrtx", nk_dots_pack_size_mxfp8e4m3_blackwellrtx,
-                                    nk_dots_pack_mxfp8e4m3_blackwellrtx, nk_dots_packed_mxfp8e4m3_blackwellrtx,
-                                    backend);
-    run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_blackwellrtx", nk_dots_pack_size_mxfp8e5m2_blackwellrtx,
-                                    nk_dots_pack_mxfp8e5m2_blackwellrtx, nk_dots_packed_mxfp8e5m2_blackwellrtx,
-                                    backend);
+    run_dots_packed<nk_e5m2_k>(
+        env, "dots_packed_e5m2_blackwellrtx", nk_dots_pack_size_e5m2_blackwellrtx, nk_dots_pack_e5m2_blackwellrtx,
+        with_workspace(nk_dots_packed_e5m2_blackwellrtx, nk_dots_packed_workspace_e5m2_blackwellrtx), backend);
+    run_dots_packed<nk_e4m3_k>(
+        env, "dots_packed_e4m3_blackwellrtx", nk_dots_pack_size_e4m3_blackwellrtx, nk_dots_pack_e4m3_blackwellrtx,
+        with_workspace(nk_dots_packed_e4m3_blackwellrtx, nk_dots_packed_workspace_e4m3_blackwellrtx), backend);
+    run_dots_packed<nk_e3m2_k>(
+        env, "dots_packed_e3m2_blackwellrtx", nk_dots_pack_size_e3m2_blackwellrtx, nk_dots_pack_e3m2_blackwellrtx,
+        with_workspace(nk_dots_packed_e3m2_blackwellrtx, nk_dots_packed_workspace_e3m2_blackwellrtx), backend);
+    run_dots_packed<nk_e2m3_k>(
+        env, "dots_packed_e2m3_blackwellrtx", nk_dots_pack_size_e2m3_blackwellrtx, nk_dots_pack_e2m3_blackwellrtx,
+        with_workspace(nk_dots_packed_e2m3_blackwellrtx, nk_dots_packed_workspace_e2m3_blackwellrtx), backend);
+    run_dots_packed<nk_e2m1_k>(
+        env, "dots_packed_e2m1_blackwellrtx", nk_dots_pack_size_e2m1_blackwellrtx, nk_dots_pack_e2m1_blackwellrtx,
+        with_workspace(nk_dots_packed_e2m1_blackwellrtx, nk_dots_packed_workspace_e2m1_blackwellrtx), backend);
+    run_dots_packed<nk_nvfp4_k>(
+        env, "dots_packed_nvfp4_blackwellrtx", nk_dots_pack_size_nvfp4_blackwellrtx, nk_dots_pack_nvfp4_blackwellrtx,
+        with_workspace(nk_dots_packed_nvfp4_blackwellrtx, nk_dots_packed_workspace_nvfp4_blackwellrtx), backend);
+    run_dots_packed<nk_mxfp4_k>(
+        env, "dots_packed_mxfp4_blackwellrtx", nk_dots_pack_size_mxfp4_blackwellrtx, nk_dots_pack_mxfp4_blackwellrtx,
+        with_workspace(nk_dots_packed_mxfp4_blackwellrtx, nk_dots_packed_workspace_mxfp4_blackwellrtx), backend);
+    run_dots_packed<nk_mxfp8e4m3_k>(
+        env, "dots_packed_mxfp8e4m3_blackwellrtx", nk_dots_pack_size_mxfp8e4m3_blackwellrtx,
+        nk_dots_pack_mxfp8e4m3_blackwellrtx,
+        with_workspace(nk_dots_packed_mxfp8e4m3_blackwellrtx, nk_dots_packed_workspace_mxfp8e4m3_blackwellrtx),
+        backend);
+    run_dots_packed<nk_mxfp8e5m2_k>(
+        env, "dots_packed_mxfp8e5m2_blackwellrtx", nk_dots_pack_size_mxfp8e5m2_blackwellrtx,
+        nk_dots_pack_mxfp8e5m2_blackwellrtx,
+        with_workspace(nk_dots_packed_mxfp8e5m2_blackwellrtx, nk_dots_packed_workspace_mxfp8e5m2_blackwellrtx),
+        backend);
 
     run_dots_symmetric<nk_e5m2_k>(env, "dots_symmetric_e5m2_blackwellrtx", nk_dots_symmetric_e5m2_blackwellrtx,
                                   backend);

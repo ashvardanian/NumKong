@@ -3924,45 +3924,6 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
-/** The depth slices each output tile of a @c packed dot product of @p rows by @p column_count
- *  splits into, so the tiles of all slices together hold every resident block or pair of the
- *  stream's device, with equal slabs per slice and only the last one reaching past the depth.
- *  Distances, block-scaled dtypes and integer outputs never ask, since their epilogues need the
- *  whole depth. */
-NUMKONG_INLINE nk_status_t nk_cross_depth_slices_blackwell_(nk_size_t rows, nk_size_t column_count,
-                                                            nk_size_t depth_bytes, unsigned box_bytes,
-                                                            unsigned pair_columns, nk_stream_t stream,
-                                                            nk_size_t *slices) {
-    *slices = 1;
-    if (!rows || !column_count || !depth_bytes) return nk_success_k;
-    int multiprocessors = 0;
-    nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMultiProcessorCount, &multiprocessors, stream);
-    if (status != nk_success_k) return status;
-    int const paired = pair_columns != 0;
-    nk_size_t const tile_rows = (nk_size_t)nk_cross_rows_blackwell_k << paired,
-                    tile_columns = paired ? pair_columns : (nk_size_t)nk_cross_columns_blackwell_k;
-    nk_size_t output_tiles = 0;
-    if (rows > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1) ||
-        depth_bytes > NUMKONG_SIZE_MAX - (box_bytes - 1) ||
-        !nk_size_mul_checked_(nk_size_divide_round_up_(rows, tile_rows),
-                              nk_size_divide_round_up_(column_count, tile_columns), &output_tiles))
-        return nk_unexpected_dimensions_k;
-    nk_size_t const resident_tiles = (nk_size_t)multiprocessors >> paired;
-    nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, box_bytes);
-    nk_size_t const wanted = resident_tiles / output_tiles < depth_slabs ? resident_tiles / output_tiles : depth_slabs;
-    if (wanted > 1) *slices = nk_size_divide_round_up_(depth_slabs, nk_size_divide_round_up_(depth_slabs, wanted));
-    return nk_success_k;
-}
-
-/** The workspace of @p slices partial outputs of @p rows by @p column_count F32 sums, each slice a
- *  block of rows padded to whole tiles of @p tile_rows, in rows padded to 16 bytes for the map. */
-NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_size_t rows, nk_size_t column_count,
-                                                          nk_size_t tile_rows) {
-    return slices > 1 ? slices * nk_size_round_up_to_multiple_(rows, tile_rows) *
-                            nk_size_round_up_to_multiple_(column_count * sizeof(nk_f32_t), 16)
-                      : 0;
-}
-
 #pragma endregion Tile
 
 /*  The same shapes as @c nk_define_cross_packed_cuda_ and its kin, over the TMA launch. */
@@ -3991,23 +3952,27 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         nk_cross_tile_##input_type_name##_blackwell_(nk_cross_metric_##metric##_k, band, &arguments);                  \
     }                                                                                                                  \
     NUMKONG_INLINE nk_status_t nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                       \
-        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_stream_t stream, nk_size_t *slices) {              \
+        nk_cross_metric_t metric, nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_stream_t stream,         \
+        nk_size_t *slices) {                                                                                           \
         *slices = 1;                                                                                                   \
-        if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k || nk_##result_value_type##_k != nk_f32_k ||         \
+        if (metric != nk_cross_metric_dot_k ||                                                                         \
+            nk_dtype_family(nk_##result_value_type##_k) != nk_dtype_family_float_k ||                                  \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
             return nk_success_k;                                                                                       \
         nk_size_t depth_bytes = 0;                                                                                     \
         if (!nk_size_mul_checked_(depth / dimensions_per_value, sizeof(nk_##input_value_type##_t), &depth_bytes))      \
             return nk_unexpected_dimensions_k;                                                                         \
-        return nk_cross_depth_slices_blackwell_(rows, column_count, depth_bytes, box_bytes, pair_columns, stream,      \
-                                                slices);                                                               \
+        return nk_cross_depth_slices_cuda_(rows, column_count, depth_bytes,                                            \
+                                           (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0),                \
+                                           pair_columns ? pair_columns : nk_cross_columns_blackwell_k, box_bytes,      \
+                                           1u << (pair_columns != 0), stream, slices);                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
         nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
         nk_size_t slices = 1;                                                                                          \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            rows, column_count, depth, stream, &slices);                                                               \
-        workspace->fastest_bytes = nk_cross_slices_bytes_blackwell_(                                                   \
+            nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                 \
+        workspace->fastest_bytes = nk_cross_slices_bytes_cuda_(                                                        \
             slices, rows, column_count, (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));                  \
         workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return status;                                                                                                 \
@@ -4018,7 +3983,7 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
         nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {      \
         nk_size_t slices = 1;                                                                                          \
         nk_status_t const sliced = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            rows, column_count, depth, stream, &slices);                                                               \
+            nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                 \
         if (sliced != nk_success_k) return sliced;                                                                     \
         nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value,   \
                                                                  sizeof(nk_##packed_value_type##_t)) *                 \
@@ -4090,6 +4055,14 @@ NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_blackwell_(nk_size_t slices, nk_s
 
 #pragma region Tile
 
+/** Sums the depth slices of a split launch, whose outputs all take F32. */
+static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
+    nk_cross_fold_slices_blackwell_kernel_(nk_byte_t const *partials, nk_size_t partials_stride, nk_size_t slice_rows,
+                                           nk_size_t slices, nk_f32_t *c, nk_size_t c_stride, nk_size_t rows,
+                                           nk_size_t column_count) {
+    nk_cross_fold_slices_f32_simt_(partials, partials_stride, slice_rows, slices, c, c_stride, rows, column_count);
+}
+
 /** Writes every output of an empty depth, which the tensor maps cannot describe: dots of nothing
  *  times both tensor scales, so an infinite one gives NaN, and zero distances between zero
  *  vectors, over the upper triangle alone for @p upper. Every Blackwell output takes 32 bits. */
@@ -4105,25 +4078,6 @@ static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
         nk_size_t const column = index % arguments.column_count;
         if (upper && column < row) continue;
         ((nk_f32_t *)((unsigned char *)arguments.c + row * arguments.c_stride))[column] = value;
-    }
-}
-
-/** Adds the @p slices partial outputs a split depth left in @p partials, blocks of @p slice_rows
- *  rows each, slice after slice into the F32 output @p c, so every run sums them alike. */
-static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)
-    nk_cross_fold_slices_blackwell_kernel_(unsigned char const *partials, nk_size_t partials_stride,
-                                           nk_size_t slice_rows, nk_size_t slices, nk_f32_t *c, nk_size_t c_stride,
-                                           nk_size_t rows, nk_size_t column_count) {
-    nk_size_t const outputs = rows * column_count;
-    for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
-         index += gridDim.x * (nk_size_t)blockDim.x) {
-        nk_size_t const row = index / column_count, column = index % column_count;
-        nk_f32_t const *const first = (nk_f32_t const *)(partials + row * partials_stride);
-        nk_size_t const slice_stride = slice_rows * partials_stride / sizeof(nk_f32_t);
-        nk_f32_t sum = first[column];
-        for (nk_size_t slice = 1; slice < slices; ++slice) sum += first[slice * slice_stride + column];
-        nk_f32_t *const output = (nk_f32_t *)((unsigned char *)c + row * c_stride);
-        output[column] = sum;
     }
 }
 
@@ -4162,7 +4116,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
     nk_size_t const tile_rows = nk_cross_rows_blackwell_k << paired,
                     tile_columns = paired ? pair_columns : nk_cross_columns_blackwell_k;
     // A split depth stores each slice's partials into the workspace, and an empty one runs whole.
-    nk_size_t const partials_bytes = nk_cross_slices_bytes_blackwell_(slices, rows_end, column_count, tile_rows);
+    nk_size_t const partials_bytes = nk_cross_slices_bytes_cuda_(slices, rows_end, column_count, tile_rows);
     if (!workspace_bytes) slices = 1;
     else if (workspace_bytes < partials_bytes) return nk_unexpected_dimensions_k;
     else if (slices > 1 && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
@@ -4218,14 +4172,9 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
                : nk_launch_resident_cuda_(kernel, nk_cross_threads_blackwell_k, nk_cross_shared_bytes_blackwell_k,
                                           nk_cross_shared_bytes_blackwell_k, tile->tiles, &arguments, stream);
     if (launched != nk_success_k || slices == 1) return launched;
-    unsigned char const *partials = (unsigned char const *)workspace;
-    nk_size_t const outputs_blocks = nk_size_divide_round_up_((rows_end - rows_begin) * column_count,
-                                                              nk_cross_threads_simt_k);
-    void *fold_arguments[8] = {
-        &partials, (void *)&partials_stride, (void *)&slice_rows, &slices, &c, &c_stride, &rows_end, &column_count};
-    return nk_launch_cuda_((void const *)nk_cross_fold_slices_blackwell_kernel_,
-                           outputs_blocks < 1024 ? outputs_blocks : 1024, nk_cross_threads_simt_k, fold_arguments, 0,
-                           stream);
+    return nk_cross_fold_slices_cuda_((void const *)nk_cross_fold_slices_blackwell_kernel_,
+                                      (nk_byte_t const *)workspace, slices, tile_rows, c, c_stride, rows_end,
+                                      column_count, stream);
 }
 
 #pragma endregion Tile

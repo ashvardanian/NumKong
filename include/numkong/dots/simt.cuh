@@ -139,6 +139,10 @@ typedef struct {
     /** Output tiles in all, which the blocks walk with a stride of the grid. */
     nk_size_t tiles;
 
+    /** Tiles of each depth slice, whose partial outputs fill consecutive blocks of rows of C, and
+     *  the slabs each slice takes, or all @c tiles and @c depth_slabs for a whole depth. */
+    nk_size_t slice_tiles, slice_slabs;
+
     /** Column norms past the packed rows, which only a @c packed metric reads. */
     void const *b_norms;
 } nk_cross_tile_arguments_t;
@@ -2587,6 +2591,46 @@ NUMKONG_DEVICE void nk_cross_store_tile_mxfp8e5m2_simt_(
 }
 
 #pragma endregion Block Scales
+
+#pragma region Depth Slices
+
+/** Adds slice after slice the @p slices partial outputs a split depth left in @p partials,
+ *  blocks of @p slice_rows rows each, into the F32 output @p c, so every run sums them alike. */
+NUMKONG_DEVICE void nk_cross_fold_slices_f32_simt_(nk_byte_t const *partials, nk_size_t partials_stride,
+                                                   nk_size_t slice_rows, nk_size_t slices, nk_f32_t *c,
+                                                   nk_size_t c_stride, nk_size_t rows, nk_size_t column_count) {
+    nk_size_t const outputs = rows * column_count;
+    for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
+         index += gridDim.x * (nk_size_t)blockDim.x) {
+        nk_size_t const row = index / column_count, column = index % column_count;
+        nk_f32_t const *const first = (nk_f32_t const *)(partials + row * partials_stride);
+        nk_size_t const slice_stride = slice_rows * partials_stride / sizeof(nk_f32_t);
+        nk_f32_t sum = first[column];
+        for (nk_size_t slice = 1; slice < slices; ++slice) sum += first[slice * slice_stride + column];
+        nk_f32_t *const output = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
+        output[column] = sum;
+    }
+}
+
+/** Adds the @p slices partial outputs a split depth left in @p partials, blocks of @p slice_rows
+ *  rows each, into the I32 or U32 output @p c, wrapping as their tiles do. */
+NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_byte_t const *partials, nk_size_t partials_stride,
+                                                   nk_size_t slice_rows, nk_size_t slices, nk_u32_t *c,
+                                                   nk_size_t c_stride, nk_size_t rows, nk_size_t column_count) {
+    nk_size_t const outputs = rows * column_count;
+    for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
+         index += gridDim.x * (nk_size_t)blockDim.x) {
+        nk_size_t const row = index / column_count, column = index % column_count;
+        nk_u32_t const *const first = (nk_u32_t const *)(partials + row * partials_stride);
+        nk_size_t const slice_stride = slice_rows * partials_stride / sizeof(nk_u32_t);
+        nk_u32_t sum = first[column];
+        for (nk_size_t slice = 1; slice < slices; ++slice) sum += first[slice * slice_stride + column];
+        nk_u32_t *const output = (nk_u32_t *)((nk_byte_t *)c + row * c_stride);
+        output[column] = sum;
+    }
+}
+
+#pragma endregion Depth Slices
 
 /*  Every tile, baseline or tensor, takes the band, the metric and the launch arguments, so one
  *  generator per shape serves them all. */

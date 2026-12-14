@@ -998,6 +998,8 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         {257, 129, 300, padded, random},
         {33, 100, 4096, tight, random},
         {48, 100, 1536, tight, random},
+        // A short A over two column tiles, whose deep products device tiers split into depth slices
+        {64, 256, 2048, tight, random},
     };
     // Two depth panels and a tail with a three-row last block, then two rows with a depth tail,
     // both with a column remainder

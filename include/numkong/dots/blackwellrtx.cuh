@@ -31,26 +31,48 @@ extern "C" {
 enum {
     nk_cross_threads_e5m2_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_e5m2_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_e5m2_blackwellrtx_k = 0,
+    nk_cross_slab_bytes_e5m2_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_e4m3_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_e4m3_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_e4m3_blackwellrtx_k = 0,
+    nk_cross_slab_bytes_e4m3_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_e3m2_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_e3m2_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_e3m2_blackwellrtx_k = 0,
+    nk_cross_slab_bytes_e3m2_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_e2m3_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_e2m3_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_e2m3_blackwellrtx_k = 0,
+    nk_cross_slab_bytes_e2m3_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_e2m1_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_e2m1_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_e2m1_blackwellrtx_k = 0,
+    nk_cross_slab_bytes_e2m1_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_nvfp4_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_nvfp4_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_nvfp4_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_nvfp4_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_mxfp4_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_mxfp4_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_mxfp4_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_mxfp4_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_mxfp8e4m3_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_mxfp8e4m3_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_mxfp8e4m3_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_mxfp8e4m3_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_mxfp8e5m2_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_mxfp8e5m2_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_mxfp8e5m2_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_mxfp8e5m2_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_mxfp6e2m3_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_mxfp6e2m3_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_mxfp6e2m3_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_mxfp6e2m3_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
     nk_cross_threads_mxfp6e3m2_blackwellrtx_k = nk_cross_threads_ampere_k,
     nk_cross_tile_mxfp6e3m2_blackwellrtx_k = nk_cross_tile_ampere_k,
+    nk_cross_shared_bytes_mxfp6e3m2_blackwellrtx_k = sizeof(nk_cross_scaled_shared_ampere_t),
+    nk_cross_slab_bytes_mxfp6e3m2_blackwellrtx_k = nk_cross_slab_bytes_ampere_k,
 };
 
 #pragma region Instructions
@@ -426,13 +448,14 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_blackwellrtx_(nk_cross_metric_t metric, n
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last ring reads must retire before this tile's prologue refills it.
         __syncthreads();
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_f32_t row_real_norm = 0, column_real_norm = 0;
-        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column);
+        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
@@ -442,7 +465,7 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_blackwellrtx_(nk_cross_metric_t metric, n
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e5m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
             }
-            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, write_stage);
+            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, end_slab, write_stage);
             if (metric != nk_cross_metric_dot_k) {
                 nk_cross_stage_norm_e5m2_ampere_(a_stage, &row_real_norm);
                 if (nk_cross_symmetric_simt_(band)) nk_cross_stage_norm_e5m2_ampere_(b_stage, &column_real_norm);
@@ -453,7 +476,7 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_blackwellrtx_(nk_cross_metric_t metric, n
         nk_cross_tile_store_ampere_(
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, row_real_norm, 1.0f),
-            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 1.0f), arguments);
+            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 1.0f), slice, arguments);
     }
 }
 
@@ -465,13 +488,14 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_blackwellrtx_(nk_cross_metric_t metric, n
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last ring reads must retire before this tile's prologue refills it.
         __syncthreads();
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_f32_t row_real_norm = 0, column_real_norm = 0;
-        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column);
+        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
@@ -481,7 +505,7 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_blackwellrtx_(nk_cross_metric_t metric, n
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e4m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
             }
-            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, write_stage);
+            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, end_slab, write_stage);
             if (metric != nk_cross_metric_dot_k) {
                 nk_cross_stage_norm_e4m3_ampere_(a_stage, &row_real_norm);
                 if (nk_cross_symmetric_simt_(band)) nk_cross_stage_norm_e4m3_ampere_(b_stage, &column_real_norm);
@@ -492,7 +516,7 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_blackwellrtx_(nk_cross_metric_t metric, n
         nk_cross_tile_store_ampere_(
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, row_real_norm, 65536.0f),
-            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 65536.0f), arguments);
+            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 65536.0f), slice, arguments);
     }
 }
 
@@ -504,13 +528,14 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_blackwellrtx_(nk_cross_metric_t metric, n
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last ring reads must retire before this tile's prologue refills it.
         __syncthreads();
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_f32_t row_real_norm = 0, column_real_norm = 0;
-        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column);
+        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
@@ -520,7 +545,7 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_blackwellrtx_(nk_cross_metric_t metric, n
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e3m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
             }
-            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, write_stage);
+            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, end_slab, write_stage);
             if (metric != nk_cross_metric_dot_k) {
                 nk_cross_stage_norm_e3m2_ampere_(a_stage, &row_real_norm);
                 if (nk_cross_symmetric_simt_(band)) nk_cross_stage_norm_e3m2_ampere_(b_stage, &column_real_norm);
@@ -531,7 +556,7 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_blackwellrtx_(nk_cross_metric_t metric, n
         nk_cross_tile_store_ampere_(
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, row_real_norm, 16777216.0f),
-            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 16777216.0f), arguments);
+            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, column_real_norm, 16777216.0f), slice, arguments);
     }
 }
 
@@ -543,13 +568,14 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_blackwellrtx_(nk_cross_metric_t metric, n
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last ring reads must retire before this tile's prologue refills it.
         __syncthreads();
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_u32_t row_integer_norm = 0, column_integer_norm = 0;
-        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column);
+        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
@@ -559,7 +585,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_blackwellrtx_(nk_cross_metric_t metric, n
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
             }
-            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, write_stage);
+            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, end_slab, write_stage);
             if (metric != nk_cross_metric_dot_k) {
                 nk_cross_stage_norm_e2m3_ampere_(a_stage, &row_integer_norm);
                 if (nk_cross_symmetric_simt_(band)) nk_cross_stage_norm_e2m3_ampere_(b_stage, &column_integer_norm);
@@ -570,7 +596,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_blackwellrtx_(nk_cross_metric_t metric, n
         nk_cross_tile_store_ampere_(
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, row_integer_norm, 0, 0.015625f),
-            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, column_integer_norm, 0, 0.015625f), arguments);
+            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, column_integer_norm, 0, 0.015625f), slice, arguments);
     }
 }
 
@@ -582,13 +608,14 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_blackwellrtx_(nk_cross_metric_t metric, n
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's last ring reads must retire before this tile's prologue refills it.
         __syncthreads();
-        nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_u32_t row_integer_norm = 0, column_integer_norm = 0;
-        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column);
+        nk_cross_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         unsigned read_stage = 0, write_stage = nk_cross_stages_ampere_k - 1;
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
             nk_wait_async_ampere_(nk_cross_stages_ampere_k - 2);
             __syncthreads();
             unsigned char *a_stage = shared.stages[read_stage][0], *b_stage = shared.stages[read_stage][1];
@@ -598,7 +625,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_blackwellrtx_(nk_cross_metric_t metric, n
                 nk_cross_load_fragments_ampere_(a_stage, b_stage, sub_slab, a_fragments, b_fragments);
                 nk_dots_e2m1_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments);
             }
-            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, write_stage);
+            nk_cross_prefetch_ampere_(&shared, arguments, first_row, first_column, slab, end_slab, write_stage);
             if (metric != nk_cross_metric_dot_k) {
                 nk_cross_stage_norm_e2m1_ampere_(a_stage, &row_integer_norm);
                 if (nk_cross_symmetric_simt_(band)) nk_cross_stage_norm_e2m1_ampere_(b_stage, &column_integer_norm);
@@ -609,7 +636,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_blackwellrtx_(nk_cross_metric_t metric, n
         nk_cross_tile_store_ampere_(
             &shared, accumulators, nk_cross_epilogue_f32_k, 1.0f, nk_cross_norm_f32_k, metric, band, first_row,
             first_column, nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, row_integer_norm, 0, 0.25f),
-            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, column_integer_norm, 0, 0.25f), arguments);
+            nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, column_integer_norm, 0, 0.25f), slice, arguments);
     }
 }
 
@@ -633,12 +660,15 @@ NUMKONG_DEVICE int nk_cross_scales_aligned_blackwellrtx_(nk_cross_tile_arguments
             7) == 0;
 }
 
-/** Copies this thread's A and B row's 8 UE4M3 scales of slab @p slab into stage @p stage as
- *  they are, zeros past the rows and past @p blocks, for the stage's group to commit. */
-NUMKONG_DEVICE void nk_cross_scaled_copy_nvfp4_blackwellrtx_(nk_cross_scaled_shared_ampere_t *shared, unsigned stage,
+/** Issues the copies of this thread's A and B row's 8 UE4M3 scales of slab @p slab into its stage
+ *  of the ring as they are, zeros past the rows and past @p blocks, or nothing from @p end_slab on,
+ *  for the stage's group to commit. */
+NUMKONG_DEVICE void nk_cross_scaled_copy_nvfp4_blackwellrtx_(nk_cross_scaled_shared_ampere_t *shared,
                                                              nk_cross_tile_arguments_t const *arguments,
                                                              nk_size_t first_row, nk_size_t first_column,
-                                                             nk_size_t blocks, nk_size_t slab) {
+                                                             nk_size_t blocks, nk_size_t slab, nk_size_t end_slab) {
+    if (slab >= end_slab) return;
+    unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
     nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x, first = slab * 8;
     nk_u32_t const valid = first < blocks ? (nk_u32_t)(blocks - first < 8 ? blocks - first : 8) : 0;
     int const row_inside = row < arguments->rows_end, column_inside = column < arguments->column_count;
@@ -693,18 +723,22 @@ NUMKONG_DEVICE void nk_cross_tile_stage_blackwellrtx_(nk_f32_t *staged, nk_fui32
     __syncthreads();
 }
 
-/** The output of the staged @p total at row @p tile_row and column @p tile_column of the tile. */
+/** The output of the staged @p total at row @p tile_row and column @p tile_column of the tile,
+ *  zero for a UE8M0 cell whose exact dot the first of the depth slices alone holds. */
 NUMKONG_DEVICE nk_f32_t nk_cross_scaled_output_blackwellrtx_(nk_cross_scaled_shared_ampere_t const *shared,
                                                              nk_cross_scaled_factors_simt_t const *factors,
                                                              nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k],
                                                              nk_cross_metric_t metric, nk_f32_t total,
-                                                             unsigned tile_row, unsigned tile_column) {
+                                                             unsigned tile_row, unsigned tile_column, nk_size_t slice) {
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_cross_scaled_wide_simt_(total, norms ? 0 : shared->bases[0][tile_row], norms ? 0 : shared->bases[1][tile_column],
                                0, 0, factors, &dot, &a_sumsq, &b_sumsq);
     if (norms && metric != nk_cross_metric_dot_k)
         a_sumsq = nk_cross_wide_times_simt_(norms[0][tile_row], factors->a_squares),
         b_sumsq = nk_cross_wide_times_simt_(norms[1][tile_column], factors->b_squares);
+    if (!norms && slice &&
+        nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0))
+        dot.sum = 0, dot.exponent = 0;
     return nk_cross_scaled_metric_blackwellrtx_(metric, dot, a_sumsq, b_sumsq);
 }
 
@@ -726,21 +760,21 @@ NUMKONG_DEVICE void nk_cross_scaled_write_blackwellrtx_(nk_f32_t *output, nk_f32
  *      thread 4 of its columns, from the accumulators staged in the idle code ring.
  *  @param[in] norms The rows' and columns' squared norms of a NVFP4 tile for a normalized
  *      @p metric , or null for a UE8M0 tile, whose @p shared bases and spreads apply instead.
+ *  @param[in] slice The depth slice whose partial dots fill its own block of rows of C, or 0.
  *
- *  A UE8M0 tile then overwrites, on these same threads, the cells that
+ *  A UE8M0 tile's first slice then overwrites, on these same threads, the cells that
  *  @c nk_cross_exact_cell_blackwellrtx_ finds with their exact dots.
  */
-NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(nk_cross_scaled_shared_ampere_t *shared,
-                                                             nk_fui32_t accumulators[4][8][4],
-                                                             nk_cross_scaled_factors_simt_t const *factors,
-                                                             nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k],
-                                                             nk_cross_metric_t metric, nk_diagonal_band_t band,
-                                                             nk_size_t first_row, nk_size_t first_column,
-                                                             nk_cross_tile_arguments_t const *arguments) {
+NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(
+    nk_cross_scaled_shared_ampere_t *shared, nk_fui32_t accumulators[4][8][4],
+    nk_cross_scaled_factors_simt_t const *factors, nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k],
+    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_size_t first_row, nk_size_t first_column, nk_size_t slice,
+    nk_cross_tile_arguments_t const *arguments) {
     nk_f32_t *staged = (nk_f32_t *)shared->codes;
     unsigned const first_tile_column = (threadIdx.x & 31) * 4;
     nk_size_t const column = first_column + first_tile_column;
     int const vectors = ((((nk_size_t)arguments->c) | arguments->c_stride) & 15) == 0;
+    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
     // Kept rolled: each half restages the ring, and unrolled copies would only grow the kernel.
 #pragma unroll 1
     for (unsigned half = 0; half != 2; ++half) {
@@ -760,8 +794,9 @@ NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(nk_cross_scaled_sha
 #pragma unroll 4
             for (unsigned lane = 0; lane != 4; ++lane)
                 results[lane] = nk_cross_scaled_output_blackwellrtx_(shared, factors, norms, metric, lanes[lane],
-                                                                     tile_row, first_tile_column + lane);
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride) + column;
+                                                                     tile_row, first_tile_column + lane, slice);
+            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride) +
+                               column;
             nk_cross_scaled_write_blackwellrtx_(output, results, column, column_begin, column_end, vectors);
         }
     }
@@ -789,7 +824,8 @@ NUMKONG_DEVICE int nk_cross_exact_cell_blackwellrtx_(nk_cross_scaled_shared_ampe
 
 NUMKONG_DEVICE void nk_cross_tile_nvfp4_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                       nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     __shared__ nk_cross_wide_sum_t norms[2][nk_cross_tile_ampere_k];
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
@@ -800,28 +836,35 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_blackwellrtx_(nk_cross_metric_t metric, 
         // The previous tile's reads of its ring and norms retire before this tile refills them.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         // The slab loop's barriers publish the norms before the epilogue reads them.
         if (metric != nk_cross_metric_dot_k)
             nk_cross_scaled_norms_nvfp4_ampere_(arguments, first_row, first_column, norms);
         nk_cross_accumulators_clear_ampere_(accumulators);
         unsigned char codes[2][8];
-        if (aligned && arguments->depth_slabs)
-            nk_cross_scaled_copy_nvfp4_blackwellrtx_(&shared, 0, arguments, first_row, first_column, blocks, 0);
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
+        if (aligned)
+#pragma unroll nk_cross_scaled_stages_ampere_k - 1
+            for (unsigned ahead = 0; ahead != nk_cross_scaled_stages_ampere_k - 1; ++ahead)
+                nk_cross_scaled_copy_nvfp4_blackwellrtx_(&shared, arguments, first_row, first_column, blocks,
+                                                         first_slab + ahead, end_slab);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         if (!aligned) {
-            nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 8, codes);
-            nk_cross_scaled_store_nvfp4_blackwellrtx_(&shared, 0, codes);
+            nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 8, 8, codes);
+            nk_cross_scaled_store_nvfp4_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
         }
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            if (aligned && slab + 1 < arguments->depth_slabs)
-                nk_cross_scaled_copy_nvfp4_blackwellrtx_(&shared, stage ^ 1, arguments, first_row, first_column, blocks,
-                                                         slab + 1);
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_size_t const ahead = slab + nk_cross_scaled_stages_ampere_k - 1;
+            if (aligned)
+                nk_cross_scaled_copy_nvfp4_blackwellrtx_(&shared, arguments, first_row, first_column, blocks, ahead,
+                                                         end_slab);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column, ahead, end_slab);
             if (!aligned)
                 nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 8, 8, codes);
 #pragma unroll 2
@@ -831,10 +874,10 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_blackwellrtx_(nk_cross_metric_t metric, 
                                                 b_fragments);
                 nk_dots_nvfp4_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage, sub_slab);
             }
-            if (!aligned) nk_cross_scaled_store_nvfp4_blackwellrtx_(&shared, stage ^ 1, codes);
+            if (!aligned) nk_cross_scaled_store_nvfp4_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, norms, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
     }
 }
 
@@ -922,7 +965,8 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_blackwellrtx_(nk_cross_scaled_sh
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                       nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
@@ -931,19 +975,23 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, 
         // The previous tile's last reads of the ring and of the bases must retire before refills.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_cross_scaled_rebase_ue8m0_blackwellrtx_(&shared, arguments, first_row, first_column, blocks);
         unsigned char codes[2][8];
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
-        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 4, codes);
-        nk_cross_scaled_store_mxfp4_blackwellrtx_(&shared, 0, codes);
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
+        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 4, 4, codes);
+        nk_cross_scaled_store_mxfp4_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column,
+                                          slab + nk_cross_scaled_stages_ampere_k - 1, end_slab);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 4, 4, codes);
 #pragma unroll 2
             for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
@@ -952,13 +1000,13 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, 
                                                 b_fragments);
                 nk_dots_mxfp4_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage, sub_slab);
             }
-            nk_cross_scaled_store_mxfp4_blackwellrtx_(&shared, stage ^ 1, codes);
+            nk_cross_scaled_store_mxfp4_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, NUMKONG_NULL, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
         nk_size_t row, column;
-        for (unsigned cell = 0;
-             nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row, first_column, &cell, &row, &column);
+        for (unsigned cell = 0; !slice && nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row,
+                                                                            first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
             nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
@@ -972,7 +1020,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, 
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                           nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
@@ -981,19 +1030,23 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metr
         // The previous tile's last reads of the ring and of the bases must retire before refills.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_cross_scaled_rebase_ue8m0_blackwellrtx_(&shared, arguments, first_row, first_column, blocks);
         unsigned char codes[2][8];
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
-        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 2, codes);
-        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, 0, codes);
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
+        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 2, 2, codes);
+        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column,
+                                          slab + nk_cross_scaled_stages_ampere_k - 1, end_slab);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
 #pragma unroll 2
             for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
@@ -1003,13 +1056,13 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metr
                 nk_dots_mxfp8e4m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage,
                                                          sub_slab);
             }
-            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, stage ^ 1, codes);
+            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, NUMKONG_NULL, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
         nk_size_t row, column;
-        for (unsigned cell = 0;
-             nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row, first_column, &cell, &row, &column);
+        for (unsigned cell = 0; !slice && nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row,
+                                                                            first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
             nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
@@ -1023,7 +1076,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metr
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                           nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
@@ -1032,19 +1086,23 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metr
         // The previous tile's last reads of the ring and of the bases must retire before refills.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_cross_scaled_rebase_ue8m0_blackwellrtx_(&shared, arguments, first_row, first_column, blocks);
         unsigned char codes[2][8];
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
-        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 2, codes);
-        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, 0, codes);
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
+        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 2, 2, codes);
+        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column,
+                                          slab + nk_cross_scaled_stages_ampere_k - 1, end_slab);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
 #pragma unroll 2
             for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
@@ -1054,13 +1112,13 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metr
                 nk_dots_mxfp8e5m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage,
                                                          sub_slab);
             }
-            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, stage ^ 1, codes);
+            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, NUMKONG_NULL, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
         nk_size_t row, column;
-        for (unsigned cell = 0;
-             nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row, first_column, &cell, &row, &column);
+        for (unsigned cell = 0; !slice && nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row,
+                                                                            first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
             nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
@@ -1074,7 +1132,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metr
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                           nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
@@ -1083,19 +1142,23 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metr
         // The previous tile's last reads of the ring and of the bases must retire before refills.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_cross_scaled_rebase_ue8m0_blackwellrtx_(&shared, arguments, first_row, first_column, blocks);
         unsigned char codes[2][8];
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
-        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 2, codes);
-        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, 0, codes);
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
+        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 2, 2, codes);
+        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column,
+                                          slab + nk_cross_scaled_stages_ampere_k - 1, end_slab);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
 #pragma unroll 2
             for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
@@ -1105,13 +1168,13 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metr
                 nk_dots_mxfp6e2m3_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage,
                                                          sub_slab);
             }
-            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, stage ^ 1, codes);
+            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, NUMKONG_NULL, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
         nk_size_t row, column;
-        for (unsigned cell = 0;
-             nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row, first_column, &cell, &row, &column);
+        for (unsigned cell = 0; !slice && nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row,
+                                                                            first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
             nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
@@ -1125,7 +1188,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metr
 
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwellrtx_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                           nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __align__(128) nk_cross_scaled_shared_ampere_t shared;
+    extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
+    nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
@@ -1134,19 +1198,23 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwellrtx_(nk_cross_metric_t metr
         // The previous tile's last reads of the ring and of the bases must retire before refills.
         __syncthreads();
         nk_size_t first_row, first_column;
-        if (!nk_cross_tile_origin_ampere_(band, arguments, tile, &first_row, &first_column)) continue;
+        nk_size_t output_tile, first_slab, end_slab;
+        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
         nk_cross_accumulators_clear_ampere_(accumulators);
         nk_cross_scaled_rebase_ue8m0_blackwellrtx_(&shared, arguments, first_row, first_column, blocks);
         unsigned char codes[2][8];
-        nk_cross_scaled_stage_ampere_(&shared, 0, arguments, first_row, first_column, 0);
-        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, 0, 2, codes);
-        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, 0, codes);
-        for (nk_size_t slab = 0; slab < arguments->depth_slabs; ++slab) {
-            unsigned const stage = slab & 1;
-            nk_wait_async_ampere_(0);
+        nk_cross_scaled_prologue_ampere_(&shared, arguments, first_row, first_column, first_slab, end_slab);
+        nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, first_slab * 2, 2, codes);
+        nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, first_slab % nk_cross_scaled_stages_ampere_k, codes);
+        for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
+            unsigned const stage = slab % nk_cross_scaled_stages_ampere_k;
+            unsigned const next = stage + 1 == nk_cross_scaled_stages_ampere_k ? 0 : stage + 1;
+            nk_wait_async_ampere_(nk_cross_scaled_stages_ampere_k - 2);
             __syncthreads();
             // The next slab's codes and scales load while this one multiplies.
-            nk_cross_scaled_stage_ampere_(&shared, stage ^ 1, arguments, first_row, first_column, slab + 1);
+            nk_cross_scaled_stage_ampere_(&shared, arguments, first_row, first_column,
+                                          slab + nk_cross_scaled_stages_ampere_k - 1, end_slab);
             nk_cross_scaled_codes_ampere_(arguments, first_row, first_column, blocks, (slab + 1) * 2, 2, codes);
 #pragma unroll 2
             for (unsigned sub_slab = 0; sub_slab != 2; ++sub_slab) {
@@ -1156,13 +1224,13 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwellrtx_(nk_cross_metric_t metr
                 nk_dots_mxfp6e3m2_multiply_blackwellrtx_(accumulators, a_fragments, b_fragments, &shared, stage,
                                                          sub_slab);
             }
-            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, stage ^ 1, codes);
+            nk_cross_scaled_store_ue8m0_blackwellrtx_(&shared, next, codes);
         }
         nk_cross_tile_store_scaled_blackwellrtx_(&shared, accumulators, &factors, NUMKONG_NULL, metric, band, first_row,
-                                                 first_column, arguments);
+                                                 first_column, slice, arguments);
         nk_size_t row, column;
-        for (unsigned cell = 0;
-             nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row, first_column, &cell, &row, &column);
+        for (unsigned cell = 0; !slice && nk_cross_exact_cell_blackwellrtx_(&shared, arguments, band, first_row,
+                                                                            first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
             nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
