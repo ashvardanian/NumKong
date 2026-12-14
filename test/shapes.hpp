@@ -865,20 +865,20 @@ nk_f64_t shapes_distance_bound(std::size_t a_points, std::size_t b_points, nk_f6
                                nk_f64_t reference, nk_f64_t displacement) noexcept {
     nk_dtype_t const dtype = scalar_type_::dtype();
     nk_size_t const points = a_points + b_points;
-    nk_f64_t const scale = (a_radius + b_radius) * (a_radius + b_radius);
+    nk_f64_t const reach = a_radius + b_radius;
     if constexpr (kind_ == nk_kernel_chamfers_packed_k)
         return nk_chamfers_error_bound(dtype, points).relative * reference + displacement;
     else if constexpr (kind_ == nk_kernel_hausdorffs_packed_k)
         return nk_hausdorffs_error_bound(dtype).relative * reference + displacement;
     else if constexpr (kind_ == nk_kernel_wassersteinprocrustes_packed_k) {
         nk_error_bound_t const bound = nk_wassersteinprocrustes_error_bound(dtype, points);
-        nk_f64_t const squared = bound.magnitude * scale;
-        return nk::min_of(std::sqrt(squared), squared / reference) + displacement;
+        nk_f64_t const root = std::sqrt(bound.magnitude) * reach;
+        return nk::min_of(root, root * (root / reference)) + displacement;
     }
     else {
         nk_error_bound_t const bound = nk_gromovwassersteins_error_bound(dtype, points);
-        nk_f64_t const loss = bound.magnitude * scale;
-        return nk::min_of(0.5 * std::sqrt(loss), loss / (8 * reference)) + 2 * displacement;
+        nk_f64_t const root = std::sqrt(bound.magnitude) * reach;
+        return nk::min_of(0.5 * root, root * (root / (8 * reference))) + 2 * displacement;
     }
 }
 

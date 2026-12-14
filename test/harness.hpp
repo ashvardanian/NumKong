@@ -527,8 +527,9 @@ void encode_values(double const *decoded, std::size_t count, scalar_type_ *value
         else if constexpr (std::is_same_v<scalar_type_, u1x8_t>)
             values[i / per_value][static_cast<unsigned>(i % per_value)] = decoded[i] != 0;
         else
+            // Clamped first, as a value past int's range makes the conversion undefined
             values[i / per_value][static_cast<unsigned>(i % per_value)] =
-                std::isnan(decoded[i]) ? 0 : static_cast<int>(std::nearbyint(decoded[i]));
+                std::isnan(decoded[i]) ? 0 : static_cast<int>(std::nearbyint(std::clamp(decoded[i], -16.0, 16.0)));
     }
 }
 

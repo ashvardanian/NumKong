@@ -529,13 +529,12 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
         std::fill_n(out_rotations.values_data(), out_rotations.size(), nk_f32_t(-2));
         return stats.expect_status(call(rows, columns, out.data(), out_rotations.data()));
     };
-    // A plain pack's largest radius in input units, past the power of two its scale may hold
+    // A plain pack's largest radius comes out in input units, already past its power-of-two scale
     auto const radius = [](void const *packed) {
-        distance_t scale {}, max_radius {};
-        nk::status_t const status = nk::shapes_packed_shape<scalar_t>(packed, nullptr, nullptr, nullptr, &scale,
+        distance_t max_radius {};
+        nk::status_t const status = nk::shapes_packed_shape<scalar_t>(packed, nullptr, nullptr, nullptr, nullptr,
                                                                       nullptr, &max_radius, nk::default_capabilities());
-        return nk::succeeded(status) ? to_double(scale) * to_double(max_radius)
-                                     : std::numeric_limits<nk_f64_t>::quiet_NaN();
+        return nk::succeeded(status) ? to_double(max_radius) : std::numeric_limits<nk_f64_t>::quiet_NaN();
     };
     auto const expect_identity = [&](nk_f32_t const *rotation) {
         for (std::size_t i = 0; i != 9; ++i) stats.accumulate_bounded(f32_t(rotation[i]), i % 4 == 0 ? 1.0 : 0.0, 0.0);
@@ -808,7 +807,7 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
             !run(rows.value, columns.value, results, rotations))
             continue;
         nk_f64_t const reference_scale = special_reference_clouds(read, clouds);
-        nk_f64_t expected = std::numeric_limits<nk_f64_t>::quiet_NaN(), bound = 0;
+        nk_f64_t expected = std::numeric_limits<nk_f64_t>::quiet_NaN(), bound = 0, unit = 1;
         if (!std::isnan(reference_scale)) {
             std::array<std::span<scalar_t const>, 2> const spans = cloud_spans(clouds);
             std::vector<reference_cloud_t> const pair = shapes_pack_references_<scalar_t, reference_t, pack_k>(spans);
@@ -817,10 +816,13 @@ error_stats_t test_shapes_kind(pack_size_type_ pack_size, pack_type_ pack, pack_
                 std::span(spans.data(), 1), std::span(spans.data() + 1, 1), oracle, oracle_rotation));
             nk_f64_t const fit = rotation_fit<kind_>(pair[0], pair[1], &rotations[0], scalar_t::dtype());
             distance_reference_<reference_t> const judgement = judged(pair[0], pair[1], points, points, fit, oracle[0]);
-            expected = to_double(judgement.distance) * reference_scale, bound = judgement.bound * reference_scale;
+            expected = to_double(judgement.distance), bound = judgement.bound, unit = reference_scale;
+            // Judged in the clouds' units, where the bound stays finite unless the distance does
+            if (std::isinf(expected * unit)) expected *= unit, bound *= unit, unit = 1;
         }
-        if (!special_value_holds(distance_t::from_raw(results[0]), expected, bound))
-            report_special_failure("shapes", sweep, 0, to_double(distance_t::from_raw(results[0])), expected);
+        nk_f64_t const observed = to_double(distance_t::from_raw(results[0]));
+        if (!special_value_holds(distance_t(observed / unit), expected, bound))
+            report_special_failure("shapes", sweep, 0, observed, expected * unit);
         for (std::size_t entry = 0; entry != 9; ++entry)
             stats.expect_true(std::isnan(reference_scale) == std::isnan(rotations[entry]),
                               "a rotation is NaN past finite clouds or a number past non-finite ones");
