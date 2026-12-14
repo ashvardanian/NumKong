@@ -214,6 +214,11 @@ NUMKONG_DEVICE void nk_copy_b128_async_ampere_(nk_u32_t shared, void const *glob
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(shared), "l"(global), "r"(valid_bytes));
 }
 
+/* Copies 8 bytes, zero-filling past @p valid_bytes, through L1 as later slabs reread the sector. */
+NUMKONG_DEVICE void nk_copy_b64_async_ampere_(nk_u32_t shared, void const *global, nk_u32_t valid_bytes) {
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 8, %2;\n" ::"r"(shared), "l"(global), "r"(valid_bytes));
+}
+
 NUMKONG_DEVICE void nk_commit_async_ampere_(void) { asm volatile("cp.async.commit_group;\n" ::); }
 
 /*  Waits until at most @p pending committed groups are in flight, capped at 2, since PTX

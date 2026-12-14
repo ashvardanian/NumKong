@@ -761,6 +761,16 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                nk_dots_pack_e2m3_blackwellrtx, nk_dots_packed_e2m3_blackwellrtx, backend);
     run_dots_packed<nk_e2m1_k>(env, "dots_packed_e2m1_blackwellrtx", nk_dots_pack_size_e2m1_blackwellrtx,
                                nk_dots_pack_e2m1_blackwellrtx, nk_dots_packed_e2m1_blackwellrtx, backend);
+    run_dots_packed<nk_nvfp4_k>(env, "dots_packed_nvfp4_blackwellrtx", nk_dots_pack_size_nvfp4_blackwellrtx,
+                                nk_dots_pack_nvfp4_blackwellrtx, nk_dots_packed_nvfp4_blackwellrtx, backend);
+    run_dots_packed<nk_mxfp4_k>(env, "dots_packed_mxfp4_blackwellrtx", nk_dots_pack_size_mxfp4_blackwellrtx,
+                                nk_dots_pack_mxfp4_blackwellrtx, nk_dots_packed_mxfp4_blackwellrtx, backend);
+    run_dots_packed<nk_mxfp8e4m3_k>(env, "dots_packed_mxfp8e4m3_blackwellrtx", nk_dots_pack_size_mxfp8e4m3_blackwellrtx,
+                                    nk_dots_pack_mxfp8e4m3_blackwellrtx, nk_dots_packed_mxfp8e4m3_blackwellrtx,
+                                    backend);
+    run_dots_packed<nk_mxfp8e5m2_k>(env, "dots_packed_mxfp8e5m2_blackwellrtx", nk_dots_pack_size_mxfp8e5m2_blackwellrtx,
+                                    nk_dots_pack_mxfp8e5m2_blackwellrtx, nk_dots_packed_mxfp8e5m2_blackwellrtx,
+                                    backend);
 
     run_dots_symmetric<nk_e5m2_k>(env, "dots_symmetric_e5m2_blackwellrtx", nk_dots_symmetric_e5m2_blackwellrtx,
                                   backend);
@@ -772,6 +782,14 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                   backend);
     run_dots_symmetric<nk_e2m1_k>(env, "dots_symmetric_e2m1_blackwellrtx", nk_dots_symmetric_e2m1_blackwellrtx,
                                   backend);
+    run_dots_symmetric<nk_nvfp4_k>(env, "dots_symmetric_nvfp4_blackwellrtx", nk_dots_symmetric_nvfp4_blackwellrtx,
+                                   backend);
+    run_dots_symmetric<nk_mxfp4_k>(env, "dots_symmetric_mxfp4_blackwellrtx", nk_dots_symmetric_mxfp4_blackwellrtx,
+                                   backend);
+    run_dots_symmetric<nk_mxfp8e4m3_k>(env, "dots_symmetric_mxfp8e4m3_blackwellrtx",
+                                       nk_dots_symmetric_mxfp8e4m3_blackwellrtx, backend);
+    run_dots_symmetric<nk_mxfp8e5m2_k>(env, "dots_symmetric_mxfp8e5m2_blackwellrtx",
+                                       nk_dots_symmetric_mxfp8e5m2_blackwellrtx, backend);
 
     run_angulars_packed<nk_e5m2_k>(env, "angulars_packed_e5m2_blackwellrtx", nk_dots_pack_size_e5m2_blackwellrtx,
                                    nk_dots_pack_e5m2_blackwellrtx, nk_angulars_packed_e5m2_blackwellrtx, backend);
@@ -783,6 +801,8 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                    nk_dots_pack_e2m3_blackwellrtx, nk_angulars_packed_e2m3_blackwellrtx, backend);
     run_angulars_packed<nk_e2m1_k>(env, "angulars_packed_e2m1_blackwellrtx", nk_dots_pack_size_e2m1_blackwellrtx,
                                    nk_dots_pack_e2m1_blackwellrtx, nk_angulars_packed_e2m1_blackwellrtx, backend);
+    run_angulars_packed<nk_nvfp4_k>(env, "angulars_packed_nvfp4_blackwellrtx", nk_dots_pack_size_nvfp4_blackwellrtx,
+                                    nk_dots_pack_nvfp4_blackwellrtx, nk_angulars_packed_nvfp4_blackwellrtx, backend);
 
     run_angulars_symmetric<nk_e5m2_k>(env, "angulars_symmetric_e5m2_blackwellrtx",
                                       nk_angulars_symmetric_e5m2_blackwellrtx, backend);
@@ -794,6 +814,8 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                       nk_angulars_symmetric_e2m3_blackwellrtx, backend);
     run_angulars_symmetric<nk_e2m1_k>(env, "angulars_symmetric_e2m1_blackwellrtx",
                                       nk_angulars_symmetric_e2m1_blackwellrtx, backend);
+    run_angulars_symmetric<nk_nvfp4_k>(env, "angulars_symmetric_nvfp4_blackwellrtx",
+                                       nk_angulars_symmetric_nvfp4_blackwellrtx, backend);
 
     run_euclideans_packed<nk_e5m2_k>(env, "euclideans_packed_e5m2_blackwellrtx", nk_dots_pack_size_e5m2_blackwellrtx,
                                      nk_dots_pack_e5m2_blackwellrtx, nk_euclideans_packed_e5m2_blackwellrtx, backend);
@@ -805,6 +827,9 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                      nk_dots_pack_e2m3_blackwellrtx, nk_euclideans_packed_e2m3_blackwellrtx, backend);
     run_euclideans_packed<nk_e2m1_k>(env, "euclideans_packed_e2m1_blackwellrtx", nk_dots_pack_size_e2m1_blackwellrtx,
                                      nk_dots_pack_e2m1_blackwellrtx, nk_euclideans_packed_e2m1_blackwellrtx, backend);
+    run_euclideans_packed<nk_nvfp4_k>(env, "euclideans_packed_nvfp4_blackwellrtx", nk_dots_pack_size_nvfp4_blackwellrtx,
+                                      nk_dots_pack_nvfp4_blackwellrtx, nk_euclideans_packed_nvfp4_blackwellrtx,
+                                      backend);
 
     run_euclideans_symmetric<nk_e5m2_k>(env, "euclideans_symmetric_e5m2_blackwellrtx",
                                         nk_euclideans_symmetric_e5m2_blackwellrtx, backend);
@@ -816,6 +841,8 @@ void bench_cross_blackwellrtx([[maybe_unused]] bench_settings_t const &env,
                                         nk_euclideans_symmetric_e2m3_blackwellrtx, backend);
     run_euclideans_symmetric<nk_e2m1_k>(env, "euclideans_symmetric_e2m1_blackwellrtx",
                                         nk_euclideans_symmetric_e2m1_blackwellrtx, backend);
+    run_euclideans_symmetric<nk_nvfp4_k>(env, "euclideans_symmetric_nvfp4_blackwellrtx",
+                                         nk_euclideans_symmetric_nvfp4_blackwellrtx, backend);
 
     run_attention<nk_e4m3_k>(env, "attention_packed_e4m3_blackwellrtx", nk_attention_pack_size_e4m3_blackwellrtx,
                              nk_attention_pack_e4m3_blackwellrtx, nk_attention_packed_e4m3_blackwellrtx, backend);

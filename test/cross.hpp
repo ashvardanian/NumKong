@@ -1541,12 +1541,16 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         // against B's block under a scale of 256, so a zero decoded as 2⁻¹²⁷ leaves a nonzero dot
         using scale_t = typename scalar_type_::scale_t;
         constexpr std::size_t block_size = scalar_type_::dimensions_per_value();
-        std::size_t const row_bytes = block_size / dimensions_per_value * sizeof(scalar_t);
-        auto codes = make_vector<scalar_t>(backend, 2 * block_size);
-        auto scales = make_vector<scale_t>(backend, 2);
+        // Device launchers take codes in 16-byte rows, two NVFP4 blocks, whose second stays zero
+        std::size_t const depth = nk::divide_round_up(16 / sizeof(scalar_t) * dimensions_per_value, block_size) *
+                                  block_size;
+        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+        auto codes = make_vector<scalar_t>(backend, 2 * depth);
+        auto scales = make_vector<scale_t>(backend, 2 * depth / block_size);
         typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
         nk::matrix<nk_f32_t> values;
-        nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, block_size);
+        nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, depth);
+        std::fill_n(values.data(), values.numel(), 0.0f);
         std::fill_n(values_view.row(0).data(), block_size, 6.0f);
         std::fill_n(values_view.row(1).data(), block_size, 6.0f * 256);
         block_scaled_encode_reference<scalar_type_>(values.data(), values.numel(), target.elements, target.scales,
@@ -1554,15 +1558,15 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
         scales[0] = scale_t::zero();
         nk::scaled_matrix_view<scalar_type_> const operands {{codes.raw_values_data(), scales.raw_values_data()},
                                                              2,
-                                                             block_size,
+                                                             depth,
                                                              row_bytes};
-        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), 1, block_size, row_bytes},
-            b {operands.row(1), 1, block_size, row_bytes};
+        nk::scaled_matrix_view<scalar_type_> const a {operands.cref(), 1, depth, row_bytes},
+            b {operands.row(1), 1, depth, row_bytes};
         auto result = make_vector<result_t>(backend, 1);
         if (!multiply_packed(stats, backend, packed_size_fn, pack_fn, dots_fn, a, b, result, sizeof(result_t)))
             return stats;
         std::vector<reference_t> expected(1);
-        dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), 1, 1, block_size, row_bytes,
+        dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), 1, 1, depth, row_bytes,
                                                   row_bytes, sizeof(reference_t));
         stats.expect_true(to_double(result[0]) == to_double(expected[0]),
                           "a zero block scale decodes as a nonzero one");
