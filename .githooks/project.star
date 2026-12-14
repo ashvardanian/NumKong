@@ -354,6 +354,38 @@ def _ceiling_divisions_use_helpers(c):
     return [c.deny(ceilings, "%s hand-rolls a ceiling division or alignment rounding; use the divide_round_up or\n" % c.path() +
                              "            round_up_to_multiple helpers (nk_size_*_ in C, nk::* in C++ and Metal):")]
 
+SWIZZLE_SPELLED = r"\^[^;]*\)\s*(<<\s*4|\*\s*16)\b"
+
+def _kernels_swizzle_through_nk_swizzled_offset(c):
+    spelled = []
+    helper = False
+    for number, text in _hit_texts(c, ["helper", "closer", "spelled"]).items():
+        if c.has("helper", number):
+            helper = not "}" in text
+            continue
+        if helper:
+            if c.has("closer", number):
+                helper = False
+            continue
+        if c.is_added(number) and c.has("spelled", number):
+            spelled.append("line %d: %s" % (number, text))
+    if not spelled:
+        return []
+    return [c.deny(spelled, "%s XORs a 16-byte chunk index by hand; place it through an nk_swizzled_offset_xor_ helper\n" % c.path() +
+                            "            of include/numkong/simt.cuh, so every tier spells each swizzle one way:")]
+
+check("kernels_swizzle_through_nk_swizzled_offset", _kernels_swizzle_through_nk_swizzled_offset,
+      paths = ["include/numkong/*.cuh", "include/numkong/*/*.cuh"], unless = ["helper", "closer"],
+      patterns = {"helper": r"^NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_[a-z_]+_simt_\(", "closer": "^}",
+                  "spelled": SWIZZLE_SPELLED})
+example(rejects = "kernels_swizzle_through_nk_swizzled_offset", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""NUMKONG_DEVICE unsigned nk_probe_offset_(unsigned row, unsigned chunk) { return row * 64 + ((chunk ^ ((row >> 1) & 3)) << 4); }
+"""))
+example(accepts = "kernels_swizzle_through_nk_swizzled_offset", path = "include/numkong/probe.cuh", text = source_file("include/numkong/probe.cuh", r"""NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_probe_simt_(unsigned row, unsigned byte, unsigned row_bytes) {
+    return row * row_bytes + (((byte >> 4) ^ (row & 7)) << 4) + (byte & 15);
+}
+NUMKONG_DEVICE unsigned nk_probe_offset_(unsigned row, unsigned chunk) { return nk_swizzled_offset_xor_probe_simt_(row, chunk << 4, 128); }
+"""))
+
 check("ceiling_divisions_use_helpers", _ceiling_divisions_use_helpers, paths = C_SOURCES, unless = ["helper", "closer"],
       patterns = {"helper": r"^(NUMKONG_CONSTEXPR|constexpr)[^(]*\s(nk_[a-z0-9]+_)?divide_round_up_?\(", "closer": "^}",
                   "ceiling": r"\(([^()]|\([^()]*\))+\+([^()]|\([^()]*\))+-\s*1[uUlL]*\s*\)\s*/",

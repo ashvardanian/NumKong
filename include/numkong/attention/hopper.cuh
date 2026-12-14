@@ -167,8 +167,8 @@ NUMKONG_DEVICE void nk_attention_stage_rows_hopper_(unsigned char *shared, unsig
     unsigned const chunks_per_row = row_bytes >> 4, chunks = nk_attention_swizzle_rows_hopper_k * chunks_per_row;
     for (unsigned chunk = threadIdx.x; chunk < chunks; chunk += nk_attention_threads_k) {
         unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
-        unsigned const offset = (column >> 2) * nk_attention_block_bytes_hopper_k +
-                                row * nk_attention_swizzle_bytes_hopper_k + (((column & 3) ^ ((row >> 1) & 3)) << 4);
+        unsigned const offset = nk_swizzled_offset_xor_line_panels_simt_(
+            row, column << 4, nk_attention_swizzle_bytes_hopper_k, nk_attention_block_bytes_hopper_k);
         nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + offset),
                                    plane + (first_position + row) * row_bytes + (column << 4), 16);
     }
@@ -182,7 +182,8 @@ NUMKONG_DEVICE void nk_attention_stage_columns_hopper_(unsigned char *shared, un
     unsigned const chunks = depth_rows * 4;
     for (unsigned chunk = threadIdx.x; chunk < chunks; chunk += nk_attention_threads_k) {
         unsigned const row = chunk >> 2, column = chunk & 3;
-        unsigned const offset = row * nk_attention_swizzle_bytes_hopper_k + ((column ^ ((row >> 1) & 3)) << 4);
+        unsigned const offset = nk_swizzled_offset_xor_line_simt_(row, column << 4,
+                                                                  nk_attention_swizzle_bytes_hopper_k);
         nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + offset),
                                    plane + row * positions_padded + first_position + (column << 4), 16);
     }
@@ -255,10 +256,10 @@ NUMKONG_DEVICE void nk_attention_stage_queries_b16_hopper_(nk_attention_frame_ho
         unsigned char const *source = valid ? nk_attention_query_row_simt_(arguments, work, local, 2) : NUMKONG_NULL;
         unsigned short const *source_words = (unsigned short const *)source;
         for (unsigned element = lane; element < frame->depth_padded; element += 32) {
-            unsigned const byte = element * 2, column = (byte >> 4) & 3;
-            unsigned char *destination = frame->queries_shared + (byte >> 6) * nk_attention_block_bytes_hopper_k +
-                                         local * nk_attention_swizzle_bytes_hopper_k +
-                                         ((column ^ ((local >> 1) & 3)) << 4) + (byte & 15);
+            nk_byte_t *destination = frame->queries_shared +
+                                     nk_swizzled_offset_xor_line_panels_simt_(local, element * 2,
+                                                                              nk_attention_swizzle_bytes_hopper_k,
+                                                                              nk_attention_block_bytes_hopper_k);
             int const inside = valid && element < arguments->depth;
             *(unsigned short *)destination = inside ? source_words[element] : (unsigned short)0;
         }
@@ -274,10 +275,9 @@ NUMKONG_DEVICE void nk_attention_stage_queries_b8_hopper_(nk_attention_frame_hop
         int const valid = local < work->row_count;
         unsigned char const *source = valid ? nk_attention_query_row_simt_(arguments, work, local, 1) : NUMKONG_NULL;
         for (unsigned element = lane; element < frame->depth_padded; element += 32) {
-            unsigned const byte = element, column = (byte >> 4) & 3;
-            unsigned char *destination = frame->queries_shared + (byte >> 6) * nk_attention_block_bytes_hopper_k +
-                                         local * nk_attention_swizzle_bytes_hopper_k +
-                                         ((column ^ ((local >> 1) & 3)) << 4) + (byte & 15);
+            nk_byte_t *destination = frame->queries_shared + nk_swizzled_offset_xor_line_panels_simt_(
+                                                                 local, element, nk_attention_swizzle_bytes_hopper_k,
+                                                                 nk_attention_block_bytes_hopper_k);
             int const inside = valid && element < arguments->depth;
             *destination = inside ? source[element] : (unsigned char)0;
         }

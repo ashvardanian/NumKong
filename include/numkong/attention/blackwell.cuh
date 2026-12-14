@@ -964,19 +964,12 @@ NUMKONG_DEVICE void nk_attention_store_output_blackwell_(nk_attention_arguments_
     }
 }
 
-/** The staged slot of 16-byte chunk @p chunk of item row @p local, of @p chunks per row: the index
- *  swizzled by the row within aligned groups of up to 8, so a warp's rows spread over the banks. */
-NUMKONG_DEVICE unsigned nk_attention_staged_chunk_blackwell_(unsigned chunk, unsigned local, unsigned chunks) {
-    return chunk ^ (local & 7 & (chunks - 1));
-}
-
 /** Writes this thread's row of O at tensor-memory address @p output times @p multiplier as F32 into
  *  item row @p local of @p staging, a row of chunks @c value_columns long. */
 NUMKONG_DEVICE void nk_attention_stage_output_blackwell_(nk_attention_schedule_blackwell_t const *schedule,
                                                          nk_u32_t output, unsigned char *staging, unsigned local,
                                                          nk_f32_t multiplier) {
     unsigned const chunks = schedule->value_columns / 4;
-    uint4 *const row = (uint4 *)staging + local * chunks;
 #pragma unroll 1
     for (unsigned column = 0; column < schedule->value_columns; column += 32) {
         nk_u32_t bits[32];
@@ -984,11 +977,11 @@ NUMKONG_DEVICE void nk_attention_stage_output_blackwell_(nk_attention_schedule_b
 #pragma unroll 8
         for (unsigned quartet = 0; quartet != 8; ++quartet) {
             if (column / 4 + quartet >= chunks) continue;
-            row[nk_attention_staged_chunk_blackwell_(column / 4 + quartet, local, chunks)] = make_uint4(
-                __float_as_uint(__uint_as_float(bits[4 * quartet]) * multiplier),
-                __float_as_uint(__uint_as_float(bits[4 * quartet + 1]) * multiplier),
-                __float_as_uint(__uint_as_float(bits[4 * quartet + 2]) * multiplier),
-                __float_as_uint(__uint_as_float(bits[4 * quartet + 3]) * multiplier));
+            *(uint4 *)(staging + nk_swizzled_offset_xor_row_simt_(local, (column / 4 + quartet) << 4, chunks * 16)) =
+                make_uint4(__float_as_uint(__uint_as_float(bits[4 * quartet]) * multiplier),
+                           __float_as_uint(__uint_as_float(bits[4 * quartet + 1]) * multiplier),
+                           __float_as_uint(__uint_as_float(bits[4 * quartet + 2]) * multiplier),
+                           __float_as_uint(__uint_as_float(bits[4 * quartet + 3]) * multiplier));
         }
     }
 }
@@ -1025,7 +1018,7 @@ NUMKONG_DEVICE void nk_attention_reduce_output_blackwell_(nk_attention_schedule_
     for (unsigned unit = units * rank / item->shares + threadIdx.x % nk_attention_tile_rows_blackwell_k; unit < end;
          unit += nk_attention_tile_rows_blackwell_k) {
         unsigned const local = unit / row_chunks, chunk = unit % row_chunks;
-        nk_u32_t const offset = (local * chunks + nk_attention_staged_chunk_blackwell_(chunk, local, chunks)) * 16;
+        nk_u32_t const offset = nk_swizzled_offset_xor_row_simt_(local, chunk << 4, chunks * 16);
         // Every share's reads go out before any is used, so their latencies overlap.
         nk_f32_t log_sum_exps[nk_attention_cluster_limit_blackwell_k];
         float4 rows[nk_attention_cluster_limit_blackwell_k];
@@ -2253,7 +2246,7 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
     nk_tmem_fence_before_blackwell_();
     nk_barrier_sync_blackwell_(1, nk_attention_backward_single_compute_threads_blackwell_k);
     nk_tmem_fence_after_blackwell_();
-    unsigned char *const row_bytes = score_gradients + half * nk_attention_block_bytes_blackwell_k + lane * 128;
+    nk_byte_t *const block = score_gradients + half * nk_attention_block_bytes_blackwell_k;
 #pragma unroll 2
     for (unsigned chunk = 0; chunk != 2; ++chunk) {
         nk_u32_t gradient_bits[32], weight_words[16], gradient_words[16];
@@ -2272,7 +2265,7 @@ NUMKONG_DEVICE void nk_attention_backward_weigh_single_blackwell_(nk_u32_t tenso
             lanes + nk_attention_backward_scores_column_blackwell_k + column_first / 2 + chunk * 16, weight_words);
 #pragma unroll 4
         for (unsigned part = 0; part != 4; ++part)
-            *(uint4 *)(row_bytes + (((chunk * 4 + part) ^ (lane & 7)) * 16)) = make_uint4(
+            *(uint4 *)(block + nk_swizzled_offset_xor_row_simt_(lane, (chunk * 4 + part) << 4, 128)) = make_uint4(
                 gradient_words[part * 4], gradient_words[part * 4 + 1], gradient_words[part * 4 + 2],
                 gradient_words[part * 4 + 3]);
     }
