@@ -203,6 +203,12 @@ NUMKONG_DEVICE nk_size_t nk_attention_slot_position_simt_(nk_size_t slot) {
     return (slot & ~(nk_size_t)15) | ((slot & 12) >> 1) | ((slot & 2) << 2) | (slot & 1);
 }
 
+/** How far decode unit @p unit rotates its 4 V rows inside their quarter, so a store phase writes 8
+ *  swizzled chunks and a code load reads 8 banks. */
+NUMKONG_DEVICE unsigned nk_attention_decoded_rows_rotation_simt_(unsigned unit) {
+    return ((unit >> 1) & 3) ^ ((unit >> 2) & 1);
+}
+
 #pragma endregion Fragments
 
 #pragma region Diagonal Band

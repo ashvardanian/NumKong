@@ -345,8 +345,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e2m1_hopper_(nk_fui32_t accumulators[64], 
     uint4 raw[4];
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk)
-        raw[chunk] = *(uint4 const *)(stage +
-                                      nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k));
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
 #pragma unroll 2
     for (unsigned half = 0; half != 2; ++half) {
         if (half) {
@@ -359,8 +359,8 @@ NUMKONG_DEVICE void nk_cross_multiply_e2m1_hopper_(nk_fui32_t accumulators[64], 
             uint4 widened;
             nk_e2m1x8_to_i8x8_ampere_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
             nk_e2m1x8_to_i8x8_ampere_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
-            *(uint4 *)(stage +
-                       nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k)) = widened;
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
         }
         nk_fence_proxy_async_hopper_();
         __syncthreads();
@@ -380,8 +380,8 @@ NUMKONG_DEVICE void nk_cross_multiply_i4_hopper_(nk_fui32_t accumulators[64], un
     uint4 raw[4];
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk)
-        raw[chunk] = *(uint4 const *)(stage +
-                                      nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k));
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
 #pragma unroll 2
     for (unsigned half = 0; half != 2; ++half) {
         if (half) {
@@ -394,8 +394,8 @@ NUMKONG_DEVICE void nk_cross_multiply_i4_hopper_(nk_fui32_t accumulators[64], un
             uint4 widened;
             nk_i4x8_to_i8x8_simt_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
             nk_i4x8_to_i8x8_simt_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
-            *(uint4 *)(stage +
-                       nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k)) = widened;
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
         }
         nk_fence_proxy_async_hopper_();
         __syncthreads();
@@ -415,8 +415,8 @@ NUMKONG_DEVICE void nk_cross_multiply_u4_hopper_(nk_fui32_t accumulators[64], un
     uint4 raw[4];
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk)
-        raw[chunk] = *(uint4 const *)(stage +
-                                      nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k));
+        raw[chunk] = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                nk_cross_slab_bytes_ampere_k));
 #pragma unroll 2
     for (unsigned half = 0; half != 2; ++half) {
         if (half) {
@@ -429,8 +429,8 @@ NUMKONG_DEVICE void nk_cross_multiply_u4_hopper_(nk_fui32_t accumulators[64], un
             uint4 widened;
             nk_u4x8_to_u8x8_simt_(chunk & 1 ? codes.z : codes.x, &widened.x, &widened.y);
             nk_u4x8_to_u8x8_simt_(chunk & 1 ? codes.w : codes.y, &widened.z, &widened.w);
-            *(uint4 *)(stage +
-                       nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k)) = widened;
+            *(uint4 *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                 nk_cross_slab_bytes_ampere_k)) = widened;
         }
         nk_fence_proxy_async_hopper_();
         __syncthreads();
@@ -934,7 +934,7 @@ typedef struct {
 
 /** The 16 staged bytes of chunk @p chunk of row @p row of a 64-byte-swizzled stage. */
 NUMKONG_DEVICE uint4 nk_cross_staged_chunk_hopper_(unsigned char const *stage, unsigned row, unsigned chunk) {
-    return *(uint4 const *)(stage + nk_swizzled_offset_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k));
+    return *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k));
 }
 
 /** Writes 32 E2M1 @p codes as one widened BF16 row of a 64-byte-swizzled step, the first 16 times
@@ -947,7 +947,7 @@ NUMKONG_DEVICE void nk_cross_widened_store_e2m1x32_hopper_(nk_byte_t *step, unsi
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
         uint4 pairs;
         nk_e2m1x8_scaled_to_bf16x8_ampere_(words[chunk], scales[chunk / 2], (nk_u32_t *)&pairs);
-        *(uint4 *)(step + nk_swizzled_offset_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)) = pairs;
+        *(uint4 *)(step + nk_swizzled_offset_xor_line_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)) = pairs;
     }
 }
 
@@ -965,7 +965,8 @@ NUMKONG_DEVICE void nk_cross_widened_store_f16x16_hopper_(nk_byte_t *step, unsig
             word[pair] = nk_f32_to_bf16_bits_ampere_(values.x * scale) |
                          (nk_f32_to_bf16_bits_ampere_(values.y * scale) << 16);
         }
-        *(uint4 *)(step + nk_swizzled_offset_simt_(row, (half * 2 + chunk) << 4, nk_cross_slab_bytes_ampere_k)) = words;
+        *(uint4 *)(step + nk_swizzled_offset_xor_line_simt_(row, (half * 2 + chunk) << 4,
+                                                            nk_cross_slab_bytes_ampere_k)) = words;
     }
 }
 

@@ -60,15 +60,17 @@ NUMKONG_DEVICE nk_u32_t nk_f32_to_bf16_cdna3_(nk_f32_t value) {
 #pragma region Staging
 
 /** Copies @p rows rows of @p row_bytes from a position-major plane at @p first_position into
- *  shared rows @p stride bytes apart. */
+ *  128-byte slabs of a panel's rows, chunks placed by
+ *  @c nk_swizzled_offset_xor_folded_row_simt_. */
 NUMKONG_DEVICE void nk_attention_stage_rows_cdna3_(unsigned char *shared, unsigned char const *plane,
-                                                   nk_size_t first_position, unsigned rows, unsigned row_bytes,
-                                                   unsigned stride) {
+                                                   nk_size_t first_position, unsigned rows, unsigned row_bytes) {
     unsigned const chunks_per_row = row_bytes >> 4;
     for (unsigned chunk = threadIdx.x; chunk < rows * chunks_per_row; chunk += nk_attention_threads_k) {
         unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
-        *(uint4 *)(shared + row * stride +
-                   (column << 4)) = *(uint4 const *)(plane + (first_position + row) * row_bytes + (column << 4));
+        nk_byte_t *placed = shared + (column >> 3) * nk_attention_panel_k * nk_cross_slab_bytes_cdna3_k +
+                            nk_swizzled_offset_xor_folded_row_simt_(row, (column & 7) << 4,
+                                                                    nk_cross_slab_bytes_cdna3_k);
+        *(uint4 *)placed = *(uint4 const *)(plane + (first_position + row) * row_bytes + (column << 4));
     }
 }
 
@@ -117,17 +119,38 @@ NUMKONG_DEVICE void nk_attention_load_fragment_cdna3_(unsigned char const *row, 
     }
 }
 
+/** @c nk_attention_load_fragment_cdna3_ from K row @p position of the panel @p keys as
+ *  @c nk_attention_stage_rows_cdna3_ staged it, @p row_bytes long. */
+NUMKONG_DEVICE void nk_attention_load_key_fragment_cdna3_(nk_byte_t const *keys, unsigned position, unsigned offset,
+                                                          unsigned row_bytes, unsigned words, nk_u32_t *fragment) {
+#pragma unroll 4
+    for (unsigned chunk = 0; chunk != 4; ++chunk) {
+        if (chunk * 4 >= words) continue;
+        uint4 bytes = make_uint4(0, 0, 0, 0);
+        if (offset + chunk * 16 < row_bytes) {
+            unsigned const column = (offset >> 4) + chunk;
+            bytes = *(uint4 const *)(keys + (column >> 3) * nk_attention_panel_k * nk_cross_slab_bytes_cdna3_k +
+                                     nk_swizzled_offset_xor_folded_row_simt_(position, (column & 7) << 4,
+                                                                             nk_cross_slab_bytes_cdna3_k));
+        }
+        fragment[chunk * 4 + 0] = bytes.x, fragment[chunk * 4 + 1] = bytes.y;
+        fragment[chunk * 4 + 2] = bytes.z, fragment[chunk * 4 + 3] = bytes.w;
+    }
+}
+
 #pragma endregion Staging
 
 #pragma region Launch
 
-/** Shared bytes a block needs: the K panel, then Vᵀ, which Q shares ahead of the first panel. */
+/** Shared bytes a block needs: the K panel in whole slabs, then Vᵀ, which Q shares ahead of the
+ *  first panel. */
 NUMKONG_INLINE nk_size_t nk_attention_shared_bytes_cdna3_(nk_size_t element_bytes, nk_size_t depth) {
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
-    nk_size_t const rows = nk_attention_panel_k * (row_bytes + nk_attention_row_padding_cdna3_k);
+    nk_size_t const keys = nk_attention_panel_k * nk_size_round_up_to_multiple_(row_bytes, nk_cross_slab_bytes_cdna3_k);
+    nk_size_t const queries = nk_attention_panel_k * (row_bytes + nk_attention_row_padding_cdna3_k);
     nk_size_t const values = row_bytes / element_bytes *
                              (nk_attention_panel_k * element_bytes + nk_attention_row_padding_cdna3_k);
-    return rows + (values > rows ? values : rows);
+    return keys + (values > queries ? values : queries);
 }
 
 /**
@@ -291,7 +314,9 @@ NUMKONG_DEVICE nk_attention_frame_cdna3_t nk_attention_frame_cdna3_(
     frame.tile_mask = ((1u << depth_tiles) - 1) & width_tile_mask;
     frame.store_mask = (column < depth ? (1u << (unsigned)nk_size_divide_round_up_(depth - column, 16)) - 1 : 0) &
                        width_tile_mask;
-    frame.keys_shared = shared, frame.values_shared = shared + nk_attention_panel_k * frame.row_stride;
+    frame.keys_shared = shared;
+    frame.values_shared = shared + nk_attention_panel_k * (unsigned)nk_size_round_up_to_multiple_(
+                                                              frame.row_bytes, nk_cross_slab_bytes_cdna3_k);
     // Q is staged where V goes, and read into registers before the first V lands.
     frame.queries_shared = frame.values_shared;
 
@@ -540,7 +565,7 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna3_(nk_attention_width_t width, n
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
         nk_size_t const panel_position = (nk_size_t)panel_index * nk_attention_panel_k;
         nk_attention_stage_rows_cdna3_(frame.keys_shared, frame.keys_plane, panel_position, nk_attention_panel_k,
-                                       frame.row_bytes, frame.row_stride);
+                                       frame.row_bytes);
         nk_attention_stage_values_bf16_cdna3_(frame.values_shared, frame.values_plane, frame.positions_padded,
                                               panel_position, frame.row_bytes, frame.value_stride);
         __syncthreads();
@@ -559,9 +584,9 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna3_(nk_attention_width_t width, n
                 unsigned const position = (unsigned)nk_attention_slot_position_simt_(
                     nk_attention_tile_slot_b16_cdna3_(position_tile, column));
                 nk_u32_t keys[8];
-                nk_attention_load_fragment_cdna3_(frame.keys_shared + position * frame.row_stride,
-                                                  step * frame.step_bytes + group * frame.step_words * 4,
-                                                  frame.row_bytes, frame.step_words, keys);
+                nk_attention_load_key_fragment_cdna3_(frame.keys_shared, position,
+                                                      step * frame.step_bytes + group * frame.step_words * 4,
+                                                      frame.row_bytes, frame.step_words, keys);
 #pragma unroll 2
                 for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])
@@ -680,7 +705,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna3_(nk_attention_width_t width, nk_
     for (unsigned panel_index = frame.panel_first; panel_index < frame.panel_end; ++panel_index) {
         nk_size_t const panel_position = (nk_size_t)panel_index * nk_attention_panel_k;
         nk_attention_stage_rows_cdna3_(frame.keys_shared, frame.keys_plane, panel_position, nk_attention_panel_k,
-                                       frame.row_bytes, frame.row_stride);
+                                       frame.row_bytes);
         nk_attention_stage_values_b8_cdna3_(frame.values_shared, frame.values_plane, frame.positions_padded,
                                             panel_position, frame.row_bytes, frame.value_stride);
         __syncthreads();
@@ -699,9 +724,9 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna3_(nk_attention_width_t width, nk_
                 unsigned const position = (unsigned)nk_attention_slot_position_simt_(
                     nk_attention_tile_slot_b8_cdna3_(position_tile, column));
                 nk_u32_t keys[8];
-                nk_attention_load_fragment_cdna3_(frame.keys_shared + position * frame.row_stride,
-                                                  step * frame.step_bytes + group * frame.step_words * 4,
-                                                  frame.row_bytes, frame.step_words, keys);
+                nk_attention_load_key_fragment_cdna3_(frame.keys_shared, position,
+                                                      step * frame.step_bytes + group * frame.step_words * 4,
+                                                      frame.row_bytes, frame.step_words, keys);
 #pragma unroll 2
                 for (unsigned tile = 0; tile != 2; ++tile)
                     if (active[tile])

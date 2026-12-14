@@ -160,12 +160,6 @@ NUMKONG_DEVICE void nk_attention_values_u8i8_hopper_(nk_fui32_t output[32], nk_u
 
 #pragma region Tile
 
-/** Offset of byte @p byte of row @p row in the 64-byte swizzled blocks of 64 rows wgmma reads. */
-NUMKONG_DEVICE unsigned nk_attention_swizzled_offset_hopper_(unsigned row, unsigned byte) {
-    return nk_swizzled_panel_offset_simt_(row, byte, nk_attention_swizzle_bytes_hopper_k,
-                                          nk_attention_block_bytes_hopper_k);
-}
-
 /** Issues 64 rows of a position-major plane from @p first_position into 64-byte swizzled blocks,
  *  depth bytes 64 · b to 64 · b + 63 of every row in block @c b. */
 NUMKONG_DEVICE void nk_attention_stage_rows_hopper_(unsigned char *shared, unsigned char const *plane,
@@ -783,7 +777,9 @@ NUMKONG_DEVICE void nk_attention_stage_queries_nvfp4_hopper_(nk_attention_frame_
             pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(
                 word, arguments->query_scales[token * arguments->query_scales_stride + head * depth / 16 + column / 2]);
         }
-        *(uint4 *)(frame->queries_shared + nk_attention_swizzled_offset_hopper_(local, column << 4)) = pairs;
+        *(uint4 *)(frame->queries_shared +
+                   nk_swizzled_offset_xor_line_panels_simt_(local, column << 4, nk_attention_swizzle_bytes_hopper_k,
+                                                            nk_attention_block_bytes_hopper_k)) = pairs;
     }
 }
 
@@ -800,31 +796,38 @@ NUMKONG_DEVICE void nk_attention_widen_keys_nvfp4_hopper_(nk_attention_frame_hop
         if (column * 8 < depth)
             pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(*(nk_u32_t const *)(codes + column * 4),
                                                        codes[depth / 2 + column / 2]);
-        *(uint4 *)(frame->keys_shared + nk_attention_swizzled_offset_hopper_(row, column << 4)) = pairs;
+        *(uint4 *)(frame->keys_shared +
+                   nk_swizzled_offset_xor_line_panels_simt_(row, column << 4, nk_attention_swizzle_bytes_hopper_k,
+                                                            nk_attention_block_bytes_hopper_k)) = pairs;
     }
 }
 
-/** Widens a staged NVFP4 V panel, depth rows of 64 slots @p value_stride apart then a row of block
- *  scales per position, into position-major BF16 rows of 64-byte swizzled blocks, with zeros past
- *  the depth of each row. */
+/** Widens a staged NVFP4 V panel, depth rows of 64 slots in the shared swizzle @p value_stride
+ *  bytes wide then a row of block scales per position, into position-major BF16 rows of 64-byte
+ *  swizzled blocks, with zeros past the depth of each row. */
 NUMKONG_DEVICE void nk_attention_widen_values_nvfp4_hopper_(nk_attention_frame_hopper_t const *frame,
                                                             nk_byte_t const *staged, unsigned value_stride,
                                                             unsigned depth) {
     nk_byte_t const *scales = staged + depth * value_stride;
     unsigned const chunks_per_row = frame->depth_padded / 8;
     for (unsigned chunk = threadIdx.x; chunk < nk_attention_panel_k * chunks_per_row; chunk += nk_attention_threads_k) {
-        unsigned const position = chunk / chunks_per_row, column = chunk - position * chunks_per_row;
+        // Consecutive threads take consecutive positions, so each code load reads one depth row.
+        unsigned const position = chunk & (nk_attention_panel_k - 1), column = chunk / nk_attention_panel_k;
         unsigned const slot = (unsigned)nk_attention_slot_simt_(position), shift = (slot & 1) * 4;
         uint4 pairs = {0, 0, 0, 0};
         if (column * 8 < depth) {
-            nk_byte_t const *codes = staged + column * 8 * value_stride + (slot >> 1);
             nk_u32_t word = 0;
 #pragma unroll 8
-            for (unsigned element = 0; element != 8; ++element)
-                word |= ((nk_u32_t)(codes[element * value_stride] >> shift) & 0xFu) << (element * 4);
+            for (unsigned element = 0; element != 8; ++element) {
+                nk_byte_t const code =
+                    staged[nk_swizzled_offset_xor_line_simt_(column * 8 + element, slot >> 1, value_stride)];
+                word |= ((nk_u32_t)(code >> shift) & 0xFu) << (element * 4);
+            }
             pairs = nk_e2m1x8_scaled_to_bf16x8_hopper_(word, scales[position * (depth / 16) + column / 2]);
         }
-        *(uint4 *)(frame->values_shared + nk_attention_swizzled_offset_hopper_(position, column << 4)) = pairs;
+        *(uint4 *)(frame->values_shared +
+                   nk_swizzled_offset_xor_line_panels_simt_(position, column << 4, nk_attention_swizzle_bytes_hopper_k,
+                                                            nk_attention_block_bytes_hopper_k)) = pairs;
     }
 }
 
@@ -847,7 +850,7 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_hopper_(nk_attention_width_t width,
     unsigned const max_blocks = width == nk_attention_width_128_k ? nk_attention_narrow_depth_ampere_k / 64
                                                                   : nk_attention_blocks_hopper_k;
     unsigned const key_stride = row_bytes + nk_attention_row_padding_ampere_k;
-    unsigned const value_stride = nk_attention_panel_k / 2 + nk_attention_row_padding_ampere_k;
+    unsigned const value_stride = nk_attention_panel_k / 2;
     nk_byte_t *staged_keys = frame.values_shared + frame.depth_blocks * 2 * nk_attention_block_bytes_hopper_k;
     nk_byte_t *staged_values = staged_keys + nk_attention_panel_k * key_stride;
     nk_byte_t const *value_scales_plane = frame.values_plane + depth * (frame.positions_padded / 2);

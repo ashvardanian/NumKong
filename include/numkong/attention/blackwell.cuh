@@ -1270,9 +1270,9 @@ NUMKONG_DEVICE void nk_attention_backward_copy_plane_blackwell_(unsigned char *o
         unsigned const row = index / chunks, chunk = index % chunks;
         nk_size_t const position = first_position + row;
         int const inside = position < positions_padded && chunk * 16 < row_bytes;
-        nk_copy_b128_async_ampere_(
-            nk_shared_address_ampere_(operand + nk_swizzled_panel_offset_simt_(row, chunk * 16, 128, rows * 128)),
-            inside ? plane + position * row_bytes + chunk * 16 : plane, inside ? 16 : 0);
+        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(operand + nk_swizzled_offset_xor_line_panels_simt_(
+                                                                           row, chunk * 16, 128, rows * 128)),
+                                   inside ? plane + position * row_bytes + chunk * 16 : plane, inside ? 16 : 0);
     }
 }
 
@@ -1333,7 +1333,7 @@ NUMKONG_DEVICE void nk_attention_backward_copy_rows_blackwell_(
         unsigned char const *query_row = arguments->queries + token * arguments->query_stride + head * depth * 2;
         unsigned char const *gradient_row = (unsigned char const *)arguments->query_gradient +
                                             token * arguments->query_gradient_stride + head * depth * 4;
-        unsigned const destination = nk_swizzled_panel_offset_simt_(local, chunk * 16, 128, block_bytes);
+        unsigned const destination = nk_swizzled_offset_xor_line_panels_simt_(local, chunk * 16, 128, block_bytes);
         nk_copy_b128_async_ampere_(nk_shared_address_ampere_(queries_shared + destination),
                                    inside ? query_row + chunk * 16 : arguments->queries, inside ? 16 : 0);
         nk_copy_b128_async_ampere_(nk_shared_address_ampere_(gradients_shared + destination),
@@ -2110,9 +2110,9 @@ NUMKONG_DEVICE void nk_attention_backward_copy_tokens_blackwell_(
         nk_size_t const token = segment_first + query, head = task->key_value_head * group + offset % group;
         int const inside = query < task->rows && chunk < row_chunks;
         unsigned char const *row = source + token * token_stride + head * depth * 2;
-        nk_copy_b128_async_ampere_(
-            nk_shared_address_ampere_(shared + nk_swizzled_panel_offset_simt_(local, chunk * 16, 128, block_bytes)),
-            inside ? row + chunk * 16 : source, inside ? 16 : 0);
+        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + nk_swizzled_offset_xor_line_panels_simt_(
+                                                                          local, chunk * 16, 128, block_bytes)),
+                                   inside ? row + chunk * 16 : source, inside ? 16 : 0);
     }
 }
 

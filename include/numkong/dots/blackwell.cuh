@@ -882,7 +882,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_bf16_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_bf16_norm_update_simt_(words, integer_sum, &slab_sum);
@@ -895,7 +895,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_f16_blackwell_(unsigned char *operand, un
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_f16_blackwell_(words, integer_sum, &slab_sum);
@@ -908,7 +908,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e5m2_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e5m2_blackwell_(words, integer_sum, &slab_sum);
@@ -921,7 +921,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e4m3_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e4m3_blackwell_(words, integer_sum, &slab_sum);
@@ -934,7 +934,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e2m1_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e2m1_blackwell_(words, integer_sum, &slab_sum);
@@ -947,7 +947,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e3m2_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e3m2_blackwell_(words, integer_sum, &slab_sum);
@@ -963,7 +963,7 @@ NUMKONG_DEVICE void nk_cross_stage_row_e2m3_blackwell_(unsigned char *operand, u
     nk_f32_t slab_sum = 0;
 #pragma unroll nk_cross_slab_bytes_blackwell_k / 16
     for (unsigned chunk = 0; chunk != nk_cross_slab_bytes_blackwell_k / 16; ++chunk) {
-        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+        uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
         uint4 bytes = *address;
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_e2m3_blackwell_(words, integer_sum, &slab_sum);
@@ -991,7 +991,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_i8_blackwell_(unsigned char const *raw, u
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
+        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_i8_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
@@ -1005,7 +1005,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_u8_blackwell_(unsigned char const *raw, u
                                                      nk_u32_t *integer_sum, nk_u32_t *byte_sum, nk_u32_t halves[32]) {
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
+        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u8_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
@@ -1022,7 +1022,7 @@ NUMKONG_DEVICE void nk_cross_widen_offset_row_u8_blackwell_(unsigned char const 
     nk_u32_t const subtrahend = (0x6400u | 128) * 0x00010001u;
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 64));
+        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 64));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u8_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
@@ -1037,7 +1037,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_i4_blackwell_(unsigned char const *raw, u
     nk_u32_t const subtrahend = (0x6400u | 8) * 0x00010001u;
 #pragma unroll 2
     for (unsigned chunk = 0; chunk != 2; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 32));
+        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 32));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_i4_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
@@ -1058,7 +1058,7 @@ NUMKONG_DEVICE void nk_cross_widen_row_u4_blackwell_(unsigned char const *raw, u
     nk_u32_t const subtrahend = 0x64006400u;
 #pragma unroll 2
     for (unsigned chunk = 0; chunk != 2; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_simt_(tile_row, chunk * 16, 32));
+        uint4 const bytes = *(uint4 const *)(raw + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 32));
         nk_u32_t const words[4] = {bytes.x, bytes.y, bytes.z, bytes.w};
         if (squares) nk_cross_norm_words_u4_blackwell_(words, integer_sum, NUMKONG_NULL);
 #pragma unroll 4
@@ -1079,7 +1079,7 @@ NUMKONG_DEVICE void nk_cross_store_widened_row_blackwell_(unsigned char *wide, u
                                                           nk_u32_t const halves[32]) {
 #pragma unroll 8
     for (unsigned part = 0; part != 8; ++part)
-        *(uint4 *)(wide + nk_swizzled_offset_simt_(tile_row, part * 16, 128)) = make_uint4(
+        *(uint4 *)(wide + nk_swizzled_offset_xor_line_simt_(tile_row, part * 16, 128)) = make_uint4(
             halves[4 * part], halves[4 * part + 1], halves[4 * part + 2], halves[4 * part + 3]);
 }
 
@@ -1185,8 +1185,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_nvfp4_blackwell_(unsigned char con
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
         // A block's 16 codes are half a 16-byte chunk
-        uint2 const codes = *(uint2 const *)(operand + nk_swizzled_offset_simt_(tile_row, block / 2 * 16, 128) +
-                                             block % 2 * 8);
+        uint2 const codes = *(
+            uint2 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, block / 2 * 16, 128) + block % 2 * 8);
         nk_u32_t const words[2] = {codes.x, codes.y};
 #pragma unroll 2
         for (unsigned word = 0; word != 2; ++word) {
@@ -1212,7 +1212,7 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp4_blackwell_(unsigned char con
     nk_f32_t slab_sum = 0;
     for (unsigned block = 0; block < blocks; ++block) {
         nk_f32_t block_sum = 0;
-        uint4 const codes = *(uint4 const *)(operand + nk_swizzled_offset_simt_(tile_row, block * 16, 128));
+        uint4 const codes = *(uint4 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, block * 16, 128));
         nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
 #pragma unroll 4
         for (unsigned word = 0; word != 4; ++word) {
@@ -1240,8 +1240,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e4m3_blackwell_(unsigned char
         nk_f32_t block_sum = 0;
 #pragma unroll 2
         for (unsigned half = 0; half != 2; ++half) {
-            uint4 const codes = *(uint4 const *)(operand +
-                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            uint4 const codes = *(
+                uint4 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, (block * 2 + half) * 16, 128));
             nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
 #pragma unroll 4
             for (unsigned word = 0; word != 4; ++word) {
@@ -1267,8 +1267,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp8e5m2_blackwell_(unsigned char
         nk_f32_t block_sum = 0;
 #pragma unroll 2
         for (unsigned half = 0; half != 2; ++half) {
-            uint4 const codes = *(uint4 const *)(operand +
-                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            uint4 const codes = *(
+                uint4 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, (block * 2 + half) * 16, 128));
             nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
 #pragma unroll 4
             for (unsigned word = 0; word != 4; ++word) {
@@ -1294,8 +1294,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp6e2m3_blackwell_(nk_byte_t con
         nk_f32_t block_sum = 0;
 #pragma unroll 2
         for (unsigned half = 0; half != 2; ++half) {
-            uint4 const codes = *(uint4 const *)(operand +
-                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            uint4 const codes = *(
+                uint4 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, (block * 2 + half) * 16, 128));
             nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
 #pragma unroll 4
             for (unsigned word = 0; word != 4; ++word) {
@@ -1322,8 +1322,8 @@ NUMKONG_DEVICE void nk_cross_stage_scaled_row_mxfp6e3m2_blackwell_(nk_byte_t con
         nk_f32_t block_sum = 0;
 #pragma unroll 2
         for (unsigned half = 0; half != 2; ++half) {
-            uint4 const codes = *(uint4 const *)(operand +
-                                                 nk_swizzled_offset_simt_(tile_row, (block * 2 + half) * 16, 128));
+            uint4 const codes = *(
+                uint4 const *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, (block * 2 + half) * 16, 128));
             nk_u32_t const words[4] = {codes.x, codes.y, codes.z, codes.w};
 #pragma unroll 4
             for (unsigned word = 0; word != 4; ++word) {
@@ -1347,7 +1347,7 @@ NUMKONG_DEVICE void nk_cross_zero_unscaled_blocks_blackwell_(unsigned char *oper
     for (nk_u32_t zeros = __vcmpeq4(word, 0) & 0x01010101u; zeros; zeros &= zeros - 1) {
         unsigned const block = first_block + (__ffs(zeros) - 1) / 8;
         for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk)
-            *(uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128)) = make_uint4(0, 0, 0, 0);
+            *(uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128)) = make_uint4(0, 0, 0, 0);
     }
 }
 
@@ -1359,7 +1359,7 @@ NUMKONG_DEVICE void nk_cross_mask_unscaled_blocks_e4m3_blackwell_(nk_byte_t *ope
         if ((word >> (8 * byte)) & 0xFFu) continue;
         unsigned const block = first_block + byte;
         for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk) {
-            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
             uint4 codes = *address;
             codes.x = nk_e4m3x4_zero_scaled_simt_(codes.x), codes.y = nk_e4m3x4_zero_scaled_simt_(codes.y);
             codes.z = nk_e4m3x4_zero_scaled_simt_(codes.z), codes.w = nk_e4m3x4_zero_scaled_simt_(codes.w);
@@ -1376,7 +1376,7 @@ NUMKONG_DEVICE void nk_cross_mask_unscaled_blocks_e5m2_blackwell_(nk_byte_t *ope
         if ((word >> (8 * byte)) & 0xFFu) continue;
         unsigned const block = first_block + byte;
         for (unsigned chunk = block * block_chunks; chunk != (block + 1) * block_chunks; ++chunk) {
-            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_simt_(tile_row, chunk * 16, 128));
+            uint4 *const address = (uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(tile_row, chunk * 16, 128));
             uint4 codes = *address;
             codes.x = nk_e5m2x4_zero_scaled_simt_(codes.x), codes.y = nk_e5m2x4_zero_scaled_simt_(codes.y);
             codes.z = nk_e5m2x4_zero_scaled_simt_(codes.z), codes.w = nk_e5m2x4_zero_scaled_simt_(codes.w);
@@ -2655,7 +2655,7 @@ NUMKONG_DEVICE void nk_cross_store_box_blackwell_(nk_cross_tile_arguments_blackw
     __syncwarp();
 #pragma unroll 8
     for (unsigned quartet = 0; quartet != 8; ++quartet)
-        *(uint4 *)(box + nk_swizzled_offset_simt_(lane, quartet * 16, 128)) = make_uint4(
+        *(uint4 *)(box + nk_swizzled_offset_xor_line_simt_(lane, quartet * 16, 128)) = make_uint4(
             bits[4 * quartet], bits[4 * quartet + 1], bits[4 * quartet + 2], bits[4 * quartet + 3]);
     nk_fence_async_shared_blackwell_();
     __syncwarp();

@@ -285,12 +285,6 @@ NUMKONG_DEVICE void nk_cross_stage_norms_u4_cdna3_(int row_squares, int column_s
 
 #pragma region Staging
 
-/** Byte offset of 16-byte chunk @p chunk of staged row @p row. The XOR keeps any 16 consecutive
- *  rows' same chunk on distinct banks, whether the LDS serves 8 or 16 lanes of 16 bytes a clock. */
-NUMKONG_DEVICE unsigned nk_cross_stage_offset_cdna3_(unsigned row, unsigned chunk) {
-    return row * nk_cross_slab_bytes_cdna3_k + ((chunk ^ (row & 7) ^ ((row >> 3) & 1)) << 4);
-}
-
 /** Loads the 16 bytes of @p row from @p byte, as zeros past @p depth_bytes, never reading past
  *  them, since A's stride padding may hold anything. */
 NUMKONG_DEVICE uint4 nk_cross_load_chunk_cdna3_(unsigned char const *row, nk_size_t byte, nk_size_t depth_bytes) {
@@ -335,9 +329,10 @@ NUMKONG_DEVICE void nk_cross_store_slab_cdna3_(unsigned char stage[2][nk_cross_s
     for (unsigned operand = 0; operand != 2; ++operand)
 #pragma unroll nk_cross_loads_cdna3_k
         for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step)
-            *(uint4 *)(stage[operand] +
-                       nk_cross_stage_offset_cdna3_((threadIdx.x >> 3) + step * (nk_cross_threads_cdna3_k / 8),
-                                                    threadIdx.x & 7)) = chunks[operand][step];
+            *(uint4 *)(stage[operand] + nk_swizzled_offset_xor_folded_row_simt_(
+                                            (threadIdx.x >> 3) + step * (nk_cross_threads_cdna3_k / 8),
+                                            (threadIdx.x & 7) << 4,
+                                            nk_cross_slab_bytes_cdna3_k)) = chunks[operand][step];
 }
 
 /** Adds both operands' byte sums of this thread's staged chunks into @p sums. */
@@ -430,8 +425,10 @@ NUMKONG_DEVICE void nk_cross_store_cdna3_(nk_cross_epilogue_t epilogue, nk_f32_t
 /** The 32 bytes of quarter @p quarter of staged row @p row: an MFMA operand for its lane. */
 NUMKONG_DEVICE void nk_cross_load_fragment_cdna3_(unsigned char const *stage, unsigned row, unsigned quarter,
                                                   nk_u32_t fragment[8]) {
-    uint4 const first = *(uint4 const *)(stage + nk_cross_stage_offset_cdna3_(row, quarter * 2));
-    uint4 const second = *(uint4 const *)(stage + nk_cross_stage_offset_cdna3_(row, quarter * 2 + 1));
+    uint4 const first = *(uint4 const *)(stage + nk_swizzled_offset_xor_folded_row_simt_(row, quarter * 2 << 4,
+                                                                                         nk_cross_slab_bytes_cdna3_k));
+    uint4 const second = *(uint4 const *)(stage + nk_swizzled_offset_xor_folded_row_simt_(row, (quarter * 2 + 1) << 4,
+                                                                                          nk_cross_slab_bytes_cdna3_k));
     fragment[0] = first.x, fragment[1] = first.y, fragment[2] = first.z, fragment[3] = first.w;
     fragment[4] = second.x, fragment[5] = second.y, fragment[6] = second.z, fragment[7] = second.w;
 }

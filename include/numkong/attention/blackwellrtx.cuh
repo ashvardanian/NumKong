@@ -150,8 +150,10 @@ NUMKONG_DEVICE void nk_attention_quartet_values_e4m3_blackwellrtx_(nk_attention_
         if (position_group >= groups) continue;
         nk_u32_t values[4];
         nk_load_matrices_x4_ampere_(
-            nk_shared_address_ampere_(frame->values_shared + (quartet * 32 + lane) * frame->value_stride +
-                                      frame->chunk_offset + position_group * 16),
+            nk_shared_address_ampere_(frame->values_shared +
+                                      nk_swizzled_offset_xor_line_simt_(quartet * 32 + lane,
+                                                                        frame->chunk_offset + position_group * 16,
+                                                                        frame->value_stride)),
             values);
 #pragma unroll 4
         for (unsigned index = 0; index != 4; ++index)
@@ -170,9 +172,11 @@ NUMKONG_DEVICE void nk_attention_pair_values_e4m3_blackwellrtx_(nk_attention_fra
 #pragma unroll nk_attention_position_groups_ampere_k / 2
     for (unsigned step = 0; step != nk_attention_position_groups_ampere_k / 2; ++step) {
         if (step >= groups / 2) continue;
-        nk_load_matrices_x4_ampere_(nk_shared_address_ampere_(frame->values_shared + value_row * frame->value_stride +
-                                                              step * 32 + ((lane >> 3) & 1) * 16),
-                                    values[step]);
+        nk_load_matrices_x4_ampere_(
+            nk_shared_address_ampere_(
+                frame->values_shared +
+                nk_swizzled_offset_xor_line_simt_(value_row, step * 32 + ((lane >> 3) & 1) * 16, frame->value_stride)),
+            values[step]);
     }
 #pragma unroll nk_attention_position_groups_ampere_k / 2
     for (unsigned step = 0; step != nk_attention_position_groups_ampere_k / 2; ++step) {
@@ -415,8 +419,8 @@ NUMKONG_DEVICE void nk_attention_chunk_scores_nvfp4_blackwellrtx_(
 
 /**
  *  @brief Decodes the staged NVFP4 V panel into @p decoded as exact F16, a depth row of @p panel
- *      positions in order per 2 · @p panel bytes, chunks placed by
- *      @c nk_attention_decoded_offset_ampere_.
+ *      positions in order per 2 · @p panel bytes, its chunks in the 128-byte swizzle, so the 8 rows
+ *      an @c ldmatrix reads, or a store phase writes, take 8 distinct bank groups.
  *
  *  Each unit of work takes 16 positions and 4 depth rows of one 16-element block, so it converts
  *  the 16 block scales once for 4 rows. A code byte holds slots 2k and 2k + 1, which
@@ -428,6 +432,7 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t con
     unsigned const blocks = depth / 16, position_groups = panel / 16, units = blocks * position_groups * 4;
     for (unsigned unit = threadIdx.x; unit < units; unit += nk_attention_threads_k) {
         unsigned const quarter = unit & 3, block = (unit >> 2) % blocks, position_group = (unit >> 2) / blocks;
+        unsigned const rotation = nk_attention_decoded_rows_rotation_simt_(unit);
         nk_byte_t const *scales = value_scales + position_group * 16 * blocks + block;
         nk_u32_t scale_pairs[8];
 #pragma unroll 8
@@ -437,8 +442,9 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t con
                                  ((scales[(pair * 2 + 1) * blocks] & 0x7Fu) << 8)));
 #pragma unroll 4
         for (unsigned row = 0; row != 4; ++row) {
-            unsigned const element = block * 16 + quarter * 4 + row;
-            uint2 const packed = *(uint2 const *)(codes + element * value_stride + position_group * 8);
+            unsigned const element = block * 16 + quarter * 4 + ((row + rotation) & 3);
+            uint2 const packed = *(
+                uint2 const *)(codes + nk_swizzled_offset_xor_line_simt_(element, position_group * 8, value_stride));
             nk_u32_t low[4], high[4];
             nk_e2m1x8_to_f16x8_blackwellrtx_(packed.x, low);
             nk_e2m1x8_to_f16x8_blackwellrtx_(packed.y, high);
@@ -452,8 +458,9 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t con
             second.z = nk_f16x2_multiply_ampere_(high[1], scale_pairs[6]);
             second.w = nk_f16x2_multiply_ampere_(high[3], scale_pairs[7]);
             unsigned const chunk = element * (panel / 8) + position_group * 2;
-            *(uint4 *)(decoded + nk_attention_decoded_offset_ampere_(chunk)) = first;
-            *(uint4 *)(decoded + nk_attention_decoded_offset_ampere_(chunk + 1)) = second;
+            *(uint4 *)(decoded + nk_swizzled_offset_xor_line_simt_(chunk >> 3, (chunk & 7) << 4, 128)) = first;
+            *(uint4 *)(decoded +
+                       nk_swizzled_offset_xor_line_simt_((chunk + 1) >> 3, ((chunk + 1) & 7) << 4, 128)) = second;
         }
     }
 }
@@ -464,13 +471,14 @@ NUMKONG_DEVICE void nk_attention_decode_values_nvfp4_blackwellrtx_(nk_byte_t con
  *  @param[in] codes The 8 code bytes of the 16 positions at the first depth column, slots ordered
  *      as @c nk_attention_slot_simt_ fills them, so byte 2q holds positions 2q and 2q + 1 and byte
  *      2q + 1 holds positions 2q + 8 and 2q + 9.
- *  @param[in] code_stride Bytes from one depth column's codes to the next.
+ *  @param[in] code_stride Bytes of a staged row, which is also the width of its shared swizzle.
+ *  @param[in] first_byte Byte of the 16 positions' codes within each row.
  *  @param[in] scales The UE4M3 scale of the first position for the columns' 16-element block.
  *  @param[in] scale_stride Bytes from one position's scale to the next.
  */
 NUMKONG_DEVICE void nk_attention_fragment_values_nvfp4_blackwellrtx_(nk_byte_t const *codes, unsigned code_stride,
-                                                                     nk_byte_t const *scales, unsigned scale_stride,
-                                                                     nk_u32_t values[4]) {
+                                                                     unsigned first_byte, nk_byte_t const *scales,
+                                                                     unsigned scale_stride, nk_u32_t values[4]) {
     unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
     nk_byte_t const *quad_scales = scales + quad * 2 * scale_stride;
     nk_u32_t const low_scales = nk_e4m3x2_to_f16x2_ada_(
@@ -480,8 +488,10 @@ NUMKONG_DEVICE void nk_attention_fragment_values_nvfp4_blackwellrtx_(nk_byte_t c
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile) {
         nk_u32_t halves[2];
-        nk_e2m1x4_to_f16x4_blackwellrtx_(*(unsigned short const *)(codes + (tile * 8 + group) * code_stride + quad * 2),
-                                         halves);
+        nk_e2m1x4_to_f16x4_blackwellrtx_(
+            *(unsigned short const *)(codes + nk_swizzled_offset_xor_line_simt_(tile * 8 + group, first_byte + quad * 2,
+                                                                                code_stride)),
+            halves);
         values[tile * 2] = nk_f16x2_multiply_ampere_(halves[0], low_scales);
         values[tile * 2 + 1] = nk_f16x2_multiply_ampere_(halves[1], high_scales);
     }
@@ -498,7 +508,7 @@ NUMKONG_DEVICE void nk_attention_warp_values_nvfp4_blackwellrtx_(
         if (pair >= max_tiles / 2 || pair >= blocks) continue;
         nk_u32_t fragment[4];
         nk_attention_fragment_values_nvfp4_blackwellrtx_(
-            values + pair * 16 * value_stride + frame->chunk_offset / 2, value_stride,
+            values + pair * 16 * value_stride, value_stride, frame->chunk_offset / 2,
             value_scales + frame->chunk_offset * blocks + pair, blocks, fragment);
         nk_mma_f16_ampere_(output[pair * 2], probabilities, fragment[0], fragment[1]);
         nk_mma_f16_ampere_(output[pair * 2 + 1], probabilities, fragment[2], fragment[3]);
@@ -528,7 +538,7 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
     // V rows hold half a byte per position, and the panel's V scales follow them; the positions
     // split decodes V in registers from two such panels in turn, the rows split into one F16 panel.
     int const positions = split == nk_attention_split_positions_k;
-    unsigned const value_stride = frame.panel / 2 + nk_attention_row_padding_ampere_k;
+    unsigned const value_stride = frame.panel / 2;
     unsigned const values_bytes = (unsigned)nk_attention_values_bytes_nvfp4_ampere_(depth, frame.panel);
     nk_byte_t const *value_scales_plane = frame.values_plane + depth * (frame.positions_padded / 2);
     nk_byte_t *decoded = shared + nk_dynamic_shared_bytes_ampere_() - depth * frame.panel * 2;

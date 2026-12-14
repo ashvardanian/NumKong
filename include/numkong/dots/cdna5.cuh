@@ -230,7 +230,8 @@ NUMKONG_DEVICE void nk_cross_load_fragment_cdna5_(unsigned char const *stage, un
                                                   nk_u32_t fragment[16]) {
 #pragma unroll 4
     for (unsigned chunk = 0; chunk != 4; ++chunk) {
-        uint4 const bytes = *(uint4 const *)(stage + nk_cross_stage_offset_cdna3_(row, half * 4 + chunk));
+        uint4 const bytes = *(uint4 const *)(stage + nk_swizzled_offset_xor_folded_row_simt_(
+                                                         row, (half * 4 + chunk) << 4, nk_cross_slab_bytes_cdna3_k));
         fragment[chunk * 4 + 0] = bytes.x, fragment[chunk * 4 + 1] = bytes.y;
         fragment[chunk * 4 + 2] = bytes.z, fragment[chunk * 4 + 3] = bytes.w;
     }

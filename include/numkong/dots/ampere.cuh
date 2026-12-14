@@ -376,8 +376,8 @@ NUMKONG_DEVICE unsigned char nk_load_e2m3_to_i8_ampere_(unsigned char code) {
 /** The words of chunk @p chunk of this thread's staged row; the staging swizzle as the visiting
  *  order puts a quarter-warp's 16-byte reads on distinct banks. */
 NUMKONG_DEVICE void nk_cross_staged_words_ampere_(unsigned char const *stage, unsigned chunk, nk_u32_t words[4]) {
-    uint4 const bytes = *(
-        uint4 const *)(stage + nk_swizzled_offset_simt_(threadIdx.x, chunk << 4, nk_cross_slab_bytes_ampere_k));
+    uint4 const bytes = *(uint4 const *)(stage + nk_swizzled_offset_xor_line_simt_(threadIdx.x, chunk << 4,
+                                                                                   nk_cross_slab_bytes_ampere_k));
     words[0] = bytes.x, words[1] = bytes.y, words[2] = bytes.z, words[3] = bytes.w;
 }
 
@@ -553,7 +553,8 @@ NUMKONG_DEVICE void nk_cross_stage_ampere_(unsigned char *a_stage, unsigned char
     for (unsigned step = 0; step != nk_cross_loads_ampere_k; ++step) {
         unsigned const chunk = threadIdx.x + step * nk_cross_threads_ampere_k;
         unsigned const tile_row = chunk >> 2, column = chunk & 3;
-        unsigned const swizzled = nk_swizzled_offset_simt_(tile_row, column << 4, nk_cross_slab_bytes_ampere_k);
+        unsigned const swizzled = nk_swizzled_offset_xor_line_simt_(tile_row, column << 4,
+                                                                    nk_cross_slab_bytes_ampere_k);
         nk_size_t const byte = slab_offset + (column << 4);
         nk_u32_t const valid = byte < arguments->depth_bytes
                                    ? (nk_u32_t)(arguments->depth_bytes - byte < 16 ? arguments->depth_bytes - byte : 16)
@@ -630,7 +631,7 @@ NUMKONG_DEVICE void nk_cross_load_fragments_ampere_(unsigned char const *a_stage
         unsigned const chunk = sub_slab * 2 + (lane >> 4);
         nk_load_matrices_x4_ampere_(
             nk_shared_address_ampere_(a_stage +
-                                      nk_swizzled_offset_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)),
+                                      nk_swizzled_offset_xor_line_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)),
             a_fragments[row_tile]);
     }
 #pragma unroll 4
@@ -640,7 +641,7 @@ NUMKONG_DEVICE void nk_cross_load_fragments_ampere_(unsigned char const *a_stage
         nk_u32_t pair[4];
         nk_load_matrices_x4_ampere_(
             nk_shared_address_ampere_(b_stage +
-                                      nk_swizzled_offset_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)),
+                                      nk_swizzled_offset_xor_line_simt_(row, chunk << 4, nk_cross_slab_bytes_ampere_k)),
             pair);
         b_fragments[column_pair * 2][0] = pair[0], b_fragments[column_pair * 2][1] = pair[1];
         b_fragments[column_pair * 2 + 1][0] = pair[2], b_fragments[column_pair * 2 + 1][1] = pair[3];
@@ -1854,7 +1855,8 @@ NUMKONG_DEVICE void nk_cross_stage_f32_ampere_(unsigned char *a_stage, unsigned 
     for (unsigned step = 0; step != nk_cross_loads_f32_ampere_k; ++step) {
         unsigned const chunk = threadIdx.x + step * nk_cross_threads_f32_ampere_k;
         unsigned const tile_row = chunk >> 2, column = chunk & 3;
-        unsigned const swizzled = nk_swizzled_offset_simt_(tile_row, column << 4, nk_cross_slab_bytes_ampere_k);
+        unsigned const swizzled = nk_swizzled_offset_xor_line_simt_(tile_row, column << 4,
+                                                                    nk_cross_slab_bytes_ampere_k);
         nk_size_t const byte = slab_offset + (column << 4);
         nk_u32_t const valid = byte < arguments->depth_bytes
                                    ? (nk_u32_t)(arguments->depth_bytes - byte < 16 ? arguments->depth_bytes - byte : 16)
@@ -1934,15 +1936,15 @@ NUMKONG_DEVICE void nk_dots_f32_multiply_ampere_(nk_f64_t accumulators[8][4][2],
         nk_f64_t a_values[8], b_values[4];
 #pragma unroll 8
         for (unsigned row_tile = 0; row_tile != 8; ++row_tile) {
-            unsigned const offset = nk_swizzled_offset_simt_(warp_row + row_tile * 8, byte,
-                                                             nk_cross_slab_bytes_ampere_k);
+            unsigned const offset = nk_swizzled_offset_xor_line_simt_(warp_row + row_tile * 8, byte,
+                                                                      nk_cross_slab_bytes_ampere_k);
             nk_f32_t const value = *(nk_f32_t const *)(a_stage + offset);
             a_values[row_tile] = (nk_f64_t)value;
         }
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
-            unsigned const offset = nk_swizzled_offset_simt_(warp_column + column_tile * 8, byte,
-                                                             nk_cross_slab_bytes_ampere_k);
+            unsigned const offset = nk_swizzled_offset_xor_line_simt_(warp_column + column_tile * 8, byte,
+                                                                      nk_cross_slab_bytes_ampere_k);
             nk_f32_t const value = *(nk_f32_t const *)(b_stage + offset);
             b_values[column_tile] = (nk_f64_t)value;
         }

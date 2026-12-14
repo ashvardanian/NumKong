@@ -24,19 +24,33 @@ extern "C" {
 /** The zero bits above the highest set bit of @p word, 32 for zero. */
 NUMKONG_DEVICE int nk_u32_clz_simt_(nk_u32_t word) { return __clz((int)word); }
 
-/** Byte @p byte of row @p row of an operand in the 32, 64 or 128-byte swizzle that @p swizzle_bytes
+/** Byte @p byte of row @p row of an operand in the 32, 64 or 128-byte swizzle that @p row_bytes
  *  names, rows that wide: each 16-byte chunk XORs with the row's 128-byte line, modulo the chunks
  *  of a row, as the NVIDIA tensor cores and copy engines lay operands out. */
-NUMKONG_DEVICE unsigned nk_swizzled_offset_simt_(unsigned row, unsigned byte, unsigned swizzle_bytes) {
-    unsigned const line = (row / (128 / swizzle_bytes)) & (swizzle_bytes / 16 - 1);
-    return row * swizzle_bytes + (((byte >> 4) ^ line) << 4) + (byte & 15);
+NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_line_simt_(unsigned row, unsigned byte, unsigned row_bytes) {
+    unsigned const line = (row / (128 / row_bytes)) & (row_bytes / 16 - 1);
+    return row * row_bytes + (((byte >> 4) ^ line) << 4) + (byte & 15);
 }
 
 /** Byte @p byte of row @p row of an operand deeper than one swizzle: blocks of @p panel_bytes, each
- *  holding @p swizzle_bytes of every row in the swizzle of that width. */
-NUMKONG_DEVICE unsigned nk_swizzled_panel_offset_simt_(unsigned row, unsigned byte, unsigned swizzle_bytes,
-                                                       unsigned panel_bytes) {
-    return byte / swizzle_bytes * panel_bytes + nk_swizzled_offset_simt_(row, byte % swizzle_bytes, swizzle_bytes);
+ *  holding @p row_bytes of every row in the swizzle of that width. */
+NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_line_panels_simt_(unsigned row, unsigned byte, unsigned row_bytes,
+                                                                 unsigned panel_bytes) {
+    return byte / row_bytes * panel_bytes + nk_swizzled_offset_xor_line_simt_(row, byte % row_bytes, row_bytes);
+}
+
+/** Byte @p byte of row @p row of rows @p row_bytes wide, each 16-byte chunk XORed with the row's
+ *  index in aligned groups of up to 8, so a warp's rows spread over the banks. */
+NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_row_simt_(unsigned row, unsigned byte, unsigned row_bytes) {
+    return row * row_bytes + (((byte >> 4) ^ (row & 7 & (row_bytes / 16 - 1))) << 4) + (byte & 15);
+}
+
+/** Byte @p byte of row @p row of 128-byte rows, each 16-byte chunk XORed with the low 6 row bits
+ *  folded to 3, so the same chunk of any 16 consecutive rows, and of rows 2 and 8 apart, sits on
+ *  distinct banks whether the LDS serves 8 or 16 lanes of 16 bytes a clock. */
+NUMKONG_DEVICE unsigned nk_swizzled_offset_xor_folded_row_simt_(unsigned row, unsigned byte, unsigned row_bytes) {
+    unsigned const line = (row & 7) ^ (((row >> 3) & 1) * 3) ^ ((((row >> 4) ^ (row >> 5)) & 1) << 2);
+    return row * row_bytes + (((byte >> 4) ^ line) << 4) + (byte & 15);
 }
 
 #pragma endregion Addressing
