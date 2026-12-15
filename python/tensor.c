@@ -1809,22 +1809,59 @@ static nk_status_t reduce_moments_recursive(                                 //
     return status;
 }
 
-/** Reduce moments over an N-D tensor into typed scalar buffers; -1 sets a Python error. */
-static int impl_reduce_moments(nk_tensor_view_t const *view, nk_capability_t capabilities, nk_stream_t stream,
-                               nk_scalar_buffer_t *sum_out, nk_dtype_t *sum_dtype_out, nk_scalar_buffer_t *sumsq_out,
-                               nk_dtype_t *sumsq_dtype_out) {
+/** Moments of a strided @c f16 run in @c f64, widened to @c f32 one batch at a time.
+ *  Widening is exact, so every CPU capability gives the same result. */
+static nk_status_t reduce_f16_moments_f64(void const *data, nk_size_t count, nk_size_t stride, void *sum_out,
+                                          void *sumsq_out, nk_stream_t stream) {
+    enum { batch_values = 256 };
+    nk_f16_t halves[batch_values];
+    nk_f32_t floats[batch_values];
+    char const *bytes = (char const *)data;
+    Py_ssize_t const step = (Py_ssize_t)stride;
+    // Independent lanes break the dependency chain of one running total.
+    nk_f64_t sums[4] = {0}, squares[4] = {0};
+    for (nk_size_t offset = 0; offset < count; offset += batch_values) {
+        nk_size_t const batch = count - offset < batch_values ? count - offset : batch_values;
+        void const *source = bytes + (Py_ssize_t)offset * step;
+        if (step != (Py_ssize_t)sizeof(nk_f16_t)) {
+            for (nk_size_t i = 0; i < batch; ++i)
+                memcpy(halves + i, bytes + (Py_ssize_t)(offset + i) * step, sizeof(nk_f16_t));
+            source = halves;
+        }
+        nk_status_t const status = nk_cast_best(source, nk_f16_k, floats, nk_f32_k, batch, nk_cap_cpus_k, stream);
+        if (status != nk_success_k) return status;
+        for (nk_size_t i = 0; i < batch; ++i) {
+            nk_f64_t const wide = floats[i];
+            sums[i % 4] += wide;
+            squares[i % 4] += wide * wide;
+        }
+    }
+    *(nk_f64_t *)sum_out = (sums[0] + sums[1]) + (sums[2] + sums[3]);
+    *(nk_f64_t *)sumsq_out = (squares[0] + squares[1]) + (squares[2] + squares[3]);
+    return nk_success_k;
+}
+
+/** Reduce moments over an N-D tensor into typed scalar buffers; -1 sets a Python error. An
+ *  @p accumulator of @c nk_f64_k widens both outputs, otherwise the kernel picks them. */
+static int impl_reduce_moments_as(nk_tensor_view_t const *view, nk_capability_t capabilities, nk_stream_t stream,
+                                  nk_dtype_t accumulator, nk_scalar_buffer_t *sum_out, nk_dtype_t *sum_dtype_out,
+                                  nk_scalar_buffer_t *sumsq_out, nk_dtype_t *sumsq_dtype_out) {
 
     nk_reduce_moments_punned_t kernel = NULL;
     nk_capability_t cap = nk_cap_serial_k;
-    nk_find_kernel_punned(nk_kernel_reduce_moments_k, view->dtype, capabilities, (nk_kernel_punned_t *)&kernel, &cap);
+    int const wide = accumulator == nk_f64_k;
+    if (wide) kernel = reduce_f16_moments_f64;
+    else
+        nk_find_kernel_punned(nk_kernel_reduce_moments_k, view->dtype, capabilities, (nk_kernel_punned_t *)&kernel,
+                              &cap);
     if (!kernel || !cap) {
         PyErr_Format(PyExc_NotImplementedError, "moments not supported for dtype '%s'",
                      nk_dtype_to_pybuffer_typestr(view->dtype));
         return -1;
     }
 
-    nk_dtype_t sum_dtype = nk_reduce_moments_sum_dtype(view->dtype);
-    nk_dtype_t sumsq_dtype = nk_reduce_moments_sumsq_dtype(view->dtype);
+    nk_dtype_t sum_dtype = wide ? nk_f64_k : nk_reduce_moments_sum_dtype(view->dtype);
+    nk_dtype_t sumsq_dtype = wide ? nk_f64_k : nk_reduce_moments_sumsq_dtype(view->dtype);
 
     nk_scalar_buffer_t sum_buf, sumsq_buf;
     memset(&sum_buf, 0, sizeof(sum_buf));
@@ -1843,6 +1880,13 @@ static int impl_reduce_moments(nk_tensor_view_t const *view, nk_capability_t cap
     *sum_dtype_out = sum_dtype;
     *sumsq_dtype_out = sumsq_dtype;
     return 0;
+}
+
+static int impl_reduce_moments(nk_tensor_view_t const *view, nk_capability_t capabilities, nk_stream_t stream,
+                               nk_scalar_buffer_t *sum_out, nk_dtype_t *sum_dtype_out, nk_scalar_buffer_t *sumsq_out,
+                               nk_dtype_t *sumsq_dtype_out) {
+    return impl_reduce_moments_as(view, capabilities, stream, nk_dtype_unknown_k, sum_out, sum_dtype_out, sumsq_out,
+                                  sumsq_dtype_out);
 }
 
 /** Type-aware less-than comparison for scalar buffers. Uses native comparisons for standard types
@@ -2013,11 +2057,12 @@ static int impl_reduce_minmax(nk_tensor_view_t const *view, nk_capability_t capa
     return 0;
 }
 
-static PyObject *impl_moments_from_view(nk_tensor_view_t const *view, nk_capability_t capabilities,
-                                        nk_stream_t stream) {
+static PyObject *impl_moments_from_view(nk_tensor_view_t const *view, nk_capability_t capabilities, nk_stream_t stream,
+                                        nk_dtype_t accumulator) {
     nk_scalar_buffer_t sum_buf, sumsq_buf;
     nk_dtype_t sum_dtype, sumsq_dtype;
-    if (impl_reduce_moments(view, capabilities, stream, &sum_buf, &sum_dtype, &sumsq_buf, &sumsq_dtype) < 0)
+    if (impl_reduce_moments_as(view, capabilities, stream, accumulator, &sum_buf, &sum_dtype, &sumsq_buf,
+                               &sumsq_dtype) < 0)
         return NULL;
     PyObject *sum_obj = nk_scalar_buffer_to_py_number(&sum_buf, sum_dtype);
     if (!sum_obj) return NULL;
@@ -2091,6 +2136,9 @@ typedef struct {
     /** @c nk_dtype_unknown_k keeps the source dtype. */
     nk_dtype_t dtype_override;
 
+    /** @c nk_dtype_unknown_k keeps the default moments accumulator. */
+    nk_dtype_t accumulator_dtype;
+
     /** @c nk_cap_cpus_k unless overridden. */
     nk_capability_t capabilities;
 
@@ -2156,12 +2204,15 @@ static int normalize_axes(reduce_args_t *parsed, size_t tensor_rank) {
     return 0;
 }
 
-/** Parse axis, keepdims, out, dtype, capabilities and stream from FASTCALL kwargs. */
-static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, reduce_args_t *parsed) {
+/** Parse axis, keepdims, out, dtype, capabilities and stream from FASTCALL kwargs, plus
+ *  @c accumulator_dtype when @p moments is set. */
+static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, int moments,
+                                reduce_args_t *parsed) {
     parsed->axis_count = 0;
     parsed->keepdims = 0;
     parsed->out_count = 0;
     parsed->dtype_override = nk_dtype_unknown_k;
+    parsed->accumulator_dtype = nk_dtype_unknown_k;
     parsed->capabilities = nk_cap_cpus_k;
     parsed->stream = NULL;
     if (nargs >= 1 && parse_axis_value(args[0], parsed) < 0) return -1;
@@ -2200,6 +2251,12 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
                 if (parsed->dtype_override == nk_dtype_unknown_k) return -1;
             }
         }
+        else if (moments && PyUnicode_CompareWithASCIIString(name, "accumulator_dtype") == 0) {
+            if (value != Py_None) {
+                parsed->accumulator_dtype = py_object_to_nk_dtype(value);
+                if (parsed->accumulator_dtype == nk_dtype_unknown_k) return -1;
+            }
+        }
         else if (!parse_dispatch_keyword(name, value, &parsed->capabilities, &parsed->stream)) return -1;
     }
 
@@ -2208,7 +2265,7 @@ static int parse_reduce_options(PyObject *const *args, Py_ssize_t nargs, PyObjec
 
 static int parse_reduce_kwargs(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, size_t tensor_rank,
                                reduce_args_t *parsed) {
-    if (parse_reduce_options(args, nargs, kwnames, parsed) < 0) return -1;
+    if (parse_reduce_options(args, nargs, kwnames, 0, parsed) < 0) return -1;
     return normalize_axes(parsed, tensor_rank);
 }
 
@@ -2370,7 +2427,26 @@ finish:
 
 static int moments_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
     nk_dtype_t sum_dtype, sumsq_dtype;
-    return impl_reduce_moments(slice, parsed->capabilities, parsed->stream, out, &sum_dtype, out + 1, &sumsq_dtype);
+    return impl_reduce_moments_as(slice, parsed->capabilities, parsed->stream, parsed->accumulator_dtype, out,
+                                  &sum_dtype, out + 1, &sumsq_dtype);
+}
+
+/** Moments of a parsed view: two scalars without axes, otherwise two Tensors. */
+static PyObject *moments_from_axes(nk_tensor_view_t const *view, reduce_args_t const *parsed) {
+    nk_dtype_t const accumulator = parsed->accumulator_dtype;
+    int const wide = accumulator != nk_dtype_unknown_k;
+    if (wide && (view->dtype != nk_f16_k || accumulator != nk_f64_k)) {
+        PyErr_SetString(PyExc_ValueError, "moments accepts accumulator_dtype='float64' only for float16 input");
+        return NULL;
+    }
+    if (wide && !(parsed->capabilities & nk_cap_cpus_k)) {
+        PyErr_SetString(PyExc_NotImplementedError, "float64 accumulation runs only on the CPU");
+        return NULL;
+    }
+    if (!parsed->axis_count) return impl_moments_from_view(view, parsed->capabilities, parsed->stream, accumulator);
+    nk_dtype_t const out_dtypes[2] = {wide ? nk_f64_k : nk_reduce_moments_sum_dtype(view->dtype),
+                                      wide ? nk_f64_k : nk_reduce_moments_sumsq_dtype(view->dtype)};
+    return reduce_axis_dispatch(view, parsed, out_dtypes, 2, moments_slice);
 }
 
 char const doc_method_moments[] =                                                                  //
@@ -2379,23 +2455,23 @@ char const doc_method_moments[] =                                               
     "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
     "    which reduces all elements.\n"                                                            //
     "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n\n"        //
+    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n"          //
+    "  accumulator_dtype (str, optional): 'float64' to accumulate float16 input in float64.\n\n"   //
     "Returns:\n"                                                                                   //
     "  Pair of scalars when axis is None.\n"                                                       //
     "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"            //
     "Signature:\n"                                                                                 //
-    "  >>> def moments(self, /, axis=None, *, keepdims=False, out=None): ...";
+    "  >>> def moments(self, /, axis=None, *, keepdims=False, out=None, accumulator_dtype=None): ...";
 
 PyObject *Tensor_moments(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *t = (Tensor *)self;
     reduce_args_t parsed;
-    if (!tensor_on_host(t) || parse_reduce_kwargs(args, nargs, kwnames, t->rank, &parsed) < 0) return NULL;
+    if (!tensor_on_host(t) || parse_reduce_options(args, nargs, kwnames, 1, &parsed) < 0 ||
+        normalize_axes(&parsed, t->rank) < 0)
+        return NULL;
     nk_dtype_t const dtype = parsed.dtype_override == nk_dtype_unknown_k ? t->dtype : parsed.dtype_override;
     nk_tensor_view_t view = {dtype, t->rank, t->shape, t->strides, t->data};
-    if (!parsed.axis_count) return impl_moments_from_view(&view, parsed.capabilities, parsed.stream);
-    nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(view.dtype),
-                                      nk_reduce_moments_sumsq_dtype(view.dtype)};
-    return reduce_axis_dispatch(&view, &parsed, out_dtypes, 2, moments_slice);
+    return moments_from_axes(&view, &parsed);
 }
 
 static int minmax_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed, nk_scalar_buffer_t *out) {
@@ -4695,12 +4771,14 @@ char const doc_reduce_moments[] =                                               
     "    which reduces all elements.\n"                                                            //
     "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
     "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n"          //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
+    "  dtype (str, optional): Override the presumed input element type.\n"                         //
+    "  accumulator_dtype (str, optional): 'float64' to accumulate float16 input in float64.\n\n"   //
     "Returns:\n"                                                                                   //
     "  Pair of scalars when axis is None.\n"                                                       //
     "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"            //
     "Signature:\n"                                                                                 //
-    "  >>> def moments(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
+    "  >>> def moments(a, /, axis=None, *, keepdims=False, out=None, dtype=None,\n"                //
+    "  ...             accumulator_dtype=None): ...";
 
 PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4708,19 +4786,12 @@ PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const na
     if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_moments(args[0], args + 1, nargs - 1, kwnames);
 
     reduce_args_t parsed;
-    if (parse_reduce_options(args + 1, nargs - 1, kwnames, &parsed) < 0) return NULL;
+    if (parse_reduce_options(args + 1, nargs - 1, kwnames, 1, &parsed) < 0) return NULL;
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
     if (!parse_tensor_nd(args[0], &buffer, &view, &backing, parsed.dtype_override)) return NULL;
-    PyObject *result = NULL;
-    if (normalize_axes(&parsed, view.rank) < 0) {}
-    else if (!parsed.axis_count) result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream);
-    else {
-        nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(view.dtype),
-                                          nk_reduce_moments_sumsq_dtype(view.dtype)};
-        result = reduce_axis_dispatch(&view, &parsed, out_dtypes, 2, moments_slice);
-    }
+    PyObject *result = normalize_axes(&parsed, view.rank) < 0 ? NULL : moments_from_axes(&view, &parsed);
     PyBuffer_Release(&buffer);
     return result;
 }
@@ -4747,7 +4818,7 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     if (PyObject_TypeCheck(args[0], TensorType)) return Tensor_minmax(args[0], args + 1, nargs - 1, kwnames);
 
     reduce_args_t parsed;
-    if (parse_reduce_options(args + 1, nargs - 1, kwnames, &parsed) < 0) return NULL;
+    if (parse_reduce_options(args + 1, nargs - 1, kwnames, 0, &parsed) < 0) return NULL;
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;

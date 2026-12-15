@@ -559,6 +559,10 @@ assert sums.shape == sums_of_squares.shape == (3,)
 
 Pass `keepdims=True` to retain the reduced axes with length one, and `out` with a pair of tensors to write into them.
 
+For float16 input, `accumulator_dtype="float64"` computes both moments in float64 and reads the
+float16 buffer directly. This mode runs on the CPU and gives the same result on every capability.
+The default mode uses the accumulator chosen by the input dtype.
+
 ## Min/Max Reductions
 
 Min/max reductions are in a separate section because they cover strided reduction cases.
