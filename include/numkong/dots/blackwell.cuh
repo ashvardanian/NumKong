@@ -48,7 +48,7 @@ enum {
     nk_cross_slab_bytes_blackwell_k = 128,
     nk_cross_a_bytes_blackwell_k = nk_cross_rows_blackwell_k * nk_cross_slab_bytes_blackwell_k,
     nk_cross_stage_bytes_blackwell_k = (nk_cross_rows_blackwell_k + nk_cross_columns_blackwell_k) *
-                                       nk_cross_slab_bytes_blackwell_k,
+        nk_cross_slab_bytes_blackwell_k,
     nk_cross_ring_bytes_blackwell_k = 196608,
     nk_cross_stages_blackwell_k = nk_cross_ring_bytes_blackwell_k / nk_cross_stage_bytes_blackwell_k,
     nk_cross_tensor_columns_blackwell_k = 512,
@@ -98,8 +98,7 @@ enum {
     nk_cross_output_box_bytes_blackwell_k = 32 * 128,
     nk_cross_output_staging_bytes_blackwell_k = 4 * 2 * nk_cross_output_box_bytes_blackwell_k,
     nk_cross_shared_bytes_blackwell_k = 1024 + nk_cross_ring_bytes_blackwell_k +
-                                        nk_cross_output_staging_bytes_blackwell_k +
-                                        sizeof(nk_cross_control_blackwell_t),
+        nk_cross_output_staging_bytes_blackwell_k + sizeof(nk_cross_control_blackwell_t),
 };
 
 /** Everything one launch shares: tensor maps of A and B rows, 128-byte boxes of 128 rows, the
@@ -3972,7 +3971,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
         nk_size_t slices = 1;                                                                                          \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
             nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                 \
-        workspace->fastest_bytes = nk_cross_slices_bytes_cuda_(                                                        \
+        workspace->fastest_bytes = nk_cross_slices_bytes_simt_(                                                        \
             slices, rows, column_count, (nk_size_t)nk_cross_rows_blackwell_k << (pair_columns != 0));                  \
         workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
         return status;                                                                                                 \
@@ -4116,7 +4115,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_blackwell_(
     nk_size_t const tile_rows = nk_cross_rows_blackwell_k << paired,
                     tile_columns = paired ? pair_columns : nk_cross_columns_blackwell_k;
     // A split depth stores each slice's partials into the workspace, and an empty one runs whole.
-    nk_size_t const partials_bytes = nk_cross_slices_bytes_cuda_(slices, rows_end, column_count, tile_rows);
+    nk_size_t const partials_bytes = nk_cross_slices_bytes_simt_(slices, rows_end, column_count, tile_rows);
     if (!workspace_bytes) slices = 1;
     else if (workspace_bytes < partials_bytes) return nk_unexpected_dimensions_k;
     else if (slices > 1 && ((nk_size_t)workspace & 15)) return nk_misaligned_k;

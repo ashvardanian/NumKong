@@ -114,7 +114,7 @@ The FMA capabilities keep it up to $|x| \le 10^5$, and 3 ulp up to $10^6$.
 F16 polynomial errors stay below half an f16 ulp, so the rounded result is at most one ulp from the correctly rounded value: 5012 of the 63488 finite inputs for sine, 4934 for cosine, and 544 for arc tangent.
 The native f16 kernels hold the same 1 ulp bound over all finite inputs, with more results at one ulp: 7902 for sine, 11238 for cosine, and 2766 for arc tangent.
 Those counts were measured on NEON FP16.
-SVE FP16 and Sapphire Rapids run the same sequence of correctly rounded operations, so they should return the same results, but they have only been compiled.
+SVE FP16 and Sapphire Rapids run the same sequence of correctly rounded operations, so they should hold the same 1 ulp bound, but they have only been compiled.
 
 The ulp figures in the tables below are mean errors recorded with earlier kernels, whose f32 sine and cosine lacked the reduction and coefficients above.
 

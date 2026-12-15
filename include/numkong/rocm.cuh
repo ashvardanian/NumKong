@@ -16,6 +16,7 @@
 #define NUMKONG_ROCM_CUH
 
 #include "numkong/capabilities.h" // `nk_cap_rocm_k`
+#include "numkong/simt.cuh"       // `nk_define_roots_simt_`
 
 #if NUMKONG_ARCH_ROCM_
 
@@ -332,6 +333,10 @@ NUMKONG_DEVICE nk_u64_t nk_shuffle_up_u64_rocm_(nk_u64_t value, unsigned offset)
 /** Steps of a scan across the groups of 32 lanes @c nk_shuffle_up_u64_rocm_ shuffles within. */
 enum { nk_shuffle_up_lanes_log2_rocm_k = 5 };
 
+/** The barrier of a warp's lanes: a workgroup fence ordering their writes to shared and global
+ *  memory, as the lanes of a wave run in step, without waiting on the other half of a wave64. */
+NUMKONG_DEVICE void nk_warp_sync_rocm_(void) { __threadfence_block(); }
+
 /*  Arithmetic rounded one operation at a time, which HIP-Clang never contracts into an FMA that
  *  would break compensated sums' error terms, as its own @c __dmul_rn may be. */
 NUMKONG_DEVICE nk_f64_t nk_f64_add_rn_rocm_(nk_f64_t a, nk_f64_t b) {
@@ -358,6 +363,29 @@ NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_rocm_(nk_f32_t a, nk_f32_t b) {
 #pragma clang fp contract(off)
     return a * b;
 }
+NUMKONG_DEVICE nk_f32_t nk_f32_add_rn_rocm_(nk_f32_t a, nk_f32_t b) {
+#pragma clang fp contract(off)
+    return a + b;
+}
+
+/** Reciprocal square root as @c nk_rsqrt_f64_serial_ seeds and refines it, each Newton step's
+ *  products and difference rounding on their own as they do there. */
+NUMKONG_DEVICE nk_f64_t nk_rsqrt_f64_rocm_(nk_f64_t number) {
+#pragma clang fp contract(off)
+    nk_u64_t bits = (nk_u64_t)__double_as_longlong(number);
+    nk_u64_t const result_mask = (nk_u64_t)0 - (bits != 0x7FF0000000000000ULL);
+    int const subnormal = bits - 1 < 0x000FFFFFFFFFFFFFULL;
+    number = (number == NUMKONG_F64_INF ? 1.0 : number) * (subnormal ? 0x1p54 : 1.0);
+    bits = 0x5FE6EB50C7B537A9ULL - ((nk_u64_t)__double_as_longlong(number) >> 1);
+    nk_f64_t y = __longlong_as_double((long long)bits);
+    for (int refinement = 0; refinement != 4; ++refinement) {
+        nk_f64_t const half_number_y_squared = 0.5 * number * y * y;
+        y = y * (1.5 - half_number_y_squared);
+    }
+    bits = (nk_u64_t)__double_as_longlong(subnormal ? 0x1p27 : 1.0) & result_mask;
+    return y * __longlong_as_double((long long)bits);
+}
+nk_define_roots_simt_(f64, rocm, NUMKONG_F64_INF)
 
 /** 2^x through @c exp2f , and 0 for −∞. */
 NUMKONG_DEVICE nk_f32_t nk_f32_exp2_rocm_(nk_f32_t exponent) { return exp2f(exponent); }

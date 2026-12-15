@@ -878,8 +878,9 @@ NUMKONG_DEVICE void nk_attention_stage_queries_blackwell_(nk_attention_schedule_
         unsigned char const *source = local < work->row_count ? nk_attention_query_row_simt_(arguments, work, local,
                                                                                              schedule->element_bytes)
                                                               : NUMKONG_NULL;
-        uint4 *const block_row = (uint4 *)(queries + chunk / 8 * nk_attention_block_bytes_blackwell_k + row * 128);
-        block_row[(chunk ^ row) & 7] = nk_attention_query_chunk_blackwell_(source, chunk, row_bytes, widen, aligned);
+        *(uint4 *)(queries + nk_swizzled_offset_xor_line_panels_simt_(row, chunk << 4, 128,
+                                                                      nk_attention_block_bytes_blackwell_k)) =
+            nk_attention_query_chunk_blackwell_(source, chunk, row_bytes, widen, aligned);
     }
     nk_fence_async_shared_blackwell_();
 }
@@ -2291,13 +2292,12 @@ NUMKONG_DEVICE void nk_attention_backward_drain_single_blackwell_(
         nk_u32_t bits[32];
         nk_tmem_load_x32_blackwell_(lanes + chunk, bits);
         unsigned const column = half * half_columns + chunk;
-        unsigned char *const row = boxed ? staging + column / 32 * nk_attention_block_bytes_blackwell_k + lane * 128
-                                         : staging + lane * depth * 4 + column * 4;
-        unsigned const swizzle = boxed ? lane & 7 : 0;
+        nk_byte_t *const block = boxed ? staging + column / 32 * nk_attention_block_bytes_blackwell_k
+                                       : staging + lane * depth * 4 + column * 4;
 #pragma unroll 8
         for (unsigned part = 0; part != 8; ++part)
-            *(uint4 *)(row + ((part ^ swizzle) * 16)) = make_uint4(bits[part * 4], bits[part * 4 + 1],
-                                                                   bits[part * 4 + 2], bits[part * 4 + 3]);
+            *(uint4 *)(block + (boxed ? nk_swizzled_offset_xor_line_simt_(lane, part * 16, 128) : part * 16)) =
+                make_uint4(bits[part * 4], bits[part * 4 + 1], bits[part * 4 + 2], bits[part * 4 + 3]);
     }
     if (threadIdx.x == 0) {
         unsigned const group = (unsigned)(arguments->head_count / arguments->key_value_head_count);

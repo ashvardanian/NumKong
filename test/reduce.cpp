@@ -144,8 +144,11 @@ error_stats_t test_packed_axis_reductions() {
  *  kernels is validated by @c test_reduce_moments and @c test_reduce_minmax above. */
 template <typename value_type_>
 error_stats_t test_vector_reductions_agree() {
-    error_stats_t stats(comparison_family_t::exact_k);
-    auto v = make_vector<value_type_>(32);
+    using sum_reference_t = bounded_reference_for<value_type_, typename value_type_::reduce_moments_sum_t>;
+    using sumsq_reference_t = bounded_reference_for<value_type_, typename value_type_::reduce_moments_sumsq_t>;
+    std::size_t const count = 32;
+    error_stats_t stats(nk_reduce_moments_error_bound(value_type_::dtype(), count));
+    auto v = make_vector<value_type_>(count);
     split_mix_generator_t generator(case_stream_key());
     fill_random(generator, v);
     auto view = nk::vector_view<value_type_>(v.values_data(), static_cast<std::size_t>(v.size()));
@@ -167,7 +170,11 @@ error_stats_t test_vector_reductions_agree() {
     stats.expect_true(to_double(maximum) == to_double(mm.max_value), "max disagrees with minmax");
     stats.expect_true(minimum_index == mm.min_index, "argmin disagrees with minmax");
     stats.expect_true(maximum_index == mm.max_index, "argmax disagrees with minmax");
-    stats.expect_true(sum == moments.sum, "sum disagrees with moments");
+    sum_reference_t sum_reference;
+    sumsq_reference_t sumsq_reference;
+    reduce_moments_reference<value_type_, sum_reference_t, sumsq_reference_t>(
+        v.values_data(), count, sizeof(value_type_), &sum_reference, &sumsq_reference);
+    stats.accumulate(sum, sum_reference), stats.accumulate(moments.sum, sum_reference);
     return stats;
 }
 

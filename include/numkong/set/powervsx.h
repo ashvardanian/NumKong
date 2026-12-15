@@ -69,7 +69,7 @@ NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_powervsx_(nk_b128_vec_t const *dot
     nk_vu32x4_t zero_union_mask_u32x4 = (nk_vu32x4_t)vec_cmpeq(union_f32x4, zero_f32x4);
     nk_vf32x4_t safe_union_f32x4 = vec_sel(union_f32x4, one_f32x4, zero_union_mask_u32x4);
 
-    // Exact division, not `vec_re`, so batches match the serial reference bit for bit.
+    // An IEEE division, not the `vec_re` estimate, keeps batches within the F32 bound.
     nk_vf32x4_t ratio_f32x4 = vec_div(dot_f32x4, safe_union_f32x4);
     nk_vf32x4_t jaccard_f32x4 = vec_sub(one_f32x4, ratio_f32x4);
     result_vec->vf32x4 = vec_sel(jaccard_f32x4, zero_f32x4, zero_union_mask_u32x4);

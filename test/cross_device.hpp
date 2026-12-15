@@ -76,17 +76,14 @@ auto device_random_packed(backend_type_ const &backend, split_mix_generator_t &g
 }
 
 /** Six random clouds of @p points each, kept in @p coordinates: two in range, two moved near the
- *  type's range by a power of two, one with a NaN coordinate and one with an infinite one. Rows
+ *  type's range by @ref range_power , one with a NaN coordinate and one with an infinite one. Rows
  *  take the even ones and columns the odd ones, so each kind meets every mix of them. */
 template <typename scalar_type_>
 std::vector<std::span<scalar_type_ const>> special_clouds(split_mix_generator_t &generator, std::size_t points,
                                                           nk::vector<scalar_type_> &coordinates) {
     coordinates = make_vector<scalar_type_>(6 * points * 3);
     fill_random(generator, coordinates);
-    nk_f64_t largest = 0;
-    for (std::size_t i = 0; i != coordinates.size_values(); ++i)
-        largest = nk::max_of(largest, std::fabs(to_double(coordinates[i])));
-    nk_f64_t const power = std::exp2(std::floor(std::log2(to_double(scalar_type_::finite_max()) / largest)));
+    nk_f64_t const power = range_power<scalar_type_>({&coordinates});
     for (std::size_t i = 2 * points * 3; i != 4 * points * 3; ++i)
         coordinates[i] = narrow<scalar_type_>(to_double(coordinates[i]) * power);
     coordinates[4 * points * 3 + 1] = narrow<scalar_type_>(std::numeric_limits<nk_f64_t>::quiet_NaN());
@@ -145,8 +142,18 @@ error_stats_t test_rmsds_packed(kernel_type_ kernel) {
 
     // A NaN or infinite coordinate makes every RMSD it touches NaN, and frames near the type's
     // range score within the bound, against each other and against frames in range
-    nk::vector<scalar_type_> special_coordinates;
+    nk::vector<scalar_type_> special_coordinates, reference_coordinates;
     std::vector<std::span<scalar_type_ const>> const special = special_clouds(generator, points, special_coordinates);
+    // 2⁴⁴ less where Kabsch's fourth powers overflow the reference, which reads them all back
+    nk_f64_t reference_scale = 1;
+    if constexpr (std::is_same_v<scalar_type_, f64_t>) {
+        reference_scale = range_power<scalar_type_>({&special_coordinates}) / 0x1p44;
+        for (std::size_t i = 0; i != 2 * points * 3; ++i)
+            special_coordinates[i] = narrow<scalar_type_>(to_double(special_coordinates[i]) * reference_scale);
+    }
+    scaled_cloud(special_coordinates, 1 / reference_scale, reference_coordinates);
+    std::vector<std::span<scalar_type_ const>> const reference_clouds = back_to_back_clouds(reference_coordinates, 6,
+                                                                                            points);
     std::vector<std::span<scalar_type_ const>> const special_rows = {special[0], special[2], special[4]};
     std::vector<std::span<scalar_type_ const>> const special_columns = {special[1], special[3], special[5]};
     auto const [special_row_packs, special_row_status] = device_packs<scalar_type_, pack_>(backend, special_rows);
@@ -156,8 +163,8 @@ error_stats_t test_rmsds_packed(kernel_type_ kernel) {
     backend.call(kernel, special_row_packs.data(), 3, special_column_packs.data(), 3, points, points,
                  results.raw_values_data(), 3 * sizeof(raw_distance_t));
     if (!stats.expect_status(backend.synchronize())) return stats;
-    std::vector<std::span<scalar_type_ const>> const finite_rows = {special[0], special[2]};
-    std::vector<std::span<scalar_type_ const>> const finite_columns = {special[1], special[3]};
+    std::vector<std::span<scalar_type_ const>> const finite_rows = {reference_clouds[0], reference_clouds[2]};
+    std::vector<std::span<scalar_type_ const>> const finite_columns = {reference_clouds[1], reference_clouds[3]};
     std::vector<shapes_reference_cloud_<reference_t>> const special_row_references =
         shapes_pack_references_<scalar_type_, reference_t, nk_kernel_shapes_pack_k>(finite_rows);
     std::vector<shapes_reference_cloud_<reference_t>> const special_column_references =
@@ -179,7 +186,8 @@ error_stats_t test_rmsds_packed(kernel_type_ kernel) {
             nk_f64_t const displacement =
                 shapes_storage_bound<scalar_type_, nk_kernel_rmsds_packed_k>(special_row_references[row]) +
                 shapes_storage_bound<scalar_type_, nk_kernel_rmsds_packed_k>(special_column_references[column]);
-            stats.accumulate_bounded(actual, expected[row * 2 + column], fold + displacement);
+            stats.accumulate_bounded(distance_t(to_double(actual) / reference_scale), expected[row * 2 + column],
+                                     fold + displacement);
         }
     return stats;
 }

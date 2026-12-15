@@ -91,7 +91,7 @@ NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_haswell_(nk_b128_vec_t const *dots
     __m128 one_f32x4 = _mm_set1_ps(1.0f);
     __m128 safe_union_f32x4 = _mm_blendv_ps(union_f32x4, one_f32x4, zero_union_b32x4);
 
-    // Exact division, not `_mm_rcp_ps`, so batches match the serial reference bit for bit.
+    // An IEEE division, not the `_mm_rcp_ps` estimate, keeps batches within the F32 bound.
     __m128 ratio_f32x4 = _mm_div_ps(dot_f32x4, safe_union_f32x4);
     __m128 jaccard_f32x4 = _mm_sub_ps(one_f32x4, ratio_f32x4);
     result_vec->xmm_ps = _mm_blendv_ps(jaccard_f32x4, _mm_setzero_ps(), zero_union_b32x4);

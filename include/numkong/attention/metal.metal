@@ -1982,12 +1982,11 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
  *  @c nk_define_attention_packed_simt_: Q · K and P · V of 32-row tiles and 64-key panels on the
  *      capability's matrices, with the online softmax between them, and the kernel over them.
  *
- *  Tiles are cut at multiples of 32 rows within each segment and staged whole, so a window's rows
- *  match one call over the grid bit for bit, and only the window's rows are stored. U8 weights take
- *  the maximum over every panel first, and decode segments of up to four queries take the rows
- *  kernel. Each row's multiplier and base land in @c multipliers and @c bases, and rows on the
- *  exact path sweep alone after their tile. Tiles keep their outputs in registers up to depth 128
- *  and in the output rows past it.
+ *  Tiles are cut at multiples of 32 rows within each segment and staged whole, and only the
+ *  window's rows are stored. U8 weights take the maximum over every panel first, and decode
+ *  segments of up to four queries take the rows kernel. Each row's multiplier and base land in @c
+ *  multipliers and @c bases, and rows on the exact path sweep alone after their tile. Tiles keep
+ *  their outputs in registers up to depth 128 and in the output rows past it.
  *
  *  @param[in] input_type The dtype the kernel is named after, like @c f16 or @c mxfp4.
  *  @param[in] isa The capability, like @c apple10, whose @c nk_attention_qk_*, values, outputs and
@@ -2197,8 +2196,8 @@ inline void nk_attention_store_tile_log_sum_exp_metal_(device float *log_sum_exp
  *      dK += dSᵀ · Q, and per tile of 32 folded rows, over the keys they see, dQ += dS · K.
  *
  *  Gradients sum 128 columns at a time in registers, deeper heads recomputing S and dP per slice,
- *  and every tile sums its rows in one order, so windows match one call bit for bit. Probabilities,
- *  score gradients and output gradients enter the products in BF16.
+ *  and every tile sums its rows in one order. Probabilities, score gradients and output gradients
+ *  enter the products in BF16.
  *
  *  @param[in] input_type The dtype the kernels are named after, @c bf16.
  *  @param[in] isa The capability, like @c apple10, whose @c nk_attention_backward_* steps

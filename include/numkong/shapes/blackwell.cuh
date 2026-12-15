@@ -209,8 +209,8 @@ NUMKONG_DEVICE void nk_rmsds_stage_f16_blackwell_(nk_rmsds_shared_blackwell_t *s
         uint4 value = {0, 0, 0, 0};
         if (pack && point < points)
             value = *(uint4 const *)(pack + header_bytes + (axis * axis_stride + point) * sizeof(nk_f16_t));
-        unsigned char *operand = side ? shared->b_operands[buffer] : shared->a_operands[buffer];
-        *(uint4 *)(operand + row * 128 + ((chunk ^ (row & 7)) << 4)) = value;
+        nk_byte_t *operand = side ? shared->b_operands[buffer] : shared->a_operands[buffer];
+        *(uint4 *)(operand + nk_swizzled_offset_xor_line_simt_(row, chunk << 4, 128)) = value;
         nk_u32_t const pairs[4] = {value.x, value.y, value.z, value.w};
         for (unsigned pair = 0; pair != 4; ++pair) {
             nk_f32_t const low = nk_f16_bits_to_f32_blackwell_((nk_u16_t)(pairs[pair] & 0xFFFFu));

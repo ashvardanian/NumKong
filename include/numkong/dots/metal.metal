@@ -118,10 +118,9 @@ inline uint nk_sumsq_u32x4_metal_(uint sum, uint4 values) {
  *  @param[in] value_type The dtype class of <tt>types.metal</tt> whose @c quad widens a chunk.
  *  @param[in] norm_suffix @c f32 or @c u32, as the class's @c norm_t sums.
  *
- *  A lane's share of the squares of the row at GPU address @p row_address, over its 16-byte
- *  chunks lane, lane + 32 and on, which the caller's @c simd_sum completes. Packs and the
- *  @c apple10 row norms both run it, so a row's norm and its packed norm agree bit for bit. The
- *  block scales and tensor scale every pack norm takes go unused.
+ *  A lane's share of the squares of the row at GPU address @p row_address, over its 16-byte chunks
+ *  lane, lane + 32 and on, which the caller's @c simd_sum completes. Packs and the @c apple10 row
+ *  norms both run it. The block scales and tensor scale every pack norm takes go unused.
  */
 #define nk_define_lane_sumsq_metal_(input_type_name, value_type, norm_suffix)                                      \
     nk::value_type::norm_t nk_##input_type_name##_lane_sumsq_metal_(ulong row_address, uint depth, uint lane,      \

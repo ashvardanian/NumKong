@@ -20,7 +20,7 @@
  *  match what the native formats would give.
  *
  *  A distance tile inside the band sums each of its rows' squares on one simdgroup, with the loop
- *  the pack runs, so a row's norm equals its packed norm bit for bit.
+ *  the pack runs.
  */
 #include <metal_tensor>
 #include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
@@ -107,10 +107,9 @@ inline void nk_cross_packed_norms_apple10_(constant nk_cross_arguments_metal_t &
         norms[side + index] = first_column + index < arguments.column_count ? packed_norms[first_column + index] : 0;
 }
 
-/*  Each dtype's norms of an in-band tile's rows of A, and for a Gram matrix of its columns of B,
- *  one simdgroup per line through its lane sum of squares, as the pack sums them, so they equal
- *  packed norms bit for bit, while a packed B's come from its pack. The caller's barrier then
- *  publishes them to the whole threadgroup. */
+/* Each dtype's norms of an in-band tile's rows of A, and for a Gram matrix of its columns of B, one
+ *  simdgroup per line through its lane sum of squares, as the pack sums them, while a packed B's
+ *  come from its pack. The caller's barrier then publishes them to the whole threadgroup. */
 
 void nk_cross_row_norms_i8_apple10_(constant nk_cross_arguments_metal_t &arguments, uint first_row, uint first_column,
                                     uint side, threadgroup uint *norms, uint simdgroup, uint lane) {

@@ -160,7 +160,7 @@ Every capability reads every pack, since the layout is shared, while each capabi
 
 Eigenvalues within $\tau$ of each other, relative to the largest, leave their eigenvectors to rounding, so packing settles them by higher moments, with $\tau = 2^{-16}$ for `f32` and `f64` inputs and $2^{-7}$ for `f16`, whose own rounding moves the moments by more.
 A tied plane around the third axis $c$ turns until the first harmonic of $w = x \cdot a + i \, x \cdot b$ to clear $\tau$ lies along $a$, and three tied axes first point $c$ at a point.
-Clouds without ties keep the frame bit for bit, and a copy of a tied cloud packs into the same frame up to the 8 flips, but for about 1 random tied `f16` cloud in 100, whose weakest harmonic lands within rounding of $\tau$.
+Clouds without ties keep the frame their eigenvectors give, and a copy of a tied cloud packs into the same frame up to the 8 flips, but for about 1 random tied `f16` cloud in 100, whose weakest harmonic lands within rounding of $\tau$.
 
 ```
 if every eigenvalue ties: c = the point direction u maximizing Σ(x·u)³, or Σ(x·u)⁴ if no cubic clears τ Σ|x|³
@@ -264,7 +264,7 @@ Pack tables, packs, outputs and workspace are device memory, so the host cannot 
 
 ### Canonical Pair Order
 
-The transport kinds order each pair by points, spreads, radius and bytes before solving, so swapping the two sides returns the same distance bit for bit and the transposed rotation.
+The transport kinds order each pair by points, spreads, radius and bytes before solving, so swapping the two sides solves the same problem, returning its distance within the bounds above and the transposed rotation.
 Hausdorff and Chamfer are symmetric by construction.
 
 ### Gromov-Wasserstein Starts

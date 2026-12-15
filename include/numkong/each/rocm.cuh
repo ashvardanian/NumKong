@@ -2,8 +2,8 @@
  *  @file include/numkong/each/rocm.cuh
  *  @author Ash Vardanian
  *  @date October 3, 2026
- *  @brief ROCm host side of element-wise sums, RMSNorm and SwiGLU: the launches, the export
- *      generators and the @c rocm exports, over the kernels of <tt>each/simt.cuh</tt>.
+ *  @brief ROCm host side of element-wise scales, sums, blends, FMAs, RMSNorm and SwiGLU: the
+ *      launches and the @c rocm exports, over the kernels of <tt>each/simt.cuh</tt>.
  *
  *  @sa include/numkong/each/simt.cuh
  *  @sa include/numkong/each/cuda.cuh
@@ -109,90 +109,6 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_rocm_(void const *kernel, nk_s
     return nk_each_launch_rocm_(kernel, (unsigned)threads, arguments.vectors, &arguments, stream);
 }
 
-/** Generates SwiGLU of @p input_type for @p isa_suffix, after @c nk_define_each_swiglu_ of the
- *  serial backend: the entry point, the kernel with one team per row, and the helper for every
- *  value. The helper multiplies SiLU of the scaled gate by the up value, unless @c up is NULL, and
- *  by the output scale. */
-#define nk_define_each_swiglu_rocm_(input_type, isa_suffix, load_and_convert, convert_and_store)                       \
-    NUMKONG_DEVICE void nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                           \
-        nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_f32_t gate_scale, nk_f32_t output_scale,    \
-        nk_##input_type##_t *y) {                                                                                      \
-        nk_f32_t gate_value, up_value = 1.0f;                                                                          \
-        load_and_convert(gate, &gate_value);                                                                           \
-        if (up) load_and_convert(up, &up_value);                                                                       \
-        nk_f32_t const result = nk_swiglu_scaled_simt_(gate_value, gate_scale, up_value, output_scale);                \
-        convert_and_store(&result, y);                                                                                 \
-    }                                                                                                                  \
-    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
-        nk_each_swiglu_##input_type##_##isa_suffix##_kernel_(nk_each_swiglu_arguments_t arguments) {                   \
-        unsigned const chunk_values = 16 / sizeof(nk_##input_type##_t),                                                \
-                       lane = threadIdx.x % nk_each_team_lanes_simt_k;                                                 \
-        nk_size_t const block_teams = blockDim.x / nk_each_team_lanes_simt_k, teams = gridDim.x * block_teams;         \
-        nk_size_t const up_stride = arguments.up ? arguments.up_stride : 0;                                            \
-        int const aligned = !(((nk_size_t)arguments.gate | arguments.gate_stride | (nk_size_t)arguments.up |           \
-                               up_stride | (nk_size_t)arguments.y | arguments.y_stride) &                              \
-                              15);                                                                                     \
-        nk_size_t const chunks = aligned ? arguments.columns / chunk_values : 0;                                       \
-        uint4 inputs[2], output;                                                                                       \
-        nk_b128_vec_t const *const input_vectors = (nk_b128_vec_t const *)inputs;                                      \
-        nk_b128_vec_t *const output_vector = (nk_b128_vec_t *)&output;                                                 \
-        for (nk_size_t row = blockIdx.x * block_teams + threadIdx.x / nk_each_team_lanes_simt_k; row < arguments.rows; \
-             row += teams) {                                                                                           \
-            unsigned char const *gate_row = arguments.gate + row * arguments.gate_stride;                              \
-            unsigned char const *up_row = arguments.up ? arguments.up + row * arguments.up_stride : NUMKONG_NULL;      \
-            nk_##input_type##_t const *gate = (nk_##input_type##_t const *)gate_row;                                   \
-            nk_##input_type##_t const *up = (nk_##input_type##_t const *)up_row;                                       \
-            nk_##input_type##_t *y = (nk_##input_type##_t *)(arguments.y + row * arguments.y_stride);                  \
-            uint4 const *gate_chunks = (uint4 const *)gate;                                                            \
-            uint4 const *up_chunks = (uint4 const *)up;                                                                \
-            uint4 *y_chunks = (uint4 *)y;                                                                              \
-            for (nk_size_t chunk = lane; chunk < chunks; chunk += nk_each_team_lanes_simt_k) {                         \
-                inputs[0] = gate_chunks[chunk];                                                                        \
-                if (up) inputs[1] = up_chunks[chunk];                                                                  \
-                _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)             \
-                    nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                               \
-                        input_vectors[0].input_type##s + offset,                                                       \
-                        up ? input_vectors[1].input_type##s + offset : NUMKONG_NULL, arguments.gate_scale,             \
-                        arguments.output_scale, output_vector->input_type##s + offset);                                \
-                y_chunks[chunk] = output;                                                                              \
-            }                                                                                                          \
-            for (nk_size_t column = chunks * chunk_values + lane; column < arguments.columns;                          \
-                 column += nk_each_team_lanes_simt_k)                                                                  \
-                nk_each_swiglu_##input_type##_##isa_suffix##_value_(gate + column, up ? up + column : NUMKONG_NULL,    \
-                                                                    arguments.gate_scale, arguments.output_scale,      \
-                                                                    y + column);                                       \
-        }                                                                                                              \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_each_swiglu_##input_type##_##isa_suffix(                                                \
-        nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_##input_type##_t *y, nk_size_t rows,        \
-        nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,        \
-        nk_f32_t output_scale, nk_stream_t stream) {                                                                   \
-        return nk_each_swiglu_launch_rocm_((void const *)&nk_each_swiglu_##input_type##_##isa_suffix##_kernel_,        \
-                                           sizeof(nk_##input_type##_t), gate, up, y, rows, columns, gate_stride,       \
-                                           up_stride, y_stride, gate_scale, output_scale, stream);                     \
-    }
-
-/** Generates the element-wise sum of @p input_type for @p isa_suffix, after @c nk_define_each_sum_
- *  of the serial backend: the helper for every value, its kernel and the entry point. */
-#define nk_define_each_sum_rocm_(input_type, accumulator_type, isa_suffix, load_and_convert, convert_and_store)        \
-    NUMKONG_DEVICE void nk_each_sum_##input_type##_##isa_suffix##_value_(                                              \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                      \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {                \
-        nk_##accumulator_type##_t a_value, b_value;                                                                    \
-        nk_unused_(c), nk_unused_(alpha), nk_unused_(beta);                                                            \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value);                                                  \
-        nk_##accumulator_type##_t const sum = a_value + b_value;                                                       \
-        convert_and_store(&sum, result);                                                                               \
-    }                                                                                                                  \
-    nk_define_each_elementwise_kernel_simt_(sum, 2, input_type, accumulator_type, isa_suffix)                          \
-    NUMKONG_API nk_status_t nk_each_sum_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
-                                                                    nk_##input_type##_t const *b, nk_size_t n,         \
-                                                                    nk_##input_type##_t *result, nk_stream_t stream) { \
-        return nk_each_elementwise_launch_rocm_((void const *)&nk_each_sum_##input_type##_##isa_suffix##_kernel_,      \
-                                                sizeof(nk_##input_type##_t), 1, a, b, NUMKONG_NULL, NUMKONG_NULL,      \
-                                                NUMKONG_NULL, n, result, stream);                                      \
-    }
-
 nk_define_each_rmsnorm_simt_(rmsnorm, f32, f32, f64, f32, nk_each_inverse_rms_f64_to_f32_simt_, rocm, rocm,
                              nk_assign_from_to_, nk_assign_from_to_)
 nk_define_each_rmsnorm_simt_(rmsnorm, bf16, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
@@ -227,15 +143,206 @@ nk_define_each_rmscast_block_scaled_simt_(mxint8, rocm, rocm)
 
 #if NUMKONG_TARGET_ROCM
 #if NUMKONG_FAMILY_EACH
+#if NUMKONG_DTYPE_F64
+nk_define_each_sum_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_sum_rocm_(f32, f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_sum_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_sum_rocm_(f16, f32, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_sum_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_rocm_(bf16, f32, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_sum_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_each_sum_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
+nk_define_each_sum_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_each_sum_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_each_sum_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
+nk_define_each_sum_simt_(i8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i8_serial_)
+#endif
+#if NUMKONG_DTYPE_U8
+nk_define_each_sum_simt_(u8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u8_serial_)
+#endif
+#if NUMKONG_DTYPE_I16
+nk_define_each_sum_simt_(i16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i16_serial_)
+#endif
+#if NUMKONG_DTYPE_U16
+nk_define_each_sum_simt_(u16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u16_serial_)
+#endif
+#if NUMKONG_DTYPE_I32
+nk_define_each_sum_simt_(i32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i32_serial_)
+#endif
+#if NUMKONG_DTYPE_U32
+nk_define_each_sum_simt_(u32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u32_serial_)
+#endif
+#if NUMKONG_DTYPE_I64
+nk_define_each_sum_saturating_simt_(i64, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_U64
+nk_define_each_sum_saturating_simt_(u64, rocm, rocm)
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_each_scale_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_each_scale_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_scale_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_each_scale_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_each_scale_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
+nk_define_each_scale_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_each_scale_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_each_scale_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
+nk_define_each_scale_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
+nk_define_each_scale_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
+nk_define_each_scale_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
+nk_define_each_scale_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
+nk_define_each_scale_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
+nk_define_each_scale_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
+nk_define_each_scale_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
+nk_define_each_scale_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_each_blend_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_each_blend_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_blend_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_each_blend_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_each_blend_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
+nk_define_each_blend_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_each_blend_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_each_blend_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
+nk_define_each_blend_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
+nk_define_each_blend_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
+nk_define_each_blend_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
+nk_define_each_blend_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
+nk_define_each_blend_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
+nk_define_each_blend_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
+nk_define_each_blend_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
+nk_define_each_blend_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_each_fma_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_each_fma_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_fma_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_each_fma_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_each_fma_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
+nk_define_each_fma_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_each_fma_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_each_fma_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
+nk_define_each_fma_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
+nk_define_each_fma_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
+nk_define_each_fma_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
+nk_define_each_fma_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
+nk_define_each_fma_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
+nk_define_each_fma_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
+nk_define_each_fma_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
+nk_define_each_fma_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F32C
+nk_define_each_complex_simt_(f32c, f32, rocm, rocm)
+#endif
+
+#if NUMKONG_DTYPE_F64C
+nk_define_each_complex_simt_(f64c, f64, rocm, rocm)
+#endif
+
 #if NUMKONG_DTYPE_F32
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f32, f32, rocm, rocm)
 #endif
@@ -294,19 +401,16 @@ nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp8e5m2, rocm, rocm, NUMKONG_
 nk_define_each_rmscast_block_scaled_kernel_simt_(mxint8, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_swiglu_rocm_(f32, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_swiglu_simt_(f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_swiglu_rocm_(bf16, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_swiglu_simt_(bf16, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_swiglu_rocm_(e4m3, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_swiglu_simt_(e4m3, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_ROCM
-
-#undef nk_define_each_sum_rocm_
-#undef nk_define_each_swiglu_rocm_
 
 #if defined(__cplusplus)
 } // extern "C"

@@ -22,12 +22,11 @@
  *  The I8 path keeps QK scores exact in I32: @c wasm_i32x4_relaxed_dot_i8x16_i7x16_add requires a
  *  7-bit second operand, so K is bit-split as k = k₇ − 128 · [k < 0] — the dot runs on the low 7
  *  bits while an I16 pairwise correction — Σq over K-negative lanes, × 128 — is folded into the I32
- *  sum vector before the single horizontal reduce per position. Attention weights quantize to U8
- *  exactly like serial, trunc(2^(s₂−m₂) · 255 + 0.5), vectorized 4-wide with the same separate
- *  multiply and add so the rounding matches the scalar reference bit-for-bit. In the PV
- *  accumulation @c wasm_f32x4_relaxed_madd is safe even under that bit-exactness contract: a U8
- *  weight (≤ 255) times an I8 plane value (|v| ≤ 128) is at most 32640 < 2^24, so every product is
- *  exactly representable in F32, and fusing multiply into add cannot change one accumulated bit.
+ *  sum vector before the single horizontal reduce per position. Attention weights quantize to U8 as
+ *  serial does, trunc(2^(s₂−m₂) · 255 + 0.5), vectorized 4-wide with a separate multiply and add.
+ *  In the PV accumulation @c wasm_f32x4_relaxed_madd adds no rounding: a U8 weight (≤ 255) times an
+ *  I8 plane value (|v| ≤ 128) is at most 32640 < 2^24, so every product is exactly representable in
+ *  F32, and fusing multiply into add rounds only the sum.
  */
 #ifndef NUMKONG_ATTENTION_V128RELAXED_H
 #define NUMKONG_ATTENTION_V128RELAXED_H

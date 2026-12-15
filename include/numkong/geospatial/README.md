@@ -92,7 +92,7 @@ Coincident points, where $\sin\sigma = 0$, and equatorial pairs, where $\cos^2\a
 `nk_terrain_pack_f32` keeps the maximum of every $2^k \times 2^k$ block of the grid, one ring wider than the block, beside the caller's heights, which it never copies.
 `nk_clearances_packed_f32` walks each sight line through the coarsest blocks first and skips a block whose maximum, lowered by the curvature at its nearest point, cannot undercut the running minimum.
 Skipping only drops samples that cannot lower the result, so every clearance equals the one a full visit of every crossing gives.
-On CUDA each thread walks one sight line through the serial recursion, unrolled into a stack of frames and rounded one operation at a time, so its clearances equal the serial ones bit for bit.
+On CUDA each thread walks one sight line through the serial recursion, unrolled into a stack of frames and rounded one operation at a time, as the serial kernel rounds.
 
 ### Ranking by Chord
 

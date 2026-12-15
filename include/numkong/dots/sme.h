@@ -1853,8 +1853,8 @@ NUMKONG_INLINE nk_size_t nk_dots_pack_window_sme_(void *b_packed, nk_size_t colu
 
 /*  Pack norms accumulate in ZA, one row per column: depth step @c s of a packed vector, holding one
  *  pair or quad per column, lands in vertical slice `s % svcntw()`, the lane the matching
- *  `nk_dots_reduce_sumsq_*_ssve_` helper adds that step into, so a reduction of each row reproduces
- *  the A-side norm bit for bit. ZA0.S stays free for staging. */
+ *  `nk_dots_reduce_sumsq_*_ssve_` helper adds that step into, in the order the A-side norm sums.
+ *  ZA0.S stays free for staging. */
 
 /** Adds the squares of the F16 pairs of @p packed_f16x, the first values into slice @p slice of
  *  ZA1.S and the second ones into ZA2.S. */

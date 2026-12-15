@@ -3,10 +3,7 @@
  *  @author Ash Vardanian
  *  @date October 8, 2026
  *  @brief Device helpers every GPU family shares on the SIMT cores of CUDA and ROCm devices:
- *      operand swizzles and diagonal-band coverage.
- *
- *  @sa include/numkong/cuda.cuh
- *  @sa include/numkong/rocm.cuh
+ *      operand swizzles, diagonal-band coverage, and the f64 roots each vendor generates.
  */
 #ifndef NUMKONG_SIMT_CUH
 #define NUMKONG_SIMT_CUH
@@ -105,6 +102,54 @@ NUMKONG_DEVICE nk_u32_t nk_diagonal_band_row_mask_simt_(nk_diagonal_band_t band,
 }
 
 #pragma endregion Diagonal Band
+
+#pragma region Serial Arithmetic
+
+/** Reciprocal square root as @c nk_rsqrt_f32_serial_ seeds and refines it. */
+NUMKONG_DEVICE nk_f32_t nk_rsqrt_f32_simt_(nk_f32_t number) {
+    nk_u32_t bits = (nk_u32_t)__float_as_uint(number);
+    nk_u32_t const result_mask = (nk_u32_t)0 - (bits != 0x7F800000u);
+    int const subnormal = bits - 1 < 0x007FFFFFu;
+    number = (number == NUMKONG_F32_INF ? 1.0f : number) * (subnormal ? 0x1p24f : 1.0f);
+    bits = 0x5F375A86u - (__float_as_uint(number) >> 1);
+    nk_f32_t y = __uint_as_float(bits), half_number_y_squared;
+    half_number_y_squared = 0.5f * number * y * y;
+    y = y * (1.5f - half_number_y_squared);
+    half_number_y_squared = 0.5f * number * y * y;
+    y = y * (1.5f - half_number_y_squared);
+    half_number_y_squared = 0.5f * number * y * y;
+    y = y * (1.5f - half_number_y_squared);
+    bits = __float_as_uint(subnormal ? 0x1p12f : 1.0f) & result_mask;
+    return y * __uint_as_float(bits);
+}
+
+/** The f32 product that sums may fuse, standing where f64 rounds its own through @c .rn . */
+NUMKONG_DEVICE nk_f32_t nk_f32_mul_simt_(nk_f32_t a, nk_f32_t b) { return a * b; }
+
+/** Generates the @p math_type square root as its serial twin rounds it, mapping NaN to NaN and -0
+ *  to +0, over the reciprocal root of @p suffix . */
+#define nk_define_roots_simt_(math_type, suffix, infinity)                                           \
+    NUMKONG_DEVICE nk_##math_type##_t nk_sqrt_##math_type##_##suffix##_(nk_##math_type##_t number) { \
+        nk_##math_type##_t const positive = !(number <= 0) ? number : 0;                             \
+        nk_##math_type##_t const finite = number > 0 && number < infinity ? number : 1;              \
+        return positive * nk_rsqrt_##math_type##_##suffix##_(finite);                                \
+    }
+
+nk_define_roots_simt_(f32, simt, NUMKONG_F32_INF)
+
+/** Adds @p a × @p b into the Dot2 pair, as @c nk_dot2_f64_serial_ does. */
+NUMKONG_DEVICE void nk_dot2_f64_simt_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t a, nk_f64_t b) {
+#pragma clang fp contract(off) // HIP's `__dmul_rn` is a plain product, which would fuse with this sum
+    nk_f64_t const product = __dmul_rn(a, b);
+    nk_f64_t const product_error = __fma_rn(a, b, -product);
+    nk_f64_t const running_sum = *sum + product;
+    nk_f64_t const recovered_addend = running_sum - *sum;
+    nk_f64_t const sum_error = (*sum - (running_sum - recovered_addend)) + (product - recovered_addend);
+    *sum = running_sum;
+    *compensation += sum_error + product_error;
+}
+
+#pragma endregion Serial Arithmetic
 
 #if defined(__cplusplus)
 } // extern "C"

@@ -20,8 +20,8 @@
  *  FMLAL multiplies two F16 values into F32 lanes, where their product is always exact, so it takes
  *  the place of two FCVTLs and an FMUL wherever both factors are F16, as `a * b` in fma. FMLAL by 1
  *  folds an FCVTL and an FADD into one rounding, as in `shapes/neonfhm.h`. It cannot take an F32
- *  weight, which is why scale and blend stay in `each/neon.h`. Every kernel here returns the same
- *  bits as its NEON sibling.
+ *  weight, which is why scale and blend stay in @c each/neon.h. Every kernel here holds the same
+ *  @c nk_each_error_bound as its NEON sibling.
  */
 #ifndef NUMKONG_EACH_NEONFHM_H
 #define NUMKONG_EACH_NEONFHM_H

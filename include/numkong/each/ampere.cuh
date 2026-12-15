@@ -8,7 +8,7 @@
  *  @sa include/numkong/each/cuda.cuh
  *  @sa include/numkong/cast/ampere.cuh
  *
- *  The kernels of <tt>each/simt.cuh</tt> through the generators of <tt>each/cuda.cuh</tt>, narrowing every result
+ *  The kernels of <tt>each/simt.cuh</tt> through the launches of <tt>each/cuda.cuh</tt>, narrowing every result
  *  to BF16 in one instruction rather than with integer rounding, RMSNorm reading BF16 or the F32 of
  *  the dot products.
  */
@@ -33,11 +33,11 @@ nk_define_each_rmsnorm_simt_(rmscast, f32, bf16, f32, f32, nk_each_inverse_rms_f
 #if NUMKONG_TARGET_AMPERE
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_cuda_(bf16, f32, ampere, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_scale_cuda_(bf16, f32, ampere, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_blend_cuda_(bf16, f32, ampere, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_fma_cuda_(bf16, f32, ampere, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_swiglu_cuda_(bf16, ampere, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_sum_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_scale_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_blend_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_fma_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_swiglu_simt_(bf16, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
 nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, ampere, cuda)
 nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, bf16, ampere, cuda)
 #endif

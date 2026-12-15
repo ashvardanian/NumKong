@@ -159,8 +159,8 @@ inline void nk_shapes_write_best_flip_metal_(device uchar *results, device float
 #pragma region Chamfer and Hausdorff
 
 /** The least squared distance from the outer point to the inner points under each of the 8 axis
- *  flips whose bit @p live_flips holds, widened to F32 and rounded in the serial order, so each
- *  equals the serial one. The other flips read 0, so they add nothing to a sum. */
+ *  flips whose bit @p live_flips holds, widened to F32 and rounded in the serial order. The other
+ *  flips read 0, so they add nothing to a sum. */
 inline void nk_shapes_nearest_squares_f16_metal_(float outer_x, float outer_y, float outer_z,
                                                  device half const *inner_axes, uint inner_stride, uint inner_count,
                                                  uint live_flips, thread float *nearest) {

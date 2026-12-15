@@ -2259,35 +2259,68 @@ static PyObject *probe(PyObject *type, PyObject *width) { return PyObject_CallFu
 """))
 
 def _vendor_tested_only_in_kernels(c):
-    vendor_header = _file_name(c) in ["cuda.cuh", "rocm.cuh"]
-    guard_seen = False
-    tests = []
-    for number, text in _hit_texts(c, "vendor").items():
-        if not guard_seen and vendor_header and text.startswith("#if "):
-            guard_seen = True
-            continue
-        if c.is_added(number):
-            tests.append("%d:%s" % (number, text))
+    towers = []
+    if c.path().endswith("/simt.cuh"):
+        towers = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "tower", "added").items()]
+    denials = []
+    if towers:
+        denials = [c.deny(towers, "%s includes a vendor's header; share code through a generator each vendor expands:" % c.path())]
+    tests = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "vendor", "added").items()]
     if not tests:
-        return []
-    return [c.deny(tests, "%s tests the GPU compiler in host code; put the body in the vendor's cuda.cuh or rocm.cuh:" % c.path())]
+        return denials
+    if c.path().startswith("test/") or c.path().startswith("bench/"):
+        return denials + [c.deny(tests, "%s tests the GPU compiler in harness code; use NUMKONG_ARCH_CUDA_ or NUMKONG_ARCH_ROCM_:" % c.path())]
+    return denials + [c.deny(tests, "%s tests the GPU compiler; open with NUMKONG_ARCH_CUDA_ or NUMKONG_ARCH_ROCM_:" % c.path())]
 
 check("vendor_tested_only_in_kernels", _vendor_tested_only_in_kernels,
-      paths = ["c/numkong/*.h", "include/numkong/*.h", "include/numkong/*/*.h", "include/numkong/cuda.cuh", "include/numkong/rocm.cuh",
-               "include/numkong/*/cuda.cuh", "include/numkong/*/rocm.cuh", "src/*.c", "src/*.h", "src/*.cu", "src/*.hip"],
-      exclude = ["c/numkong/types.h", "include/numkong/*/simt.cuh"], patterns = {"vendor": "__CUDACC__|__HIP__|__HIP_DEVICE_COMPILE__"})
-example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/cuda.cuh", text = source_file("include/numkong/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_ && defined(__CUDACC__) && !defined(__HIP__)
+      paths = ["c/numkong/*.h", "include/numkong/*.h", "include/numkong/*/*.h", "include/numkong/*.cuh",
+               "include/numkong/*/*.cuh", "src/*.c", "src/*.h", "src/*.cu", "src/*.hip",
+               "test/*.h", "test/*.hpp", "test/*.cpp", "test/*.cu", "test/*.cuh", "test/*.hip",
+               "bench/*.h", "bench/*.hpp", "bench/*.cpp", "bench/*.cu", "bench/*.cuh", "bench/*.hip"],
+      exclude = ["c/numkong/types.h"], patterns = {"vendor": "__CUDACC__|__HIPCC__|__HIP__|__HIP_DEVICE_COMPILE__",
+                                                 "tower": r"^\s*#\s*include\s*\"numkong/([a-z0-9_]+/)?(cuda|rocm)\.cuh\""})
+example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/probe/cuda.cuh", text = source_file("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
 #if defined(__HIP__)
 void probe(void) { hipFree(0); }
 #endif
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/rocm.cuh", text = source_file("include/numkong/rocm.cuh", r"""#if NUMKONG_ARCH_ROCM_
+#if NUMKONG_TARGET_ROCM && defined(__HIP__)
+void probe(void) { hipFree(0); }
+#endif // NUMKONG_TARGET_ROCM && defined(__HIP__)
+#endif // NUMKONG_ARCH_ROCM_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/probe/simt.cuh", text = source_file("include/numkong/probe/simt.cuh", r"""#if defined(__HIP__)
+void probe(void) { __builtin_amdgcn_s_barrier(); }
 #endif
 """))
-example(accepts = "vendor_tested_only_in_kernels", path = "include/numkong/rocm.cuh", text = source_file("include/numkong/rocm.cuh", r"""#if NUMKONG_ARCH_ROCM_ && defined(__HIP__)
-void probe(void) { hipFree(0); }
-#endif // NUMKONG_ARCH_ROCM_ && defined(__HIP__)
+example(rejects = "vendor_tested_only_in_kernels", path = "include/numkong/probe/simt.cuh", text = source_file("include/numkong/probe/simt.cuh", r"""#include "numkong/probe/rocm.cuh"
 """))
-example(accepts = "vendor_tested_only_in_kernels", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#if defined(__HIP__)
-void probe(void) { __builtin_amdgcn_s_barrier(); }
+example(accepts = "vendor_tested_only_in_kernels", path = "include/numkong/probe/blackwell.cuh", text = source_file("include/numkong/probe/blackwell.cuh", r"""#if NUMKONG_ARCH_CUDA_
+#if NUMKONG_ARCH_CUDA_BLACKWELL_
+#if NUMKONG_TARGET_BLACKWELL
+void probe(void) { __nanosleep(64); }
+#endif // NUMKONG_TARGET_BLACKWELL
+#endif // NUMKONG_ARCH_CUDA_BLACKWELL_
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""#if defined(__CUDACC__)
+int probe();
+#endif
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""#if defined(__HIPCC__) || defined(__HIP__)
+int probe();
+#endif
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "bench/cuda.cuh", text = source_file("bench/cuda.cuh", r"""namespace @project_namespace@::bench {
+#if defined(__CUDACC__)
+int probe();
+#endif
+}
+"""))
+example(accepts = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""#if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
+int probe();
 #endif
 """))
 

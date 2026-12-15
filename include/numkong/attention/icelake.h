@@ -252,8 +252,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_softmax_panel_icelake_(nk_i32_t const *scor
         position_idx += 16;
     }
     // Two independent 16-lane groups per iteration: group B's i-exp fills the port-0 vpmulld latency left
-    // by group A's dependency chain; the separate sum accumulators recombine after the loop, and each
-    // group's delta/iexp2/store is byte-identical to the scalar path.
+    // by group A's dependency chain; the separate sum accumulators recombine after the loop.
     for (; position_idx + 32 <= full; position_idx += 32) {
         __m512i const delta_a_i32x16 = _mm512_max_epi32(
             _mm512_sub_epi32(_mm512_load_si512(scores + position_idx), new_max_i32x16), delta_floor_i32x16);

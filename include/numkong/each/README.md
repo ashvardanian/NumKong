@@ -86,7 +86,7 @@ Every type has serial, CUDA and ROCm kernels, Haswell, Skylake and NEON follow t
 Metal has every kernel but the F32 RMSNorm, which reduces in F64.
 
 `nk_each_swiglu_gradients_*` and `nk_each_rmsnorm_gradients_*` differentiate SwiGLU and RMSNorm for F32, F16 and BF16 inputs, recomputing from the forward's inputs and writing F32 gradients.
-The RMSNorm γ gradient sums over every row of the call, so threads that each take 256 rows into a γ gradient of their own, then fold those in order with `nk_each_sum_f32_best`, get bits that do not depend on the thread count.
+The RMSNorm γ gradient sums over every row of the call, so threads that each take 256 rows into a γ gradient of their own, then fold those in order with `nk_each_sum_f32_best`, hold `nk_each_rmsnorm_gradients_error_bound` on any thread count.
 `nk_each_crossentropy_*` takes the softmax cross-entropy of each row of F32 or BF16 logits against its target class in one streaming pass, writing the loss, the log-sum-exp and the scaled F32 gradient.
 The gradient and cross-entropy kernels run on serial, Haswell, Skylake and NEON, and Genoa adds the BF16 RMSNorm gradient.
 
@@ -97,7 +97,7 @@ The gradient and cross-entropy kernels run on serial, Haswell, Skylake and NEON,
 `nk_each_fma_f16_haswell`, `nk_each_blend_bf16_neonbfdot`, `nk_each_scale_e4m3_haswell` widen inputs to Float32 before arithmetic, then narrow the result back to the original type.
 The widen-compute-narrow pipeline costs 2 extra conversion instructions per element but guarantees Float32-precision intermediate results — critical for FMA where naive Float16 multiplication would lose 5+ bits of mantissa.
 Haswell processes 8 Float16 elements per cycle: `VCVTPH2PS` (widen) → `VFMADD231PS` (FMA) → `VCVTPS2PH` (narrow), fully pipelined across 3 execution ports.
-`nk_each_fma_f16_neonfhm` multiplies `a` by `b` with FMLAL, whose product is exact in Float32, in place of two FCVTLs and an FMUL, and returns the same bits as `nk_each_fma_f16_neon`.
+`nk_each_fma_f16_neonfhm` multiplies `a` by `b` with FMLAL, whose product is exact in Float32, in place of two FCVTLs and an FMUL, and holds the same `nk_each_error_bound` as `nk_each_fma_f16_neon`.
 
 ### Saturating Integer Arithmetic
 

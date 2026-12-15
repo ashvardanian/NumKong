@@ -120,6 +120,25 @@ StatementMacros:
   - nk_define_shapes_pack_
   - nk_define_shapes_pack_simt_
   - nk_define_shapes_transport_simt_
+  - nk_define_roots_simt_
+  - nk_define_geospatial_terrain_simt_
+  - nk_define_alignments_swaps_simt_
+  - nk_define_alignments_svd_simt_
+  - nk_define_shapes_pack_basis_simt_
+  - nk_define_shapes_pack_frame_simt_
+  - nk_define_shapes_packed_axes_simt_
+  - nk_define_shapes_packs_finite_simt_
+  - nk_define_shapes_hausdorff_bound_simt_
+  - nk_define_shapes_column_first_simt_
+  - nk_define_shapes_records_simt_
+  - nk_define_shapes_best_flip_simt_
+  - nk_define_shapes_team_sum_simt_
+  - nk_define_shapes_wassersteinprocrustes_warp_simt_
+  - nk_define_shapes_warpingprocrustes_slot_simt_
+  - nk_define_shapes_wassersteinprocrustes_finish_simt_
+  - nk_define_shapes_points_simt_
+  - nk_define_shapes_rmsds_simt_
+  - nk_define_shapes_warpingprocrustes_simt_
   - nk_define_shapes_headers_
   - nk_define_shapes_nearest_
   - nk_define_shapes_workspace_
@@ -166,18 +185,18 @@ StatementMacros:
   - nk_define_attention_baseline_metal_
   - nk_define_attention_backward_metal_
   - nk_define_lane_sumsq_simt_
-  - nk_define_each_sum_cuda_
-  - nk_define_each_sum_rocm_
+  - nk_define_each_sum_simt_
+  - nk_define_each_sum_saturating_simt_
+  - nk_define_each_complex_simt_
   - nk_define_each_rmsnorm_simt_
   - nk_define_each_rmsnorm_kernel_simt_
   - nk_define_each_rmscast_block_scaled_simt_
   - nk_define_each_rmscast_block_scaled_kernel_simt_
   - nk_define_each_rmscast_block_scaled_
-  - nk_define_each_swiglu_cuda_
-  - nk_define_each_swiglu_rocm_
-  - nk_define_each_scale_cuda_
-  - nk_define_each_blend_cuda_
-  - nk_define_each_fma_cuda_
+  - nk_define_each_swiglu_simt_
+  - nk_define_each_scale_simt_
+  - nk_define_each_blend_simt_
+  - nk_define_each_fma_simt_
   - nk_define_each_elementwise_kernel_simt_
   - nk_define_attention_pack_size_simt_
   - nk_define_attention_packed_shape_cuda_

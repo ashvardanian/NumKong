@@ -15,6 +15,7 @@
 #define NUMKONG_CUDA_CUH
 
 #include "numkong/capabilities.h" // `nk_cap_cuda_k`
+#include "numkong/simt.cuh"       // `nk_define_roots_simt_`
 
 #if NUMKONG_ARCH_CUDA_
 
@@ -360,12 +361,16 @@ NUMKONG_DEVICE nk_u64_t nk_shuffle_up_u64_cuda_(nk_u64_t value, unsigned offset)
     return __shfl_up_sync(0xFFFFFFFFu, (unsigned long long)value, offset);
 }
 
+/** The barrier of a warp's lanes, which also orders their writes to shared and global memory. */
+NUMKONG_DEVICE void nk_warp_sync_cuda_(void) { __syncwarp(0xFFFFFFFFu); }
+
 /*  Arithmetic rounded one operation at a time through @c .rn instructions, which NVCC never
  *  contracts into an FMA that would break compensated sums' error terms. */
 NUMKONG_DEVICE nk_f64_t nk_f64_add_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dadd_rn(a, b); }
 NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dsub_rn(a, b); }
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dmul_rn(a, b); }
 NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fmul_rn(a, b); }
+NUMKONG_DEVICE nk_f32_t nk_f32_add_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fadd_rn(a, b); }
 
 /** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
 NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t compensation) {
@@ -373,6 +378,24 @@ NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t comp
     nk_u64_t const magnitude = (nk_u64_t)__double_as_longlong(total) & 0x7FFFFFFFFFFFFFFFull;
     return magnitude > 0x7FF0000000000000ull ? sum : total;
 }
+
+/** Reciprocal square root as @c nk_rsqrt_f64_serial_ seeds and refines it, each Newton step's
+ *  products and difference rounding on their own as they do there. */
+NUMKONG_DEVICE nk_f64_t nk_rsqrt_f64_cuda_(nk_f64_t number) {
+    nk_u64_t bits = (nk_u64_t)__double_as_longlong(number);
+    nk_u64_t const result_mask = (nk_u64_t)0 - (bits != 0x7FF0000000000000ULL);
+    int const subnormal = bits - 1 < 0x000FFFFFFFFFFFFFULL;
+    number = (number == NUMKONG_F64_INF ? 1.0 : number) * (subnormal ? 0x1p54 : 1.0);
+    bits = 0x5FE6EB50C7B537A9ULL - ((nk_u64_t)__double_as_longlong(number) >> 1);
+    nk_f64_t y = __longlong_as_double((long long)bits);
+    for (int refinement = 0; refinement != 4; ++refinement) {
+        nk_f64_t const half_number_y_squared = __dmul_rn(__dmul_rn(__dmul_rn(0.5, number), y), y);
+        y = __dmul_rn(y, __dsub_rn(1.5, half_number_y_squared));
+    }
+    bits = (nk_u64_t)__double_as_longlong(subnormal ? 0x1p27 : 1.0) & result_mask;
+    return y * __longlong_as_double((long long)bits);
+}
+nk_define_roots_simt_(f64, cuda, NUMKONG_F64_INF)
 
 /** The device twin of @c nk_f64_non_finite_term_ . */
 NUMKONG_DEVICE void nk_f64_non_finite_term_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum) {

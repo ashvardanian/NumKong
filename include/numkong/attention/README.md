@@ -75,7 +75,7 @@ The backward's task grid is segments × key-value heads, each task owning one ke
 Query gradient rows take their own `query_gradient_stride`, and key and value gradient rows past a segment's live keys, the gaps and tails before the next segment, are never written, so callers zero them when they matter.
 Block-scaled gradients are taken with respect to the decoded values.
 
-The one exception is the Blackwell single pass for BF16, which adds $dQ$ partials in completion order, so the low bits of $dQ$ may differ between runs while $dK$ and $dV$ stay deterministic.
+The one exception is the Blackwell single pass for BF16, which adds $dQ$ partials in completion order.
 It runs over a caller's workspace of `query_token_count` × `head_count` × (2 × `depth` + 4) bytes, which `nk_attention_packed_gradients_workspace_bf16_best` reports, so the library allocates nothing and a captured graph holds no allocation; a call without one takes the two-pass path.
 
 ## Optimizations
@@ -104,7 +104,7 @@ Outputs apply their plane's power of two once per element.
 
 ### Split Decode for Short Outputs
 
-A decode call has fewer rows than the GPU has cores, so the GPUs split each row's keys and merge the partial maxima, sums and weighted values in a fixed order, keeping results identical between runs.
+A decode call has fewer rows than the GPU has cores, so the GPUs split each row's keys and merge the partial maxima, sums and weighted values in a fixed order.
 Blackwell pairs blocks in a cluster that merges through distributed shared memory when a call has at most half as many items as multiprocessors, and Metal cuts calls of at most four rows against 512 keys or more into 16 partitions, in the workspace `nk_attention_packed_workspace_*` reports.
 
 ### U8-Quantized Probabilities for INT8

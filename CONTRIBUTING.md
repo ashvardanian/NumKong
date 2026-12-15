@@ -547,6 +547,8 @@ CMake compiles each vendor's units, `*_cuda.cu`, `*_rocm.hip` and `*_metal.cpp`,
 Test bodies are templates over the backend, `host_backend_t` in `test/harness.hpp` or a `device_backend` in `test/backend_device.hpp`, with the device scenarios in `test/cross_device.hpp`, and the vendor files only bind them.
 A unit's vendor switches, `NUMKONG_ARCH_CUDA_`, `NUMKONG_ARCH_ROCM_` and `NUMKONG_ARCH_METAL_`, never exclude each other: each vendor gets its own `#if` block, never an `#elif` to another vendor's switch or a switch negated beside another's.
 Compiler predefines, like `__CUDA_ARCH__` or `__HIP_DEVICE_COMPILE__`, describe one compilation and are exempt.
+Only `c/numkong/types.h` tests `__CUDACC__`, `__HIPCC__`, `__HIP__` or `__HIP_DEVICE_COMPILE__`; every other file reads the switches it derives.
+A `simt.cuh` compiles with no vendor header in sight, so it includes no `cuda.cuh` or `rocm.cuh`, and shared code needing a vendor's rounding or barrier is a generator over `vendor` that each vendor's header expands.
 A unit compiled once per vendor, like `test/shapes_cuda.cu`, which ROCm compiles through an include CMake generates, gives whatever depends on the vendor internal linkage or a vendor name, so the linked shards never define one entity twice.
 `NUMKONG_DEVICES` lists `backend:ordinal` pairs, each ordinal counted within its backend, and selects exactly those, refusing an unavailable backend or ordinal; unset, the runner takes device 0 of each compiled backend that has one, and a case for a backend without a device skips with `no GPU device`.
 

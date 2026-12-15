@@ -625,8 +625,10 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_hopper_(nk_cross_metric_t metric, nk_diag
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -677,8 +679,10 @@ NUMKONG_DEVICE void nk_cross_tile_f16_hopper_(nk_cross_metric_t metric, nk_diago
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -719,8 +723,10 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_hopper_(nk_cross_metric_t metric, nk_diag
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -761,8 +767,10 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_hopper_(nk_cross_metric_t metric, nk_diag
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -803,8 +811,10 @@ NUMKONG_DEVICE void nk_cross_tile_i8_hopper_(nk_cross_metric_t metric, nk_diagon
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -845,8 +855,10 @@ NUMKONG_DEVICE void nk_cross_tile_i4_hopper_(nk_cross_metric_t metric, nk_diagon
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -887,8 +899,10 @@ NUMKONG_DEVICE void nk_cross_tile_u8_hopper_(nk_cross_metric_t metric, nk_diagon
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -929,8 +943,10 @@ NUMKONG_DEVICE void nk_cross_tile_u4_hopper_(nk_cross_metric_t metric, nk_diagon
         // The previous tile's last reads of the ring retire before this tile's prologue refills it.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
 
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
@@ -1017,48 +1033,6 @@ NUMKONG_DEVICE void nk_cross_widened_store_f16x16_hopper_(nk_byte_t *step, unsig
     }
 }
 
-/** Rebases this thread's A row and B row, among the first 128 threads, over their @p blocks UE4M3
- *  scales. */
-NUMKONG_DEVICE void nk_cross_scaled_rebase_ue4m3_hopper_(nk_cross_scaled_shared_hopper_t *shared,
-                                                         nk_cross_tile_arguments_t const *arguments,
-                                                         nk_size_t first_row, nk_size_t first_column,
-                                                         nk_size_t blocks) {
-    nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;
-    nk_i32_t spread = 0;
-    shared->bases[0][threadIdx.x] = row < arguments->rows_end
-                                        ? nk_cross_scaled_base_ue4m3_simt_(
-                                              arguments->a_scales + row * arguments->a_scales_stride, blocks, &spread)
-                                        : 0;
-    shared->spreads[0][threadIdx.x] = spread, spread = 0;
-    shared->bases[1][threadIdx.x] = column < arguments->column_count
-                                        ? nk_cross_scaled_base_ue4m3_simt_(
-                                              arguments->b_scales + column * arguments->b_scales_stride, blocks,
-                                              &spread)
-                                        : 0;
-    shared->spreads[1][threadIdx.x] = spread;
-}
-
-/** Rebases this thread's A row and B row, among the first 128 threads, over their @p blocks UE8M0
- *  scales. */
-NUMKONG_DEVICE void nk_cross_scaled_rebase_ue8m0_hopper_(nk_cross_scaled_shared_hopper_t *shared,
-                                                         nk_cross_tile_arguments_t const *arguments,
-                                                         nk_size_t first_row, nk_size_t first_column,
-                                                         nk_size_t blocks) {
-    nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;
-    nk_i32_t spread = 0;
-    shared->bases[0][threadIdx.x] = row < arguments->rows_end
-                                        ? nk_cross_scaled_base_ue8m0_ampere_(
-                                              arguments->a_scales + row * arguments->a_scales_stride, blocks, &spread)
-                                        : 0;
-    shared->spreads[0][threadIdx.x] = spread, spread = 0;
-    shared->bases[1][threadIdx.x] = column < arguments->column_count
-                                        ? nk_cross_scaled_base_ue8m0_ampere_(
-                                              arguments->b_scales + column * arguments->b_scales_stride, blocks,
-                                              &spread)
-                                        : 0;
-    shared->spreads[1][threadIdx.x] = spread;
-}
-
 /** Stages slab @p slab's codes from the first 128 threads, each copying for one A and one B row,
  *  or none from @p end_slab on. */
 NUMKONG_DEVICE void nk_cross_scaled_stage_codes_hopper_(nk_cross_scaled_shared_hopper_t *shared,
@@ -1070,7 +1044,7 @@ NUMKONG_DEVICE void nk_cross_scaled_stage_codes_hopper_(nk_cross_scaled_shared_h
     nk_commit_async_ampere_();
 }
 
-/** Stages the rebased F32 UE4M3 scales of @p count blocks from @p first, from the first 128
+/** Stages the F32 UE4M3 scales of @p count blocks from @p first, from the first 128
  *  threads, one A and one B row each. */
 NUMKONG_DEVICE void nk_cross_scaled_stage_ue4m3_hopper_(nk_cross_scaled_shared_hopper_t *shared,
                                                         nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
@@ -1083,8 +1057,7 @@ NUMKONG_DEVICE void nk_cross_scaled_stage_ue4m3_hopper_(nk_cross_scaled_shared_h
     for (unsigned side = 0; side != 2; ++side)
 #pragma unroll 8
         for (unsigned block = 0; block != 8; ++block)
-            shared->scales[side][threadIdx.x][block] = nk_cross_relative_scale_ue4m3_simt_(
-                codes[side][block], shared->bases[side][threadIdx.x]);
+            shared->scales[side][threadIdx.x][block] = nk_cross_relative_scale_ue4m3_simt_(codes[side][block], 0);
 }
 
 /** Stages the rebased F32 UE8M0 scales of @p count blocks from @p first, from the first 128
@@ -1122,11 +1095,13 @@ NUMKONG_DEVICE void nk_cross_widen_nvfp4_hopper_(nk_cross_scaled_shared_hopper_t
  *  its @p accumulators : both bases and the tensor factors applied once, the rows' and columns'
  *  @p norms for a normalized @p metric , and exact sums where spreads leave the rebased window.
  *  Depth slice @p slice writes its partial dots to its own block of rows of C. */
-NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(
-    nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-    nk_cross_scaled_factors_simt_t const *factors, nk_cross_scaled_shared_hopper_t const *shared,
-    nk_cross_wide_sum_t const norms[2][nk_cross_tile_ampere_k], nk_fui32_t const accumulators[64], unsigned half,
-    unsigned tile_row, nk_size_t row, nk_size_t first_column, nk_size_t slice) {
+NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_scaled_factors_simt_t const *factors,
+                                                      nk_cross_wide_sum_t const norms[2][nk_cross_tile_ampere_k],
+                                                      nk_fui32_t const accumulators[64], unsigned half,
+                                                      unsigned tile_row, nk_size_t row, nk_size_t first_column,
+                                                      nk_size_t slice) {
     unsigned const quad = threadIdx.x & 3;
     int const normalized = metric != nk_cross_metric_dot_k;
     nk_size_t column_begin, column_end;
@@ -1141,22 +1116,11 @@ NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
-            nk_cross_scaled_wide_simt_(accumulators[column_tile * 4 + half * 2 + pair].f, shared->bases[0][tile_row],
-                                       shared->bases[1][tile_column], 0, 0, factors, &dot, &a_sumsq, &b_sumsq);
+            nk_cross_scaled_wide_simt_(accumulators[column_tile * 4 + half * 2 + pair].f, 0, 0, 0, 0, factors, &dot,
+                                       &a_sumsq, &b_sumsq);
             if (normalized)
                 a_sumsq = nk_cross_wide_times_simt_(norms[0][tile_row], factors->a_squares),
                 b_sumsq = nk_cross_wide_times_simt_(norms[1][tile_column], factors->b_squares);
-            int const exact = nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row],
-                                                            shared->spreads[1][tile_column], normalized);
-            // The exact dot spans the whole depth, so the first slice alone holds it.
-            if (exact && slice) dot.sum = 0, dot.exponent = 0;
-            if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_nvfp4_simt_(
-                    arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
-                    arguments->b + column * arguments->b_stride,
-                    arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
-            }
             output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
         }
 }
@@ -1176,12 +1140,12 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_hopper_(nk_cross_metric_t metric, nk_dia
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
-        if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue4m3_hopper_(&shared, arguments, first_row, first_column, blocks);
         if (normalized) nk_cross_scaled_norms_nvfp4_ampere_(arguments, first_row, first_column, norms);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue4m3_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 8, 8);
@@ -1210,8 +1174,8 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_hopper_(nk_cross_metric_t metric, nk_dia
             unsigned const tile_row = warpgroup_row + warp * 16 + half * 8 + group;
             nk_size_t const row = first_row + tile_row;
             if (row >= arguments->rows_end) continue;
-            nk_cross_scaled_row_nvfp4_hopper_(metric, band, arguments, &factors, &shared, norms, accumulators, half,
-                                              tile_row, row, first_column, slice);
+            nk_cross_scaled_row_nvfp4_hopper_(metric, band, arguments, &factors, norms, accumulators, half, tile_row,
+                                              row, first_column, slice);
         }
     }
 }
@@ -1284,12 +1248,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_hopper_(nk_cross_metric_t metric, nk_dia
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
         if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks);
+            nk_cross_scaled_rebase_ue8m0_ampere_(shared.bases, shared.spreads, arguments, first_row, first_column,
+                                                 blocks);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 4, 4);
         for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
@@ -1399,12 +1366,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_hopper_(nk_cross_metric_t metric, nk
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
         if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks);
+            nk_cross_scaled_rebase_ue8m0_ampere_(shared.bases, shared.spreads, arguments, first_row, first_column,
+                                                 blocks);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 2, 2);
         for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
@@ -1514,12 +1484,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_hopper_(nk_cross_metric_t metric, nk
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
         if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks);
+            nk_cross_scaled_rebase_ue8m0_ampere_(shared.bases, shared.spreads, arguments, first_row, first_column,
+                                                 blocks);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 2, 2);
         for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
@@ -1629,12 +1602,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_hopper_(nk_cross_metric_t metric, nk
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
         if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks);
+            nk_cross_scaled_rebase_ue8m0_ampere_(shared.bases, shared.spreads, arguments, first_row, first_column,
+                                                 blocks);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 2, 2);
         for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
@@ -1743,12 +1719,15 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_hopper_(nk_cross_metric_t metric, nk
         // The previous tile's last reads of every buffer retire before this tile refills them.
         __syncthreads();
         nk_size_t output_tile, first_slab, end_slab, first_row, first_column;
-        nk_size_t const slice = nk_cross_tile_slice_ampere_(arguments, tile, &output_tile, &first_slab, &end_slab);
-        if (!nk_cross_tile_origin_ampere_(band, arguments, output_tile, &first_row, &first_column)) continue;
+        nk_size_t const slice = nk_cross_tile_slice_simt_(arguments, tile, &output_tile, &first_slab, &end_slab);
+        if (!nk_cross_tile_origin_simt_(band, arguments, output_tile, nk_cross_tile_ampere_k, &first_row,
+                                        &first_column))
+            continue;
         nk_fui32_t accumulators[64];
         nk_cross_accumulators_clear_hopper_(accumulators);
         if (threadIdx.x < nk_cross_threads_ampere_k)
-            nk_cross_scaled_rebase_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks);
+            nk_cross_scaled_rebase_ue8m0_ampere_(shared.bases, shared.spreads, arguments, first_row, first_column,
+                                                 blocks);
         nk_cross_scaled_stage_codes_hopper_(&shared, arguments, first_row, first_column, first_slab, end_slab);
         nk_cross_scaled_stage_ue8m0_hopper_(&shared, arguments, first_row, first_column, blocks, first_slab * 2, 2);
         for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {

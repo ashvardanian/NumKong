@@ -3,11 +3,10 @@
  *  @author Ash Vardanian
  *  @date October 3, 2026
  *  @brief CUDA host side of element-wise scales, sums, blends, FMAs, RMSNorm and SwiGLU: the
- *      launches, the export generators and the @c cuda exports, over the kernels of
- *      <tt>each/simt.cuh</tt>, with the integer and complex kernels only NVIDIA runs.
+ *      launches and the @c cuda exports, over the kernels of <tt>each/simt.cuh</tt>.
  *
- *  The @c ampere and @c ada capabilities export through the same generators, with converters that
- *  use their conversion instructions.
+ *  The @c ampere and @c ada capabilities export through the generators of <tt>each/simt.cuh</tt> too,
+ *  with converters that use their conversion instructions.
  *
  *  @sa include/numkong/each/simt.cuh
  *  @sa include/numkong/each/rocm.cuh
@@ -21,7 +20,6 @@
 
 #include "numkong/cuda.cuh"
 #include "numkong/each/simt.cuh"
-#include "numkong/scalar/serial.h" // `nk_saturating_add_i64_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -116,154 +114,6 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_cuda_(void const *kernel, nk_s
     return nk_each_launch_cuda_(kernel, (unsigned)threads, arguments.vectors, &arguments, stream);
 }
 
-/** Generates SwiGLU of @p input_type for @p isa_suffix, after @c nk_define_each_swiglu_ of the
- *  serial backend: the entry point, the kernel with one team per row, and the helper for every
- *  value. The helper multiplies SiLU of the scaled gate by the up value, unless @c up is NULL, and
- *  by the output scale. */
-#define nk_define_each_swiglu_cuda_(input_type, isa_suffix, load_and_convert, convert_and_store)                       \
-    NUMKONG_DEVICE void nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                           \
-        nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_f32_t gate_scale, nk_f32_t output_scale,    \
-        nk_##input_type##_t *y) {                                                                                      \
-        nk_f32_t gate_value, up_value = 1.0f;                                                                          \
-        load_and_convert(gate, &gate_value);                                                                           \
-        if (up) load_and_convert(up, &up_value);                                                                       \
-        nk_f32_t const result = nk_swiglu_scaled_simt_(gate_value, gate_scale, up_value, output_scale);                \
-        convert_and_store(&result, y);                                                                                 \
-    }                                                                                                                  \
-    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
-        nk_each_swiglu_##input_type##_##isa_suffix##_kernel_(nk_each_swiglu_arguments_t arguments) {                   \
-        unsigned const chunk_values = 16 / sizeof(nk_##input_type##_t),                                                \
-                       lane = threadIdx.x % nk_each_team_lanes_simt_k;                                                 \
-        nk_size_t const block_teams = blockDim.x / nk_each_team_lanes_simt_k, teams = gridDim.x * block_teams;         \
-        nk_size_t const up_stride = arguments.up ? arguments.up_stride : 0;                                            \
-        int const aligned = !(((nk_size_t)arguments.gate | arguments.gate_stride | (nk_size_t)arguments.up |           \
-                               up_stride | (nk_size_t)arguments.y | arguments.y_stride) &                              \
-                              15);                                                                                     \
-        nk_size_t const chunks = aligned ? arguments.columns / chunk_values : 0;                                       \
-        uint4 inputs[2], output;                                                                                       \
-        nk_b128_vec_t const *const input_vectors = (nk_b128_vec_t const *)inputs;                                      \
-        nk_b128_vec_t *const output_vector = (nk_b128_vec_t *)&output;                                                 \
-        for (nk_size_t row = blockIdx.x * block_teams + threadIdx.x / nk_each_team_lanes_simt_k; row < arguments.rows; \
-             row += teams) {                                                                                           \
-            unsigned char const *gate_row = arguments.gate + row * arguments.gate_stride;                              \
-            unsigned char const *up_row = arguments.up ? arguments.up + row * arguments.up_stride : NUMKONG_NULL;      \
-            nk_##input_type##_t const *gate = (nk_##input_type##_t const *)gate_row;                                   \
-            nk_##input_type##_t const *up = (nk_##input_type##_t const *)up_row;                                       \
-            nk_##input_type##_t *y = (nk_##input_type##_t *)(arguments.y + row * arguments.y_stride);                  \
-            uint4 const *gate_chunks = (uint4 const *)gate;                                                            \
-            uint4 const *up_chunks = (uint4 const *)up;                                                                \
-            uint4 *y_chunks = (uint4 *)y;                                                                              \
-            for (nk_size_t chunk = lane; chunk < chunks; chunk += nk_each_team_lanes_simt_k) {                         \
-                inputs[0] = gate_chunks[chunk];                                                                        \
-                if (up) inputs[1] = up_chunks[chunk];                                                                  \
-                _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)             \
-                    nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                               \
-                        input_vectors[0].input_type##s + offset,                                                       \
-                        up ? input_vectors[1].input_type##s + offset : NUMKONG_NULL, arguments.gate_scale,             \
-                        arguments.output_scale, output_vector->input_type##s + offset);                                \
-                y_chunks[chunk] = output;                                                                              \
-            }                                                                                                          \
-            for (nk_size_t column = chunks * chunk_values + lane; column < arguments.columns;                          \
-                 column += nk_each_team_lanes_simt_k)                                                                  \
-                nk_each_swiglu_##input_type##_##isa_suffix##_value_(gate + column, up ? up + column : NUMKONG_NULL,    \
-                                                                    arguments.gate_scale, arguments.output_scale,      \
-                                                                    y + column);                                       \
-        }                                                                                                              \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_each_swiglu_##input_type##_##isa_suffix(                                                \
-        nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_##input_type##_t *y, nk_size_t rows,        \
-        nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,        \
-        nk_f32_t output_scale, nk_stream_t stream) {                                                                   \
-        return nk_each_swiglu_launch_cuda_((void const *)&nk_each_swiglu_##input_type##_##isa_suffix##_kernel_,        \
-                                           sizeof(nk_##input_type##_t), gate, up, y, rows, columns, gate_stride,       \
-                                           up_stride, y_stride, gate_scale, output_scale, stream);                     \
-    }
-
-/** Generates the element-wise sum of @p input_type for @p isa_suffix, after @c nk_define_each_sum_
- *  of the serial backend: the helper for every value, its kernel and the entry point. */
-#define nk_define_each_sum_cuda_(input_type, accumulator_type, isa_suffix, load_and_convert, convert_and_store)        \
-    NUMKONG_DEVICE void nk_each_sum_##input_type##_##isa_suffix##_value_(                                              \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                      \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {                \
-        nk_##accumulator_type##_t a_value, b_value;                                                                    \
-        nk_unused_(c), nk_unused_(alpha), nk_unused_(beta);                                                            \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value);                                                  \
-        nk_##accumulator_type##_t const sum = a_value + b_value;                                                       \
-        convert_and_store(&sum, result);                                                                               \
-    }                                                                                                                  \
-    nk_define_each_elementwise_kernel_simt_(sum, 2, input_type, accumulator_type, isa_suffix)                          \
-    NUMKONG_API nk_status_t nk_each_sum_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
-                                                                    nk_##input_type##_t const *b, nk_size_t n,         \
-                                                                    nk_##input_type##_t *result, nk_stream_t stream) { \
-        return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_##input_type##_##isa_suffix##_kernel_,      \
-                                                sizeof(nk_##input_type##_t), 1, a, b, NUMKONG_NULL, NUMKONG_NULL,      \
-                                                NUMKONG_NULL, n, result, stream);                                      \
-    }
-
-/** Generates the element-wise scale of @p input_type, α · a + β, for @p isa_suffix, after
- *  @c nk_define_each_scale_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_scale_cuda_(input_type, accumulator_type, isa_suffix, load_and_convert, convert_and_store)   \
-    NUMKONG_DEVICE void nk_each_scale_##input_type##_##isa_suffix##_value_(                                         \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                   \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {             \
-        nk_##accumulator_type##_t a_value;                                                                          \
-        nk_unused_(b), nk_unused_(c);                                                                               \
-        load_and_convert(a, &a_value);                                                                              \
-        nk_##accumulator_type##_t const scaled = alpha * a_value + beta;                                            \
-        convert_and_store(&scaled, result);                                                                         \
-    }                                                                                                               \
-    nk_define_each_elementwise_kernel_simt_(scale, 1, input_type, accumulator_type, isa_suffix)                     \
-    NUMKONG_API nk_status_t nk_each_scale_##input_type##_##isa_suffix(                                              \
-        nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,                          \
-        nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) {                   \
-        return nk_each_elementwise_launch_cuda_((void const *)&nk_each_scale_##input_type##_##isa_suffix##_kernel_, \
-                                                sizeof(nk_##input_type##_t), sizeof(nk_##accumulator_type##_t), a,  \
-                                                NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result, stream);        \
-    }
-
-/** Generates the element-wise blend of @p input_type, α · a + β · b, for @p isa_suffix, after
- *  @c nk_define_each_blend_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_blend_cuda_(input_type, accumulator_type, isa_suffix, load_and_convert, convert_and_store)     \
-    NUMKONG_DEVICE void nk_each_blend_##input_type##_##isa_suffix##_value_(                                           \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                     \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {               \
-        nk_##accumulator_type##_t a_value, b_value;                                                                   \
-        nk_unused_(c);                                                                                                \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value);                                                 \
-        nk_##accumulator_type##_t const blended = a_value * alpha + b_value * beta;                                   \
-        convert_and_store(&blended, result);                                                                          \
-    }                                                                                                                 \
-    nk_define_each_elementwise_kernel_simt_(blend, 2, input_type, accumulator_type, isa_suffix)                       \
-    NUMKONG_API nk_status_t nk_each_blend_##input_type##_##isa_suffix(                                                \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_size_t n,                                      \
-        nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result,   \
-        nk_stream_t stream) {                                                                                         \
-        return nk_each_elementwise_launch_cuda_((void const *)&nk_each_blend_##input_type##_##isa_suffix##_kernel_,   \
-                                                sizeof(nk_##input_type##_t), sizeof(nk_##accumulator_type##_t), a, b, \
-                                                NUMKONG_NULL, alpha, beta, n, result, stream);                        \
-    }
-
-/** Generates the element-wise FMA of @p input_type, α · a · b + β · c, for @p isa_suffix, after
- *  @c nk_define_each_fma_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_fma_cuda_(input_type, accumulator_type, isa_suffix, load_and_convert, convert_and_store)       \
-    NUMKONG_DEVICE void nk_each_fma_##input_type##_##isa_suffix##_value_(                                             \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                     \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {               \
-        nk_##accumulator_type##_t a_value, b_value, c_value;                                                          \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value), load_and_convert(c, &c_value);                  \
-        nk_##accumulator_type##_t const fused = a_value * b_value * alpha + c_value * beta;                           \
-        convert_and_store(&fused, result);                                                                            \
-    }                                                                                                                 \
-    nk_define_each_elementwise_kernel_simt_(fma, 3, input_type, accumulator_type, isa_suffix)                         \
-    NUMKONG_API nk_status_t nk_each_fma_##input_type##_##isa_suffix(                                                  \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n,        \
-        nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result,   \
-        nk_stream_t stream) {                                                                                         \
-        return nk_each_elementwise_launch_cuda_((void const *)&nk_each_fma_##input_type##_##isa_suffix##_kernel_,     \
-                                                sizeof(nk_##input_type##_t), sizeof(nk_##accumulator_type##_t), a, b, \
-                                                c, alpha, beta, n, result, stream);                                   \
-    }
-
 nk_define_each_rmsnorm_simt_(rmsnorm, f32, f32, f64, f32, nk_each_inverse_rms_f64_to_f32_simt_, cuda, cuda,
                              nk_assign_from_to_, nk_assign_from_to_)
 nk_define_each_rmsnorm_simt_(rmsnorm, bf16, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, cuda, cuda,
@@ -299,400 +149,203 @@ nk_define_each_rmscast_block_scaled_simt_(mxint8, cuda, cuda)
 #if NUMKONG_TARGET_CUDA
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_F64
-nk_define_each_sum_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_sum_simt_(f64, f64, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_sum_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_sum_simt_(f32, f32, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_sum_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_sum_simt_(f16, f32, cuda, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_sum_simt_(bf16, f32, cuda, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_sum_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_sum_simt_(e4m3, f32, cuda, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_sum_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_sum_simt_(e5m2, f32, cuda, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_sum_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_sum_simt_(e2m3, f32, cuda, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_sum_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_sum_simt_(e3m2, f32, cuda, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_sum_cuda_(i8, i64, cuda, nk_assign_from_to_, nk_i64_to_i8_serial_)
+nk_define_each_sum_simt_(i8, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_i8_serial_)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_sum_cuda_(u8, i64, cuda, nk_assign_from_to_, nk_i64_to_u8_serial_)
+nk_define_each_sum_simt_(u8, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_u8_serial_)
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_sum_cuda_(i16, i64, cuda, nk_assign_from_to_, nk_i64_to_i16_serial_)
+nk_define_each_sum_simt_(i16, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_i16_serial_)
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_sum_cuda_(u16, i64, cuda, nk_assign_from_to_, nk_i64_to_u16_serial_)
+nk_define_each_sum_simt_(u16, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_u16_serial_)
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_sum_cuda_(i32, i64, cuda, nk_assign_from_to_, nk_i64_to_i32_serial_)
+nk_define_each_sum_simt_(i32, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_i32_serial_)
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_sum_cuda_(u32, i64, cuda, nk_assign_from_to_, nk_i64_to_u32_serial_)
-#endif
-
-#if NUMKONG_DTYPE_I64
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_sum_i64_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_i64_t const *a = (nk_i64_t const *)arguments.a, *b = (nk_i64_t const *)arguments.b;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    nk_i64_t *result = (nk_i64_t *)arguments.result;
-    for (nk_size_t cell = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; cell < arguments.count; cell += stride)
-        result[cell] = nk_saturating_add_i64_serial_(a[cell], b[cell]);
-}
-
-NUMKONG_API nk_status_t nk_each_sum_i64_cuda(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
-                                             nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_i64_cuda_kernel_, sizeof(nk_i64_t), 1, a, b,
-                                            NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
-}
-#endif
-
-#if NUMKONG_DTYPE_U64
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_sum_u64_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_u64_t const *a = (nk_u64_t const *)arguments.a, *b = (nk_u64_t const *)arguments.b;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    nk_u64_t *result = (nk_u64_t *)arguments.result;
-    for (nk_size_t cell = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; cell < arguments.count; cell += stride)
-        result[cell] = nk_saturating_add_u64_serial_(a[cell], b[cell]);
-}
-
-NUMKONG_API nk_status_t nk_each_sum_u64_cuda(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
-                                             nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_u64_cuda_kernel_, sizeof(nk_u64_t), 1, a, b,
-                                            NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
-}
-#endif
-
-#if NUMKONG_DTYPE_F64
-nk_define_each_scale_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_scale_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_scale_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_scale_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_scale_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E5M2
-nk_define_each_scale_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
-#endif
-#if NUMKONG_DTYPE_E2M3
-nk_define_each_scale_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E3M2
-nk_define_each_scale_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
-#endif
-#if NUMKONG_DTYPE_I8
-nk_define_each_scale_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
-#endif
-#if NUMKONG_DTYPE_U8
-nk_define_each_scale_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
-#endif
-#if NUMKONG_DTYPE_I16
-nk_define_each_scale_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
-#endif
-#if NUMKONG_DTYPE_U16
-nk_define_each_scale_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
-#endif
-#if NUMKONG_DTYPE_I32
-nk_define_each_scale_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
-#endif
-#if NUMKONG_DTYPE_U32
-nk_define_each_scale_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+nk_define_each_sum_simt_(u32, i64, cuda, cuda, nk_assign_from_to_, nk_i64_to_u32_serial_)
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_scale_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+nk_define_each_sum_saturating_simt_(i64, cuda, cuda)
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_scale_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_sum_saturating_simt_(u64, cuda, cuda)
 #endif
 #if NUMKONG_DTYPE_F64
-nk_define_each_blend_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_scale_simt_(f64, f64, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_blend_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_scale_simt_(f32, f32, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_blend_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_scale_simt_(f16, f32, cuda, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_blend_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_scale_simt_(bf16, f32, cuda, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_blend_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_scale_simt_(e4m3, f32, cuda, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_blend_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_scale_simt_(e5m2, f32, cuda, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_blend_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_scale_simt_(e2m3, f32, cuda, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_blend_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_scale_simt_(e3m2, f32, cuda, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_blend_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+nk_define_each_scale_simt_(i8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_blend_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+nk_define_each_scale_simt_(u8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_blend_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+nk_define_each_scale_simt_(i16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_blend_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+nk_define_each_scale_simt_(u16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_blend_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+nk_define_each_scale_simt_(i32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_blend_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+nk_define_each_scale_simt_(u32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_blend_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+nk_define_each_scale_simt_(i64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_blend_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_scale_simt_(u64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
 #endif
 #if NUMKONG_DTYPE_F64
-nk_define_each_fma_cuda_(f64, f64, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_blend_simt_(f64, f64, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_fma_cuda_(f32, f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_blend_simt_(f32, f32, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_fma_cuda_(f16, f32, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_blend_simt_(f16, f32, cuda, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_fma_cuda_(bf16, f32, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_blend_simt_(bf16, f32, cuda, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_fma_cuda_(e4m3, f32, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_blend_simt_(e4m3, f32, cuda, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_fma_cuda_(e5m2, f32, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_blend_simt_(e5m2, f32, cuda, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_fma_cuda_(e2m3, f32, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_blend_simt_(e2m3, f32, cuda, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_fma_cuda_(e3m2, f32, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_blend_simt_(e3m2, f32, cuda, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_fma_cuda_(i8, f32, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+nk_define_each_blend_simt_(i8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_fma_cuda_(u8, f32, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+nk_define_each_blend_simt_(u8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_fma_cuda_(i16, f32, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+nk_define_each_blend_simt_(i16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_fma_cuda_(u16, f32, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+nk_define_each_blend_simt_(u16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_fma_cuda_(i32, f64, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+nk_define_each_blend_simt_(i32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_fma_cuda_(u32, f64, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+nk_define_each_blend_simt_(u32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_fma_cuda_(i64, f64, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+nk_define_each_blend_simt_(i64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_fma_cuda_(u64, f64, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_blend_simt_(u64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_each_fma_simt_(f64, f64, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_each_fma_simt_(f32, f32, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
+#endif
+#if NUMKONG_DTYPE_F16
+nk_define_each_fma_simt_(f16, f32, cuda, cuda, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_each_fma_simt_(bf16, f32, cuda, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+#endif
+#if NUMKONG_DTYPE_E4M3
+nk_define_each_fma_simt_(e4m3, f32, cuda, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E5M2
+nk_define_each_fma_simt_(e5m2, f32, cuda, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+#endif
+#if NUMKONG_DTYPE_E2M3
+nk_define_each_fma_simt_(e2m3, f32, cuda, cuda, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+#endif
+#if NUMKONG_DTYPE_E3M2
+nk_define_each_fma_simt_(e3m2, f32, cuda, cuda, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+#endif
+#if NUMKONG_DTYPE_I8
+nk_define_each_fma_simt_(i8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i8_simt_)
+#endif
+#if NUMKONG_DTYPE_U8
+nk_define_each_fma_simt_(u8, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u8_simt_)
+#endif
+#if NUMKONG_DTYPE_I16
+nk_define_each_fma_simt_(i16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_i16_simt_)
+#endif
+#if NUMKONG_DTYPE_U16
+nk_define_each_fma_simt_(u16, f32, cuda, cuda, nk_assign_from_to_, nk_f32_to_u16_simt_)
+#endif
+#if NUMKONG_DTYPE_I32
+nk_define_each_fma_simt_(i32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i32_simt_)
+#endif
+#if NUMKONG_DTYPE_U32
+nk_define_each_fma_simt_(u32, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u32_simt_)
+#endif
+#if NUMKONG_DTYPE_I64
+nk_define_each_fma_simt_(i64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_i64_simt_)
+#endif
+#if NUMKONG_DTYPE_U64
+nk_define_each_fma_simt_(u64, f64, cuda, cuda, nk_assign_from_to_, nk_f64_to_u64_simt_)
 #endif
 #if NUMKONG_DTYPE_F32C
-NUMKONG_API nk_status_t nk_each_sum_f32c_cuda(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
-                                              nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_f32_cuda_kernel_, sizeof(nk_f32_t), 1, a, b,
-                                            NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, 2 * n, result, stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_scale_f32c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f32c_t const *a = (nk_f32c_t const *)arguments.a, *alpha = (nk_f32c_t const *)arguments.alpha;
-    nk_f32c_t const *beta = (nk_f32c_t const *)arguments.beta;
-    nk_f32c_t *result = (nk_f32c_t *)arguments.result;
-    nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f32_t a_real = a[i].real, a_imag = a[i].imag;
-        result[i].real = alpha_real * a_real - alpha_imag * a_imag + beta_real;
-        result[i].imag = alpha_real * a_imag + alpha_imag * a_real + beta_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_scale_f32c_cuda(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
-                                                nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_scale_f32c_cuda_kernel_, sizeof(nk_f32_t),
-                                            sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
-                                            stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_blend_f32c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f32c_t const *a = (nk_f32c_t const *)arguments.a, *b = (nk_f32c_t const *)arguments.b;
-    nk_f32c_t const *alpha = (nk_f32c_t const *)arguments.alpha, *beta = (nk_f32c_t const *)arguments.beta;
-    nk_f32c_t *result = (nk_f32c_t *)arguments.result;
-    nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f32_t a_real = a[i].real, a_imag = a[i].imag;
-        nk_f32_t b_real = b[i].real, b_imag = b[i].imag;
-        nk_f32_t alpha_a_real = alpha_real * a_real - alpha_imag * a_imag;
-        nk_f32_t alpha_a_imag = alpha_real * a_imag + alpha_imag * a_real;
-        nk_f32_t beta_b_real = beta_real * b_real - beta_imag * b_imag;
-        nk_f32_t beta_b_imag = beta_real * b_imag + beta_imag * b_real;
-        result[i].real = alpha_a_real + beta_b_real;
-        result[i].imag = alpha_a_imag + beta_b_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_blend_f32c_cuda(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n,
-                                                nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
-                                                nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_blend_f32c_cuda_kernel_, sizeof(nk_f32_t),
-                                            sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_fma_f32c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f32c_t const *a = (nk_f32c_t const *)arguments.a, *b = (nk_f32c_t const *)arguments.b;
-    nk_f32c_t const *c = (nk_f32c_t const *)arguments.c;
-    nk_f32c_t const *alpha = (nk_f32c_t const *)arguments.alpha, *beta = (nk_f32c_t const *)arguments.beta;
-    nk_f32c_t *result = (nk_f32c_t *)arguments.result;
-    nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f32_t a_real = a[i].real, a_imag = a[i].imag;
-        nk_f32_t b_real = b[i].real, b_imag = b[i].imag;
-        nk_f32_t c_real = c[i].real, c_imag = c[i].imag;
-        nk_f32_t product_real = a_real * b_real - a_imag * b_imag;
-        nk_f32_t product_imag = a_real * b_imag + a_imag * b_real;
-        nk_f32_t alpha_product_real = alpha_real * product_real - alpha_imag * product_imag;
-        nk_f32_t alpha_product_imag = alpha_real * product_imag + alpha_imag * product_real;
-        nk_f32_t beta_c_real = beta_real * c_real - beta_imag * c_imag;
-        nk_f32_t beta_c_imag = beta_real * c_imag + beta_imag * c_real;
-        result[i].real = alpha_product_real + beta_c_real;
-        result[i].imag = alpha_product_imag + beta_c_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_fma_f32c_cuda(nk_f32c_t const *a, nk_f32c_t const *b, nk_f32c_t const *c, nk_size_t n,
-                                              nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
-                                              nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_fma_f32c_cuda_kernel_, sizeof(nk_f32_t),
-                                            sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
-}
+nk_define_each_complex_simt_(f32c, f32, cuda, cuda)
 #endif
 
 #if NUMKONG_DTYPE_F64C
-NUMKONG_API nk_status_t nk_each_sum_f64c_cuda(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
-                                              nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_sum_f64_cuda_kernel_, sizeof(nk_f64_t), 1, a, b,
-                                            NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, 2 * n, result, stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_scale_f64c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f64c_t const *a = (nk_f64c_t const *)arguments.a, *alpha = (nk_f64c_t const *)arguments.alpha;
-    nk_f64c_t const *beta = (nk_f64c_t const *)arguments.beta;
-    nk_f64c_t *result = (nk_f64c_t *)arguments.result;
-    nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f64_t a_real = a[i].real, a_imag = a[i].imag;
-        result[i].real = alpha_real * a_real - alpha_imag * a_imag + beta_real;
-        result[i].imag = alpha_real * a_imag + alpha_imag * a_real + beta_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_scale_f64c_cuda(nk_f64c_t const *a, nk_size_t n, nk_f64c_t const *alpha,
-                                                nk_f64c_t const *beta, nk_f64c_t *result, nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_scale_f64c_cuda_kernel_, sizeof(nk_f64_t),
-                                            sizeof(nk_f64_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
-                                            stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_blend_f64c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f64c_t const *a = (nk_f64c_t const *)arguments.a, *b = (nk_f64c_t const *)arguments.b;
-    nk_f64c_t const *alpha = (nk_f64c_t const *)arguments.alpha, *beta = (nk_f64c_t const *)arguments.beta;
-    nk_f64c_t *result = (nk_f64c_t *)arguments.result;
-    nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f64_t a_real = a[i].real, a_imag = a[i].imag;
-        nk_f64_t b_real = b[i].real, b_imag = b[i].imag;
-        nk_f64_t alpha_a_real = alpha_real * a_real - alpha_imag * a_imag;
-        nk_f64_t alpha_a_imag = alpha_real * a_imag + alpha_imag * a_real;
-        nk_f64_t beta_b_real = beta_real * b_real - beta_imag * b_imag;
-        nk_f64_t beta_b_imag = beta_real * b_imag + beta_imag * b_real;
-        result[i].real = alpha_a_real + beta_b_real;
-        result[i].imag = alpha_a_imag + beta_b_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_blend_f64c_cuda(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n,
-                                                nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
-                                                nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_blend_f64c_cuda_kernel_, sizeof(nk_f64_t),
-                                            sizeof(nk_f64_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
-}
-
-static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)
-    nk_each_fma_f64c_cuda_kernel_(nk_each_elementwise_arguments_t arguments) {
-    nk_f64c_t const *a = (nk_f64c_t const *)arguments.a, *b = (nk_f64c_t const *)arguments.b;
-    nk_f64c_t const *c = (nk_f64c_t const *)arguments.c;
-    nk_f64c_t const *alpha = (nk_f64c_t const *)arguments.alpha, *beta = (nk_f64c_t const *)arguments.beta;
-    nk_f64c_t *result = (nk_f64c_t *)arguments.result;
-    nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
-    nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
-    nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;
-    for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {
-        nk_f64_t a_real = a[i].real, a_imag = a[i].imag;
-        nk_f64_t b_real = b[i].real, b_imag = b[i].imag;
-        nk_f64_t c_real = c[i].real, c_imag = c[i].imag;
-        nk_f64_t product_real = a_real * b_real - a_imag * b_imag;
-        nk_f64_t product_imag = a_real * b_imag + a_imag * b_real;
-        nk_f64_t alpha_product_real = alpha_real * product_real - alpha_imag * product_imag;
-        nk_f64_t alpha_product_imag = alpha_real * product_imag + alpha_imag * product_real;
-        nk_f64_t beta_c_real = beta_real * c_real - beta_imag * c_imag;
-        nk_f64_t beta_c_imag = beta_real * c_imag + beta_imag * c_real;
-        result[i].real = alpha_product_real + beta_c_real;
-        result[i].imag = alpha_product_imag + beta_c_imag;
-    }
-}
-
-NUMKONG_API nk_status_t nk_each_fma_f64c_cuda(nk_f64c_t const *a, nk_f64c_t const *b, nk_f64c_t const *c, nk_size_t n,
-                                              nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
-                                              nk_stream_t stream) {
-    return nk_each_elementwise_launch_cuda_((void const *)&nk_each_fma_f64c_cuda_kernel_, sizeof(nk_f64_t),
-                                            sizeof(nk_f64_t), a, b, c, alpha, beta, n, result, stream);
-}
+nk_define_each_complex_simt_(f64c, f64, cuda, cuda)
 #endif
 
 #if NUMKONG_DTYPE_F32
@@ -753,13 +406,13 @@ nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp8e5m2, cuda, cuda, NUMKONG_
 nk_define_each_rmscast_block_scaled_kernel_simt_(mxint8, cuda, cuda, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_swiglu_cuda_(f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_swiglu_simt_(f32, cuda, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_swiglu_cuda_(bf16, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_swiglu_simt_(bf16, cuda, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_swiglu_cuda_(e4m3, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_swiglu_simt_(e4m3, cuda, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_CUDA

@@ -34,25 +34,11 @@
 #if NUMKONG_ARCH_CUDA_
 
 #include "numkong/cuda.cuh"
-#include "numkong/alignments/cuda.cuh" // `nk_alignments_warp_sync_simt_`, the device SVD
+#include "numkong/alignments/cuda.cuh" // the device SVD
 
-/*  Warp shims: the transport stamp reads a team of one warp through them, its barrier ordering
- *  the lanes' writes, xor shuffles folding its scans, and lane 0's words for the rest. The block
- *  barrier the warp entries meet at counts threads, as a caller's warp may reach it split. */
-NUMKONG_DEVICE void nk_shapes_warp_sync_cuda_(void) { __syncwarp(0xFFFFFFFFu); }
+/*  Warp shims: the transport stamp reads lane 0's words of a team of one warp through them. The
+ *  block barrier the warp entries meet at counts threads, as a caller's warp may reach it split. */
 NUMKONG_DEVICE void nk_shapes_block_sync_cuda_(void) { __barrier_sync(0); }
-NUMKONG_DEVICE nk_f64_t nk_shapes_warp_xor_f64_cuda_(nk_f64_t value, unsigned offset) {
-    return nk_shuffle_xor_f64_cuda_(value, offset);
-}
-NUMKONG_DEVICE nk_f32_t nk_shapes_warp_xor_f32_cuda_(nk_f32_t value, unsigned offset) {
-    return nk_shuffle_xor_f32_cuda_(value, offset);
-}
-NUMKONG_DEVICE nk_u32_t nk_shapes_warp_xor_u32_cuda_(nk_u32_t value, unsigned offset) {
-    return nk_shuffle_xor_u32_cuda_(value, offset);
-}
-NUMKONG_DEVICE nk_u64_t nk_shapes_warp_xor_u64_cuda_(nk_u64_t value, unsigned offset) {
-    return nk_shuffle_xor_u64_cuda_(value, offset);
-}
 NUMKONG_DEVICE nk_u32_t nk_shapes_warp_first_u32_cuda_(nk_u32_t value) { return __shfl_sync(0xFFFFFFFFu, value, 0); }
 
 #include "numkong/shapes/simt.cuh"
@@ -63,8 +49,15 @@ extern "C" {
 
 #pragma region Warp Pack
 
-nk_define_shapes_pack_simt_(f32, f64, nk_assign_from_to_, nk_assign_from_to_, 0x1p-16, cuda)
-nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, 0x1p-7f, cuda)
+nk_define_shapes_pack_frame_simt_(f64, cuda, 0x1p-53)
+nk_define_shapes_settle_(f32, f64, nk_assign_from_to_, nk_sqrt_f64_cuda_, nk_rsqrt_f64_cuda_, 0x1p-16, NUMKONG_DEVICE,
+                         cuda)
+nk_define_shapes_pack_simt_(f32, f64, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_cuda_,
+                            nk_shapes_eigenanalysis_f64_cuda_, nk_shapes_frame_f64_cuda_,
+                            nk_shapes_turn_plane_f32_cuda_, nk_shapes_pick_axis_f32_cuda_, 0x1p-16, cuda)
+nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, nk_sqrt_f32_simt_,
+                            nk_shapes_eigenanalysis_f32_simt_, nk_shapes_frame_f32_simt_,
+                            nk_shapes_turn_plane_f16_simt_, nk_shapes_pick_axis_f16_simt_, 0x1p-7f, cuda)
 
 #pragma endregion Warp Pack
 
@@ -77,7 +70,9 @@ NUMKONG_DEVICE nk_size_t nk_shapes_next_item_cuda_(nk_shapes_transport_schedule_
     return nk_shapes_warp_first_u32_cuda_(item);
 }
 
+nk_define_shapes_rmsds_simt_(cuda)
 nk_define_shapes_transport_simt_(cuda)
+nk_define_shapes_warpingprocrustes_simt_(cuda)
 
 /** Warping-Procrustes between two packs of f16 points on one warp, over its own @p scratch of
  *  @c nk_warpingprocrustes_warp_scratch_bytes_f16_simt_ bytes for the larger chain, returning the
@@ -86,7 +81,7 @@ NUMKONG_DEVICE nk_f32_t nk_warpingprocrustes_warp_packed_f16_cuda_(void const *a
                                                                    void *scratch, unsigned lane) {
     nk_size_t const a_points = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
     nk_size_t const b_points = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    return nk_warpingprocrustes_flips_packed_f16_simt_(a_packed, b_packed, scratch,
+    return nk_warpingprocrustes_flips_packed_f16_cuda_(a_packed, b_packed, scratch,
                                                        a_points > b_points ? a_points : b_points, lane, NUMKONG_NULL);
 }
 
@@ -96,7 +91,7 @@ NUMKONG_DEVICE nk_f64_t nk_warpingprocrustes_warp_packed_f32_cuda_(void const *a
                                                                    void *scratch, unsigned lane) {
     nk_size_t const a_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
     nk_size_t const b_points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
-    return nk_warpingprocrustes_flips_packed_f32_simt_(a_packed, b_packed, scratch,
+    return nk_warpingprocrustes_flips_packed_f32_cuda_(a_packed, b_packed, scratch,
                                                        a_points > b_points ? a_points : b_points, lane, NUMKONG_NULL);
 }
 
@@ -847,12 +842,12 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         // An oversized pair finishes from a private record that no slower warp still reads
         if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f64_t const unsolvable = nk_f64_nan_();
-            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, &unsolvable);
+            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_cuda_(&schedule, pair, &unsolvable);
             continue;
         }
         nk_gromovwassersteins_warp_packed_f32_cuda_(a, b, scratch, records, rank, warps,
                                                     threadIdx.x % nk_shapes_lanes_simt_k);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, start_records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_cuda_(&schedule, pair, start_records);
     }
 }
 
@@ -866,7 +861,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_warp_
         nk_gromovwassersteins_warp_starts_f32_cuda_(
             schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
             schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_simt_(&schedule, pair, records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_cuda_(&schedule, pair, records);
     }
 }
 #endif
@@ -1261,7 +1256,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f64_simt_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f64_cuda_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
 #endif
@@ -1274,7 +1269,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f64_t *results_row = (nk_f64_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f32_simt_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f32_cuda_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
 #endif
@@ -1360,14 +1355,14 @@ enum {
 #if NUMKONG_DTYPE_F32
 static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     nk_warpingprocrustes_packed_f32_cuda_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
-    nk_warpingprocrustes_slot_f32_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
+    nk_warpingprocrustes_slot_f32_cuda_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
 }
 #endif
 
 #if NUMKONG_DTYPE_F16
 static __global__ void __launch_bounds__(nk_alignments_lanes_simt_k, 1)
     nk_warpingprocrustes_packed_f16_cuda_kernel_(nk_warpingprocrustes_schedule_simt_t const schedule) {
-    nk_warpingprocrustes_slot_f16_simt_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
+    nk_warpingprocrustes_slot_f16_cuda_(&schedule, blockIdx.x, gridDim.x, threadIdx.x);
 }
 #endif
 #endif // NUMKONG_FAMILY_SHAPES

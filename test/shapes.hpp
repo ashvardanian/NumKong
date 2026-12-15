@@ -808,6 +808,27 @@ int shapes_compare_(shapes_reference_cloud_<math_type_> const &a,
     return 0;
 }
 
+/** A copy of @p cloud times @p factor , exact for a power of two that keeps it finite, which may
+ *  also scale @p cloud in place. */
+template <typename scalar_type_>
+void scaled_cloud(nk::vector<scalar_type_> const &cloud, nk_f64_t factor, nk::vector<scalar_type_> &scaled) {
+    resize_vector(scaled, cloud.size_values());
+    for (std::size_t i = 0; i != cloud.size_values(); ++i)
+        scaled[i] = narrow<scalar_type_>(to_double(cloud[i]) * factor);
+}
+
+/** The power of two that moves @p clouds near their type's range, @c f64 ones near 10²⁰⁰, where
+ *  packed points or their squares overflow unless packing divides them by a power of two. */
+template <typename scalar_type_>
+nk_f64_t range_power(std::initializer_list<nk::vector<scalar_type_> const *> clouds) noexcept {
+    if constexpr (std::is_same_v<scalar_type_, f64_t>) return 0x1p664;
+    nk_f64_t largest = 0;
+    for (nk::vector<scalar_type_> const *cloud : clouds)
+        for (std::size_t i = 0; i != cloud->size_values(); ++i)
+            largest = nk::max_of(largest, std::fabs(to_double((*cloud)[i])));
+    return std::exp2(std::floor(std::log2(to_double(scalar_type_::finite_max()) / largest)));
+}
+
 /** The roundings of its total a shape sum of @p points terms keeps: 8 for compensated @c f64 sums,
  *  whatever their length, and one per term otherwise. */
 template <typename scalar_type_>

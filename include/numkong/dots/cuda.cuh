@@ -117,16 +117,6 @@ enum {
     nk_cross_slab_bytes_mxfp6e3m2_cuda_k = 0,
 };
 
-/** Adds a × b into a running sum through Dot2's TwoProd and TwoSum, with both errors kept apart. */
-NUMKONG_DEVICE void nk_cross_step_dot2_f64_cuda_(nk_f64_t a, nk_f64_t b, nk_f64_t *sum, nk_f64_t *compensation) {
-    nk_f64_t const product = nk_f64_mul_rn_cuda_(a, b), product_error = __fma_rn(a, b, -product);
-    nk_f64_t const total = nk_f64_add_rn_cuda_(*sum, product), virtual_addend = nk_f64_sub_rn_cuda_(total, *sum);
-    nk_f64_t const augend_error = nk_f64_sub_rn_cuda_(*sum, nk_f64_sub_rn_cuda_(total, virtual_addend));
-    nk_f64_t const sum_error = nk_f64_add_rn_cuda_(augend_error, nk_f64_sub_rn_cuda_(product, virtual_addend));
-    *sum = total;
-    *compensation = nk_f64_add_rn_cuda_(*compensation, nk_f64_add_rn_cuda_(sum_error, product_error));
-}
-
 /** Merges the running sum of lane <tt>lane ^ offset</tt> into this one, through TwoSum. */
 NUMKONG_DEVICE void nk_cross_merge_lanes_dot2_f64_cuda_(unsigned offset, nk_f64_t *sum, nk_f64_t *compensation) {
     nk_f64_t const other_sum = nk_shuffle_xor_f64_cuda_(*sum, offset);
@@ -157,8 +147,8 @@ NUMKONG_DEVICE void nk_cross_fold_slab_dot2_f64_cuda_(
         for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
 #pragma unroll nk_cross_thread_tile_simt_k
             for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
-                nk_cross_step_dot2_f64_cuda_(a_values[row_step], b_values[column_step], &sums[row_step][column_step],
-                                             &compensations[row_step][column_step]);
+                nk_dot2_f64_simt_(&sums[row_step][column_step], &compensations[row_step][column_step],
+                                  a_values[row_step], b_values[column_step]);
     }
 }
 
@@ -171,9 +161,9 @@ NUMKONG_DEVICE void nk_cross_accumulate_norms_f64_cuda_(nk_diagonal_band_t band,
                                                         nk_f64_t b_norms[nk_cross_loads_simt_k][2]) {
 #pragma unroll nk_cross_loads_simt_k
     for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-        nk_cross_step_dot2_f64_cuda_(a_values[step], a_values[step], &a_norms[step][0], &a_norms[step][1]);
+        nk_dot2_f64_simt_(&a_norms[step][0], &a_norms[step][1], a_values[step], a_values[step]);
         if (nk_cross_symmetric_simt_(band))
-            nk_cross_step_dot2_f64_cuda_(b_values[step], b_values[step], &b_norms[step][0], &b_norms[step][1]);
+            nk_dot2_f64_simt_(&b_norms[step][0], &b_norms[step][1], b_values[step], b_values[step]);
     }
 }
 
@@ -224,10 +214,8 @@ NUMKONG_DEVICE void nk_cross_tile_f64_cuda_(nk_cross_metric_t metric, nk_diagona
     __shared__ nk_f64_t norms[2][nk_cross_tile_simt_k];
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{0}};
         nk_f64_t compensations[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{0}};
@@ -268,10 +256,8 @@ NUMKONG_DEVICE void nk_cross_tile_f32_cuda_(nk_cross_metric_t metric, nk_diagona
     nk_size_t const flush_slabs = (nk_size_t)nk_cross_anchored_flush_terms_simt_k / nk_cross_slab_simt_k;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_cross_anchored_i64_simt_t a_anchored_norms[nk_cross_loads_simt_k] = {{0}};
@@ -476,10 +462,8 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -515,10 +499,8 @@ NUMKONG_DEVICE void nk_cross_tile_f16_cuda_(nk_cross_metric_t metric, nk_diagona
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -550,10 +532,8 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -585,10 +565,8 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -620,10 +598,8 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -655,10 +631,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -690,10 +664,8 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_cuda_(nk_cross_metric_t metric, nk_diagon
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f32x1_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -725,10 +697,8 @@ NUMKONG_DEVICE void nk_cross_tile_i8_cuda_(nk_cross_metric_t metric, nk_diagonal
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_b8x4_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -761,10 +731,8 @@ NUMKONG_DEVICE void nk_cross_tile_u8_cuda_(nk_cross_metric_t metric, nk_diagonal
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_b8x4_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -797,10 +765,8 @@ NUMKONG_DEVICE void nk_cross_tile_i4_cuda_(nk_cross_metric_t metric, nk_diagonal
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_b8x4_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -833,10 +799,8 @@ NUMKONG_DEVICE void nk_cross_tile_u4_cuda_(nk_cross_metric_t metric, nk_diagonal
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_b8x4_simt_k);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
         nk_fui32_t a_norms[nk_cross_loads_simt_k] = {{0}}, b_norms[nk_cross_loads_simt_k] = {{0}};
@@ -960,10 +924,8 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cuda_(nk_cross_metric_t metric, nk_diago
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_nvfp4_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -976,8 +938,8 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cuda_(nk_cross_metric_t metric, nk_diago
             nk_cross_accumulate_scaled_simt_(slab, depth, 16, a_scales, b_scales, partials, totals);
             __syncthreads();
         }
-        nk_cross_store_tile_nvfp4_simt_(metric, band, arguments, first_row, first_column, &factors, totals, bases,
-                                        spreads, norms);
+        nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, &factors, totals, bases,
+                                          spreads, norms);
     }
 }
 
@@ -993,10 +955,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_cuda_(nk_cross_metric_t metric, nk_diago
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_mxfp4_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -1026,10 +986,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_cuda_(nk_cross_metric_t metric, nk_d
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_mxfp8e4m3_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -1059,10 +1017,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cuda_(nk_cross_metric_t metric, nk_d
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_mxfp8e5m2_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -1092,10 +1048,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_cuda_(nk_cross_metric_t metric, nk_d
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_mxfp6e2m3_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -1125,10 +1079,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_cuda_(nk_cross_metric_t metric, nk_d
     nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
-        nk_size_t const first_row = arguments->rows_begin + tile / arguments->column_tiles * nk_cross_tile_simt_k;
-        nk_size_t const first_column = tile % arguments->column_tiles * nk_cross_tile_simt_k;
-        if (nk_diagonal_band_tile_coverage_simt_(band, (nk_i64_t)first_row, nk_cross_tile_simt_k, first_column,
-                                                 nk_cross_tile_simt_k) == nk_diagonal_band_outside_k)
+        nk_size_t first_row, first_column;
+        if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
         nk_cross_rebase_tile_mxfp6e3m2_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{{0}}};
@@ -1159,7 +1111,7 @@ NUMKONG_DEVICE nk_f64_t nk_f64_lane_sumsq_cuda_(unsigned char const *row, nk_siz
         unsigned long long bits = 0;
         for (unsigned byte = 0; byte < 8; ++byte) bits |= (unsigned long long)row[index * 8 + byte] << (byte * 8);
         nk_f64_t const value = __longlong_as_double((long long)bits);
-        nk_cross_step_dot2_f64_cuda_(value, value, &sum, &compensation);
+        nk_dot2_f64_simt_(&sum, &compensation, value, value);
     }
     return nk_f64_compensated_sum_cuda_(sum, compensation);
 }
@@ -1171,7 +1123,7 @@ NUMKONG_DEVICE nk_f64_t nk_f32_lane_sumsq_cuda_(unsigned char const *row, nk_siz
         nk_u32_t bits = 0;
         for (unsigned byte = 0; byte < 4; ++byte) bits |= (nk_u32_t)row[index * 4 + byte] << (byte * 8);
         nk_f64_t const value = (nk_f64_t)__uint_as_float(bits);
-        nk_cross_step_dot2_f64_cuda_(value, value, &sum, &compensation);
+        nk_dot2_f64_simt_(&sum, &compensation, value, value);
     }
     return nk_f64_compensated_sum_cuda_(sum, compensation);
 }
@@ -1265,11 +1217,8 @@ NUMKONG_INLINE nk_status_t nk_cross_accessible_cuda_(nk_cross_operand_t const *a
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
 }
 
-/** The depth slices each output tile of a @c packed dot product of @p rows by @p column_count
- *  splits into, so the tiles of all slices together fill the resident tiles of the stream's
- *  device, @p multiprocessors_per_tile to each. Every slice takes as many slabs of @p slab_bytes,
- *  the last one alone reaching past the depth, and enough of them to outweigh its partials'
- *  traffic. Distances never ask, since their epilogues need the whole depth. */
+/** @c nk_cross_depth_slices_simt_ on the stream's device, @p multiprocessors_per_tile to each
+ *  resident tile. */
 NUMKONG_INLINE nk_status_t nk_cross_depth_slices_cuda_(nk_size_t rows, nk_size_t column_count, nk_size_t depth_bytes,
                                                        nk_size_t tile_rows, nk_size_t tile_columns,
                                                        nk_size_t slab_bytes, unsigned multiprocessors_per_tile,
@@ -1279,31 +1228,8 @@ NUMKONG_INLINE nk_status_t nk_cross_depth_slices_cuda_(nk_size_t rows, nk_size_t
     int multiprocessors = 0;
     nk_status_t const status = nk_device_attribute_cuda_(cudaDevAttrMultiProcessorCount, &multiprocessors, stream);
     if (status != nk_success_k) return status;
-    nk_size_t output_tiles = 0;
-    if (rows > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1) ||
-        depth_bytes > NUMKONG_SIZE_MAX - (slab_bytes - 1) ||
-        !nk_size_mul_checked_(nk_size_divide_round_up_(rows, tile_rows),
-                              nk_size_divide_round_up_(column_count, tile_columns), &output_tiles))
-        return nk_unexpected_dimensions_k;
-    nk_size_t const resident_tiles = (nk_size_t)multiprocessors / multiprocessors_per_tile;
-    nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, slab_bytes);
-    // A slice's partials cost each output a write and a fold read, outweighed by its operands.
-    nk_size_t const partial_bytes_per_tile = 2 * sizeof(nk_f32_t) * tile_rows * tile_columns;
-    nk_size_t const operand_bytes_per_slab = slab_bytes * (tile_rows + tile_columns);
-    nk_size_t const slice_slabs_min = nk_size_divide_round_up_(partial_bytes_per_tile, operand_bytes_per_slab);
-    nk_size_t const deepest = depth_slabs / slice_slabs_min;
-    nk_size_t const wanted = resident_tiles / output_tiles < deepest ? resident_tiles / output_tiles : deepest;
-    if (wanted > 1) *slices = nk_size_divide_round_up_(depth_slabs, nk_size_divide_round_up_(depth_slabs, wanted));
-    return nk_success_k;
-}
-
-/** The workspace of @p slices partial outputs of @p rows by @p column_count F32 sums, each slice a
- *  block of rows padded to whole tiles of @p tile_rows, in rows padded to 16 bytes. */
-NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_cuda_(nk_size_t slices, nk_size_t rows, nk_size_t column_count,
-                                                     nk_size_t tile_rows) {
-    return slices > 1 ? slices * nk_size_round_up_to_multiple_(rows, tile_rows) *
-                            nk_size_round_up_to_multiple_(column_count * sizeof(nk_f32_t), 16)
-                      : 0;
+    return nk_cross_depth_slices_simt_(rows, column_count, depth_bytes, tile_rows, tile_columns, slab_bytes,
+                                       (nk_size_t)multiprocessors / multiprocessors_per_tile, slices);
 }
 
 /** Sums with @p kernel, a fold kernel of the entry that split its depth, the @p slices partial
@@ -1343,7 +1269,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_cuda_(void const *kernel, unsigned ti
     if (rows_end <= rows_begin || column_count == 0) return nk_success_k;
     // A split depth stores each slice's partials into the workspace, and an empty one runs whole.
     if (!workspace_bytes) slices = 1;
-    else if (workspace_bytes < nk_cross_slices_bytes_cuda_(slices, rows_end, column_count, tile))
+    else if (workspace_bytes < nk_cross_slices_bytes_simt_(slices, rows_end, column_count, tile))
         return nk_unexpected_dimensions_k;
     else if (slices > 1 && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
     nk_size_t const column_tiles = nk_size_divide_round_up_(column_count, tile);
@@ -1605,7 +1531,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
         nk_size_t slices = 1;                                                                                         \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                  \
             nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                \
-        workspace->fastest_bytes = nk_cross_slices_bytes_cuda_(slices, rows, column_count, nk_cross_tile_##tile##_k); \
+        workspace->fastest_bytes = nk_cross_slices_bytes_simt_(slices, rows, column_count, nk_cross_tile_##tile##_k); \
         workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                 \
         return status;                                                                                                \
     }                                                                                                                 \

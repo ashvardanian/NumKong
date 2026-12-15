@@ -14,8 +14,8 @@
  *  cancels in normalization. The weighted V accumulation runs as @c UDOT over V tiles packed
  *  4-positions × 4-channels with a +128 offset. Since the weights are U8, the identity holds
  *  exactly: Σ w · (v+128) − 128 · Σw = Σ w · v. The bias subtracts in integer before the single F32
- *  conversion, and every panel total stays under 2^24 — bit-exact with serial at a 6× faster inner
- *  loop, still on the baseline @c dotprod extension.
+ *  conversion, and every panel total stays under 2^24, so it converts exactly — at a 6× faster
+ *  inner loop, still on the baseline @c dotprod extension.
  */
 #ifndef NUMKONG_ATTENTION_NEONSDOT_H
 #define NUMKONG_ATTENTION_NEONSDOT_H
