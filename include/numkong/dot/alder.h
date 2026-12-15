@@ -112,7 +112,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_i8_alder(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Optimized i8 × i8 dot product using algebraic transformation with DPBUSD
     //
     // Algebraic transformation:
@@ -234,7 +234,7 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_alder(                                
 NUMKONG_API nk_status_t nk_dot_u8_alder(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                         nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Optimized u8 × u8 dot product using algebraic transformation with DPBUSD
     //
     // Algebraic transformation:
@@ -411,7 +411,7 @@ NUMKONG_INLINE nk_u32_t nk_sum_u8x32_finalize_alder(nk_sum_u8x32_state_alder_t c
 NUMKONG_API nk_status_t nk_dot_e2m3_alder(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                           nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPDPBUSD (unsigned × signed).
     // Every e2m3 value × 16 is an exact integer in [-120, +120].
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -627,7 +627,7 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_alder(                              
 NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dot_e2m1x64_state_alder_t state;
     nk_dot_e2m1x64_init_alder(&state);
     nk_b256_vec_t a_vec, b_vec;

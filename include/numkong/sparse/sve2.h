@@ -56,7 +56,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u16_sve2( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // A single SVE lane is 128 bits wide, so one lane fits 8 values.
     nk_size_t const register_size = svcnth();
@@ -143,7 +143,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_sve2( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // A single SVE lane is 128 bits wide, so one lane fits 4 values.
     nk_size_t const register_size = svcntw();
@@ -252,7 +252,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_sve2( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // A single SVE lane is 128 bits wide, so one lane fits 2 values.
     nk_size_t const register_size = svcntd();
@@ -331,7 +331,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_sve2(        //
     nk_size_t a_length, nk_size_t b_length,               //
     nk_f64_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const register_size = svcntw();
     nk_size_t a_idx = 0, b_idx = 0;
@@ -430,7 +430,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u16bf16_sve2(         //
     nk_size_t a_length, nk_size_t b_length,                 //
     nk_f32_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // Mirrors `nk_sparse_dot_u32f32_sve2`, widening the 16-bit indices on load. `svmatch_u16`
     // only reports that a lane matched, never which, so pairing weights by lane index is wrong;

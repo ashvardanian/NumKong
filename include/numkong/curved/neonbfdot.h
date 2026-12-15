@@ -85,7 +85,7 @@ NUMKONG_INLINE void nk_fma_bf16cx4_neonbfdot_(int16x4x2_t c_i16x4x2, int16x4x2_t
 NUMKONG_API nk_status_t nk_bilinear_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c,
                                                    nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const tail_length = n % 8, tail_start = n - tail_length;
     nk_b128_vec_t b_tail_vec;
     nk_partial_load_b16x8_neon_(b + tail_start, &b_tail_vec, tail_length);
@@ -113,7 +113,7 @@ NUMKONG_API nk_status_t nk_bilinear_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t
 NUMKONG_API nk_status_t nk_mahalanobis_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const tail_length = n % 4, tail_start = n - tail_length;
     float32x4_t const diff_tail_f32x4 = vsubq_f32(nk_partial_load_bf16x3_neonbfdot_(a + tail_start, tail_length),
                                                   nk_partial_load_bf16x3_neonbfdot_(b + tail_start, tail_length));
@@ -143,7 +143,7 @@ NUMKONG_API nk_status_t nk_bilinear_bf16c_neonbfdot(nk_bf16c_t const *a_pairs, n
                                                     nk_bf16c_t const *c_pairs, nk_size_t n, nk_f32c_t *result,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // ARMv8.3-A FCMLA was benchmarked for this complex multiply pattern.
     // The deinterleave+4FMA approach is 2.3x faster on Apple M4 — see `dot/neon.h` comment.
     nk_size_t const tail_length = n % 4, tail_start = n - tail_length;

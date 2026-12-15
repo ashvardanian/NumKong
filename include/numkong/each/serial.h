@@ -23,7 +23,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_each_scale_##input_type##_serial(                                  \
         nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,        \
         nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                       \
+        if (stream) return nk_device_memory_mismatch_k;                                           \
         nk_##accumulator_type##_t alpha_val = *alpha;                                             \
         nk_##accumulator_type##_t beta_val = *beta;                                               \
         nk_##accumulator_type##_t ai, sum;                                                        \
@@ -38,7 +38,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_each_sum_##input_type##_serial(nk_##input_type##_t const *a,                      \
                                                               nk_##input_type##_t const *b, nk_size_t n,         \
                                                               nk_##input_type##_t *result, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                                      \
+        if (stream) return nk_device_memory_mismatch_k;                                                          \
         nk_##accumulator_type##_t ai, bi, sum;                                                                   \
         for (nk_size_t i = 0; i != n; ++i) {                                                                     \
             load_and_convert(a + i, &ai);                                                                        \
@@ -54,7 +54,7 @@ extern "C" {
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_size_t n,                                    \
         nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
         nk_stream_t stream) {                                                                                       \
-        nk_assert_(stream == NUMKONG_NULL);                                                                         \
+        if (stream) return nk_device_memory_mismatch_k;                                                             \
         nk_##accumulator_type##_t alpha_val = *alpha;                                                               \
         nk_##accumulator_type##_t beta_val = *beta;                                                                 \
         nk_##accumulator_type##_t ai, bi, ai_scaled, bi_scaled, sum;                                                \
@@ -74,7 +74,7 @@ extern "C" {
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n,      \
         nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
         nk_stream_t stream) {                                                                                       \
-        nk_assert_(stream == NUMKONG_NULL);                                                                         \
+        if (stream) return nk_device_memory_mismatch_k;                                                             \
         nk_##accumulator_type##_t alpha_val = *alpha;                                                               \
         nk_##accumulator_type##_t beta_val = *beta;                                                                 \
         nk_##accumulator_type##_t ai, bi, ci, abi_scaled, ci_scaled, sum;                                           \
@@ -362,7 +362,7 @@ nk_define_each_sum_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_)       /
 NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t i = 0; i != n; ++i) result[i] = nk_saturating_add_i64_serial_(a[i], b[i]);
     return nk_success_k;
 }
@@ -370,7 +370,7 @@ NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const
 NUMKONG_API nk_status_t nk_each_sum_u64_serial(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t i = 0; i != n; ++i) result[i] = nk_saturating_add_u64_serial_(a[i], b[i]);
     return nk_success_k;
 }
@@ -530,7 +530,7 @@ nk_define_each_fma_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         /
 NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const *a_scalars = (nk_f32_t const *)a, *b_scalars = (nk_f32_t const *)b;
     nk_f32_t *result_scalars = (nk_f32_t *)result;
     for (nk_size_t i = 0; i != 2 * n; ++i) result_scalars[i] = a_scalars[i] + b_scalars[i];
@@ -540,7 +540,7 @@ NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t co
 NUMKONG_API nk_status_t nk_each_sum_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const *a_scalars = (nk_f64_t const *)a, *b_scalars = (nk_f64_t const *)b;
     nk_f64_t *result_scalars = (nk_f64_t *)result;
     for (nk_size_t i = 0; i != 2 * n; ++i) result_scalars[i] = a_scalars[i] + b_scalars[i];
@@ -550,7 +550,7 @@ NUMKONG_API nk_status_t nk_each_sum_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
 NUMKONG_API nk_status_t nk_each_scale_f32c_serial(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
                                                   nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -564,7 +564,7 @@ NUMKONG_API nk_status_t nk_each_scale_f32c_serial(nk_f32c_t const *a, nk_size_t 
 NUMKONG_API nk_status_t nk_each_scale_f64c_serial(nk_f64c_t const *a, nk_size_t n, nk_f64c_t const *alpha,
                                                   nk_f64c_t const *beta, nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -579,7 +579,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32c_serial(nk_f32c_t const *a, nk_f32c_t 
                                                   nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -599,7 +599,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64c_serial(nk_f64c_t const *a, nk_f64c_t 
                                                   nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -619,7 +619,7 @@ NUMKONG_API nk_status_t nk_each_fma_f32c_serial(nk_f32c_t const *a, nk_f32c_t co
                                                 nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f32_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -642,7 +642,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
                                                 nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_real = alpha->real, alpha_imag = alpha->imag;
     nk_f64_t beta_real = beta->real, beta_imag = beta->imag;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -681,7 +681,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
         nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_##input_type##_t *y, nk_size_t rows, \
         nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale, \
         nk_f32_t output_scale, nk_stream_t stream) {                                                            \
-        nk_assert_(stream == NUMKONG_NULL);                                                                     \
+        if (stream) return nk_device_memory_mismatch_k;                                                         \
         for (nk_size_t row = 0; row != rows; ++row) {                                                           \
             nk_##input_type##_t const *gate_row = /**/                                                          \
                 (nk_##input_type##_t const *)((unsigned char const *)gate + row * gate_stride);                 \
@@ -729,7 +729,7 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
         nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,                  \
         nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,                 \
         nk_stream_t stream) {                                                                                          \
-        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        if (stream) return nk_device_memory_mismatch_k;                                                                \
         for (nk_size_t r = 0; r != rows; ++r) {                                                                        \
             nk_##input_type##_t const *x_row = (nk_##input_type##_t const *)((unsigned char const *)x + r * x_stride); \
             nk_##output_type##_t *y_row = (nk_##output_type##_t *)((unsigned char *)y + r * y_stride);                 \
@@ -802,7 +802,7 @@ nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_t
         nk_f32_t const *tensor_scale_pointer = (tensor_scale);                                                         \
         nk_f32_t const tensor = tensor_scale_pointer ? *tensor_scale_pointer : 1.0f;                                   \
         nk_f32_t values[32];                                                                                           \
-        nk_assert_(stream == NUMKONG_NULL);                                                                            \
+        if (stream) return nk_device_memory_mismatch_k;                                                                \
         if (columns % format.block_size || y_stride % format.block_bytes) return nk_unexpected_dimensions_k;           \
         for (nk_size_t vector = 0; vector != rows * groups; ++vector) {                                                \
             nk_size_t const row = vector / groups, first = vector % groups * columns;                                  \
@@ -850,7 +850,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
         nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
@@ -873,7 +873,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_serial(nk_f64_t const *x, nk_f32_t c
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f64_t const *x_row = (nk_f64_t const *)((unsigned char const *)x + r * x_stride);
         nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
@@ -900,7 +900,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_serial(nk_f32_t const *gate
                                                             nk_size_t up_gradient_stride, nk_f32_t gate_scale,
                                                             nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
         nk_f32_t const *up_row = up ? (nk_f32_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
@@ -927,7 +927,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_serial(nk_f16_t const *gate
                                                             nk_size_t up_gradient_stride, nk_f32_t gate_scale,
                                                             nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
         nk_f16_t const *up_row = up ? (nk_f16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
@@ -954,7 +954,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_serial(
     nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
         nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((nk_byte_t const *)up + row * up_stride) : NUMKONG_NULL;
@@ -982,7 +982,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_serial(nk_f32_t const *x, 
                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                              nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
@@ -1033,7 +1033,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_serial(nk_f16_t const *x, 
                                                              nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                              nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
@@ -1086,7 +1086,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_serial(nk_bf16_t const *x
                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                               nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_i32_t gamma_base = 0;
     for (nk_size_t column = 0; gamma_gradient && column != columns; ++column) gamma_gradient[column] = 0;
     for (nk_size_t vector = 0; vector != rows * groups; ++vector) {
@@ -1138,7 +1138,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
                                                         nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                         nk_f32_t gradient_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;
@@ -1217,7 +1217,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
                                                          nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                          nk_f32_t gradient_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);
         nk_f32_t maximum = -NUMKONG_F32_INF, sum = 0;

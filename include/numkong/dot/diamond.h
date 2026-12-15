@@ -60,7 +60,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_e4m3_diamond(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256i a_e4m3x32, b_e4m3x32;
     __m512 sum_f32x16 = _mm512_setzero_ps();
 
@@ -88,7 +88,7 @@ nk_dot_e4m3_diamond_cycle:
 NUMKONG_API nk_status_t nk_dot_e5m2_diamond(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256i a_e5m2x32, b_e5m2x32;
     __m512 sum_f32x16 = _mm512_setzero_ps();
 
@@ -116,7 +116,7 @@ nk_dot_e5m2_diamond_cycle:
 NUMKONG_API nk_status_t nk_dot_f16_diamond(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m512h a_f16x32, b_f16x32;
     __m512 sum_f32x16 = _mm512_setzero_ps();
 
@@ -178,7 +178,7 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_update_diamond(nk_dot_nvfp4x128_state_skyla
 NUMKONG_API nk_status_t nk_dot_nvfp4_diamond(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_dot_nvfp4x128_state_skylake_t state;
     nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
@@ -207,7 +207,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_diamond(            //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
     nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;

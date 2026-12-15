@@ -546,7 +546,7 @@ NUMKONG_INLINE __m256d nk_atan2_f64x4_haswell_(__m256d const ys_inputs, __m256d 
 
 NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         __m256 angles_f32x8 = _mm256_loadu_ps(ins + i);
@@ -566,7 +566,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         __m256 angles_f32x8 = _mm256_loadu_ps(ins + i);
@@ -586,7 +586,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         __m256 values_f32x8 = _mm256_loadu_ps(ins + i);
@@ -606,7 +606,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *ins, nk_size_t 
 
 NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         __m256d angles_f64x4 = _mm256_loadu_pd(ins + i);
@@ -626,7 +626,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         __m256d angles_f64x4 = _mm256_loadu_pd(ins + i);
@@ -646,7 +646,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_atan_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         __m256d values_f64x4 = _mm256_loadu_pd(ins + i);

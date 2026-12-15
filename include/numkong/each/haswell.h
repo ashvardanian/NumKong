@@ -1620,7 +1620,7 @@ NUMKONG_INLINE void nk_each_crossentropy_chunk_bf16_haswell_(nk_bf16_t const *lo
 NUMKONG_API nk_status_t nk_each_sum_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_f32_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -1628,7 +1628,7 @@ NUMKONG_API nk_status_t nk_each_sum_f32_haswell(nk_f32_t const *a, nk_f32_t cons
 NUMKONG_API nk_status_t nk_each_scale_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                   nk_f32_t const *beta, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_f32_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -1637,7 +1637,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32_haswell(     //
     nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
 
@@ -1679,7 +1679,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32_haswell(     //
 NUMKONG_API nk_status_t nk_each_sum_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_f64_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -1687,7 +1687,7 @@ NUMKONG_API nk_status_t nk_each_sum_f64_haswell(nk_f64_t const *a, nk_f64_t cons
 NUMKONG_API nk_status_t nk_each_scale_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t const *alpha,
                                                   nk_f64_t const *beta, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_f64_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -1696,7 +1696,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64_haswell(     //
     nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, //
     nk_f64_t const *alpha, nk_f64_t const *beta, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
 
@@ -1738,7 +1738,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64_haswell(     //
 NUMKONG_API nk_status_t nk_each_sum_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_f16_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -1746,7 +1746,7 @@ NUMKONG_API nk_status_t nk_each_sum_f16_haswell(nk_f16_t const *a, nk_f16_t cons
 NUMKONG_API nk_status_t nk_each_scale_f16_haswell(nk_f16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                   nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_f16_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -1755,7 +1755,7 @@ NUMKONG_API nk_status_t nk_each_blend_f16_haswell(     //
     nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
 
@@ -1807,7 +1807,7 @@ NUMKONG_API nk_status_t nk_each_blend_f16_haswell(     //
 NUMKONG_API nk_status_t nk_each_sum_bf16_haswell(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_bf16_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -1815,7 +1815,7 @@ NUMKONG_API nk_status_t nk_each_sum_bf16_haswell(nk_bf16_t const *a, nk_bf16_t c
 NUMKONG_API nk_status_t nk_each_scale_bf16_haswell(nk_bf16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                    nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_bf16_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -1824,7 +1824,7 @@ NUMKONG_API nk_status_t nk_each_blend_bf16_haswell(      //
     nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
 
@@ -1876,7 +1876,7 @@ NUMKONG_API nk_status_t nk_each_fma_f32_haswell(             //
     nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, //
     nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_val);
@@ -1903,7 +1903,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64_haswell(             //
     nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, //
     nk_size_t n, nk_f64_t const *alpha, nk_f64_t const *beta, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
     __m256d alpha_f64x4 = _mm256_set1_pd(alpha_val);
@@ -1930,7 +1930,7 @@ NUMKONG_API nk_status_t nk_each_fma_f16_haswell(             //
     nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, //
     nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_val);
@@ -1969,7 +1969,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_haswell(               //
     nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, //
     nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_val);
@@ -2006,7 +2006,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_haswell(               //
 NUMKONG_API nk_status_t nk_each_sum_i8_haswell(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_i8_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -2014,7 +2014,7 @@ NUMKONG_API nk_status_t nk_each_sum_i8_haswell(nk_i8_t const *a, nk_i8_t const *
 NUMKONG_API nk_status_t nk_each_scale_i8_haswell(nk_i8_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                  nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_i8_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -2023,7 +2023,7 @@ NUMKONG_API nk_status_t nk_each_blend_i8_haswell(    //
     nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
 
@@ -2070,7 +2070,7 @@ NUMKONG_API nk_status_t nk_each_blend_i8_haswell(    //
 NUMKONG_API nk_status_t nk_each_sum_u8_haswell(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_add_u8_haswell_(a, b, n, result);
     return nk_success_k;
 }
@@ -2078,7 +2078,7 @@ NUMKONG_API nk_status_t nk_each_sum_u8_haswell(nk_u8_t const *a, nk_u8_t const *
 NUMKONG_API nk_status_t nk_each_scale_u8_haswell(nk_u8_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                  nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_affine_u8_haswell_(a, n, alpha, beta, result);
     return nk_success_k;
 }
@@ -2087,7 +2087,7 @@ NUMKONG_API nk_status_t nk_each_blend_u8_haswell(    //
     nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
 
@@ -2135,7 +2135,7 @@ NUMKONG_API nk_status_t nk_each_fma_i8_haswell(                        //
     nk_i8_t const *a, nk_i8_t const *b, nk_i8_t const *c, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_val);
@@ -2167,7 +2167,7 @@ NUMKONG_API nk_status_t nk_each_fma_u8_haswell(                        //
     nk_u8_t const *a, nk_u8_t const *b, nk_u8_t const *c, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_val = *alpha;
     nk_f32_t beta_val = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_val);
@@ -2198,7 +2198,7 @@ NUMKONG_API nk_status_t nk_each_fma_u8_haswell(                        //
 NUMKONG_API nk_status_t nk_each_sum_i16_haswell(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // The main loop:
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
@@ -2220,7 +2220,7 @@ NUMKONG_API nk_status_t nk_each_sum_i16_haswell(nk_i16_t const *a, nk_i16_t cons
 NUMKONG_API nk_status_t nk_each_scale_i16_haswell(nk_i16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                   nk_f32_t const *beta, nk_i16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_f32 = *alpha;
     nk_f32_t beta_f32 = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_f32);
@@ -2256,7 +2256,7 @@ NUMKONG_API nk_status_t nk_each_fma_i16_haswell(                          //
     nk_i16_t const *a, nk_i16_t const *b, nk_i16_t const *c, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_i16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_f32 = *alpha;
     nk_f32_t beta_f32 = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_f32);
@@ -2295,7 +2295,7 @@ NUMKONG_API nk_status_t nk_each_fma_i16_haswell(                          //
 NUMKONG_API nk_status_t nk_each_sum_u16_haswell(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // The main loop:
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
@@ -2317,7 +2317,7 @@ NUMKONG_API nk_status_t nk_each_sum_u16_haswell(nk_u16_t const *a, nk_u16_t cons
 NUMKONG_API nk_status_t nk_each_scale_u16_haswell(nk_u16_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                   nk_f32_t const *beta, nk_u16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_f32 = *alpha;
     nk_f32_t beta_f32 = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_f32);
@@ -2352,7 +2352,7 @@ NUMKONG_API nk_status_t nk_each_fma_u16_haswell(                          //
     nk_u16_t const *a, nk_u16_t const *b, nk_u16_t const *c, nk_size_t n, //
     nk_f32_t const *alpha, nk_f32_t const *beta, nk_u16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t alpha_f32 = *alpha;
     nk_f32_t beta_f32 = *beta;
     __m256 alpha_f32x8 = _mm256_set1_ps(alpha_f32);
@@ -2390,7 +2390,7 @@ NUMKONG_API nk_status_t nk_each_fma_u16_haswell(                          //
 NUMKONG_API nk_status_t nk_each_sum_i32_haswell(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // The main loop:
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
@@ -2412,7 +2412,7 @@ NUMKONG_API nk_status_t nk_each_sum_i32_haswell(nk_i32_t const *a, nk_i32_t cons
 NUMKONG_API nk_status_t nk_each_scale_i32_haswell(nk_i32_t const *a, nk_size_t n, nk_f64_t const *alpha,
                                                   nk_f64_t const *beta, nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
     __m256d alpha_f64x4 = _mm256_set1_pd(alpha_val);
@@ -2446,7 +2446,7 @@ NUMKONG_API nk_status_t nk_each_fma_i32_haswell(                          //
     nk_i32_t const *a, nk_i32_t const *b, nk_i32_t const *c, nk_size_t n, //
     nk_f64_t const *alpha, nk_f64_t const *beta, nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
     __m256d alpha_f64x4 = _mm256_set1_pd(alpha_val);
@@ -2483,7 +2483,7 @@ NUMKONG_API nk_status_t nk_each_fma_i32_haswell(                          //
 NUMKONG_API nk_status_t nk_each_sum_u32_haswell(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // The main loop:
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
@@ -2505,7 +2505,7 @@ NUMKONG_API nk_status_t nk_each_sum_u32_haswell(nk_u32_t const *a, nk_u32_t cons
 NUMKONG_API nk_status_t nk_each_scale_u32_haswell(nk_u32_t const *a, nk_size_t n, nk_f64_t const *alpha,
                                                   nk_f64_t const *beta, nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
     __m256d alpha_f64x4 = _mm256_set1_pd(alpha_val);
@@ -2538,7 +2538,7 @@ NUMKONG_API nk_status_t nk_each_fma_u32_haswell(                          //
     nk_u32_t const *a, nk_u32_t const *b, nk_u32_t const *c, nk_size_t n, //
     nk_f64_t const *alpha, nk_f64_t const *beta, nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t alpha_val = *alpha;
     nk_f64_t beta_val = *beta;
     __m256d alpha_f64x4 = _mm256_set1_pd(alpha_val);
@@ -2574,7 +2574,7 @@ NUMKONG_API nk_status_t nk_each_fma_u32_haswell(                          //
 NUMKONG_API nk_status_t nk_each_sum_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         __m128i a_e4m3x8 = _mm_loadl_epi64((__m128i const *)(a + i));
@@ -2600,7 +2600,7 @@ NUMKONG_API nk_status_t nk_each_sum_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t c
 NUMKONG_API nk_status_t nk_each_sum_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         __m128i a_e5m2x8 = _mm_loadl_epi64((__m128i const *)(a + i));
@@ -2626,7 +2626,7 @@ NUMKONG_API nk_status_t nk_each_sum_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t c
 NUMKONG_API nk_status_t nk_each_scale_e4m3_haswell(nk_e4m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                    nk_f32_t const *beta, nk_e4m3_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2653,7 +2653,7 @@ NUMKONG_API nk_status_t nk_each_scale_e4m3_haswell(nk_e4m3_t const *a, nk_size_t
 NUMKONG_API nk_status_t nk_each_scale_e5m2_haswell(nk_e5m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
                                                    nk_f32_t const *beta, nk_e5m2_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2681,7 +2681,7 @@ NUMKONG_API nk_status_t nk_each_blend_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t
                                                    nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2711,7 +2711,7 @@ NUMKONG_API nk_status_t nk_each_blend_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t
                                                    nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2741,7 +2741,7 @@ NUMKONG_API nk_status_t nk_each_fma_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t c
                                                  nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta,
                                                  nk_e4m3_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2778,7 +2778,7 @@ NUMKONG_API nk_status_t nk_each_fma_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t c
                                                  nk_size_t n, nk_f32_t const *alpha, nk_f32_t const *beta,
                                                  nk_e5m2_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 alpha_f32x8 = _mm256_set1_ps(*alpha);
     __m256 beta_f32x8 = _mm256_set1_ps(*beta);
     nk_size_t i = 0;
@@ -2814,7 +2814,7 @@ NUMKONG_API nk_status_t nk_each_fma_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t c
 NUMKONG_API nk_status_t nk_each_scale_f32c_haswell(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
                                                    nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const *a_f32 = (nk_f32_t const *)a;
     nk_f32_t *result_f32 = (nk_f32_t *)result;
     __m256 alpha_real_f32x8 = _mm256_set1_ps(alpha->real);
@@ -2841,7 +2841,7 @@ NUMKONG_API nk_status_t nk_each_scale_f32c_haswell(nk_f32c_t const *a, nk_size_t
 NUMKONG_API nk_status_t nk_each_scale_f64c_haswell(nk_f64c_t const *a, nk_size_t n, nk_f64c_t const *alpha,
                                                    nk_f64c_t const *beta, nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const *a_f64 = (nk_f64_t const *)a;
     nk_f64_t *result_f64 = (nk_f64_t *)result;
     __m256d alpha_real_f64x4 = _mm256_set1_pd(alpha->real);
@@ -2868,7 +2868,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32c_haswell(nk_f32c_t const *a, nk_f32c_t
                                                    nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const *a_f32 = (nk_f32_t const *)a;
     nk_f32_t const *b_f32 = (nk_f32_t const *)b;
     nk_f32_t *result_f32 = (nk_f32_t *)result;
@@ -2905,7 +2905,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64c_haswell(nk_f64c_t const *a, nk_f64c_t
                                                    nk_f64c_t const *alpha, nk_f64c_t const *beta, nk_f64c_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const *a_f64 = (nk_f64_t const *)a;
     nk_f64_t const *b_f64 = (nk_f64_t const *)b;
     nk_f64_t *result_f64 = (nk_f64_t *)result;
@@ -2942,7 +2942,7 @@ NUMKONG_API nk_status_t nk_each_fma_f32c_haswell(nk_f32c_t const *a, nk_f32c_t c
                                                  nk_size_t n, nk_f32c_t const *alpha, nk_f32c_t const *beta,
                                                  nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const *a_f32 = (nk_f32_t const *)a;
     nk_f32_t const *b_f32 = (nk_f32_t const *)b;
     nk_f32_t const *c_f32 = (nk_f32_t const *)c;
@@ -2989,7 +2989,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_haswell(nk_f64c_t const *a, nk_f64c_t c
                                                  nk_size_t n, nk_f64c_t const *alpha, nk_f64c_t const *beta,
                                                  nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const *a_f64 = (nk_f64_t const *)a;
     nk_f64_t const *b_f64 = (nk_f64_t const *)b;
     nk_f64_t const *c_f64 = (nk_f64_t const *)c;
@@ -3037,7 +3037,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_haswell(nk_f32_t const *gate, nk_f32_
                                                    nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                    nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *gate_row = (nk_f32_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_f32_t const *up_row = up ? (nk_f32_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -3066,7 +3066,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_haswell(nk_f16_t const *gate, nk_f16_
                                                    nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                    nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f16_t const *gate_row = (nk_f16_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_f16_t const *up_row = up ? (nk_f16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -3098,7 +3098,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_haswell(nk_bf16_t const *gate, nk_bf
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *gate_row = (nk_bf16_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_bf16_t const *up_row = up ? (nk_bf16_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -3132,7 +3132,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_haswell(nk_e4m3_t const *gate, nk_e4
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_e4m3_t const *gate_row = (nk_e4m3_t const *)((unsigned char const *)gate + row * gate_stride);
         nk_e4m3_t const *up_row = up ? (nk_e4m3_t const *)((unsigned char const *)up + row * up_stride) : NUMKONG_NULL;
@@ -3166,7 +3166,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_haswell(nk_f32_t const *x, nk_f32_t 
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
         nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
@@ -3196,7 +3196,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_haswell(nk_f16_t const *x, nk_f32_t 
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f16_t const *x_row = (nk_f16_t const *)((unsigned char const *)x + r * x_stride);
         nk_f16_t *y_row = (nk_f16_t *)((unsigned char *)y + r * y_stride);
@@ -3244,7 +3244,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_haswell(nk_bf16_t const *x, nk_f32_
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_bf16_t const *x_row = (nk_bf16_t const *)((unsigned char const *)x + r * x_stride);
         nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
@@ -3292,7 +3292,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_haswell(nk_e4m3_t const *x, nk_f32_
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_e4m3_t const *x_row = (nk_e4m3_t const *)((unsigned char const *)x + r * x_stride);
         nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
@@ -3362,7 +3362,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_haswell(nk_f32_t const *x, nk_f32_t
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
         nk_bf16_t *y_row = (nk_bf16_t *)((unsigned char *)y + r * y_stride);
@@ -3401,7 +3401,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_haswell(nk_f32_t const *x, nk_f32_t
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f32_t const *x_row = (nk_f32_t const *)((unsigned char const *)x + r * x_stride);
         nk_e4m3_t *y_row = (nk_e4m3_t *)((unsigned char *)y + r * y_stride);
@@ -3440,7 +3440,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_f32_haswell(nk_f64_t const *x, nk_f32_t 
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t r = 0; r != rows; ++r) {
         nk_f64_t const *x_row = (nk_f64_t const *)((unsigned char const *)x + r * x_stride);
         nk_f32_t *y_row = (nk_f32_t *)((unsigned char *)y + r * y_stride);
@@ -3469,7 +3469,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f32_haswell(
     nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 const gate_scale_f32x8 = _mm256_set1_ps(gate_scale), output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *gate_row = (nk_f32_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -3499,7 +3499,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_f16_haswell(
     nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 const gate_scale_f32x8 = _mm256_set1_ps(gate_scale), output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f16_t const *gate_row = (nk_f16_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -3529,7 +3529,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_gradients_bf16_haswell(
     nk_size_t y_gradient_stride, nk_size_t gate_gradient_stride, nk_size_t up_gradient_stride, nk_f32_t gate_scale,
     nk_f32_t output_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 const gate_scale_f32x8 = _mm256_set1_ps(gate_scale), output_scale_f32x8 = _mm256_set1_ps(output_scale);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *gate_row = (nk_bf16_t const *)((nk_byte_t const *)gate + row * gate_stride);
@@ -3560,7 +3560,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f32_haswell(nk_f32_t const *x,
                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                               nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t column = 0; gamma_gradient && column < columns; column += 8)
         nk_each_store_f32x8_haswell_(gamma_gradient + column, _mm256_setzero_ps(), columns - column);
     nk_size_t const vectors = rows * groups;
@@ -3592,7 +3592,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_f16_haswell(nk_f16_t const *x,
                                                               nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                               nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t column = 0; gamma_gradient && column < columns; column += 8)
         nk_each_store_f32x8_haswell_(gamma_gradient + column, _mm256_setzero_ps(), columns - column);
     nk_size_t const vectors = rows * groups;
@@ -3624,7 +3624,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_gradients_bf16_haswell(nk_bf16_t const *
                                                                nk_size_t y_gradient_stride, nk_size_t x_gradient_stride,
                                                                nk_f32_t epsilon, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t column = 0; gamma_gradient && column < columns; column += 8)
         nk_each_store_f32x8_haswell_(gamma_gradient + column, _mm256_setzero_ps(), columns - column);
     nk_size_t const vectors = rows * groups;
@@ -3655,7 +3655,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_haswell(nk_f32_t const *logits,
                                                          nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                          nk_f32_t gradient_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 const log2e_f32x8 = _mm256_set1_ps(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f32_t const *logits_row = (nk_f32_t const *)((nk_byte_t const *)logits + row * logits_stride);
@@ -3777,7 +3777,7 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_haswell(nk_bf16_t const *logit
                                                           nk_size_t logits_stride, nk_size_t logits_gradient_stride,
                                                           nk_f32_t gradient_scale, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 const log2e_f32x8 = _mm256_set1_ps(NUMKONG_F32_LOG2E_);
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_bf16_t const *logits_row = (nk_bf16_t const *)((nk_byte_t const *)logits + row * logits_stride);

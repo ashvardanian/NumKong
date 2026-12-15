@@ -145,7 +145,7 @@ NUMKONG_API nk_status_t nk_dots_pack_size_u1_smebi32(nk_size_t columns, nk_size_
 NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
     *columns = header->rows;
@@ -157,7 +157,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t co
                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                 nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const svl_bytes = nk_svl_bytes_smebi32_();
     nk_size_t const tile_dim = nk_tile_dim_smebi32_();        // 16 rows per tile
     nk_size_t const depth_tile_size = nk_tile_dim_smebi32_(); // 16 u32 per depth tile
@@ -385,7 +385,7 @@ NUMKONG_API nk_status_t nk_dots_packed_u1_smebi32( //
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (((nk_dots_smebi32_packed_header_t const *)b_packed)->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
     nk_start_sme_streaming_();
     nk_dots_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
@@ -667,7 +667,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_u1_smebi32( //
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_(stride % sizeof(*vectors) == 0 && stride >= nk_size_divide_round_up_(depth_bits, 8) * sizeof(*vectors));
     nk_start_sme_streaming_();
     nk_dots_symmetric_u1_smebi32_streaming_(vectors, vector_count, depth_bits, stride, result, result_stride,

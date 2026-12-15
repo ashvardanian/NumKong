@@ -983,7 +983,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_bf16_haswell(void const *key_v
                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                              key_offsets, key_lengths);
@@ -996,7 +996,7 @@ NUMKONG_API nk_status_t nk_attention_pack_bf16_haswell(nk_size_t key_value_head_
                                                        nk_size_t value_stride, void *key_value_packed,
                                                        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
                                                                       key_lengths, segment_count);
     if (validation != nk_success_k) return validation;
@@ -1018,7 +1018,7 @@ NUMKONG_API nk_status_t nk_attention_append_bf16_haswell(nk_size_t key_value_hea
                                                          void *key_value_packed, nk_size_t tasks_begin,
                                                          nk_size_t tasks_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_append_validate_serial_(
         key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_haswell_k);
     if (validation != nk_success_k) return validation;
@@ -1050,7 +1050,7 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_haswell(
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
     nk_diagonal_band_t const band = {keys_before, keys_after};
@@ -1079,7 +1079,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_e4m3_haswell(void const *key_v
                                                                nk_size_t *segments, nk_u32_t const **key_offsets,
                                                                nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                              key_offsets, key_lengths);
@@ -1092,7 +1092,7 @@ NUMKONG_API nk_status_t nk_attention_pack_e4m3_haswell(nk_size_t key_value_head_
                                                        nk_size_t value_stride, void *key_value_packed,
                                                        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
                                                                       key_lengths, segment_count);
     if (validation != nk_success_k) return validation;
@@ -1114,7 +1114,7 @@ NUMKONG_API nk_status_t nk_attention_append_e4m3_haswell(nk_size_t key_value_hea
                                                          void *key_value_packed, nk_size_t tasks_begin,
                                                          nk_size_t tasks_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_append_validate_serial_(
         key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_haswell_k);
     if (validation != nk_success_k) return validation;
@@ -1146,7 +1146,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_haswell(
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
     nk_diagonal_band_t const band = {keys_before, keys_after};
@@ -1178,7 +1178,7 @@ NUMKONG_API nk_status_t nk_attention_packed_shape_i8_haswell(void const *key_val
                                                              nk_size_t *segments, nk_u32_t const **key_offsets,
                                                              nk_u32_t const **key_lengths, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     return nk_attention_packed_shape_serial_(key_value_packed, key_value_packed, key_value_head_count, depth, segments,
                                              key_offsets, key_lengths);
@@ -1191,7 +1191,7 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_haswell(nk_size_t key_value_head_co
                                                      void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_pack_validate_serial_(key_value_head_count, depth, key_offsets,
                                                                       key_lengths, segment_count);
     if (validation != nk_success_k) return validation;
@@ -1268,7 +1268,7 @@ NUMKONG_API nk_status_t nk_attention_append_i8_haswell(nk_size_t key_value_head_
                                                        nk_size_t value_stride, void *key_value_packed,
                                                        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const validation = nk_attention_append_validate_serial_(
         key_value_packed, key_value_head_count, depth, segment_count, tasks_begin, tasks_end, nk_cap_haswell_k);
     if (validation != nk_success_k) return validation;
@@ -1300,7 +1300,7 @@ NUMKONG_API nk_status_t nk_attention_packed_i8_haswell(
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_attention_packed_by_serial_(key_value_packed, nk_cap_haswell_k)) return nk_pack_mismatch_k;
     nk_assert_(query_token_count == nk_attention_query_end_serial_(key_value_packed, query_offsets));
     nk_diagonal_band_t const band = {keys_before, keys_after};
@@ -1320,7 +1320,7 @@ NUMKONG_API nk_status_t nk_attention_rope_f32_haswell(nk_f32_t const *x, nk_f32_
                                                       nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,
                                                       nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_(depth % 2 == 0);
     nk_size_t const half_depth = depth / 2;
     for (nk_size_t r = 0; r != rows; ++r) {
@@ -1357,7 +1357,7 @@ NUMKONG_API nk_status_t nk_attention_rope_bf16_haswell(nk_bf16_t const *x, nk_f3
                                                        nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_(depth % 2 == 0);
     nk_size_t const half_depth = depth / 2;
     for (nk_size_t r = 0; r != rows; ++r) {
@@ -1401,7 +1401,7 @@ NUMKONG_API nk_status_t nk_attention_rope_e4m3_haswell(nk_e4m3_t const *x, nk_f3
                                                        nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_(depth % 2 == 0);
     nk_size_t const half_depth = depth / 2;
     for (nk_size_t r = 0; r != rows; ++r) {

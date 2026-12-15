@@ -123,7 +123,7 @@ NUMKONG_API nk_status_t nk_bilinear_f32_smef64( //
     nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_bilinear_f32_smef64_streaming_(a, b, c, dimensions, result);
     nk_stop_sme_streaming_();
@@ -181,7 +181,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f32_smef64( //
     nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t dimensions, nk_f64_t *result,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_f64_t quadratic = nk_mahalanobis_f32_smef64_streaming_(a, b, c, dimensions);
     nk_stop_sme_streaming_();
@@ -261,7 +261,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64_smef64( //
     nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_bilinear_f64_smef64_streaming_(a, b, c, dimensions, result);
     nk_stop_sme_streaming_();
@@ -381,7 +381,7 @@ NUMKONG_API nk_status_t nk_mahalanobis_f64_smef64( //
     nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t dimensions, nk_f64_t *result,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_f64_t quadratic = nk_mahalanobis_f64_smef64_streaming_(a, b, c, dimensions);
     nk_stop_sme_streaming_();
@@ -471,7 +471,7 @@ NUMKONG_API nk_status_t nk_bilinear_f32c_smef64( //
     nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs, nk_f32c_t const *c_pairs, nk_size_t dimensions,
     nk_f64c_t *results, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_bilinear_f32c_smef64_streaming_(a_pairs, b_pairs, c_pairs, dimensions, results);
     nk_stop_sme_streaming_();
@@ -547,7 +547,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_smef64( //
     nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_f64c_t const *c_pairs, nk_size_t dimensions,
     nk_f64c_t *results, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_start_sme_streaming_();
     nk_bilinear_f64c_smef64_streaming_(a_pairs, b_pairs, c_pairs, dimensions, results);
     nk_stop_sme_streaming_();

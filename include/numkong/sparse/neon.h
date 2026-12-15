@@ -87,7 +87,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u16_neon( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // Galloping through the longer array beats any block walk
     if (a_length / 64 >= b_length || b_length / 64 >= a_length) {
@@ -168,7 +168,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_neon( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // Galloping through the longer array beats any block walk
     if (a_length / 64 >= b_length || b_length / 64 >= a_length) {
@@ -243,7 +243,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_neon( //
     nk_size_t a_length, nk_size_t b_length,           //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // Two lanes per step lose to the serial merge once every match must be stored
     if (result) {
@@ -313,7 +313,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_neon(nk_u32_t const *a, nk_u32_t co
                                                   nk_f32_t const *b_weights, nk_size_t a_length, nk_size_t b_length,
                                                   nk_f64_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0, j = 0;
     float64x2_t sum_low_f64x2 = vdupq_n_f64(0), sum_high_f64x2 = vdupq_n_f64(0);
     while (i + 4 <= a_length && j + 4 <= b_length) {
@@ -349,7 +349,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u16bf16_neon(nk_u16_t const *a, nk_u16_t c
                                                    nk_bf16_t const *b_weights, nk_size_t a_length, nk_size_t b_length,
                                                    nk_f32_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0, j = 0;
     float32x4_t sum_low_f32x4 = vdupq_n_f32(0), sum_high_f32x4 = vdupq_n_f32(0);
     while (i + 8 <= a_length && j + 8 <= b_length) {

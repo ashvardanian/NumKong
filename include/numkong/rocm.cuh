@@ -141,6 +141,19 @@ NUMKONG_INLINE int nk_memory_accessible_rocm_(void const *pointer, nk_size_t byt
                       nk_address_accessible_rocm_((unsigned char const *)pointer + bytes - 1));
 }
 
+/** Whether the host reads and writes @p address in place while kernels run: registered host memory,
+ *  or managed memory on a device with concurrent managed access. */
+NUMKONG_INLINE int nk_address_hosted_rocm_(void const *address) {
+    hipPointerAttribute_t attributes;
+    int concurrent = 0;
+    if (hipPointerGetAttributes(&attributes, address) != hipSuccess) return 0;
+    if (attributes.type == hipMemoryTypeHost && !attributes.isManaged) return 1;
+    return (attributes.isManaged || attributes.type == hipMemoryTypeManaged) &&
+           hipDeviceGetAttribute(&concurrent, hipDeviceAttributeConcurrentManagedAccess, attributes.device) ==
+               hipSuccess &&
+           concurrent;
+}
+
 /** Reads @p attribute of the stream's device into @p value. */
 NUMKONG_INLINE nk_status_t nk_device_attribute_rocm_(hipDeviceAttribute_t attribute, int *value, nk_stream_t stream) {
     int device = 0;
@@ -160,6 +173,18 @@ NUMKONG_INLINE nk_status_t nk_read_rocm_(void *host, void const *device, nk_size
     if (entered != nk_success_k) return entered;
     hipError_t status = hipMemcpyAsync(host, device, bytes, hipMemcpyDeviceToHost, (hipStream_t)stream);
     if (status == hipSuccess) status = hipStreamSynchronize((hipStream_t)stream);
+    nk_device_leave_rocm_(caller);
+    return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
+}
+
+/** Stores the pack header of @p bytes at @p host into @p device: in place where the host
+ *  reaches it, so the host reads it at once without waiting, and else queued on @p stream. */
+NUMKONG_INLINE nk_status_t nk_write_rocm_(void *device, void const *host, nk_size_t bytes, nk_stream_t stream) {
+    if (nk_address_hosted_rocm_(device)) return nk_copy_bytes_(device, host, bytes), nk_success_k;
+    int caller = 0;
+    nk_status_t const entered = nk_device_enter_rocm_(stream, &caller);
+    if (entered != nk_success_k) return entered;
+    hipError_t const status = hipMemcpyAsync(device, host, bytes, hipMemcpyHostToDevice, (hipStream_t)stream);
     nk_device_leave_rocm_(caller);
     return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }

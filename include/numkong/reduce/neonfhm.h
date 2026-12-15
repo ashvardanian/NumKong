@@ -287,7 +287,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_neonfhm(           //
     nk_e4m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_chunked_e4m3_neonfhm_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
@@ -296,7 +296,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e5m2_neonfhm(           //
     nk_e5m2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_chunked_e5m2_neonfhm_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }

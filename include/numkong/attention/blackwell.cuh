@@ -3150,9 +3150,9 @@ NUMKONG_DEVICE void nk_attention_append_payload_i8_blackwell_(nk_cross_operand_t
         nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};                                      \
         nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};                                  \
         return nk_attention_append_launch_cuda_(                                                                   \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,            \
-            key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed, \
-            tasks_begin, tasks_end, stream);                                                                       \
+            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, nk_cap_##isa_suffix##_k, \
+            &key, &value, key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride,     \
+            key_value_packed, tasks_begin, tasks_end, stream);                                                     \
     }
 
 /** Zeroes the probabilities of the 4 columns from @p first_column that @p visible hides. */
@@ -3566,6 +3566,9 @@ NUMKONG_DEVICE void nk_attention_mask_weights_blackwell_(nk_f32_t probabilities[
             head_count * depth * sizeof(nk_##input_value_type##_t), 0, key_value_packed, output, output_stride,        \
             log_sum_exp, stream);                                                                                      \
         if (reached != nk_success_k) return reached;                                                                   \
+        if (nk_address_hosted_cuda_(key_value_packed) &&                                                               \
+            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
+            return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type_name##_blackwell_(                                                     \
             masked ? (void const *)nk_attention_packed_##input_type_name##_narrow_masked_##isa_suffix##_kernel_        \
@@ -3689,10 +3692,9 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_blackwell_kernel_(unsigned char *packed, nk_size_t key_value_head_count,
                                                   nk_size_t depth, nk_u32_t const *key_offsets,
                                                   nk_u32_t const *key_lengths, nk_size_t segment_count,
-                                                  nk_size_t row_bytes, nk_size_t directory_bytes,
-                                                  nk_capability_t capability) {
+                                                  nk_size_t row_bytes, nk_size_t directory_bytes) {
     nk_attention_pack_directory_cuda_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                      row_bytes, directory_bytes, capability);
+                                      row_bytes, directory_bytes);
 }
 
 #pragma region BF16

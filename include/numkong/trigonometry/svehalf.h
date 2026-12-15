@@ -182,7 +182,7 @@ NUMKONG_INLINE svfloat16_t nk_atan_f16x_svehalf_(svfloat16_t values_f16x) {
 #if NUMKONG_FAMILY_TRIGONOMETRY
 NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
     for (nk_size_t i = 0; i < n; i += svcnth()) {
@@ -195,7 +195,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
     for (nk_size_t i = 0; i < n; i += svcnth()) {
@@ -208,7 +208,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n
 
 NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
     nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
     for (nk_size_t i = 0; i < n; i += svcnth()) {

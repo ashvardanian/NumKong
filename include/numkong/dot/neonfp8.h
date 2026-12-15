@@ -142,7 +142,7 @@ NUMKONG_INLINE void nk_partial_load_e3m2x16_to_e5m2x16_neonfp8_(void const *sour
 NUMKONG_API nk_status_t nk_dot_e4m3_neonfp8(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     mfloat8x16_t a_mf8x16, b_mf8x16;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
 nk_dot_e4m3_neonfp8_cycle:
@@ -168,7 +168,7 @@ nk_dot_e4m3_neonfp8_cycle:
 NUMKONG_API nk_status_t nk_dot_e5m2_neonfp8(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     mfloat8x16_t a_mf8x16, b_mf8x16;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
 nk_dot_e5m2_neonfp8_cycle:
@@ -194,7 +194,7 @@ nk_dot_e5m2_neonfp8_cycle:
 NUMKONG_API nk_status_t nk_dot_e2m3_neonfp8(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     mfloat8x16_t a_mf8x16, b_mf8x16;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
 nk_dot_e2m3_neonfp8_cycle:
@@ -220,7 +220,7 @@ nk_dot_e2m3_neonfp8_cycle:
 NUMKONG_API nk_status_t nk_dot_e3m2_neonfp8(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     mfloat8x16_t a_mf8x16, b_mf8x16;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
 nk_dot_e3m2_neonfp8_cycle:

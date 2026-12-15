@@ -148,7 +148,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_v128(nk_bf16_t const *b, nk
                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                           nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_v128_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
                                                                  columns_begin);

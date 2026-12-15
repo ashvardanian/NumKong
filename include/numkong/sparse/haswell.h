@@ -124,7 +124,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u16_haswell(nk_u16_t const *a, nk_u1
                                                         nk_size_t b_length, nk_u16_t *result, nk_size_t *count,
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Galloping through the longer array beats any block walk
     if (a_length / 64 >= b_length || b_length / 64 >= a_length) {
         nk_sparse_intersect_u16_serial_(a, b, a_length, b_length, result, count);
@@ -160,7 +160,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_haswell(nk_u32_t const *a, nk_u3
                                                         nk_size_t b_length, nk_u32_t *result, nk_size_t *count,
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Galloping through the longer array beats any block walk
     if (a_length / 64 >= b_length || b_length / 64 >= a_length) {
         nk_sparse_intersect_u32_serial_(a, b, a_length, b_length, result, count);
@@ -196,7 +196,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_haswell(nk_u64_t const *a, nk_u6
                                                         nk_size_t b_length, nk_u64_t *result, nk_size_t *count,
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Galloping through the longer array beats any block walk
     if (a_length / 64 >= b_length || b_length / 64 >= a_length) {
         nk_sparse_intersect_u64_serial_(a, b, a_length, b_length, result, count);
@@ -235,7 +235,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_haswell(nk_u32_t const *a, nk_u32_t
                                                      nk_f32_t const *b_weights, nk_size_t a_length, nk_size_t b_length,
                                                      nk_f64_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if ((a_length << 6) < b_length) {
         *product = nk_sparse_dot_gallop_a_u32f32_haswell_(a, b, a_weights, b_weights, a_length, b_length);
         return nk_success_k;

@@ -1662,7 +1662,7 @@ NUMKONG_INLINE void nk_shapes_pack_f32_skylake_(nk_f32_t const *points, nk_size_
 NUMKONG_API nk_status_t nk_shapes_pack_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_shapes_moments_f16_skylake_(points, count, centroid, covariance);
@@ -1675,7 +1675,7 @@ NUMKONG_API nk_status_t nk_shapes_pack_f16_skylake(nk_f16_t const *points, nk_si
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_skylake(nk_f16_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_shapes_pack_fits_f16_serial_(count)) return nk_unexpected_dimensions_k;
     nk_f32_t centroid[3], covariance[6];
     nk_f32_t const radius = nk_shapes_moments_f16_skylake_(points, count, centroid, covariance);
@@ -1687,7 +1687,7 @@ NUMKONG_API nk_status_t nk_shapes_pack_normalized_f16_skylake(nk_f16_t const *po
 NUMKONG_API nk_status_t nk_shapes_pack_f32_skylake(nk_f32_t const *points, nk_size_t count, void *packed,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t centroid[3], covariance[6];
     nk_shapes_moments_f32_skylake_(points, count, centroid, covariance);
     nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, 1, packed);
@@ -1699,7 +1699,7 @@ NUMKONG_API nk_status_t nk_shapes_pack_f32_skylake(nk_f32_t const *points, nk_si
 NUMKONG_API nk_status_t nk_shapes_pack_normalized_f32_skylake(nk_f32_t const *points, nk_size_t count, void *packed,
                                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t centroid[3], covariance[6];
     nk_f64_t const radius = nk_shapes_moments_f32_skylake_(points, count, centroid, covariance);
     nk_shapes_pack_f32_skylake_(points, count, centroid, covariance, nk_shapes_normalized_scale_f64_serial_(radius),
@@ -1788,7 +1788,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f64_skylake(void const *const *a_pack
                                                        nk_f64_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f64_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                          column_points, workspace, workspace_bytes);
@@ -1815,7 +1815,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f64_skylake(void const *const *a_pa
                                                          nk_f32_t *rotations, nk_f64_t const *limit,
                                                          nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
@@ -1839,7 +1839,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f32_skylake(void const *const *a_pack
                                                        nk_f64_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f32_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                          column_points, workspace, workspace_bytes);
@@ -1870,7 +1870,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f32_skylake(void const *const *a_pa
                                                          nk_f32_t *rotations, nk_f64_t const *limit,
                                                          nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t const pair_limit = *limit;
     nk_f64_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
@@ -1894,7 +1894,7 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_skylake(void const *const *a_pack
                                                        nk_f32_t const *limit, void *workspace,
                                                        nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_status_t const accepted = nk_chamfers_workspace_check_f16_serial_(a_packed, rows, b_packed, columns, row_points,
                                                                          column_points, workspace, workspace_bytes);
@@ -1925,7 +1925,7 @@ NUMKONG_API nk_status_t nk_hausdorffs_packed_f16_skylake(void const *const *a_pa
                                                          nk_f32_t *rotations, nk_f32_t const *limit,
                                                          nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t const pair_limit = *limit;
     nk_f32_t hausdorffs[8];
     for (nk_size_t row = 0; row != rows; ++row) {
@@ -1949,7 +1949,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f64_skylake(void const *
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
@@ -1979,7 +1979,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f64_skylake(void const *con
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
@@ -2027,7 +2027,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f32_skylake(void const *
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
@@ -2057,7 +2057,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f32_skylake(void const *con
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f64_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f64_serial_(
@@ -2105,7 +2105,7 @@ NUMKONG_API nk_status_t nk_wassersteinprocrustes_packed_f16_skylake(void const *
                                                                     nk_f32_t *rotations, void *workspace,
                                                                     nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f16_serial_(
@@ -2135,7 +2135,7 @@ NUMKONG_API nk_status_t nk_gromovwassersteins_packed_f16_skylake(void const *con
                                                                  nk_f32_t *rotations, void *workspace,
                                                                  nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_shapes_workspace_f16_serial_t views;
     nk_status_t const status = nk_shapes_transport_views_f16_serial_(
@@ -2332,7 +2332,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f64_skylake(void const *const *a_packed,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
     if (!nk_rmsds_same_points_f64_serial_(a_packed, rows, points) ||
@@ -2351,7 +2351,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f32_skylake(void const *const *a_packed,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f64_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed[0])->points;
     if (!nk_rmsds_same_points_f32_serial_(a_packed, rows, points) ||
@@ -2370,7 +2370,7 @@ NUMKONG_API nk_status_t nk_rmsds_packed_f16_skylake(void const *const *a_packed,
                                                     nk_size_t row_points, nk_size_t column_points, nk_f32_t *results,
                                                     nk_size_t results_stride, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!rows || !columns) return nk_success_k;
     nk_size_t const points = ((nk_shapes_packed_header_f32_t const *)a_packed[0])->points;
     if (!nk_rmsds_same_points_f16_serial_(a_packed, rows, points) ||

@@ -54,7 +54,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_f16_svehalf(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_f32x = svdup_f32(0);
     do {
@@ -81,7 +81,7 @@ NUMKONG_API nk_status_t nk_dot_f16_svehalf(nk_f16_t const *a_scalars, nk_f16_t c
 NUMKONG_API nk_status_t nk_dot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f32c_t *results, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_real_f32x = svdup_f32(0);
     svfloat32_t ab_imag_f32x = svdup_f32(0);
@@ -125,7 +125,7 @@ NUMKONG_API nk_status_t nk_dot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t 
 NUMKONG_API nk_status_t nk_vdot_f16c_svehalf(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                              nk_f32c_t *results, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t idx_scalars = 0;
     svfloat32_t ab_real_f32x = svdup_f32(0);
     svfloat32_t ab_imag_f32x = svdup_f32(0);

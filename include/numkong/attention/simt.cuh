@@ -1236,8 +1236,8 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
  *      the fallback kernel, then the public attention entry point over them, picking the masked
  *      pair unless the band reaches every key, and passing them to the capability's launch.
  *
- *  The pack must come from the same capability's pack kernel, which the entry point trusts: the
- *  host can't read its device header without waiting on the stream.
+ *  The entry point refuses a pack of another capability where the host reads its header in place,
+ *  and trusts a pack only the device reaches, as reading that header would wait on the stream.
  *
  *  @param[in] input_type The dtype, like @c bf16.
  *  @param[in] isa_suffix The capability, like @c ampere, whose tile
@@ -1292,6 +1292,9 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             head_count * depth * sizeof(nk_##input_type##_t), 0, key_value_packed, output, output_stride, log_sum_exp, \
             stream);                                                                                                   \
         if (reached != nk_success_k) return reached;                                                                   \
+        if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                         \
+            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                                \
+            return nk_pack_mismatch_k;                                                                                 \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type##_##isa_suffix##_(                                                     \
             masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_             \
@@ -1308,7 +1311,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
  *  @brief Generates the narrow and wide kernels of one block-scaled dtype, unmasked and masked by
  *      the band, and the fallback kernel, then the public attention entry point over them, taking
  *      the queries with their scales, through the tier's @p launch.
- *  @sa nk_define_attention_packed_simt_ for the kernels and the pack the entry point trusts.
+ *  @sa nk_define_attention_packed_simt_ for the kernels and the packs the entry point checks.
  */
 #define nk_define_attention_packed_scaled_simt_(input_type, isa_suffix, vendor, launch)                               \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
@@ -1358,6 +1361,9 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             nk_cross_scale_blocks_serial_(nk_##input_type##_k, head_count * depth), key_value_packed, output,         \
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
+        if (nk_address_hosted_##vendor##_(key_value_packed) &&                                                        \
+            !nk_attention_packed_by_serial_(key_value_packed, nk_cap_##isa_suffix##_k))                               \
+            return nk_pack_mismatch_k;                                                                                \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                         \
         return launch(masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_  \
                              : (void const *)nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_,        \

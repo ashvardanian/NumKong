@@ -130,7 +130,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     int32x4_t sum_i32x4 = vdupq_n_s32(0);
     nk_size_t idx_scalars = 0;
     for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
@@ -147,7 +147,7 @@ NUMKONG_API nk_status_t nk_dot_i8_neonsdot(nk_i8_t const *a_scalars, nk_i8_t con
 NUMKONG_API nk_status_t nk_dot_u8_neonsdot(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     uint32x4_t sum_u32x4 = vdupq_n_u32(0);
     nk_size_t idx_scalars = 0;
     for (; idx_scalars + 16 <= count_scalars; idx_scalars += 16) {
@@ -222,7 +222,7 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_neonsdot(                             
 NUMKONG_API nk_status_t nk_dot_i4_neonsdot(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // i4 values are packed as nibbles: two 4-bit signed values per byte.
     //
     // ARM NEON SDOT handles signed × signed directly, so we use direct sign-extension:
@@ -273,7 +273,7 @@ nk_dot_i4_neonsdot_cycle:
 NUMKONG_API nk_status_t nk_dot_u4_neonsdot(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // u4 values are packed as nibbles: two 4-bit unsigned values per byte.
     // Values are ∈ [0,15], so UDOT can be used directly.
     //
@@ -401,7 +401,7 @@ NUMKONG_INLINE void nk_dot_u4x32_finalize_neonsdot(                             
 NUMKONG_API nk_status_t nk_dot_e2m3_neonsdot(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e2m3 using SDOT (signed × signed i8 → i32).
     // Every e2m3 value × 16 is an exact integer in [-120, +120], fits signed i8.
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -455,7 +455,7 @@ nk_dot_e2m3_neonsdot_cycle:
 NUMKONG_API nk_status_t nk_dot_e3m2_neonsdot(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e3m2 using i16 LUT via vqtbl2q_u8 (low bytes) + comparison (high byte) + SMLAL.
     // Every e3m2 value × 16 is an exact integer, but magnitudes reach 448, requiring i16.
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -572,7 +572,7 @@ NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonsdot(                           
 NUMKONG_API nk_status_t nk_dot_e2m1_neonsdot(nk_e2m1x2_t const *a_pairs, nk_e2m1x2_t const *b_pairs,
                                              nk_size_t count_dimensions, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Twice every E2M1 value is an exact i8 in [-12, +12], so one signed LUT feeds SDOT directly.
     static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     int8x16_t lut_i8x16 = vld1q_s8(lut_data);
@@ -788,7 +788,7 @@ NUMKONG_INLINE void nk_dot_ue8m0_i8x128_update_neonsdot(nk_dot_ue8m0_state_neon_
 NUMKONG_API nk_status_t nk_dot_mxfp4_neonsdot(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                               nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_ue8m0_state_neon_t state;
     nk_dot_ue8m0_i8x128_operand_neon_t a_operand, b_operand;
@@ -812,7 +812,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_neonsdot(nk_mxfp4_cref_t const *a, nk_mxfp4
 NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_ue8m0_state_neon_t state;
     nk_dot_ue8m0_i8x128_operand_neon_t a_operand, b_operand;
@@ -840,7 +840,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_neonsdot(nk_mxfp6e2m3_cref_t const *a, 
 NUMKONG_API nk_status_t nk_dot_nvfp4_neonsdot(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                               nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_dot_nvfp4x128_state_neon_t state;
     nk_dot_nvfp4x128_operand_neon_t a_operand, b_operand;
@@ -869,7 +869,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_neonsdot(           //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
     nk_dot_nvfp4x128_state_neon_t sum_state, sumsq_state;

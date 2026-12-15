@@ -103,7 +103,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_i32_powervsx(nk_i32_t const *a, nk_siz
                                                        nk_size_t columns, nk_u64_t *results, nk_size_t results_stride,
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_u64_t *output = (nk_u64_t *)((char *)results + row * results_stride);
         nk_vi32x4_t const a_x_i32x4 = vec_splats(a[row * 3]);
@@ -138,7 +138,7 @@ NUMKONG_API nk_status_t nk_sqeuclideans3d_f64_powervsx(nk_f64_t const *a, nk_siz
                                                        nk_size_t columns, nk_f64_t *results, nk_size_t results_stride,
                                                        nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_f64_t *output = (nk_f64_t *)((char *)results + row * results_stride);
         nk_vf64x2_t const a_x_f64x2 = vec_splats(a[row * 3]);

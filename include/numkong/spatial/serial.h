@@ -37,7 +37,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_sqeuclidean_##input_type##_serial(nk_##input_type##_t const *a,                       \
                                                                  nk_##input_type##_t const *b, nk_size_t n,          \
                                                                  nk_##output_type##_t *result, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                                          \
+        if (stream) return nk_device_memory_mismatch_k;                                                              \
         nk_sqeuclidean_##input_type##_serial_(a, b, n, result);                                                      \
         return nk_success_k;                                                                                         \
     }
@@ -47,7 +47,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_euclidean_##input_type##_serial(nk_##input_type##_t const *a,                       \
                                                                nk_##input_type##_t const *b, nk_size_t n,          \
                                                                nk_##output_type##_t *result, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                                        \
+        if (stream) return nk_device_memory_mismatch_k;                                                            \
         nk_##l2sq_output_type##_t distance_sq;                                                                     \
         nk_sqeuclidean_##input_type##_serial_(a, b, n, &distance_sq);                                              \
         *result = compute_sqrt((nk_##output_type##_t)distance_sq);                                                 \
@@ -59,7 +59,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_angular_##input_type##_serial(nk_##input_type##_t const *a,                       \
                                                              nk_##input_type##_t const *b, nk_size_t n,          \
                                                              nk_##output_type##_t *result, nk_stream_t stream) { \
-        nk_assert_(stream == NUMKONG_NULL);                                                                      \
+        if (stream) return nk_device_memory_mismatch_k;                                                          \
         nk_##accumulator_type##_t dot_product = 0, a_norm_sq = 0, b_norm_sq = 0, a_value, b_value;               \
         for (nk_size_t i = 0; i != n; ++i) {                                                                     \
             load_and_convert(a + i, &a_value);                                                                   \
@@ -337,7 +337,7 @@ NUMKONG_INLINE void nk_sqeuclidean_u4_serial_(nk_u4x2_t const *a, nk_u4x2_t cons
 NUMKONG_API nk_status_t nk_angular_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t dot_product = 0, a_norm_sq = 0, b_norm_sq = 0;
     nk_f64_t dot_compensation = 0, a_compensation = 0, b_compensation = 0;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -363,7 +363,7 @@ nk_define_sqeuclidean_serial_(f64, f64)                                    // nk
 NUMKONG_API nk_status_t nk_euclidean_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_sqeuclidean_f64_serial_(a, b, n, &distance_sq);
     *result = nk_euclidean_rescan_f64_serial_(a, b, n, nk_sqrt_f64_serial_(distance_sq));
@@ -388,7 +388,7 @@ nk_define_sqeuclidean_serial_(bf16, f32)                                 // nk_s
 NUMKONG_API nk_status_t nk_angular_bf16_serial(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t dot_product = 0, a_norm_sq = 0, b_norm_sq = 0, a_value, b_value;
     for (nk_size_t i = 0; i != n; ++i) {
         nk_bf16_to_f32_serial_(a + i, &a_value), nk_bf16_to_f32_serial_(b + i, &b_value);
@@ -405,7 +405,7 @@ NUMKONG_API nk_status_t nk_angular_bf16_serial(nk_bf16_t const *a, nk_bf16_t con
 NUMKONG_API nk_status_t nk_euclidean_bf16_serial(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_sqeuclidean_bf16_serial_(a, b, n, &distance_sq);
     *result = nk_euclidean_rescan_bf16_serial_(a, b, n, nk_sqrt_f32_serial_(distance_sq));
@@ -451,7 +451,7 @@ nk_define_euclidean_(u8, u32, u32, f32, nk_assign_from_to_, nk_sqrt_f32_serial_)
 NUMKONG_API nk_status_t nk_sqeuclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_sqeuclidean_i4_serial_(a, b, n, result);
     return nk_success_k;
 }
@@ -459,7 +459,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t c
 NUMKONG_API nk_status_t nk_euclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_u32_t distance_sq;
     nk_sqeuclidean_i4_serial_(a, b, n, &distance_sq);
     *result = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
@@ -469,7 +469,7 @@ NUMKONG_API nk_status_t nk_euclidean_i4_serial(nk_i4x2_t const *a, nk_i4x2_t con
 NUMKONG_API nk_status_t nk_angular_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_i4_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
     nk_i32_t dot_sum = 0, a_norm_sq = 0, b_norm_sq = 0;
@@ -495,7 +495,7 @@ NUMKONG_API nk_status_t nk_angular_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const
 NUMKONG_API nk_status_t nk_sqeuclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_sqeuclidean_u4_serial_(a, b, n, result);
     return nk_success_k;
 }
@@ -503,7 +503,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t c
 NUMKONG_API nk_status_t nk_euclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_u32_t distance_sq;
     nk_sqeuclidean_u4_serial_(a, b, n, &distance_sq);
     *result = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
@@ -513,7 +513,7 @@ NUMKONG_API nk_status_t nk_euclidean_u4_serial(nk_u4x2_t const *a, nk_u4x2_t con
 NUMKONG_API nk_status_t nk_angular_u4_serial(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_u4_k);
     nk_size_t const n_bytes = n / NUMKONG_NIBBLES_PER_BYTE;
     nk_u32_t dot_sum = 0, a_norm_sq = 0, b_norm_sq = 0;
@@ -639,7 +639,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_serial_(nk_nvfp4_cref_t const *a
 NUMKONG_API nk_status_t nk_angular_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
@@ -652,7 +652,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvf
 NUMKONG_API nk_status_t nk_euclidean_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
@@ -669,7 +669,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_n
 NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
@@ -852,7 +852,7 @@ NUMKONG_INLINE nk_cross_wide_sum_t nk_mxfp8e5m2_squared_differences_serial_(nk_m
 NUMKONG_API nk_status_t nk_angular_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                 nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
@@ -871,7 +871,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxf
 NUMKONG_API nk_status_t nk_euclidean_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_cross_wide_sum_t const squares = nk_mxfp4_squared_differences_serial_(a, b, n);
     // Exponents are even, so the root halves them exactly
@@ -882,7 +882,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_m
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_cross_wide_sum_t const squares = nk_mxfp4_squared_differences_serial_(a, b, n);
     *result = nk_scale_f32_serial_(squares.sum, squares.exponent);
@@ -892,7 +892,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_serial(nk_mxfp4_cref_t const *a, nk
 NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
@@ -911,7 +911,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a
 NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_cross_wide_sum_t const squares = nk_mxfp6e2m3_squared_differences_serial_(a, b, n);
     // Exponents are even, so the root halves them exactly
@@ -922,7 +922,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const 
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_cross_wide_sum_t const squares = nk_mxfp6e2m3_squared_differences_serial_(a, b, n);
     *result = nk_scale_f32_serial_(squares.sum, squares.exponent);
@@ -932,7 +932,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t cons
 NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
@@ -951,7 +951,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a
 NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_cross_wide_sum_t const squares = nk_mxfp6e3m2_squared_differences_serial_(a, b, n);
     // Exponents are even, so the root halves them exactly
@@ -962,7 +962,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const 
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_cross_wide_sum_t const squares = nk_mxfp6e3m2_squared_differences_serial_(a, b, n);
     *result = nk_scale_f32_serial_(squares.sum, squares.exponent);
@@ -972,7 +972,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t cons
 NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
@@ -991,7 +991,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a
 NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_cross_wide_sum_t const squares = nk_mxfp8e4m3_squared_differences_serial_(a, b, n);
     // Exponents are even, so the root halves them exactly
@@ -1002,7 +1002,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const 
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_cross_wide_sum_t const squares = nk_mxfp8e4m3_squared_differences_serial_(a, b, n);
     *result = nk_scale_f32_serial_(squares.sum, squares.exponent);
@@ -1012,7 +1012,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t cons
 NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                     nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
     nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
@@ -1031,7 +1031,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a
 NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_cross_wide_sum_t const squares = nk_mxfp8e5m2_squared_differences_serial_(a, b, n);
     // Exponents are even, so the root halves them exactly
@@ -1042,7 +1042,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const 
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_cross_wide_sum_t const squares = nk_mxfp8e5m2_squared_differences_serial_(a, b, n);
     *result = nk_scale_f32_serial_(squares.sum, squares.exponent);

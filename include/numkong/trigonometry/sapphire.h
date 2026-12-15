@@ -200,7 +200,7 @@ NUMKONG_INLINE __m512h nk_atan_f16x32_sapphire_(__m512h values_f16x32) {
 #if NUMKONG_FAMILY_TRIGONOMETRY
 NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
         __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));
@@ -216,7 +216,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *ins, nk_size_t 
 
 NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
         __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));
@@ -233,7 +233,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *ins, nk_size_t 
 NUMKONG_API nk_status_t nk_trig_atan_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
         __m512h values_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));

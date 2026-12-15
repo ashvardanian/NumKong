@@ -3989,6 +3989,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pairs_blackwell_(void const *kernel, 
                                     sizeof(nk_##packed_value_type##_t);                                                \
         nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth);               \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;      \
+        if (nk_address_hosted_cuda_(header) && header->capability != nk_cap_##isa_suffix##_k)                          \
+            return nk_pack_mismatch_k;                                                                                 \
         nk_u8_t const *b_rows = (nk_u8_t const *)(header + 1);                                                         \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
         nk_cross_operand_t const b = {b_rows, scales_stride ? b_rows + column_count * row_bytes : NUMKONG_NULL,        \
@@ -4276,21 +4278,9 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
     nk_dots_pack_i8_blackwell_kernel_(unsigned char const *b, nk_size_t column_count, nk_size_t depth,
                                       nk_size_t depth_bytes, nk_size_t b_stride, unsigned char *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, unsigned char const *b_scales,
-                                      nk_size_t b_scales_stride, nk_f32_t const *b_tensor_scale,
-                                      nk_size_t scales_stride) {
+                                      nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
-    if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
-        nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;
-        header->column_count = (nk_u32_t)column_count;
-        header->depth_dimensions = (nk_u32_t)depth;
-        header->depth_padded_values = (nk_u32_t)depth_values_padded;
-        header->scales_stride = 0;
-        header->tensor_scale = 1;
-        header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) + column_count * row_bytes);
-        header->capability = capability;
-        for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
-    }
     unsigned char *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
     unsigned const lane = threadIdx.x & 31;
@@ -4319,7 +4309,7 @@ NUMKONG_API nk_status_t nk_dots_pack_i8_blackwell(nk_cross_i8_operand_t const *b
     if (reached != nk_success_k) return reached;
     return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_i8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
                                       depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
-                                      nk_cap_blackwell_k, 0, stream);
+                                      depth_values_padded * sizeof(nk_f16_t), nk_cap_blackwell_k, 0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, i8, blackwell, i8, f16, i32, /*depth_simd_dimensions=*/64,
@@ -4351,21 +4341,9 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
     nk_dots_pack_u8_blackwell_kernel_(unsigned char const *b, nk_size_t column_count, nk_size_t depth,
                                       nk_size_t depth_bytes, nk_size_t b_stride, unsigned char *b_packed,
                                       nk_size_t columns_begin, nk_size_t columns_end, nk_size_t depth_values_padded,
-                                      nk_capability_t capability, unsigned char const *b_scales,
-                                      nk_size_t b_scales_stride, nk_f32_t const *b_tensor_scale,
-                                      nk_size_t scales_stride) {
+                                      nk_byte_t const *b_scales, nk_size_t b_scales_stride,
+                                      nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {
     nk_size_t const row_bytes = depth_values_padded * sizeof(nk_f16_t);
-    if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
-        nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;
-        header->column_count = (nk_u32_t)column_count;
-        header->depth_dimensions = (nk_u32_t)depth;
-        header->depth_padded_values = (nk_u32_t)depth_values_padded;
-        header->scales_stride = 0;
-        header->tensor_scale = 1;
-        header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) + column_count * row_bytes);
-        header->capability = capability;
-        for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index) header->reserved[reserved_index] = 0;
-    }
     unsigned char *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u32_t *norms = (nk_u32_t *)(rows + column_count * row_bytes);
     unsigned const lane = threadIdx.x & 31;
@@ -4393,7 +4371,7 @@ NUMKONG_API nk_status_t nk_dots_pack_u8_blackwell(nk_cross_u8_operand_t const *b
     if (reached != nk_success_k) return reached;
     return nk_cross_pack_launch_cuda_((void const *)nk_dots_pack_u8_blackwell_kernel_, NUMKONG_NULL, &b, column_count,
                                       depth, depth, b_stride, b_packed, columns_begin, columns_end, depth_values_padded,
-                                      nk_cap_blackwell_k, 0, stream);
+                                      depth_values_padded * sizeof(nk_f16_t), nk_cap_blackwell_k, 0, stream);
 }
 
 nk_define_cross_tma_blackwell_(dot, u8, blackwell, u8, f16, u32, /*depth_simd_dimensions=*/64,

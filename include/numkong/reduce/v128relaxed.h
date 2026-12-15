@@ -93,7 +93,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f32_v128relaxed(   //
     nk_f32_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f64_t *sum, nk_f64_t *sumsq, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_recursive_f32_v128relaxed_(data, count, stride, sum, sumsq);
     return nk_success_k;
 }
@@ -146,7 +146,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f16_v128relaxed(   //
     nk_f16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum, nk_f32_t *sumsq, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_recursive_f16_v128relaxed_(data, count, stride, sum, sumsq);
     return nk_success_k;
 }
@@ -248,7 +248,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f32_v128relaxed(    //
     nk_f32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_f32_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
     return nk_success_k;
@@ -308,7 +308,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f64_v128relaxed(    //
     nk_f64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_f64_t);
     int aligned = (stride % sizeof(nk_f64_t) == 0);
     if (count == 0)
@@ -448,7 +448,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_bf16_v128relaxed(    //
     nk_bf16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_bf16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_bf16_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                  max_index_ptr);
     return nk_success_k;
@@ -576,7 +576,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_f16_v128relaxed(    //
     nk_f16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_f16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_f16_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
 
@@ -639,7 +639,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_i64_v128relaxed(   //
     nk_i64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_i64_t *sum, nk_u64_t *sumsq, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_i64_t);
     int aligned = (stride % sizeof(nk_i64_t) == 0);
     if (count == 0) *sum = 0, *sumsq = 0;
@@ -678,7 +678,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_u64_v128relaxed(   //
     nk_u64_t const *data, nk_size_t count, nk_size_t stride, //
     nk_u64_t *sum, nk_u64_t *sumsq, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_u64_t);
     int aligned = (stride % sizeof(nk_u64_t) == 0);
     if (count == 0) *sum = 0, *sumsq = 0;
@@ -774,7 +774,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i8_v128relaxed(    //
     nk_i8_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_i8_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                max_index_ptr);
     return nk_success_k;
@@ -866,7 +866,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u8_v128relaxed(    //
     nk_u8_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u8_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_u8_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                max_index_ptr);
     return nk_success_k;
@@ -958,7 +958,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i16_v128relaxed(    //
     nk_i16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_i16_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
     return nk_success_k;
@@ -1050,7 +1050,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u16_v128relaxed(    //
     nk_u16_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u16_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_u16_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
     return nk_success_k;
@@ -1142,7 +1142,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i32_v128relaxed(    //
     nk_i32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_i32_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
     return nk_success_k;
@@ -1238,7 +1238,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u32_v128relaxed(    //
     nk_u32_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u32_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_u32_v128relaxed_(data, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                 max_index_ptr);
     return nk_success_k;
@@ -1293,7 +1293,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_i64_v128relaxed(    //
     nk_i64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_i64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_i64_t);
     int aligned = (stride % sizeof(nk_i64_t) == 0);
     if (count == 0)
@@ -1364,7 +1364,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u64_v128relaxed(    //
     nk_u64_t *min_value_ptr, nk_size_t *min_index_ptr,       //
     nk_u64_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_u64_t);
     int aligned = (stride % sizeof(nk_u64_t) == 0);
     if (count == 0)
@@ -1410,7 +1410,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e4m3_v128relaxed(       //
     nk_e4m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_e4m3_t);
     int aligned = (stride % sizeof(nk_e4m3_t) == 0);
     if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
@@ -1489,7 +1489,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e2m3_v128relaxed(       //
     nk_e2m3_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_recursive_e2m3_v128relaxed_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
@@ -1580,7 +1580,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e3m2_v128relaxed(       //
     nk_e3m2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_recursive_e3m2_v128relaxed_(data_ptr, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
@@ -1613,7 +1613,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_e5m2_v128relaxed(       //
     nk_e5m2_t const *data_ptr, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t stride_elements = stride / sizeof(nk_e5m2_t);
     int aligned = (stride % sizeof(nk_e5m2_t) == 0);
     if (count == 0) *sum_ptr = 0, *sumsq_ptr = 0;
@@ -1753,7 +1753,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e4m3_v128relaxed(        //
     nk_e4m3_t *min_value_ptr, nk_size_t *min_index_ptr,           //
     nk_e4m3_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_e4m3_v128relaxed_(data_ptr, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                  max_index_ptr);
     return nk_success_k;
@@ -1874,7 +1874,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e5m2_v128relaxed(        //
     nk_e5m2_t *min_value_ptr, nk_size_t *min_index_ptr,           //
     nk_e5m2_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_e5m2_v128relaxed_(data_ptr, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                  max_index_ptr);
     return nk_success_k;
@@ -1975,7 +1975,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_v128relaxed(        //
     nk_e2m3_t *min_value_ptr, nk_size_t *min_index_ptr,           //
     nk_e2m3_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_e2m3_v128relaxed_(data_ptr, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                  max_index_ptr);
     return nk_success_k;
@@ -2076,7 +2076,7 @@ NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_v128relaxed(        //
     nk_e3m2_t *min_value_ptr, nk_size_t *min_index_ptr,           //
     nk_e3m2_t *max_value_ptr, nk_size_t *max_index_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_minmax_recursive_e3m2_v128relaxed_(data_ptr, count, stride, min_value_ptr, min_index_ptr, max_value_ptr,
                                                  max_index_ptr);
     return nk_success_k;

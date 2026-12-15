@@ -1449,7 +1449,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_skylake(nk_f32_t const *b, n
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_f32_t),
                                                                  columns_begin);
@@ -1466,7 +1466,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_skylake(nk_f16_t const *b, n
                                                             nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                             nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/16, sizeof(nk_f32_t),
                                                                  columns_begin);
@@ -1488,7 +1488,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_skylake(nk_bf16_t const *b,
                                                              nk_size_t columns_begin, nk_size_t columns_end,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_skylake_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/32, sizeof(nk_bf16_t),
                                                                  columns_begin);
@@ -1507,7 +1507,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_skylake(nk_f32_t const *c_
                                                               nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_bf16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                            b_gradient_stride);
     return nk_success_k;
@@ -1519,7 +1519,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_skylake(nk_f32_t const *c_g
                                                              nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dots_packed_gradients_f16_skylake_(c_gradient, a, b_gradient, rows, columns, depth, c_gradient_stride, a_stride,
                                           b_gradient_stride);
     return nk_success_k;

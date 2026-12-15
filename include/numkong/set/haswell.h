@@ -107,7 +107,7 @@ NUMKONG_INLINE void nk_jaccard_f32x4_from_dot_haswell_(nk_b128_vec_t const *dots
 NUMKONG_API nk_status_t nk_hamming_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_u32_t *result,
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
     nk_u32_t differences = 0;
     if (n_bytes >= 32) {
@@ -131,7 +131,7 @@ NUMKONG_API nk_status_t nk_hamming_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t cons
 NUMKONG_API nk_status_t nk_jaccard_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n, nk_f32_t *result,
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_bytes = n / NUMKONG_BITS_PER_BYTE;
     nk_u32_t intersection_count = 0, union_count = 0;
     if (n_bytes >= 32) {
@@ -164,7 +164,7 @@ NUMKONG_API nk_status_t nk_jaccard_u1_haswell(nk_u1x8_t const *a, nk_u1x8_t cons
 NUMKONG_API nk_status_t nk_jaccard_u32_haswell(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_remaining = n;
     __m256i intersection_u32x8 = _mm256_setzero_si256();
     for (; n_remaining >= 8; n_remaining -= 8, a += 8, b += 8) {
@@ -181,7 +181,7 @@ NUMKONG_API nk_status_t nk_jaccard_u32_haswell(nk_u32_t const *a, nk_u32_t const
 NUMKONG_API nk_status_t nk_hamming_u8_haswell(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                               nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_remaining = n;
     __m256i differences_u64x4 = _mm256_setzero_si256();
     __m256i one_u8x32 = _mm256_set1_epi8(1), zero_u8x32 = _mm256_setzero_si256();
@@ -205,7 +205,7 @@ NUMKONG_API nk_status_t nk_hamming_u8_haswell(nk_u8_t const *a, nk_u8_t const *b
 NUMKONG_API nk_status_t nk_jaccard_u16_haswell(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_remaining = n;
     __m256i matches_u32x8 = _mm256_setzero_si256();
     __m256i one_i16x16 = _mm256_set1_epi16(1);

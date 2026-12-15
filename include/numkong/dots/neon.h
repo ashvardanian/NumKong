@@ -884,7 +884,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_neon(nk_bf16_t const *b, nk
                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                           nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_neon_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
                                                                  columns_begin);
@@ -901,7 +901,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_neon(nk_f16_t const *b, nk_s
                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                          nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_neon_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/8, sizeof(nk_f16_t),
                                                                  columns_begin);
@@ -918,7 +918,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_neon(nk_f32_t const *b, nk_s
                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                          nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, nk_cap_neon_k, columns, depth,
                                                                  /*depth_simd_dimensions=*/2, sizeof(nk_f32_t),
                                                                  columns_begin);
@@ -937,7 +937,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_neon(nk_f32_t const *c_gra
                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (rows == 0) nk_dots_gradients_zero_f32_neon_(b_gradient, columns, depth, b_gradient_stride);
     // Blocks of 128 rows by 96 depth values widen A into a 48 KB panel that stays in L1
     for (nk_size_t depth_first = 0; depth_first < depth; depth_first += 96)
@@ -963,7 +963,7 @@ NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_neon(nk_f32_t const *c_grad
                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
                                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (rows == 0) nk_dots_gradients_zero_f32_neon_(b_gradient, columns, depth, b_gradient_stride);
     // Blocks of 128 rows by 96 depth values widen A into a 48 KB panel that stays in L1
     for (nk_size_t depth_first = 0; depth_first < depth; depth_first += 96)

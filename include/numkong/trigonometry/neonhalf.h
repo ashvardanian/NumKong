@@ -170,7 +170,7 @@ NUMKONG_INLINE float16x8_t nk_atan_f16x8_neonhalf_(float16x8_t values_f16x8) {
 #if NUMKONG_FAMILY_TRIGONOMETRY
 NUMKONG_API nk_status_t nk_trig_sin_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         float16x8_t angles_f16x8 = vreinterpretq_f16_u16(vld1q_u16((nk_u16_t const *)ins + i));
@@ -187,7 +187,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_neonhalf(nk_f16_t const *ins, nk_size_t 
 
 NUMKONG_API nk_status_t nk_trig_cos_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         float16x8_t angles_f16x8 = vreinterpretq_f16_u16(vld1q_u16((nk_u16_t const *)ins + i));
@@ -205,7 +205,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_neonhalf(nk_f16_t const *ins, nk_size_t 
 NUMKONG_API nk_status_t nk_trig_atan_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
         float16x8_t values_f16x8 = vreinterpretq_f16_u16(vld1q_u16((nk_u16_t const *)ins + i));

@@ -3725,7 +3725,9 @@ NUMKONG_INLINE nk_status_t nk_cross_packed_f64_ampere_(nk_cross_metric_t metric,
                                                        nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,
                                                        nk_stream_t stream) {
     nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, 2, 1, sizeof(nk_f64_t)) * sizeof(nk_f64_t);
-    unsigned char const *b_rows = (unsigned char const *)((nk_cross_packed_buffer_header_t const *)b_packed + 1);
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
+    if (nk_address_hosted_cuda_(header) && header->capability != nk_cap_ampere_k) return nk_pack_mismatch_k;
+    nk_byte_t const *b_rows = (nk_byte_t const *)(header + 1);
     nk_size_t const packed_bytes = sizeof(nk_cross_packed_buffer_header_t) +
                                    column_count * (row_bytes + sizeof(nk_f64_t));
     nk_cross_operand_t const a_operand = {a, NUMKONG_NULL, 0, NUMKONG_NULL};

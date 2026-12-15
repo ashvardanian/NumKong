@@ -37,7 +37,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u16_turin( //
     nk_size_t a_length, nk_size_t b_length,            //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     //! There is no such thing as @c _mm512_2intersect_epi16, only the 32-bit variant!
     //! So instead of jumping through 32 entries at a time, like on Ice Lake, we will
@@ -82,7 +82,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_turin( //
     nk_size_t a_length, nk_size_t b_length,            //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_u32_t const *const a_end = a + a_length;
     nk_u32_t const *const b_end = b + b_length;
@@ -123,7 +123,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_turin( //
     nk_size_t a_length, nk_size_t b_length,            //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_u64_t const *const a_end = a + a_length;
     nk_u64_t const *const b_end = b + b_length;
@@ -165,7 +165,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u16bf16_turin(        //
     nk_size_t a_length, nk_size_t b_length,                 //
     nk_f32_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:
@@ -247,7 +247,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_turin(       //
     nk_size_t a_length, nk_size_t b_length,               //
     nk_f64_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:

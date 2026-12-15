@@ -86,7 +86,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_f16_neonfhm(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     float16x8_t a_f16x8, b_f16x8;
     float32x4_t sum_f32x4 = vdupq_n_f32(0);
 nk_dot_f16_neonfhm_cycle:
@@ -146,7 +146,7 @@ NUMKONG_INLINE void nk_dot_f16x8_finalize_neonfhm(                              
 NUMKONG_API nk_status_t nk_dot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Accumulate into 4 float32x2_t vectors (low/high for real/imag)
     float32x2_t sum_real_low_f32x2 = vdup_n_f32(0);
     float32x2_t sum_real_high_f32x2 = vdup_n_f32(0);
@@ -193,7 +193,7 @@ NUMKONG_API nk_status_t nk_dot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t 
 NUMKONG_API nk_status_t nk_vdot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t const *b_pairs, nk_size_t count_pairs,
                                              nk_f32c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Accumulate into 4 float32x2_t vectors (low/high for real/imag)
     float32x2_t sum_real_low_f32x2 = vdup_n_f32(0);
     float32x2_t sum_real_high_f32x2 = vdup_n_f32(0);
@@ -240,7 +240,7 @@ NUMKONG_API nk_status_t nk_vdot_f16c_neonfhm(nk_f16c_t const *a_pairs, nk_f16c_t
 NUMKONG_API nk_status_t nk_dot_e4m3_neonfhm(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     float16x8_t a_low_f16x8, a_high_f16x8, b_low_f16x8, b_high_f16x8;
     float32x4_t first_f32x4 = vdupq_n_f32(0), second_f32x4 = vdupq_n_f32(0);
     float32x4_t third_f32x4 = vdupq_n_f32(0), fourth_f32x4 = vdupq_n_f32(0);
@@ -273,7 +273,7 @@ nk_dot_e4m3_neonfhm_cycle:
 NUMKONG_API nk_status_t nk_dot_e5m2_neonfhm(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     float16x8_t a_low_f16x8, a_high_f16x8, b_low_f16x8, b_high_f16x8;
     float32x4_t first_f32x4 = vdupq_n_f32(0), second_f32x4 = vdupq_n_f32(0);
     float32x4_t third_f32x4 = vdupq_n_f32(0), fourth_f32x4 = vdupq_n_f32(0);
@@ -537,7 +537,7 @@ NUMKONG_INLINE void nk_dot_ue8m0_f16x128_differences_update_neonfhm(nk_dot_ue8m0
 NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_neonfhm(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_dot_ue8m0_state_neon_t state;
     nk_dot_ue8m0_f16x128_operand_neon_t a_operand, b_operand;
@@ -563,7 +563,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_neonfhm(nk_mxfp8e4m3_cref_t const *a, n
 NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_neonfhm(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                  nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_dot_ue8m0_state_neon_t state;
     nk_dot_ue8m0_f16x128_operand_neon_t a_operand, b_operand;

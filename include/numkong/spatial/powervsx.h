@@ -383,7 +383,7 @@ nk_sqeuclidean_f32_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f32_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -391,7 +391,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t 
 NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f32_powervsx_(a, b, n, result);
     *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
     return nk_success_k;
@@ -400,7 +400,7 @@ NUMKONG_API nk_status_t nk_euclidean_f32_powervsx(nk_f32_t const *a, nk_f32_t co
 NUMKONG_API nk_status_t nk_angular_f32_powervsx(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Accumulate in f64 for numerical stability using vec_doublee/vec_doubleo
     nk_vf64x2_t ab_even_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t ab_odd_f64x2 = vec_splats((nk_f64_t)0);
@@ -476,7 +476,7 @@ nk_sqeuclidean_f64_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f64_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -484,7 +484,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t 
 NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_powervsx_(a, b, n, &distance_sq);
     *result = nk_euclidean_rescan_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
@@ -494,7 +494,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t co
 NUMKONG_API nk_status_t nk_angular_f64_powervsx(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_vf64x2_t ab_sum_f64x2 = vec_splats((nk_f64_t)0), ab_compensation_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t a2_sum_f64x2 = vec_splats((nk_f64_t)0), a2_compensation_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t b2_sum_f64x2 = vec_splats((nk_f64_t)0), b2_compensation_f64x2 = vec_splats((nk_f64_t)0);
@@ -565,7 +565,7 @@ nk_sqeuclidean_bf16_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                      nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_bf16_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -573,7 +573,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16
 NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                    nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_powervsx_(a, b, n, &distance_sq);
     *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
@@ -583,7 +583,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t
 NUMKONG_API nk_status_t nk_angular_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_bf16_t const *const a_row = a, *const b_row = b;
     nk_size_t const depth = n;
     nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
@@ -660,7 +660,7 @@ nk_sqeuclidean_f16_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f16_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -668,7 +668,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t 
 NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f16_powervsx_(a, b, n, result);
     *result = vec_extract(vec_sqrt(vec_splats(*result)), 0);
     return nk_success_k;
@@ -677,7 +677,7 @@ NUMKONG_API nk_status_t nk_euclidean_f16_powervsx(nk_f16_t const *a, nk_f16_t co
 NUMKONG_API nk_status_t nk_angular_f16_powervsx(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // f16 → f32 via POWER9 hardware XVCVHPSP
     nk_vf32x4_t ab_f32x4 = vec_splats(0.0f);
     nk_vf32x4_t a2_f32x4 = vec_splats(0.0f);
@@ -759,7 +759,7 @@ nk_sqeuclidean_i8_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_u32_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_i8_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -767,7 +767,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t con
 NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_u32_t distance_sq_u32;
     nk_squared_distance_i8_powervsx_(a, b, n, &distance_sq_u32);
     *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
@@ -777,7 +777,7 @@ NUMKONG_API nk_status_t nk_euclidean_i8_powervsx(nk_i8_t const *a, nk_i8_t const
 NUMKONG_API nk_status_t nk_angular_i8_powervsx(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Hybrid approach for 3-accumulator i8 angular distance:
     //   a · b: algebraic transform — VMSUMMBM(a, b⊕0x80) with correction −128 · Σa
     //   a · a: abs-based unsigned   — VMSUMUBM(|a|, |a|), no correction needed
@@ -865,7 +865,7 @@ nk_sqeuclidean_u8_powervsx_cycle:
 NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u32_t *result,
                                                    nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_u8_powervsx_(a, b, n, result);
     return nk_success_k;
 }
@@ -873,7 +873,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t con
 NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_u32_t distance_sq_u32;
     nk_squared_distance_u8_powervsx_(a, b, n, &distance_sq_u32);
     *result = vec_extract(vec_sqrt(vec_splats((nk_f32_t)distance_sq_u32)), 0);
@@ -883,7 +883,7 @@ NUMKONG_API nk_status_t nk_euclidean_u8_powervsx(nk_u8_t const *a, nk_u8_t const
 NUMKONG_API nk_status_t nk_angular_u8_powervsx(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Triple accumulator in u32 using vec_msum(u8, u8, u32) → VMSUMUBM
     nk_vu32x4_t ab_u32x4 = vec_splats((nk_u32_t)0);
     nk_vu32x4_t aa_u32x4 = vec_splats((nk_u32_t)0);
@@ -984,7 +984,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_powervsx_(nk_nvfp4_cref_t const 
 NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
@@ -997,7 +997,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_n
 NUMKONG_API nk_status_t nk_euclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
@@ -1014,7 +1014,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk
 NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                       nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
@@ -1182,7 +1182,7 @@ NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_powervsx_(nk_mxfp8e5m2_cref
 NUMKONG_API nk_status_t nk_angular_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                   nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_ue8m0_state_powervsx_t dot_state, a_state, b_state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1208,7 +1208,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_m
 NUMKONG_API nk_status_t nk_euclidean_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                     nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp4_squared_differences_powervsx_(a, b, n, &state);
@@ -1219,7 +1219,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                       nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp4_squared_differences_powervsx_(a, b, n, &state);
@@ -1230,7 +1230,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_powervsx(nk_mxfp4_cref_t const *a, 
 NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_ue8m0_state_powervsx_t dot_state, a_state, b_state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1258,7 +1258,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const 
 NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp6e2m3_squared_differences_powervsx_(a, b, n, &state);
@@ -1269,7 +1269,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t cons
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                           nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp6e2m3_squared_differences_powervsx_(a, b, n, &state);
@@ -1280,7 +1280,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t co
 NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_dot_ue8m0_state_powervsx_t dot_state, a_state, b_state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1308,7 +1308,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const 
 NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp6e3m2_squared_differences_powervsx_(a, b, n, &state);
@@ -1319,7 +1319,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t cons
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                           nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp6e3m2_squared_differences_powervsx_(a, b, n, &state);
@@ -1330,7 +1330,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t co
 NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_dot_ue8m0_state_powervsx_t dot_state, a_state, b_state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1358,7 +1358,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const 
 NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp8e4m3_squared_differences_powervsx_(a, b, n, &state);
@@ -1369,7 +1369,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t cons
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                           nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp8e4m3_squared_differences_powervsx_(a, b, n, &state);
@@ -1380,7 +1380,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t co
 NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                       nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_dot_ue8m0_state_powervsx_t dot_state, a_state, b_state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1408,7 +1408,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const 
 NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                         nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp8e5m2_squared_differences_powervsx_(a, b, n, &state);
@@ -1419,7 +1419,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t cons
 NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                           nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_mxfp8e5m2_squared_differences_powervsx_(a, b, n, &state);

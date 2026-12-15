@@ -67,14 +67,13 @@ typedef struct {
 typedef struct {
     nk_u64_t b, b_packed, scales, tensor_scale;
     nk_u64_t b_stride, depth_bytes, row_bytes;
-    nk_capability_t capability;
-    nk_u32_t column_count, depth, depth_padded_values, columns_begin, columns_end;
+    nk_u32_t column_count, depth, columns_begin, columns_end;
     nk_u64_t scales_stride;
     nk_u32_t tensor_present;
 } nk_cross_pack_arguments_metal_t;
 
 nk_static_assert_(sizeof(nk_cross_arguments_metal_t) == 128, nk_cross_arguments_metal_must_be_128_bytes);
-nk_static_assert_(sizeof(nk_cross_pack_arguments_metal_t) == 104, nk_cross_pack_arguments_metal_must_be_104_bytes);
+nk_static_assert_(sizeof(nk_cross_pack_arguments_metal_t) == 88, nk_cross_pack_arguments_metal_must_be_88_bytes);
 nk_static_assert_(offsetof(nk_cross_arguments_metal_t, a_stride) == 56,
                   nk_cross_arguments_metal_must_open_with_7_addresses);
 nk_static_assert_(offsetof(nk_cross_pack_arguments_metal_t, b_stride) == 32,
@@ -110,13 +109,11 @@ NUMKONG_INLINE nk_size_t nk_cross_pack_size_metal_(nk_size_t columns, nk_size_t 
     return sizeof(nk_cross_packed_buffer_header_t) + body_bytes + norms_bytes;
 }
 
-/** Synchronizes, then reads the columns and depth out of a packed B's header, if @p capability
- *  packed it. */
+/** Reads the columns and depth out of a packed B's header, which its pack stored from the host, if
+ *  @p capability packed it. */
 NUMKONG_INLINE nk_status_t nk_cross_packed_shape_metal_(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
                                                         nk_capability_t capability, nk_stream_t stream) {
     if ((nk_size_t)b_packed & 15) return nk_misaligned_k;
-    nk_status_t const status = nk_stream_synchronize_metal_(stream);
-    if (status != nk_success_k) return status;
     nk_metal_call_t call;
     nk_status_t entered = nk_enter_metal_(stream, &call);
     if (entered != nk_success_k) return entered;
@@ -129,8 +126,8 @@ NUMKONG_INLINE nk_status_t nk_cross_packed_shape_metal_(void const *b_packed, nk
     return nk_abort_metal_(&call, nk_success_k);
 }
 
-/** Encodes one pack of columns [begin,end), one simdgroup per column, recording the packing
- *  @p capability. */
+/** Stores the header of a pack starting at column zero, recording the packing @p capability, then
+ *  encodes one pack of columns [begin,end), one simdgroup per column. */
 NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cross_operand_t b, nk_size_t columns,
                                                        nk_size_t depth, nk_size_t b_stride, void *b_packed,
                                                        nk_size_t columns_begin, nk_size_t columns_end,
@@ -187,13 +184,19 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     arguments.b_stride = b_stride, arguments.depth_bytes = depth / dimensions_per_value * value_bytes;
     arguments.row_bytes = values * value_bytes;
     arguments.column_count = (nk_u32_t)columns, arguments.depth = (nk_u32_t)depth;
-    arguments.depth_padded_values = (nk_u32_t)values;
     arguments.columns_begin = (nk_u32_t)columns_begin, arguments.columns_end = (nk_u32_t)columns_end;
-    arguments.capability = capability;
     arguments.scales_stride = b.scales_stride;
     arguments.tensor_present = b.tensor_scale != NULL;
+    if (columns_begin == 0) {
+        nk_cross_packed_buffer_header_t header = {0};
+        header.column_count = (nk_u32_t)columns, header.depth_dimensions = (nk_u32_t)depth;
+        header.depth_padded_values = (nk_u32_t)values, header.scales_stride = (nk_u32_t)scales_stride;
+        header.tensor_scale = 1, header.capability = capability;
+        header.norms_offset = (nk_u32_t)(sizeof(header) + columns * (arguments.row_bytes + scales_stride));
+        *(nk_cross_packed_buffer_header_t *)b_packed = header;
+    }
 
-    // An empty window still writes the header when it starts at column zero, so one group runs.
+    // An empty window from column zero still writes the tensor scale, so one group runs.
     nk_size_t const simdgroups_per_group = 8;
     nk_size_t const columns_count = columns_end > columns_begin ? columns_end - columns_begin : 0;
     nk_size_t const groups = columns_count ? nk_size_divide_round_up_(columns_count, simdgroups_per_group) : 1;
@@ -341,6 +344,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(char const *kernel, nk_cross_o
         if (status != nk_success_k) return status;                                                                     \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
+        if (((nk_cross_packed_buffer_header_t const *)packed)->capability != nk_cap_##isa##_k)                         \
+            return nk_pack_mismatch_k;                                                                                 \
         nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \
                                                                    sizeof(nk_##raw_type##_t)) *                        \
                                     sizeof(nk_##raw_type##_t);                                                         \

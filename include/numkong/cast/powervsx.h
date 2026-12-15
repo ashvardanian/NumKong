@@ -358,7 +358,7 @@ NUMKONG_API void nk_f32_to_f16_powervsx(nk_f32_t const *source, nk_f16_t *destin
 
 NUMKONG_API nk_status_t nk_cast_powervsx(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                          nk_size_t count, nk_stream_t stream) {
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (nk_dtype_is_block_scaled(from_dtype) || nk_dtype_is_block_scaled(to_dtype))
         return nk_cast_serial(from, from_dtype, to, to_dtype, count, stream);
     // Same-type fast path

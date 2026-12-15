@@ -234,7 +234,7 @@ NUMKONG_INLINE __m128i nk_f16x16_to_e5m2x16_sapphire_(__m256h f16x16) {
 
 NUMKONG_API nk_status_t nk_cast_sapphire(void const *from, nk_dtype_t from_dtype, void *to, nk_dtype_t to_dtype,
                                          nk_size_t count, nk_stream_t stream) {
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Group 1: Conversions to f16 (e4m3 → f16, e5m2 → f16)
     if (to_dtype == nk_f16_k && (from_dtype == nk_e4m3_k || from_dtype == nk_e5m2_k)) {
         nk_e4m3_t const *from_ptr = (nk_e4m3_t const *)from;

@@ -242,7 +242,7 @@ NUMKONG_API nk_status_t nk_dots_pack_size_f16_graniteamx(nk_size_t column_count,
 NUMKONG_API nk_status_t nk_dots_packed_shape_f16_graniteamx(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
                                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
     *columns = header->columns;
@@ -254,7 +254,7 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_graniteamx(            //
     nk_f16_t const *b, nk_size_t column_count, nk_size_t depth, //
     nk_size_t b_stride, void *b_packed, nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     // AMX FP16 tile dimensions: 16 rows × 32 columns (512 FP16 elements = 1KB)
     nk_size_t const tmm_rows = 16;
@@ -367,7 +367,7 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_graniteamx(nk_f16_t const *b
                                                                nk_size_t columns_begin, nk_size_t columns_end,
                                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t *norms = nk_dots_pack_transposed_b16_sapphireamx_((nk_u16_t const *)b, columns, depth, b_stride, b_packed,
                                                                columns_begin, columns_end, nk_cap_graniteamx_k);
     for (nk_size_t column = columns_begin; column < columns_end; column += 16)
@@ -724,7 +724,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f16_graniteamx(    //
     nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     return nk_gemm_packed_f16_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
 }
 #endif // NUMKONG_FAMILY_DOTS
@@ -817,7 +817,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_graniteamx(             //
     nk_size_t rows_begin, nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     return nk_gram_f16_graniteamx_(vectors, vector_count, depth, stride, result, result_stride, rows_begin, rows_end);
 }
 #endif // NUMKONG_FAMILY_DOTS
@@ -882,7 +882,7 @@ NUMKONG_API nk_status_t nk_dots_pack_size_e5m2_graniteamx(nk_size_t column_count
 NUMKONG_API nk_status_t nk_dots_packed_shape_e5m2_graniteamx(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
     *columns = header->columns;
@@ -894,7 +894,7 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_graniteamx(            //
     nk_e5m2_t const *b, nk_size_t column_count, nk_size_t depth, //
     nk_size_t b_stride, void *b_packed, nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const tmm_rows = 16;
     nk_size_t const tmm_columns = 32;
@@ -1232,7 +1232,7 @@ NUMKONG_API nk_status_t nk_dots_packed_e5m2_graniteamx(    //
     nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     return nk_gemm_packed_e5m2_graniteamx_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
 }
 #endif // NUMKONG_FAMILY_DOTS
@@ -1325,7 +1325,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_e5m2_graniteamx(             //
     nk_size_t rows_begin, nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     return nk_gram_e5m2_graniteamx_(vectors, vector_count, depth, stride, result, result_stride, rows_begin, rows_end);
 }
 #endif // NUMKONG_FAMILY_DOTS

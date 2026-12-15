@@ -40,6 +40,8 @@ extern "C" {
         if (status != nk_success_k) return status;                                                                     \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
+        if (((nk_cross_packed_buffer_header_t const *)packed)->capability != nk_cap_##isa##_k)                         \
+            return nk_pack_mismatch_k;                                                                                 \
         nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \
                                                                    sizeof(nk_##raw_type##_t)) *                        \
                                     sizeof(nk_##raw_type##_t);                                                         \

@@ -992,7 +992,7 @@ NUMKONG_INLINE void nk_nvfp4x128_ones_skylake_(nk_dot_nvfp4x128_operand_skylake_
 NUMKONG_API nk_status_t nk_dot_f32_skylake(nk_f32_t const *a_scalars, nk_f32_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dot_f32_through_f64_skylake_(a_scalars, b_scalars, count_scalars, result);
     return nk_success_k;
 }
@@ -1000,7 +1000,7 @@ NUMKONG_API nk_status_t nk_dot_f32_skylake(nk_f32_t const *a_scalars, nk_f32_t c
 NUMKONG_API nk_status_t nk_dot_f64_skylake(nk_f64_t const *a_scalars, nk_f64_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated dot product
     __m512d a_f64x8, b_f64x8;
     __m512d sum_f64x8 = _mm512_setzero_pd();
@@ -1040,7 +1040,7 @@ nk_dot_f64_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_f32c_skylake(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 a_f32x8, b_f32x8;
     __m512d sum_real_f64x8 = _mm512_setzero_pd();
     __m512d sum_imag_f64x8 = _mm512_setzero_pd();
@@ -1079,7 +1079,7 @@ nk_dot_f32c_skylake_cycle:
 NUMKONG_API nk_status_t nk_vdot_f32c_skylake(nk_f32c_t const *a_pairs, nk_f32c_t const *b_pairs, nk_size_t count_pairs,
                                              nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m256 a_f32x8, b_f32x8;
     __m512d sum_real_f64x8 = _mm512_setzero_pd();
     __m512d sum_imag_f64x8 = _mm512_setzero_pd();
@@ -1118,7 +1118,7 @@ nk_vdot_f32c_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_f64c_skylake(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_size_t count_pairs,
                                             nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated complex dot product
     __m512d a_f64x8, b_f64x8;
     __m512d sum_real_f64x8 = _mm512_setzero_pd();
@@ -1187,7 +1187,7 @@ nk_dot_f64c_skylake_cycle:
 NUMKONG_API nk_status_t nk_vdot_f64c_skylake(nk_f64c_t const *a_pairs, nk_f64c_t const *b_pairs, nk_size_t count_pairs,
                                              nk_f64c_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated conjugate dot product
     __m512d a_f64x8, b_f64x8;
     __m512d sum_real_f64x8 = _mm512_setzero_pd();
@@ -1260,7 +1260,7 @@ nk_vdot_f64c_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_f16_skylake(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                            nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dot_f16_through_f32_skylake_(a_scalars, b_scalars, count_scalars, result);
     return nk_success_k;
 }
@@ -1268,7 +1268,7 @@ NUMKONG_API nk_status_t nk_dot_f16_skylake(nk_f16_t const *a_scalars, nk_f16_t c
 NUMKONG_API nk_status_t nk_dot_bf16_skylake(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m512i a_bf16_i16x32, b_bf16_i16x32;
     __m512 sum_f32x16 = _mm512_setzero_ps();
     __m512i mask_high_u32x16 = _mm512_set1_epi32((int)0xFFFF0000);
@@ -1300,7 +1300,7 @@ nk_dot_bf16_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_e4m3_skylake(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m128i a_e4m3_u8x16, b_e4m3_u8x16;
     __m512 sum_f32x16 = _mm512_setzero_ps();
 
@@ -1328,7 +1328,7 @@ nk_dot_e4m3_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_e5m2_skylake(nk_e5m2_t const *a_scalars, nk_e5m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // E5M2 shares F16 bias (15): vpunpck*bw against zero places the byte as F16 encoding,
     // so we inline the widen rather than calling the helper 4× — same ops, cleaner code.
     __m512 first_chain_f32x16 = _mm512_setzero_ps();
@@ -1373,7 +1373,7 @@ nk_dot_e5m2_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_e2m3_skylake(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e2m3 using dual-VPSHUFB (LUT) + VPMADDUBSW (unsigned × signed).
     // 64 elements per iteration using AVX-512BW. Result = i32_dot / 256.0f (exact).
     //
@@ -1446,7 +1446,7 @@ nk_dot_e2m3_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_e3m2_skylake(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e3m2 using dual-VPSHUFB (low-byte LUT) + VPMADDWD (i16 × i16 → i32).
     // 64 elements per iteration using AVX-512BW. Magnitudes reach 448, requiring i16.
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -1540,7 +1540,7 @@ nk_dot_e3m2_skylake_cycle:
 NUMKONG_API nk_status_t nk_dot_i8_skylake(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m512i sum_i32x16 = _mm512_setzero_si512();
     nk_size_t idx_scalars = 0;
     for (; idx_scalars + 32 <= count_scalars; idx_scalars += 32) {
@@ -1565,7 +1565,7 @@ NUMKONG_API nk_status_t nk_dot_i8_skylake(nk_i8_t const *a_scalars, nk_i8_t cons
 NUMKONG_API nk_status_t nk_dot_u8_skylake(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     __m512i sum_i32x16 = _mm512_setzero_si512();
     nk_size_t idx_scalars = 0;
     for (; idx_scalars + 32 <= count_scalars; idx_scalars += 32) {
@@ -1590,7 +1590,7 @@ NUMKONG_API nk_status_t nk_dot_u8_skylake(nk_u8_t const *a_scalars, nk_u8_t cons
 NUMKONG_API nk_status_t nk_dot_e2m1_skylake(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_dot_e2m1x128_state_skylake_t state;
     nk_dot_e2m1x128_init_skylake(&state);
     nk_b512_vec_t a_vec, b_vec;
@@ -1615,7 +1615,7 @@ NUMKONG_API nk_status_t nk_dot_e2m1_skylake(nk_e2m1x2_t const *a, nk_e2m1x2_t co
 NUMKONG_API nk_status_t nk_dot_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_dot_nvfp4x128_state_skylake_t state;
     nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
@@ -1644,7 +1644,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_skylake(            //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
     nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;

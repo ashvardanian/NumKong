@@ -62,7 +62,7 @@ NUMKONG_INLINE void nk_squared_distance_f16_rvvhalf_(nk_f16_t const *a_scalars, 
 NUMKONG_API nk_status_t nk_sqeuclidean_f16_rvvhalf(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                                    nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f16_rvvhalf_(a_scalars, b_scalars, count_scalars, result);
     return nk_success_k;
 }
@@ -70,7 +70,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_f16_rvvhalf(nk_f16_t const *a_scalars, nk
 NUMKONG_API nk_status_t nk_euclidean_f16_rvvhalf(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                                  nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_squared_distance_f16_rvvhalf_(a_scalars, b_scalars, count_scalars, result);
     *result = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(*result, 1), 1));
     return nk_success_k;
@@ -79,7 +79,7 @@ NUMKONG_API nk_status_t nk_euclidean_f16_rvvhalf(nk_f16_t const *a_scalars, nk_f
 NUMKONG_API nk_status_t nk_angular_f16_rvvhalf(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                                nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Per-lane accumulators — deferred horizontal reduction
     nk_size_t max_vector_length = __riscv_vsetvlmax_e32m2();
     vfloat32m2_t dot_f32m2 = __riscv_vfmv_v_f_f32m2(0.0f, max_vector_length);

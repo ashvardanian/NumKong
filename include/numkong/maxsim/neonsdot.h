@@ -43,7 +43,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_bf16_neonsdot(nk_size_t vector_count
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_bf16_neonsdot(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                              nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(packed, nk_cap_neonsdot_k)) return nk_pack_mismatch_k;
     nk_maxsim_packed_shape_serial_(packed, vectors, depth);
     return nk_success_k;
@@ -58,7 +58,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_f32_neonsdot(nk_size_t vector_count,
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f32_neonsdot(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(packed, nk_cap_neonsdot_k)) return nk_pack_mismatch_k;
     nk_maxsim_packed_shape_serial_(packed, vectors, depth);
     return nk_success_k;
@@ -73,7 +73,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_size_f16_neonsdot(nk_size_t vector_count,
 NUMKONG_API nk_status_t nk_maxsim_packed_shape_f16_neonsdot(void const *packed, nk_size_t *vectors, nk_size_t *depth,
                                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(packed, nk_cap_neonsdot_k)) return nk_pack_mismatch_k;
     nk_maxsim_packed_shape_serial_(packed, vectors, depth);
     return nk_success_k;
@@ -107,7 +107,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     nk_bf16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_bf16_t), nk_cap_neonsdot_k);
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
@@ -163,7 +163,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_neonsdot( //
     nk_f32_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f32_t), nk_cap_neonsdot_k);
@@ -215,7 +215,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
     nk_f16_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride, void *packed,
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
                                                                             sizeof(nk_f16_t), nk_cap_neonsdot_k);
@@ -432,7 +432,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
     void const *query_packed, void const *document_packed, nk_size_t query_count, nk_size_t document_count,
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_neonsdot_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_neonsdot_k))
         return nk_pack_mismatch_k;
@@ -507,7 +507,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
 
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_neonsdot_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_neonsdot_k))
         return nk_pack_mismatch_k;
@@ -583,7 +583,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
 
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     if (!nk_maxsim_packed_by_serial_(query_packed, nk_cap_neonsdot_k) ||
         !nk_maxsim_packed_by_serial_(document_packed, nk_cap_neonsdot_k))
         return nk_pack_mismatch_k;

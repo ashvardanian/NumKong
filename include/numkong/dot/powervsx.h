@@ -1323,7 +1323,7 @@ NUMKONG_INLINE void nk_dot_ue8m0_f32x128_differences_update_powervsx(nk_dot_ue8m
 NUMKONG_API nk_status_t nk_dot_f32_powervsx(nk_f32_t const *a_scalars, nk_f32_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Upcast f32 → f64 for accumulation via vec_doublee (even lanes) and vec_doubleo (odd lanes)
     nk_vf64x2_t sum_even_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t sum_odd_f64x2 = vec_splats((nk_f64_t)0);
@@ -1361,7 +1361,7 @@ nk_dot_f32_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_f64_powervsx(nk_f64_t const *a_scalars, nk_f64_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated dot product
     nk_vf64x2_t sum_f64x2 = vec_splats((nk_f64_t)0);
     nk_vf64x2_t compensation_f64x2 = vec_splats((nk_f64_t)0);
@@ -1405,7 +1405,7 @@ nk_dot_f64_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_bf16_powervsx(nk_bf16_t const *a_scalars, nk_bf16_t const *b_scalars,
                                              nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // bf16 → f32 via mergeh/mergel with zero: shift 16 bits into f32 upper half
     nk_vu16x8_t zero_u16x8 = vec_splats((nk_u16_t)0);
     nk_vf32x4_t sum_f32x4 = vec_splats((nk_f32_t)0);
@@ -1441,7 +1441,7 @@ nk_dot_bf16_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_f16_powervsx(nk_f16_t const *a_scalars, nk_f16_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // f16 → f32 via vec_extract_fp32_from_shorth/shortl (Power9 XVCVHPSP)
     nk_vf32x4_t sum_f32x4 = vec_splats((nk_f32_t)0);
     nk_vu16x8_t a_u16x8, b_u16x8;
@@ -1479,7 +1479,7 @@ nk_dot_f16_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_i8_powervsx(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Algebraic transform for i8 × i8 using VMSUMMBM (i8 × u8 → i32):
     //     b' = b ⊕ 0x80  (reinterpret signed as unsigned)
     //     a · b = a · b' − 128 · Σa
@@ -1527,7 +1527,7 @@ nk_dot_i8_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_u8_powervsx(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                            nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // vec_msum: multiply u8 × u8 pairs and accumulate 16 products → 4 u32 lanes per call
     nk_vu32x4_t accumulator_u32x4 = vec_splats((nk_u32_t)0);
     nk_vu8x16_t a_u8x16, b_u8x16;
@@ -1560,7 +1560,7 @@ nk_dot_u8_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_u1_powervsx(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_bytes = n_bits / NUMKONG_BITS_PER_BYTE;
     nk_vu64x2_t accumulator_u64x2 = vec_splats((nk_u64_t)0);
     nk_vu8x16_t a_u8x16, b_u8x16;
@@ -1594,7 +1594,7 @@ nk_dot_u1_powervsx_cycle:
 NUMKONG_API nk_status_t nk_dot_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                               nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_dot_nvfp4x128_state_powervsx_t state;
     nk_dot_nvfp4x128_operand_powervsx_t a_operand, b_operand;
@@ -1622,7 +1622,7 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4
 NUMKONG_API nk_status_t nk_dot_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                               nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1650,7 +1650,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4
 NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1680,7 +1680,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, 
 NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1710,7 +1710,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, 
 NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1740,7 +1740,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, 
 NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                   nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_dot_ue8m0_state_powervsx_t state;
     nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
@@ -1773,7 +1773,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_powervsx(           //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
     nk_dot_nvfp4x128_state_powervsx_t sum_state, sumsq_state;

@@ -572,7 +572,7 @@ NUMKONG_INLINE v128_t nk_f64x2_atan2_v128relaxed_(v128_t const ys_inputs, v128_t
 NUMKONG_API nk_status_t nk_trig_sin_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         v128_t angles_f32x4 = wasm_v128_load(ins + i);
@@ -593,7 +593,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f32_v128relaxed(nk_f32_t const *ins, nk_size
 NUMKONG_API nk_status_t nk_trig_cos_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         v128_t angles_f32x4 = wasm_v128_load(ins + i);
@@ -614,7 +614,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f32_v128relaxed(nk_f32_t const *ins, nk_size
 NUMKONG_API nk_status_t nk_trig_atan_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         v128_t values_f32x4 = wasm_v128_load(ins + i);
@@ -635,7 +635,7 @@ NUMKONG_API nk_status_t nk_trig_atan_f32_v128relaxed(nk_f32_t const *ins, nk_siz
 NUMKONG_API nk_status_t nk_trig_sin_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
         v128_t angles_f64x2 = wasm_v128_load(ins + i);
@@ -656,7 +656,7 @@ NUMKONG_API nk_status_t nk_trig_sin_f64_v128relaxed(nk_f64_t const *ins, nk_size
 NUMKONG_API nk_status_t nk_trig_cos_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
                                                     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
         v128_t angles_f64x2 = wasm_v128_load(ins + i);
@@ -677,7 +677,7 @@ NUMKONG_API nk_status_t nk_trig_cos_f64_v128relaxed(nk_f64_t const *ins, nk_size
 NUMKONG_API nk_status_t nk_trig_atan_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
                                                      nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 2 <= n; i += 2) {
         v128_t values_f64x2 = wasm_v128_load(ins + i);

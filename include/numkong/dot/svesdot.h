@@ -54,7 +54,7 @@ extern "C" {
 NUMKONG_API nk_status_t nk_dot_i8_svesdot(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t idx_scalars = 0;
     svint32_t sum_i32x = svdup_s32(0);
     do {
@@ -71,7 +71,7 @@ NUMKONG_API nk_status_t nk_dot_i8_svesdot(nk_i8_t const *a_scalars, nk_i8_t cons
 NUMKONG_API nk_status_t nk_dot_u8_svesdot(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t idx_scalars = 0;
     svuint32_t sum_u32x = svdup_u32(0);
     do {

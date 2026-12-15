@@ -592,7 +592,7 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_update_icelake(nk_dot_nvfp4x128_state_skyla
 NUMKONG_API nk_status_t nk_dot_i8_icelake(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_i32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Optimized i8 × i8 dot product using algebraic transformation with DPBUSD
     //
     // Old approach (Haswell/Skylake):
@@ -655,7 +655,7 @@ nk_dot_i8_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_u8_icelake(nk_u8_t const *a_scalars, nk_u8_t const *b_scalars, nk_size_t count_scalars,
                                           nk_u32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Optimized u8 × u8 dot product using algebraic transformation with DPBUSD
     //
     // Algebraic transformation:
@@ -717,7 +717,7 @@ nk_dot_u8_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_i4_icelake(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // i4 values are packed as nibbles: two 4-bit signed values per byte.
     //
     // Algorithm: For signed i4, we use an algebraic transformation.
@@ -784,7 +784,7 @@ nk_dot_i4_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_u4_icelake(nk_u4x2_t const *a, nk_u4x2_t const *b, nk_size_t n, nk_u32_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // u4 values are packed as nibbles: two 4-bit unsigned values per byte.
     // Values are ∈ [0,15], so DPBUSD can be used directly.
     //
@@ -826,7 +826,7 @@ nk_dot_u4_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_e2m3_icelake(nk_e2m3_t const *a_scalars, nk_e2m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e2m3 using VPERMB (LUT) + VPDPBUSD (unsigned × signed multiply-add).
     // Every e2m3 value × 16 is an exact integer in [-120, +120].
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -888,7 +888,7 @@ nk_dot_e2m3_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_e3m2_icelake(nk_e3m2_t const *a_scalars, nk_e3m2_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Integer dot product for e3m2 using VPERMW (i16 LUT) + VPMADDWD (i16 × i16 → i32).
     // Every e3m2 value × 16 is an exact integer, but magnitudes reach 448, requiring i16.
     // Result = i32_dot / 256.0f (exact, no rounding error).
@@ -955,7 +955,7 @@ nk_dot_e3m2_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_e4m3_icelake(nk_e4m3_t const *a_scalars, nk_e4m3_t const *b_scalars,
                                             nk_size_t count_scalars, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // E4M3 dot product via octave decomposition + VPDPBUSD integer MAC.
     // Splits 4-bit exponent into 2 octave bits + 2 remainder bits, maps low 5 bits via VPERMB
     // to u8 integers [0, 120], then 16 VPDPBUSD cross-products across 4×4 octave pairs.
@@ -1071,7 +1071,7 @@ nk_dot_e4m3_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_u1_icelake(nk_u1x8_t const *a, nk_u1x8_t const *b, nk_size_t n_bits, nk_u32_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_size_t n_bytes = n_bits / NUMKONG_BITS_PER_BYTE;
     __m512i and_popcount_u64x8 = _mm512_setzero_si512();
     __m512i a_u8x64, b_u8x64;
@@ -1102,7 +1102,7 @@ nk_dot_u1_icelake_cycle:
 NUMKONG_API nk_status_t nk_dot_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                              nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_dot_nvfp4x128_state_skylake_t state;
     nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
@@ -1131,7 +1131,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_icelake(            //
     nk_nvfp4_cref_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
     nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;

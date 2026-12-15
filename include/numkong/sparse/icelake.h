@@ -189,7 +189,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u16_icelake( //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u16_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:
@@ -255,7 +255,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u32_icelake( //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u32_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:
@@ -321,7 +321,7 @@ NUMKONG_API nk_status_t nk_sparse_intersect_u64_icelake( //
     nk_size_t a_length, nk_size_t b_length,              //
     nk_u64_t *result, nk_size_t *count, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:
@@ -387,7 +387,7 @@ NUMKONG_API nk_status_t nk_sparse_dot_u32f32_icelake(     //
     nk_f32_t const *a_weights, nk_f32_t const *b_weights, //
     nk_size_t a_length, nk_size_t b_length, nk_f64_t *product, nk_stream_t stream) {
     if (!(NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32)) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
 
 #if NUMKONG_ALLOW_ISA_REDIRECT
     // The baseline implementation for very small arrays (2 registers or less) can be quite simple:

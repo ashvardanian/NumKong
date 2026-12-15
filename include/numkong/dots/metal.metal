@@ -230,8 +230,8 @@ float nk_bf16_sumsq_rescanned_metal_(ulong row_address, uint depth, uint lane, d
  *  two 0 when absent, as for every format without them. */
 struct nk_cross_pack_arguments_metal_t {
     ulong b, b_packed, scales, tensor_scale;
-    ulong b_stride, depth_bytes, row_bytes, capability;
-    uint column_count, depth, depth_padded_values, columns_begin, columns_end;
+    ulong b_stride, depth_bytes, row_bytes;
+    uint column_count, depth, columns_begin, columns_end;
     ulong scales_stride;
     uint tensor_present;
 };
@@ -244,7 +244,7 @@ struct nk_cross_packed_buffer_header_t {
     ulong capability;
 };
 
-static_assert(sizeof(nk_cross_pack_arguments_metal_t) == 104, "mirrors the C record in dots/metal.h");
+static_assert(sizeof(nk_cross_pack_arguments_metal_t) == 88, "mirrors the C record in dots/metal.h");
 static_assert(sizeof(nk_cross_packed_buffer_header_t) == 64, "mirrors the C header in dots/serial.h");
 
 /** The tensor scale at GPU address @p address, or 1 when absent. */
@@ -255,7 +255,7 @@ inline float nk_cross_tensor_scale_metal_(uint present, ulong address) {
 /** Packs column @p column of B: the row zero-padded to its padded depth, its block scales of
  *  @p block_dimensions values each padded to the stride, none for the unscaled formats that pass
  *  0, and its 32-bit squared @p norm among the norms after every row, column 0 also writing the
- *  header. B's stride need not be value-aligned, so values move as bytes. */
+ *  header's tensor scale. B's stride need not be value-aligned, so values move as bytes. */
 void nk_cross_pack_column_metal_(constant nk_cross_pack_arguments_metal_t &arguments, uint column, uint lane,
                                  uint block_dimensions, float tensor_scale, uint norm) {
     uint const blocks = block_dimensions ? arguments.depth / block_dimensions : 0;
@@ -263,18 +263,8 @@ void nk_cross_pack_column_metal_(constant nk_cross_pack_arguments_metal_t &argum
     device uchar const *b = (device uchar const *)arguments.b;
     device uchar const *scales = (device uchar const *)arguments.scales;
     device uchar *b_packed = (device uchar *)arguments.b_packed;
-    if (column == 0 && lane == 0) {
-        device nk_cross_packed_buffer_header_t *header = (device nk_cross_packed_buffer_header_t *)b_packed;
-        header->column_count = arguments.column_count;
-        header->depth_dimensions = arguments.depth;
-        header->depth_padded_values = arguments.depth_padded_values;
-        header->scales_stride = stride;
-        header->tensor_scale = tensor_scale;
-        header->norms_offset = (uint)(sizeof(nk_cross_packed_buffer_header_t) +
-                                      arguments.column_count * (arguments.row_bytes + stride));
-        header->capability = arguments.capability;
-        for (uint reserved = 0; reserved != 8; ++reserved) header->reserved[reserved] = 0;
-    }
+    // The host stored the rest of the header, but only the device reads a device tensor scale
+    if (column == 0 && lane == 0) ((device nk_cross_packed_buffer_header_t *)b_packed)->tensor_scale = tensor_scale;
     if (column >= arguments.columns_end) return;
     device uchar *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
     device uchar const *source = b + column * arguments.b_stride;

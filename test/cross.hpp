@@ -1683,6 +1683,20 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
                 expect_padding_untouched(stats, c, rows, columns * sizeof(result_t), c_stride);
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
+
+            // A header no capability stamped is refused, and so is a stream given to a CPU
+            if (!stats.expect_status(backend.zero(b_windows.raw_values_data(), packed_bytes))) return stats;
+            backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
+                         c.raw_values_data(), rows, columns, depth, a_stride, c_stride, scratch.raw_values_data(),
+                         workspace.fastest_bytes);
+            stats.expect_true(backend.synchronize() == nk_pack_mismatch_k, "packed read a header of no capability");
+            if constexpr (host)
+                stats.expect_true(kernel_of(dots_fn)(a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                                                     c.raw_values_data(), rows, columns, depth, a_stride, c_stride,
+                                                     scratch.raw_values_data(), workspace.fastest_bytes,
+                                                     reinterpret_cast<nk_stream_t>(&stats)) ==
+                                      nk_device_memory_mismatch_k,
+                                  "a CPU packed call took a stream");
             if constexpr (sizeof...(transposed_kernel_types_) != 0)
                 expect_dots_pack_transposed<scalar_type_>(
                     stats, backend, packed_size_fn, dots_fn, packed_shape_fn, transposed_kernels..., a, b, b_packed,
@@ -2039,6 +2053,22 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     auto const *shifted = reinterpret_cast<raw_t const *>(rows.raw_values_data() + 1);
     auto *cells = output.raw_values_data();
     void const *b_packed = packed.raw_values_data();
+    // A pack of another capability is refused before its operands, so dots_fn's own packs B
+    using operand_t = decltype(scales.operand(aligned));
+    using pack_t = nk_status_t (*)(operand_t, nk_size_t, nk_size_t, nk_size_t, void *, nk_size_t, nk_size_t,
+                                   nk_stream_t);
+    for (nk_capability_t bit = 1; bit; bit <<= 1) {
+        nk_kernel_punned_t found = nullptr, pack = nullptr;
+        nk_capability_t capability = 0;
+        if (nk_find_kernel_punned(nk_kernel_dots_packed_k, scalar_type_::dtype(), test_run.settings.capabilities & bit,
+                                  &found, &capability) != nk_success_k ||
+            found != reinterpret_cast<nk_kernel_punned_t>(dots_fn) ||
+            !stats.expect_status(
+                nk_find_kernel_punned(nk_kernel_dots_pack_k, scalar_type_::dtype(), capability, &pack, &capability)))
+            continue;
+        backend.call(reinterpret_cast<pack_t>(pack), scales.operand(aligned), count, depth, aligned_stride,
+                     packed.raw_values_data(), 0, count);
+    }
     stats.expect_true(backend.refuses_misaligned(dots_fn, scales.operand(shifted), b_packed, cells, count, count, depth,
                                                  aligned_stride, output_stride, nullptr, 0),
                       "packed took an A off 16 bytes");

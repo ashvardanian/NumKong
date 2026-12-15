@@ -45,7 +45,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_bilinear_##input_type##_serial(                                                 \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n, \
         nk_##output_type##_t *result, nk_stream_t stream) {                                                    \
-        nk_assert_(stream == NUMKONG_NULL);                                                                    \
+        if (stream) return nk_device_memory_mismatch_k;                                                        \
         nk_##accumulator_type##_t outer_sum = 0;                                                               \
         nk_##accumulator_type##_t vector_a_value, vector_b_value, tensor_value;                                \
         for (nk_size_t row = 0; row != n; ++row) {                                                             \
@@ -72,7 +72,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_bilinear_##input_type##_serial(                                                      \
         nk_##input_type##_t const *a_pairs, nk_##input_type##_t const *b_pairs, nk_##input_type##_t const *c_pairs, \
         nk_size_t n, nk_##output_type##c_t *results, nk_stream_t stream) {                                          \
-        nk_assert_(stream == NUMKONG_NULL);                                                                         \
+        if (stream) return nk_device_memory_mismatch_k;                                                             \
         nk_##accumulator_type##_t outer_sum_real = 0, outer_sum_imag = 0;                                           \
         nk_##accumulator_type##_t a_real, a_imag, b_real, b_imag, c_real, c_imag;                                   \
         for (nk_size_t row = 0; row != n; ++row) {                                                                  \
@@ -106,7 +106,7 @@ extern "C" {
     NUMKONG_API nk_status_t nk_mahalanobis_##input_type##_serial(                                              \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n, \
         nk_##output_type##_t *result, nk_stream_t stream) {                                                    \
-        nk_assert_(stream == NUMKONG_NULL);                                                                    \
+        if (stream) return nk_device_memory_mismatch_k;                                                        \
         nk_##accumulator_type##_t outer_sum = 0;                                                               \
         nk_##accumulator_type##_t a_row_value, b_row_value, a_column_value, b_column_value, tensor_value;      \
         for (nk_size_t row = 0; row != n; ++row) {                                                             \
@@ -174,7 +174,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64_serial( //
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
 
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t outer_sum = 0, outer_comp = 0;
     for (nk_size_t row = 0; row != n; ++row) {
         nk_f64_t inner_sum = 0, inner_comp = 0;
@@ -190,7 +190,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_serial(nk_f64c_t const *a_pairs, nk_f64
                                                 nk_f64c_t const *c_pairs, nk_size_t n, nk_f64c_t *results,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t outer_sum_real = 0, outer_comp_real = 0;
     nk_f64_t outer_sum_imag = 0, outer_comp_imag = 0;
     for (nk_size_t row = 0; row != n; ++row) {
@@ -225,7 +225,7 @@ NUMKONG_API nk_status_t nk_bilinear_f64c_serial(nk_f64c_t const *a_pairs, nk_f64
 NUMKONG_API nk_status_t nk_mahalanobis_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_f64_t const *c, nk_size_t n,
                                                   nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t outer_sum = 0, outer_comp = 0;
     for (nk_size_t row = 0; row != n; ++row) {
         nk_f64_t diff_row = a[row] - b[row];

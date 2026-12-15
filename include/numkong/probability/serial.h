@@ -29,7 +29,7 @@ extern "C" {
                        compute_log)                                                                                  \
     NUMKONG_API nk_status_t nk_kld_##input_type##_serial(nk_##input_type##_t const *a, nk_##input_type##_t const *b, \
                                                          nk_size_t n, output_type *result, nk_stream_t stream) {     \
-        nk_assert_(stream == NUMKONG_NULL);                                                                          \
+        if (stream) return nk_device_memory_mismatch_k;                                                              \
         nk_##accumulator_type##_t sum = 0;                                                                           \
         nk_##unpacked_type##_t a_value, b_value;                                                                     \
         for (nk_size_t i = 0; i != n; ++i) {                                                                         \
@@ -45,7 +45,7 @@ extern "C" {
                        compute_log, compute_sqrt)                                                                    \
     NUMKONG_API nk_status_t nk_jsd_##input_type##_serial(nk_##input_type##_t const *a, nk_##input_type##_t const *b, \
                                                          nk_size_t n, output_type *result, nk_stream_t stream) {     \
-        nk_assert_(stream == NUMKONG_NULL);                                                                          \
+        if (stream) return nk_device_memory_mismatch_k;                                                              \
         nk_##accumulator_type##_t sum = 0;                                                                           \
         nk_##unpacked_type##_t a_value, b_value;                                                                     \
         for (nk_size_t i = 0; i != n; ++i) {                                                                         \
@@ -156,7 +156,7 @@ nk_define_jsd_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_, NUMKONG_F32_DIV
 NUMKONG_API nk_status_t nk_kld_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Use Kahan summation for higher numerical stability in long distributions
     nk_f64_t sum = 0, compensation = 0;
     for (nk_size_t i = 0; i != n; ++i) {
@@ -175,7 +175,7 @@ NUMKONG_API nk_status_t nk_kld_f64_serial(nk_f64_t const *a, nk_f64_t const *b, 
 NUMKONG_API nk_status_t nk_jsd_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
-    nk_assert_(stream == NUMKONG_NULL);
+    if (stream) return nk_device_memory_mismatch_k;
     // Use Kahan summation for higher numerical stability in long distributions
     nk_f64_t sum = 0, compensation = 0;
     for (nk_size_t i = 0; i != n; ++i) {
