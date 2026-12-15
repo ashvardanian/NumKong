@@ -735,12 +735,12 @@ NUMKONG_DEVICE nk_f32_t nk_cross_scaled_output_blackwellrtx_(nk_cross_scaled_sha
     nk_cross_scaled_wide_simt_(total, norms ? 0 : shared->bases[0][tile_row], norms ? 0 : shared->bases[1][tile_column],
                                0, 0, factors, &dot, &a_sumsq, &b_sumsq);
     if (norms && metric != nk_cross_metric_dot_k)
-        a_sumsq = nk_cross_wide_times_simt_(norms[0][tile_row], factors->a_squares),
-        b_sumsq = nk_cross_wide_times_simt_(norms[1][tile_column], factors->b_squares);
+        a_sumsq = nk_cross_wide_times_cuda_(norms[0][tile_row], factors->a_squares),
+        b_sumsq = nk_cross_wide_times_cuda_(norms[1][tile_column], factors->b_squares);
     if (!norms && slice &&
         nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0))
         dot.sum = 0, dot.exponent = 0;
-    return nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+    return nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
 }
 
 /** Writes the 4 @p results from @p column on into @p output, those inside the band columns from
@@ -829,7 +829,7 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_blackwellrtx_(nk_cross_metric_t metric, 
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     __shared__ nk_cross_wide_sum_t norms[2][nk_cross_tile_ampere_k];
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 16;
     int const aligned = nk_cross_scales_aligned_blackwellrtx_(arguments);
 
@@ -916,7 +916,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, 
     extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
@@ -959,11 +959,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_blackwellrtx_(nk_cross_metric_t metric, 
                                                                             first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_cuda_(
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                 arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
                 arguments->depth, &a_sumsq, &b_sumsq);
-            nk_cross_store_exact_simt_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
+            nk_cross_store_exact_cuda_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -973,7 +973,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metr
     extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
@@ -1017,11 +1017,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_blackwellrtx_(nk_cross_metric_t metr
                                                                             first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_cuda_(
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                 arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
                 arguments->depth, &a_sumsq, &b_sumsq);
-            nk_cross_store_exact_simt_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
+            nk_cross_store_exact_cuda_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1031,7 +1031,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metr
     extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
@@ -1075,11 +1075,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_blackwellrtx_(nk_cross_metric_t metr
                                                                             first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_cuda_(
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                 arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
                 arguments->depth, &a_sumsq, &b_sumsq);
-            nk_cross_store_exact_simt_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
+            nk_cross_store_exact_cuda_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1089,7 +1089,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metr
     extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
@@ -1133,11 +1133,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_blackwellrtx_(nk_cross_metric_t metr
                                                                             first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_cuda_(
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                 arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
                 arguments->depth, &a_sumsq, &b_sumsq);
-            nk_cross_store_exact_simt_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
+            nk_cross_store_exact_cuda_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1147,7 +1147,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwellrtx_(nk_cross_metric_t metr
     extern __shared__ __align__(128) unsigned char nk_cross_dynamic_shared_ampere_[];
     nk_cross_scaled_shared_ampere_t &shared = *(nk_cross_scaled_shared_ampere_t *)nk_cross_dynamic_shared_ampere_;
     nk_fui32_t accumulators[4][8][4];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
@@ -1191,11 +1191,11 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_blackwellrtx_(nk_cross_metric_t metr
                                                                             first_column, &cell, &row, &column);
              ++cell) {
             nk_cross_wide_sum_t a_sumsq, b_sumsq;
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_cuda_(
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                 arguments->b + column * arguments->b_stride, arguments->b_scales + column * arguments->b_scales_stride,
                 arguments->depth, &a_sumsq, &b_sumsq);
-            nk_cross_store_exact_simt_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
+            nk_cross_store_exact_cuda_(metric, arguments, &factors, row, column, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1267,7 +1267,7 @@ nk_define_cross_pack_size_simt_(nvfp4, blackwellrtx, e2m1x2, cross_wide_sum, /*d
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(nvfp4, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(nvfp4, blackwellrtx, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_nvfp4_simt_, /*depth_simd_dimensions=*/32,
+                                nk_cross_scaled_pack_norm_nvfp4_cuda_, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, nvfp4, blackwellrtx, nvfp4_blackwellrtx, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1282,7 +1282,7 @@ nk_define_cross_pack_size_simt_(mxfp4, blackwellrtx, e2m1x2, cross_wide_sum, /*d
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(mxfp4, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(mxfp4, blackwellrtx, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp4_simt_, /*depth_simd_dimensions=*/32,
+                                nk_cross_scaled_pack_norm_mxfp4_cuda_, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp4, blackwellrtx, mxfp4_blackwellrtx, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1297,7 +1297,7 @@ nk_define_cross_pack_size_simt_(mxfp6e2m3, blackwellrtx, e2m3, cross_wide_sum, /
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp6e2m3, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(mxfp6e2m3, blackwellrtx, e2m3, e2m3, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp6e2m3_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp6e2m3_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp6e2m3, blackwellrtx, mxfp6e2m3_blackwellrtx, e2m3, e2m3, f32,
                       /*depth_simd_dimensions=*/16,
@@ -1313,7 +1313,7 @@ nk_define_cross_pack_size_simt_(mxfp6e3m2, blackwellrtx, e3m2, cross_wide_sum, /
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp6e3m2, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(mxfp6e3m2, blackwellrtx, e3m2, e3m2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp6e3m2_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp6e3m2_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp6e3m2, blackwellrtx, mxfp6e3m2_blackwellrtx, e3m2, e3m2, f32,
                       /*depth_simd_dimensions=*/16,
@@ -1329,7 +1329,7 @@ nk_define_cross_pack_size_simt_(mxfp8e4m3, blackwellrtx, e4m3, cross_wide_sum, /
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(mxfp8e4m3, blackwellrtx, e4m3, e4m3, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp8e4m3_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e4m3, blackwellrtx, mxfp8e4m3_blackwellrtx, e4m3, e4m3, f32,
                       /*depth_simd_dimensions=*/16,
@@ -1345,7 +1345,7 @@ nk_define_cross_pack_size_simt_(mxfp8e5m2, blackwellrtx, e5m2, cross_wide_sum, /
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, blackwellrtx)
 nk_define_cross_pack_rows_cuda_(mxfp8e5m2, blackwellrtx, e5m2, e5m2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp8e5m2_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp8e5m2_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e5m2, blackwellrtx, mxfp8e5m2_blackwellrtx, e5m2, e5m2, f32,
                       /*depth_simd_dimensions=*/16,

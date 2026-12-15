@@ -519,7 +519,7 @@ void nk_cross_store_tile_f32_metal_(nk_cross_metric_metal_t metric, constant nk_
 
 /** Recounts from their rows the cells of a BF16 tile's @p side × @p side outputs at @p first_row,
  *  @p first_column whose row or column norm leaves @c nk_cross_norms_in_range_bf16_metal_, after
- *  the tile's store wrote them, as @c nk_cross_rescan_cells_bf16_simt_ does. Every thread of the
+ *  the tile's store wrote them, as @c nk_cross_rescan_cells_bf16_cuda_ does. Every thread of the
  *  @p threads must reach it, as each simdgroup decides for the threadgroup. */
 void nk_cross_rescan_cells_bf16_metal_(nk_cross_metric_metal_t metric, constant nk_cross_arguments_metal_t &arguments,
                                        threadgroup float const *row_norms, threadgroup float const *column_norms,
@@ -1124,7 +1124,7 @@ float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
 }
 
 /** Angular distance between the @p depth BF16 values at GPU addresses @p a and @p b, as
- *  @c nk_angular_rescaled_bf16_simt_ recounts it: each row divided by its largest value's power of
+ *  @c nk_angular_rescaled_bf16_cuda_ recounts it: each row divided by its largest value's power of
  *  two before the dot and norms, 0 for two zero rows, 1 for one, and NaN for a NaN or an infinity.
  *  Bit tests stand in for the comparisons fast math drops. */
 __attribute__((noinline)) float nk_angular_rescaled_bf16_metal_(ulong a, ulong b, uint depth) {
@@ -1159,7 +1159,7 @@ __attribute__((noinline)) float nk_angular_rescaled_bf16_metal_(ulong a, ulong b
 }
 
 /** Euclidean distance between the @p depth BF16 values at GPU addresses @p a and @p b, as
- *  @c nk_euclidean_rescaled_bf16_simt_ recounts it: each difference and the residual its rounding
+ *  @c nk_euclidean_rescaled_bf16_cuda_ recounts it: each difference and the residual its rounding
  *  drops divided by the largest difference's power of two, their squares and cross term added
  *  through Dot2, and +Inf only past the overflow midpoint by the sum's error bound. Bit tests stand
  *  in for the comparisons fast math drops. */
@@ -1243,7 +1243,7 @@ inline float nk_cross_scaled_tensor_norm_metal_(nk_cross_scaled_sum_metal_t stat
 }
 
 /*  Each block-scaled dtype's squared norm of one row of @p depth values, with its block scales at
- *  @p scales and tensor scale @p tensor, as @c nk_cross_scaled_norm_mxfp4_simt_ finds it: each
+ *  @p scales and tensor scale @p tensor, as @c nk_cross_scaled_norm_mxfp4_cuda_ finds it: each
  *  block's squares sum in a compensated pair, scaled into one sum that rounds once. */
 
 float nk_cross_scaled_norm_mxfp8e4m3_metal_(ulong row_address, uint depth, uint, device uchar const *scales,

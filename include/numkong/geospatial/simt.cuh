@@ -29,7 +29,7 @@
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-#include "numkong/simt.cuh"            // `nk_dot2_f64_simt_`, `nk_define_roots_simt_`
+#include "numkong/simt.cuh"            // `nk_define_roots_simt_`
 #include "numkong/geospatial/serial.h" // `nk_geospatial_packed_header_t`, `nk_terrain_packed_header_t`
 
 #if defined(__cplusplus)

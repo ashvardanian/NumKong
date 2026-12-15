@@ -924,13 +924,13 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cdna4_(nk_cross_metric_t metric, nk_diag
     __shared__ nk_f32_t norms[2][nk_cross_tile_simt_k];
     __shared__ nk_i32_t bases[2][nk_cross_tile_simt_k], spreads[2][nk_cross_tile_simt_k];
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k, blocks = arguments->depth / 16;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         nk_size_t first_row, first_column;
         if (!nk_cross_tile_origin_simt_(band, arguments, tile, nk_cross_tile_simt_k, &first_row, &first_column))
             continue;
-        nk_cross_rebase_tile_nvfp4_simt_(metric, arguments, first_row, first_column, bases, spreads, norms);
+        nk_cross_rebase_tile_nvfp4_rocm_(metric, arguments, first_row, first_column, bases, spreads, norms);
         nk_f32_t totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k] = {{0}};
         for (nk_size_t slab = 0; slab < words; slab += nk_cross_slab_simt_k) {
             nk_cross_stage_slab_e2m1_f16x2_cdna4_(arguments, first_row, first_column, slab, words, a_slab, b_slab);
@@ -941,7 +941,7 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cdna4_(nk_cross_metric_t metric, nk_diag
                 nk_cross_fold_block_f16x2_cdna3_(a_slab, b_slab, block, a_scales[block], b_scales[block], totals);
             __syncthreads();
         }
-        nk_cross_store_tile_rebased_simt_(metric, band, arguments, first_row, first_column, &factors, totals, bases,
+        nk_cross_store_tile_rebased_rocm_(metric, band, arguments, first_row, first_column, &factors, totals, bases,
                                           spreads, norms);
     }
 }
@@ -1039,11 +1039,11 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp4_cdna4_(nk_cross_scaled_shared_c
     if (!normalized || line >= end) return;
     if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
     else if (side)
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_rocm_(
             arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
             arguments->depth, base);
     else
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp4_rocm_(
             arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
             arguments->depth, base);
 }
@@ -1088,13 +1088,13 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_cdna4_(nk_cross_metric_t metric,
             if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) && slice)
                 dot.sum = 0, dot.exponent = 0;
             else if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized)) {
-                dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp4_rocm_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1124,7 +1124,7 @@ NUMKONG_DEVICE void nk_dots_mxfp4_multiply_cdna4_(nk_fui32_t accumulators[4][4][
 NUMKONG_DEVICE void nk_cross_tile_mxfp4_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                nk_cross_tile_arguments_t const *arguments) {
     __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
@@ -1174,11 +1174,11 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp6e2m3_cdna4_(nk_cross_scaled_shar
     if (!normalized || line >= end) return;
     if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
     else if (side)
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_rocm_(
             arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
             arguments->depth, base);
     else
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e2m3_rocm_(
             arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
             arguments->depth, base);
 }
@@ -1223,13 +1223,13 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e2m3_cdna4_(nk_cross_metric_t met
             if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) && slice)
                 dot.sum = 0, dot.exponent = 0;
             else if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized)) {
-                dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp6e2m3_rocm_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1259,7 +1259,7 @@ NUMKONG_DEVICE void nk_dots_mxfp6e2m3_multiply_cdna4_(nk_fui32_t accumulators[4]
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_t const *arguments) {
     __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
@@ -1307,11 +1307,11 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp6e3m2_cdna4_(nk_cross_scaled_shar
     if (!normalized || line >= end) return;
     if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
     else if (side)
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_rocm_(
             arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
             arguments->depth, base);
     else
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp6e3m2_rocm_(
             arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
             arguments->depth, base);
 }
@@ -1356,13 +1356,13 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e3m2_cdna4_(nk_cross_metric_t met
             if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) && slice)
                 dot.sum = 0, dot.exponent = 0;
             else if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized)) {
-                dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp6e3m2_rocm_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1392,7 +1392,7 @@ NUMKONG_DEVICE void nk_dots_mxfp6e3m2_multiply_cdna4_(nk_fui32_t accumulators[4]
 NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_t const *arguments) {
     __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
@@ -1440,11 +1440,11 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp8e4m3_cdna4_(nk_cross_scaled_shar
     if (!normalized || line >= end) return;
     if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
     else if (side)
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_rocm_(
             arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
             arguments->depth, base);
     else
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e4m3_rocm_(
             arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
             arguments->depth, base);
 }
@@ -1489,13 +1489,13 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_cdna4_(nk_cross_metric_t met
             if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) && slice)
                 dot.sum = 0, dot.exponent = 0;
             else if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized)) {
-                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_rocm_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1522,7 +1522,7 @@ NUMKONG_DEVICE void nk_dots_mxfp8e4m3_multiply_cdna4_(nk_fui32_t accumulators[4]
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_t const *arguments) {
     __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
@@ -1570,11 +1570,11 @@ NUMKONG_DEVICE void nk_cross_scaled_rebase_mxfp8e5m2_cdna4_(nk_cross_scaled_shar
     if (!normalized || line >= end) return;
     if (packed_norms) shared->norms[side][slot] = packed_norms[line].sum;
     else if (side)
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_rocm_(
             arguments->b + line * arguments->b_stride, arguments->b_scales + line * arguments->b_scales_stride,
             arguments->depth, base);
     else
-        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_simt_(
+        shared->norms[side][slot] = nk_cross_scaled_norm_mxfp8e5m2_rocm_(
             arguments->a + line * arguments->a_stride, arguments->a_scales + line * arguments->a_scales_stride,
             arguments->depth, base);
 }
@@ -1619,13 +1619,13 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_cdna4_(nk_cross_metric_t met
             if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized) && slice)
                 dot.sum = 0, dot.exponent = 0;
             else if (nk_cross_scaled_exceeds_simt_(row_spread, column_spread, normalized)) {
-                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_rocm_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1652,7 +1652,7 @@ NUMKONG_DEVICE void nk_dots_mxfp8e5m2_multiply_cdna4_(nk_fui32_t accumulators[4]
 NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cdna4_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                                    nk_cross_tile_arguments_t const *arguments) {
     __shared__ __attribute__((aligned(16))) nk_cross_scaled_shared_cdna4_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_rocm_(arguments);
 
     for (nk_size_t tile = blockIdx.x; tile < arguments->tiles; tile += gridDim.x) {
         // The previous tile's epilogue reads the bases, which this tile's rebasing rewrites.
@@ -1702,7 +1702,7 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
     nk_cross_pack_finish_bf16_simt_(b, column_count, depth, b_stride, b_packed, columns_begin, columns_end,
                                     depth_values_padded);
 }
-nk_define_cross_pack_rocm_(bf16, cdna4, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_bf16_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(bf16, cdna4, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_bf16_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                            (void const *)nk_dots_pack_bf16_cdna4_finish_kernel_)
 nk_define_cross_rocm_(dot, bf16, cdna4, cdna3, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
@@ -1714,7 +1714,7 @@ nk_define_cross_rocm_(dot, bf16, cdna4, cdna3, bf16, bf16, f32, /*depth_simd_dim
 #pragma region F16
 
 #if NUMKONG_DTYPE_F16
-nk_define_cross_pack_rocm_(f16, cdna4, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_f16_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(f16, cdna4, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_f16_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, f16, cdna4, cdna3, f16, f16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
@@ -1725,7 +1725,7 @@ nk_define_cross_rocm_(dot, f16, cdna4, cdna3, f16, f16, f32, /*depth_simd_dimens
 #pragma region E5M2
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_pack_rocm_(e5m2, cdna4, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e5m2_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(e5m2, cdna4, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e5m2_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1736,7 +1736,7 @@ nk_define_cross_rocm_(dot, e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dim
 #pragma region E4M3
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_pack_rocm_(e4m3, cdna4, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e4m3_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(e4m3, cdna4, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e4m3_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1747,7 +1747,7 @@ nk_define_cross_rocm_(dot, e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dim
 #pragma region E3M2
 
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_pack_rocm_(e3m2, cdna4, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e3m2_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(e3m2, cdna4, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e3m2_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1758,7 +1758,7 @@ nk_define_cross_rocm_(dot, e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dim
 #pragma region E2M3
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_pack_rocm_(e2m3, cdna4, e2m3, e2m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e2m3_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(e2m3, cdna4, e2m3, e2m3, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_e2m3_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1770,7 +1770,7 @@ nk_define_cross_rocm_(dot, e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dim
 
 #if NUMKONG_DTYPE_E2M1
 nk_define_cross_pack_rocm_(e2m1, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/f32,
-                           nk_e2m1_lane_sumsq_simt_,
+                           nk_e2m1_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, e2m1, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1781,7 +1781,7 @@ nk_define_cross_rocm_(dot, e2m1, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd
 #pragma region I8
 
 #if NUMKONG_DTYPE_I8
-nk_define_cross_pack_rocm_(i8, cdna4, i8, i8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i8_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(i8, cdna4, i8, i8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i8_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i8, cdna4, cdna3, i8, i8, i32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1792,7 +1792,7 @@ nk_define_cross_rocm_(dot, i8, cdna4, cdna3, i8, i8, i32, /*depth_simd_dimension
 #pragma region I4
 
 #if NUMKONG_DTYPE_I4
-nk_define_cross_pack_rocm_(i4, cdna4, i4x2, i4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i4_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(i4, cdna4, i4x2, i4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_i4_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, i4, cdna4, cdna3, i4x2, i4x2, i32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1803,7 +1803,7 @@ nk_define_cross_rocm_(dot, i4, cdna4, cdna3, i4x2, i4x2, i32, /*depth_simd_dimen
 #pragma region U8
 
 #if NUMKONG_DTYPE_U8
-nk_define_cross_pack_rocm_(u8, cdna4, u8, u8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u8_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(u8, cdna4, u8, u8, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u8_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u8, cdna4, cdna3, u8, u8, u32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1814,7 +1814,7 @@ nk_define_cross_rocm_(dot, u8, cdna4, cdna3, u8, u8, u32, /*depth_simd_dimension
 #pragma region U4
 
 #if NUMKONG_DTYPE_U4
-nk_define_cross_pack_rocm_(u4, cdna4, u4x2, u4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u4_lane_sumsq_simt_,
+nk_define_cross_pack_rocm_(u4, cdna4, u4x2, u4x2, nk_load_b8_simt_, /*norm_value_type=*/u32, nk_u4_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, u4, cdna4, cdna3, u4x2, u4x2, u32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1826,7 +1826,7 @@ nk_define_cross_rocm_(dot, u4, cdna4, cdna3, u4x2, u4x2, u32, /*depth_simd_dimen
 
 #if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_rocm_(nvfp4, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_nvfp4_simt_, /*depth_simd_dimensions=*/32,
+                           nk_cross_scaled_pack_norm_nvfp4_rocm_, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1838,35 +1838,35 @@ nk_define_cross_rocm_(dot, nvfp4, cdna4, b32_cdna3, e2m1x2, e2m1x2, f32, /*depth
 
 #if NUMKONG_DTYPE_MXFP4
 nk_define_cross_pack_rocm_(mxfp4, cdna4, e2m1x2, e2m1x2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_mxfp4_simt_, /*depth_simd_dimensions=*/32,
+                           nk_cross_scaled_pack_norm_mxfp4_rocm_, /*depth_simd_dimensions=*/32,
                            /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, mxfp4, cdna4, cdna3, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
 nk_define_cross_pack_rocm_(mxfp6e2m3, cdna4, e2m3, e2m3, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_mxfp6e2m3_simt_, /*depth_simd_dimensions=*/16,
+                           nk_cross_scaled_pack_norm_mxfp6e2m3_rocm_, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, mxfp6e2m3, cdna4, cdna3, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_pack_rocm_(mxfp6e3m2, cdna4, e3m2, e3m2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_mxfp6e3m2_simt_, /*depth_simd_dimensions=*/16,
+                           nk_cross_scaled_pack_norm_mxfp6e3m2_rocm_, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, mxfp6e3m2, cdna4, cdna3, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_rocm_(mxfp8e4m3, cdna4, e4m3, e4m3, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, /*depth_simd_dimensions=*/16,
+                           nk_cross_scaled_pack_norm_mxfp8e4m3_rocm_, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, mxfp8e4m3, cdna4, cdna3, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_rocm_(mxfp8e5m2, cdna4, e5m2, e5m2, nk_load_b8_simt_, /*norm_value_type=*/cross_wide_sum,
-                           nk_cross_scaled_pack_norm_mxfp8e5m2_simt_, /*depth_simd_dimensions=*/16,
+                           nk_cross_scaled_pack_norm_mxfp8e5m2_rocm_, /*depth_simd_dimensions=*/16,
                            /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_rocm_(dot, mxfp8e5m2, cdna4, cdna3, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)

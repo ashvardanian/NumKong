@@ -137,18 +137,6 @@ NUMKONG_DEVICE nk_f32_t nk_f32_mul_simt_(nk_f32_t a, nk_f32_t b) { return a * b;
 
 nk_define_roots_simt_(f32, simt, NUMKONG_F32_INF)
 
-/** Adds @p a × @p b into the Dot2 pair, as @c nk_dot2_f64_serial_ does. */
-NUMKONG_DEVICE void nk_dot2_f64_simt_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t a, nk_f64_t b) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` is a plain product, which would fuse with this sum
-    nk_f64_t const product = __dmul_rn(a, b);
-    nk_f64_t const product_error = __fma_rn(a, b, -product);
-    nk_f64_t const running_sum = *sum + product;
-    nk_f64_t const recovered_addend = running_sum - *sum;
-    nk_f64_t const sum_error = (*sum - (running_sum - recovered_addend)) + (product - recovered_addend);
-    *sum = running_sum;
-    *compensation += sum_error + product_error;
-}
-
 #pragma endregion Serial Arithmetic
 
 #if defined(__cplusplus)

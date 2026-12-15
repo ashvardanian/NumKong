@@ -156,7 +156,7 @@ nk_status_t walkers_f16_rocm(rocm_backend_t &backend, void const *const *a, void
     return warp_walkers_(
         backend,
         walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_rocm_, nk_hausdorff_warp_packed_f16_rocm_,
-                        nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_,
+                        nk_chamfer_packed_f16_rocm_, nk_hausdorff_packed_f16_rocm_,
                         nk_wassersteinprocrustes_warp_packed_f16_rocm_, nk_gromovwassersteins_warp_packed_f16_rocm_>,
         nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
@@ -166,7 +166,7 @@ nk_status_t walkers_f32_rocm(rocm_backend_t &backend, void const *const *a, void
     return warp_walkers_(
         backend,
         walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_rocm_, nk_hausdorff_warp_packed_f32_rocm_,
-                        nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_,
+                        nk_chamfer_packed_f32_rocm_, nk_hausdorff_packed_f32_rocm_,
                         nk_wassersteinprocrustes_warp_packed_f32_rocm_, nk_gromovwassersteins_warp_packed_f32_rocm_>,
         nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
@@ -216,7 +216,7 @@ nk_status_t walkers_f16_cuda(cuda_backend_t &backend, void const *const *a, void
     return warp_walkers_(
         backend,
         walkers_kernel_<nk_f32_t, nk_chamfer_warp_packed_f16_cuda_, nk_hausdorff_warp_packed_f16_cuda_,
-                        nk_chamfer_packed_f16_simt_, nk_hausdorff_packed_f16_simt_,
+                        nk_chamfer_packed_f16_cuda_, nk_hausdorff_packed_f16_cuda_,
                         nk_wassersteinprocrustes_warp_packed_f16_cuda_, nk_gromovwassersteins_warp_packed_f16_cuda_>,
         nk_gromovwassersteins_warp_scratch_bytes_f16_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }
@@ -226,7 +226,7 @@ nk_status_t walkers_f32_cuda(cuda_backend_t &backend, void const *const *a, void
     return warp_walkers_(
         backend,
         walkers_kernel_<nk_f64_t, nk_chamfer_warp_packed_f32_cuda_, nk_hausdorff_warp_packed_f32_cuda_,
-                        nk_chamfer_packed_f32_simt_, nk_hausdorff_packed_f32_simt_,
+                        nk_chamfer_packed_f32_cuda_, nk_hausdorff_packed_f32_cuda_,
                         nk_wassersteinprocrustes_warp_packed_f32_cuda_, nk_gromovwassersteins_warp_packed_f32_cuda_>,
         nk_gromovwassersteins_warp_scratch_bytes_f32_simt_(test_run.settings.shape_points), a, b, pairs, scores);
 }

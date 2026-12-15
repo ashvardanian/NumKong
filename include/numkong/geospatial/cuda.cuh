@@ -162,10 +162,10 @@ NUMKONG_DEVICE nk_f64_t nk_haversine_f64_cuda_(nk_f64_t a_x, nk_f64_t a_y, nk_f6
     nk_f64_t chord = __dmul_rn(difference_x, difference_x);
     nk_f64_t chord_compensation = __fma_rn(difference_x, difference_x, -chord);
     nk_f64_t span = __dmul_rn(sum_x, sum_x), span_compensation = __fma_rn(sum_x, sum_x, -span);
-    nk_dot2_f64_simt_(&chord, &chord_compensation, difference_y, difference_y);
-    nk_dot2_f64_simt_(&chord, &chord_compensation, difference_z, difference_z);
-    nk_dot2_f64_simt_(&span, &span_compensation, sum_y, sum_y);
-    nk_dot2_f64_simt_(&span, &span_compensation, sum_z, sum_z);
+    nk_dot2_f64_cuda_(&chord, &chord_compensation, difference_y, difference_y);
+    nk_dot2_f64_cuda_(&chord, &chord_compensation, difference_z, difference_z);
+    nk_dot2_f64_cuda_(&span, &span_compensation, sum_y, sum_y);
+    nk_dot2_f64_cuda_(&span, &span_compensation, sum_z, sum_z);
     nk_f64_t const angle = 2.0 * nk_atan2_f64_cuda_(__dsqrt_rn(chord + chord_compensation),
                                                     __dsqrt_rn(span + span_compensation));
     return NUMKONG_EARTH_MEAN_RADIUS * angle;

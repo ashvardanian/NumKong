@@ -27,7 +27,7 @@
 
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
-#include "numkong/simt.cuh" // `nk_dot2_f64_simt_`, `nk_define_roots_simt_`
+#include "numkong/simt.cuh" // `nk_define_roots_simt_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -38,17 +38,6 @@ extern "C" {
 NUMKONG_DEVICE nk_f32_t nk_sum_three_products_f32_simt_(nk_f32_t left_0, nk_f32_t right_0, nk_f32_t left_1,
                                                         nk_f32_t right_1, nk_f32_t left_2, nk_f32_t right_2) {
     return left_0 * right_0 + left_1 * right_1 + left_2 * right_2;
-}
-
-NUMKONG_DEVICE nk_f64_t nk_sum_two_products_f64_simt_(nk_f64_t left_0, nk_f64_t right_0, nk_f64_t left_1,
-                                                      nk_f64_t right_1) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    return __dmul_rn(left_0, right_0) + __dmul_rn(left_1, right_1);
-}
-
-NUMKONG_DEVICE nk_f32_t nk_sum_two_products_f32_simt_(nk_f32_t left_0, nk_f32_t right_0, nk_f32_t left_1,
-                                                      nk_f32_t right_1) {
-    return __fmul_rn(left_0, right_0) + __fmul_rn(left_1, right_1);
 }
 
 #pragma endregion Serial Arithmetic
@@ -75,272 +64,247 @@ NUMKONG_DEVICE nk_f32_t nk_sum_two_products_f32_simt_(nk_f32_t left_0, nk_f32_t 
 nk_define_alignments_swaps_simt_(f64)
 nk_define_alignments_swaps_simt_(f32)
 
-NUMKONG_DEVICE void nk_quaternion_to_mat3x3_f64_simt_(nk_f64_t const *quaternion, nk_f64_t *matrix) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];
-    nk_f64_t const xx = __dmul_rn(x, x), yy = __dmul_rn(y, y), zz = __dmul_rn(z, z);
-    nk_f64_t const xz = __dmul_rn(x, z), xy = __dmul_rn(x, y), yz = __dmul_rn(y, z);
-    nk_f64_t const wx = __dmul_rn(w, x), wy = __dmul_rn(w, y), wz = __dmul_rn(w, z);
-    matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);
-    matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);
-    matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
-}
-
-NUMKONG_DEVICE void nk_sort_singular_values_f64_simt_(nk_f64_t *b, nk_f64_t *v) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t norm_0 = __dadd_rn(__dadd_rn(__dmul_rn(b[0], b[0]), __dmul_rn(b[3], b[3])), __dmul_rn(b[6], b[6]));
-    nk_f64_t norm_1 = __dadd_rn(__dadd_rn(__dmul_rn(b[1], b[1]), __dmul_rn(b[4], b[4])), __dmul_rn(b[7], b[7]));
-    nk_f64_t norm_2 = __dadd_rn(__dadd_rn(__dmul_rn(b[2], b[2]), __dmul_rn(b[5], b[5])), __dmul_rn(b[8], b[8]));
-    int swap = norm_0 < norm_1;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row], &b[row + 1]), nk_negating_swap_f64_simt_(swap, &v[row], &v[row + 1]);
-    if (swap) {
-        nk_f64_t const kept = norm_0;
-        norm_0 = norm_1, norm_1 = kept;
+/** Generates the @p math_type two-product sum, quaternion matrix, singular value sort, determinant,
+ *  Givens half angle, Jacobi eigenanalysis, QR factor, SVD and rotation V × Uᵀ of the serial
+ *  McAdams steps, named for and over the roots and three-product sums of @p suffix , which keeps
+ *  f32 on its public @c _simt_ names. The two-product sum rounds its products through @p vendor ;
+ *  every other product that meets a sum goes through @p multiply , which rounds it on its own for
+ *  f64, as the serial twins do, and lets f32 fuse it. The half angle's threshold is @p gamma with
+ *  fallbacks @p cstar and @p sstar ; @p epsilon bounds the QR rotations, @p tolerance the Jacobi
+ *  sweeps, and @p limit the scale past which A shrinks. */
+#define nk_define_alignments_svd_simt_(math_type, suffix, multiply, gamma, cstar, sstar, epsilon, tolerance, limit,  \
+                                       vendor)                                                                       \
+    /* The two-product sum, each product and the sum rounded on their own as the serial twins do */                  \
+    NUMKONG_DEVICE nk_##math_type##_t nk_sum_two_products_##math_type##_##suffix##_(                                 \
+        nk_##math_type##_t left_0, nk_##math_type##_t right_0, nk_##math_type##_t left_1,                            \
+        nk_##math_type##_t right_1) {                                                                                \
+        return nk_##math_type##_add_rn_##vendor##_(nk_##math_type##_mul_rn_##vendor##_(left_0, right_0),             \
+                                                   nk_##math_type##_mul_rn_##vendor##_(left_1, right_1));            \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_quaternion_to_mat3x3_##math_type##_##suffix##_(nk_##math_type##_t const *quaternion,      \
+                                                                          nk_##math_type##_t *matrix) {              \
+        nk_##math_type##_t const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];         \
+        nk_##math_type##_t const xx = multiply(x, x), yy = multiply(y, y), zz = multiply(z, z);                      \
+        nk_##math_type##_t const xz = multiply(x, z), xy = multiply(x, y), yz = multiply(y, z);                      \
+        nk_##math_type##_t const wx = multiply(w, x), wy = multiply(w, y), wz = multiply(w, z);                      \
+        matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);                         \
+        matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);                         \
+        matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);                         \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_sort_singular_values_##math_type##_##suffix##_(nk_##math_type##_t *b,                     \
+                                                                          nk_##math_type##_t *v) {                   \
+        nk_##math_type##_t norm_0 = multiply(b[0], b[0]) + multiply(b[3], b[3]) + multiply(b[6], b[6]);              \
+        nk_##math_type##_t norm_1 = multiply(b[1], b[1]) + multiply(b[4], b[4]) + multiply(b[7], b[7]);              \
+        nk_##math_type##_t norm_2 = multiply(b[2], b[2]) + multiply(b[5], b[5]) + multiply(b[8], b[8]);              \
+        int swap = norm_0 < norm_1;                                                                                  \
+        for (int row = 0; row != 9; row += 3)                                                                        \
+            nk_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 1]),                                        \
+                nk_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 1]);                                    \
+        if (swap) {                                                                                                  \
+            nk_##math_type##_t const kept = norm_0;                                                                  \
+            norm_0 = norm_1, norm_1 = kept;                                                                          \
+        }                                                                                                            \
+        swap = norm_0 < norm_2;                                                                                      \
+        for (int row = 0; row != 9; row += 3)                                                                        \
+            nk_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 2]),                                        \
+                nk_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 2]);                                    \
+        if (swap) {                                                                                                  \
+            nk_##math_type##_t const kept = norm_0;                                                                  \
+            norm_0 = norm_2, norm_2 = kept;                                                                          \
+        }                                                                                                            \
+        swap = norm_1 < norm_2;                                                                                      \
+        for (int row = 0; row != 9; row += 3)                                                                        \
+            nk_negating_swap_##math_type##_simt_(swap, &b[row + 1], &b[row + 2]),                                    \
+                nk_negating_swap_##math_type##_simt_(swap, &v[row + 1], &v[row + 2]);                                \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE nk_##math_type##_t nk_det3x3_##math_type##_##suffix##_(nk_##math_type##_t const *m) {             \
+        return multiply(m[0], multiply(m[4], m[8]) - multiply(m[5], m[7])) -                                         \
+               multiply(m[1], multiply(m[3], m[8]) - multiply(m[5], m[6])) +                                         \
+               multiply(m[2], multiply(m[3], m[7]) - multiply(m[4], m[6]));                                          \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_approximate_givens_quaternion_##math_type##_##suffix##_(                                  \
+        nk_##math_type##_t a11, nk_##math_type##_t a12, nk_##math_type##_t a22, nk_##math_type##_t *cos_half,        \
+        nk_##math_type##_t *sin_half) {                                                                              \
+        *cos_half = 2 * (a11 - a22), *sin_half = a12;                                                                \
+        int const use_givens = gamma * (*sin_half) * (*sin_half) < (*cos_half) * (*cos_half);                        \
+        nk_##math_type##_t const w = nk_rsqrt_##math_type##_##suffix##_(                                             \
+            nk_sum_two_products_##math_type##_##suffix##_(*cos_half, *cos_half, *sin_half, *sin_half));              \
+        *cos_half = use_givens ? w * (*cos_half) : cstar;                                                            \
+        *sin_half = use_givens ? w * (*sin_half) : sstar;                                                            \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_jacobi_conjugation_##math_type##_##suffix##_(                                             \
+        int index_x, int index_y, int index_z, nk_##math_type##_t *s11, nk_##math_type##_t *s21,                     \
+        nk_##math_type##_t *s22, nk_##math_type##_t *s31, nk_##math_type##_t *s32, nk_##math_type##_t *s33,          \
+        nk_##math_type##_t *quaternion) {                                                                            \
+        nk_##math_type##_t cos_half, sin_half;                                                                       \
+        nk_approximate_givens_quaternion_##math_type##_##suffix##_(*s11, *s21, *s22, &cos_half, &sin_half);          \
+        nk_##math_type##_t const scale = nk_sum_two_products_##math_type##_##suffix##_(cos_half, cos_half, sin_half, \
+                                                                                       sin_half);                    \
+        nk_##math_type##_t const cos_theta =                                                                         \
+            nk_sum_two_products_##math_type##_##suffix##_(cos_half, cos_half, -sin_half, sin_half) / scale;          \
+        nk_##math_type##_t const sin_theta = (2 * sin_half * cos_half) / scale;                                      \
+        nk_##math_type##_t s11_old = *s11, s21_old = *s21, s22_old = *s22;                                           \
+        nk_##math_type##_t s31_old = *s31, s32_old = *s32, s33_old = *s33;                                           \
+        nk_##math_type##_t const left_11 = nk_sum_two_products_##math_type##_##suffix##_(cos_theta, s11_old,         \
+                                                                                         sin_theta, s21_old);        \
+        nk_##math_type##_t const left_12 = nk_sum_two_products_##math_type##_##suffix##_(cos_theta, s21_old,         \
+                                                                                         sin_theta, s22_old);        \
+        nk_##math_type##_t const left_21 = nk_sum_two_products_##math_type##_##suffix##_(-sin_theta, s11_old,        \
+                                                                                         cos_theta, s21_old);        \
+        nk_##math_type##_t const left_22 = nk_sum_two_products_##math_type##_##suffix##_(-sin_theta, s21_old,        \
+                                                                                         cos_theta, s22_old);        \
+        *s11 = nk_sum_two_products_##math_type##_##suffix##_(cos_theta, left_11, sin_theta, left_12);                \
+        *s21 = nk_sum_two_products_##math_type##_##suffix##_(cos_theta, left_21, sin_theta, left_22);                \
+        *s22 = nk_sum_two_products_##math_type##_##suffix##_(-sin_theta, left_21, cos_theta, left_22);               \
+        *s31 = nk_sum_two_products_##math_type##_##suffix##_(cos_theta, s31_old, sin_theta, s32_old);                \
+        *s32 = nk_sum_two_products_##math_type##_##suffix##_(-sin_theta, s31_old, cos_theta, s32_old);               \
+        *s33 = s33_old;                                                                                              \
+        nk_##math_type##_t quaternion_sines[3];                                                                      \
+        quaternion_sines[0] = multiply(quaternion[0], sin_half);                                                     \
+        quaternion_sines[1] = multiply(quaternion[1], sin_half);                                                     \
+        quaternion_sines[2] = multiply(quaternion[2], sin_half);                                                     \
+        sin_half = multiply(sin_half, quaternion[3]);                                                                \
+        quaternion[0] = multiply(quaternion[0], cos_half), quaternion[1] = multiply(quaternion[1], cos_half);        \
+        quaternion[2] = multiply(quaternion[2], cos_half), quaternion[3] = multiply(quaternion[3], cos_half);        \
+        quaternion[index_z] += sin_half, quaternion[3] -= quaternion_sines[index_z];                                 \
+        quaternion[index_x] += quaternion_sines[index_y], quaternion[index_y] -= quaternion_sines[index_x];          \
+        s11_old = *s22, s21_old = *s32, s22_old = *s33;                                                              \
+        s31_old = *s21, s32_old = *s31, s33_old = *s11;                                                              \
+        *s11 = s11_old, *s21 = s21_old, *s22 = s22_old;                                                              \
+        *s31 = s31_old, *s32 = s32_old, *s33 = s33_old;                                                              \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_jacobi_eigenanalysis_##math_type##_##suffix##_(                                           \
+        nk_##math_type##_t *s11, nk_##math_type##_t *s21, nk_##math_type##_t *s22, nk_##math_type##_t *s31,          \
+        nk_##math_type##_t *s32, nk_##math_type##_t *s33, nk_##math_type##_t *quaternion) {                          \
+        quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;                                  \
+        for (int iteration = 0; iteration < 16; iteration++) {                                                       \
+            nk_jacobi_conjugation_##math_type##_##suffix##_(0, 1, 2, s11, s21, s22, s31, s32, s33, quaternion);      \
+            nk_jacobi_conjugation_##math_type##_##suffix##_(1, 2, 0, s11, s21, s22, s31, s32, s33, quaternion);      \
+            nk_jacobi_conjugation_##math_type##_##suffix##_(2, 0, 1, s11, s21, s22, s31, s32, s33, quaternion);      \
+            nk_##math_type##_t const off_diagonal = multiply(*s21, *s21) + multiply(*s31, *s31) +                    \
+                                                    multiply(*s32, *s32);                                            \
+            nk_##math_type##_t const diagonal = multiply(*s11, *s11) + multiply(*s22, *s22) + multiply(*s33, *s33);  \
+            if (off_diagonal <= tolerance * tolerance * diagonal) break;                                             \
+        }                                                                                                            \
+        nk_##math_type##_t const norm = nk_rsqrt_##math_type##_##suffix##_(                                          \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[0], quaternion[0], quaternion[1],               \
+                                                          quaternion[1]) +                                           \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[2], quaternion[2], quaternion[3],               \
+                                                          quaternion[3]));                                           \
+        quaternion[0] *= norm, quaternion[1] *= norm, quaternion[2] *= norm, quaternion[3] *= norm;                  \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_qr_givens_quaternion_##math_type##_##suffix##_(                                           \
+        nk_##math_type##_t a1, nk_##math_type##_t a2, nk_##math_type##_t *cos_half, nk_##math_type##_t *sin_half) {  \
+        nk_##math_type##_t const squares = multiply(a1, a1) + multiply(a2, a2);                                      \
+        nk_##math_type##_t rho = multiply(squares, nk_rsqrt_##math_type##_##suffix##_(squares));                     \
+        rho = squares > epsilon ? rho : 0;                                                                           \
+        *sin_half = rho > epsilon ? a2 : 0;                                                                          \
+        nk_##math_type##_t const absolute_a1 = a1 < 0 ? -a1 : a1;                                                    \
+        *cos_half = absolute_a1 + (rho > epsilon ? rho : epsilon);                                                   \
+        if (a1 < 0) {                                                                                                \
+            nk_##math_type##_t const swapped = *sin_half;                                                            \
+            *sin_half = *cos_half, *cos_half = swapped;                                                              \
+        }                                                                                                            \
+        nk_##math_type##_t const w = nk_rsqrt_##math_type##_##suffix##_(multiply(*cos_half, *cos_half) +             \
+                                                                        multiply(*sin_half, *sin_half));             \
+        *cos_half = multiply(*cos_half, w), *sin_half = multiply(*sin_half, w);                                      \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_qr_orthogonal_factor_##math_type##_##suffix##_(nk_##math_type##_t const *input,           \
+                                                                          nk_##math_type##_t *q) {                   \
+        nk_##math_type##_t cos_half_1, sin_half_1, cos_half_2, sin_half_2, cos_half_3, sin_half_3;                   \
+        nk_##math_type##_t cos_theta, sin_theta;                                                                     \
+        nk_qr_givens_quaternion_##math_type##_##suffix##_(input[0], input[3], &cos_half_1, &sin_half_1);             \
+        cos_theta = 1 - multiply(2 * sin_half_1, sin_half_1);                                                        \
+        sin_theta = 2 * cos_half_1 * sin_half_1;                                                                     \
+        nk_##math_type##_t const rotated_1 = multiply(cos_theta, input[1]) + multiply(sin_theta, input[4]);          \
+        nk_##math_type##_t const rotated_4 = multiply(cos_theta, input[4]) - multiply(sin_theta, input[1]);          \
+        nk_##math_type##_t const rotated_7 = input[7];                                                               \
+        nk_qr_givens_quaternion_##math_type##_##suffix##_(                                                           \
+            multiply(input[0], cos_theta) + multiply(sin_theta, input[3]), input[6], &cos_half_2, &sin_half_2);      \
+        cos_theta = 1 - multiply(2 * sin_half_2, sin_half_2);                                                        \
+        sin_theta = 2 * cos_half_2 * sin_half_2;                                                                     \
+        nk_##math_type##_t const remaining_7 = multiply(cos_theta, rotated_7) - multiply(sin_theta, rotated_1);      \
+        nk_qr_givens_quaternion_##math_type##_##suffix##_(rotated_4, remaining_7, &cos_half_3, &sin_half_3);         \
+        nk_##math_type##_t const sin_half_1_squared = sin_half_1 * sin_half_1;                                       \
+        nk_##math_type##_t const sin_half_2_squared = sin_half_2 * sin_half_2;                                       \
+        nk_##math_type##_t const sin_half_3_squared = sin_half_3 * sin_half_3;                                       \
+        q[0] = (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_2_squared);                                        \
+        q[1] = multiply(4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_squared) * sin_half_2, sin_half_3) +      \
+               multiply(2 * cos_half_1 * sin_half_1, -1 + 2 * sin_half_3_squared);                                   \
+        q[2] = multiply(4 * cos_half_1 * cos_half_3 * sin_half_1, sin_half_3) -                                      \
+               multiply(2 * cos_half_2 * (-1 + 2 * sin_half_1_squared) * sin_half_2, -1 + 2 * sin_half_3_squared);   \
+        q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_squared);                                           \
+        q[4] = multiply(-8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2, sin_half_3) +           \
+               multiply(-1 + 2 * sin_half_1_squared, -1 + 2 * sin_half_3_squared);                                   \
+        q[5] = multiply(-2 * cos_half_3, sin_half_3) +                                                               \
+               multiply(4 * sin_half_1,                                                                              \
+                        multiply(cos_half_3 * sin_half_1, sin_half_3) +                                              \
+                            multiply(cos_half_1 * cos_half_2 * sin_half_2, -1 + 2 * sin_half_3_squared));            \
+        q[6] = 2 * cos_half_2 * sin_half_2;                                                                          \
+        q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_squared) * sin_half_3;                                           \
+        q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);                                        \
+    }                                                                                                                \
+                                                                                                                     \
+    /* The McAdams SVD of @c nk_define_svd3x3_ : left factor, singular values on the diagonal                        \
+     *  positions, and right factor of the row-major @p a . */                                                       \
+    NUMKONG_DEVICE void nk_svd3x3_##math_type##_##suffix##_(                                                         \
+        nk_##math_type##_t const *input, nk_##math_type##_t *svd_left, nk_##math_type##_t *svd_diagonal,             \
+        nk_##math_type##_t *svd_right) {                                                                             \
+        /* Past @p limit Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two */                      \
+        nk_##math_type##_t scaled[9], largest = 0, shrink = 1;                                                       \
+        for (int cell = 0; cell != 9; ++cell) {                                                                      \
+            nk_##math_type##_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];                       \
+            largest = magnitude > largest ? magnitude : largest;                                                     \
+        }                                                                                                            \
+        while (largest * shrink > limit) shrink *= (nk_##math_type##_t)0x1p-16;                                      \
+        nk_##math_type##_t const *a = input;                                                                         \
+        if (shrink != 1) {                                                                                           \
+            for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;                               \
+            a = scaled;                                                                                              \
+        }                                                                                                            \
+        nk_##math_type##_t ata[9], quaternion[4], product[9];                                                        \
+        for (int row = 0; row != 3; ++row)                                                                           \
+            for (int column = row; column != 3; ++column)                                                            \
+                ata[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                             \
+                    a[row], a[column], a[3 + row], a[3 + column], a[6 + row], a[6 + column]);                        \
+        ata[3] = ata[1], ata[6] = ata[2], ata[7] = ata[5];                                                           \
+        nk_jacobi_eigenanalysis_##math_type##_##suffix##_(&ata[0], &ata[1], &ata[4], &ata[2], &ata[5], &ata[8],      \
+                                                          quaternion);                                               \
+        nk_quaternion_to_mat3x3_##math_type##_##suffix##_(quaternion, svd_right);                                    \
+        for (int row = 0; row != 3; ++row)                                                                           \
+            for (int column = 0; column != 3; ++column)                                                              \
+                product[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                         \
+                    a[row * 3], svd_right[column], a[row * 3 + 1], svd_right[3 + column], a[row * 3 + 2],            \
+                    svd_right[6 + column]);                                                                          \
+        nk_sort_singular_values_##math_type##_##suffix##_(product, svd_right);                                       \
+        nk_##math_type##_t const squared_0 = nk_sum_three_products_##math_type##_##suffix##_(                        \
+            product[0], product[0], product[3], product[3], product[6], product[6]);                                 \
+        nk_##math_type##_t const squared_1 = nk_sum_three_products_##math_type##_##suffix##_(                        \
+            product[1], product[1], product[4], product[4], product[7], product[7]);                                 \
+        nk_##math_type##_t const squared_2 = nk_sum_three_products_##math_type##_##suffix##_(                        \
+            product[2], product[2], product[5], product[5], product[8], product[8]);                                 \
+        nk_qr_orthogonal_factor_##math_type##_##suffix##_(product, svd_left);                                        \
+        svd_diagonal[0] = nk_sqrt_##math_type##_##suffix##_(squared_0) / shrink;                                     \
+        svd_diagonal[4] = nk_sqrt_##math_type##_##suffix##_(squared_1) / shrink;                                     \
+        svd_diagonal[8] = nk_sqrt_##math_type##_##suffix##_(squared_2) / shrink;                                     \
+    }                                                                                                                \
+                                                                                                                     \
+    NUMKONG_DEVICE void nk_rotation_from_svd_##math_type##_##suffix##_(                                              \
+        nk_##math_type##_t const *svd_left, nk_##math_type##_t const *svd_right, nk_##math_type##_t *rotation) {     \
+        for (int row = 0; row != 3; ++row)                                                                           \
+            for (int column = 0; column != 3; ++column)                                                              \
+                rotation[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                        \
+                    svd_right[row * 3], svd_left[column * 3], svd_right[row * 3 + 1], svd_left[column * 3 + 1],      \
+                    svd_right[row * 3 + 2], svd_left[column * 3 + 2]);                                               \
     }
-    swap = norm_0 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row], &b[row + 2]), nk_negating_swap_f64_simt_(swap, &v[row], &v[row + 2]);
-    if (swap) {
-        nk_f64_t const kept = norm_0;
-        norm_0 = norm_2, norm_2 = kept;
-    }
-    swap = norm_1 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f64_simt_(swap, &b[row + 1], &b[row + 2]),
-            nk_negating_swap_f64_simt_(swap, &v[row + 1], &v[row + 2]);
-}
-
-NUMKONG_DEVICE nk_f64_t nk_det3x3_f64_simt_(nk_f64_t const *m) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    return __dadd_rn(__dsub_rn(m[0] * __dsub_rn(m[4] * m[8], m[5] * m[7]), m[1] * __dsub_rn(m[3] * m[8], m[5] * m[6])),
-                     m[2] * __dsub_rn(m[3] * m[7], m[4] * m[6]));
-}
-
-NUMKONG_DEVICE void nk_quaternion_to_mat3x3_f32_simt_(nk_f32_t const *quaternion, nk_f32_t *matrix) {
-    nk_f32_t const w = quaternion[3], x = quaternion[0], y = quaternion[1], z = quaternion[2];
-    nk_f32_t const xx = x * x, yy = y * y, zz = z * z, xz = x * z, xy = x * y, yz = y * z;
-    nk_f32_t const wx = w * x, wy = w * y, wz = w * z;
-    matrix[0] = 1 - 2 * (yy + zz), matrix[1] = 2 * (xy - wz), matrix[2] = 2 * (xz + wy);
-    matrix[3] = 2 * (xy + wz), matrix[4] = 1 - 2 * (xx + zz), matrix[5] = 2 * (yz - wx);
-    matrix[6] = 2 * (xz - wy), matrix[7] = 2 * (yz + wx), matrix[8] = 1 - 2 * (xx + yy);
-}
-
-NUMKONG_DEVICE void nk_sort_singular_values_f32_simt_(nk_f32_t *b, nk_f32_t *v) {
-    nk_f32_t norm_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];
-    nk_f32_t norm_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];
-    nk_f32_t norm_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];
-    int swap = norm_0 < norm_1;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row], &b[row + 1]), nk_negating_swap_f32_simt_(swap, &v[row], &v[row + 1]);
-    if (swap) {
-        nk_f32_t const kept = norm_0;
-        norm_0 = norm_1, norm_1 = kept;
-    }
-    swap = norm_0 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row], &b[row + 2]), nk_negating_swap_f32_simt_(swap, &v[row], &v[row + 2]);
-    if (swap) {
-        nk_f32_t const kept = norm_0;
-        norm_0 = norm_2, norm_2 = kept;
-    }
-    swap = norm_1 < norm_2;
-    for (int row = 0; row != 9; row += 3)
-        nk_negating_swap_f32_simt_(swap, &b[row + 1], &b[row + 2]),
-            nk_negating_swap_f32_simt_(swap, &v[row + 1], &v[row + 2]);
-}
-
-NUMKONG_DEVICE nk_f32_t nk_det3x3_f32_simt_(nk_f32_t const *m) {
-    return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-}
-
-/** Generates the @p math_type Givens half angle, Jacobi eigenanalysis, QR factor, SVD and rotation
- *  V × Uᵀ of the serial McAdams steps, over the roots and sums of @p suffix . Each product that
- *  meets a sum goes through @p multiply , which rounds it on its own for f64, as the serial twins
- *  do, and lets f32 fuse it. The half angle's threshold is @p gamma with fallbacks @p cstar and
- *  @p sstar , the QR rotations' @p epsilon , the Jacobi sweeps' @p tolerance , and the scale past
- *  which A shrinks is @p limit . */
-#define nk_define_alignments_svd_simt_(math_type, suffix, multiply, gamma, cstar, sstar, epsilon, tolerance, limit) \
-    NUMKONG_DEVICE void nk_approximate_givens_quaternion_##math_type##_##suffix##_(                                 \
-        nk_##math_type##_t a11, nk_##math_type##_t a12, nk_##math_type##_t a22, nk_##math_type##_t *cos_half,       \
-        nk_##math_type##_t *sin_half) {                                                                             \
-        *cos_half = 2 * (a11 - a22), *sin_half = a12;                                                               \
-        int const use_givens = gamma * (*sin_half) * (*sin_half) < (*cos_half) * (*cos_half);                       \
-        nk_##math_type##_t const w = nk_rsqrt_##math_type##_##suffix##_(                                            \
-            nk_sum_two_products_##math_type##_simt_(*cos_half, *cos_half, *sin_half, *sin_half));                   \
-        *cos_half = use_givens ? w * (*cos_half) : cstar;                                                           \
-        *sin_half = use_givens ? w * (*sin_half) : sstar;                                                           \
-    }                                                                                                               \
-                                                                                                                    \
-    NUMKONG_DEVICE void nk_jacobi_conjugation_##math_type##_##suffix##_(                                            \
-        int index_x, int index_y, int index_z, nk_##math_type##_t *s11, nk_##math_type##_t *s21,                    \
-        nk_##math_type##_t *s22, nk_##math_type##_t *s31, nk_##math_type##_t *s32, nk_##math_type##_t *s33,         \
-        nk_##math_type##_t *quaternion) {                                                                           \
-        nk_##math_type##_t cos_half, sin_half;                                                                      \
-        nk_approximate_givens_quaternion_##math_type##_##suffix##_(*s11, *s21, *s22, &cos_half, &sin_half);         \
-        nk_##math_type##_t const scale = nk_sum_two_products_##math_type##_simt_(cos_half, cos_half, sin_half,      \
-                                                                                 sin_half);                         \
-        nk_##math_type##_t const cos_theta =                                                                        \
-            nk_sum_two_products_##math_type##_simt_(cos_half, cos_half, -sin_half, sin_half) / scale;               \
-        nk_##math_type##_t const sin_theta = (2 * sin_half * cos_half) / scale;                                     \
-        nk_##math_type##_t s11_old = *s11, s21_old = *s21, s22_old = *s22;                                          \
-        nk_##math_type##_t s31_old = *s31, s32_old = *s32, s33_old = *s33;                                          \
-        nk_##math_type##_t const left_11 = nk_sum_two_products_##math_type##_simt_(cos_theta, s11_old, sin_theta,   \
-                                                                                   s21_old);                        \
-        nk_##math_type##_t const left_12 = nk_sum_two_products_##math_type##_simt_(cos_theta, s21_old, sin_theta,   \
-                                                                                   s22_old);                        \
-        nk_##math_type##_t const left_21 = nk_sum_two_products_##math_type##_simt_(-sin_theta, s11_old, cos_theta,  \
-                                                                                   s21_old);                        \
-        nk_##math_type##_t const left_22 = nk_sum_two_products_##math_type##_simt_(-sin_theta, s21_old, cos_theta,  \
-                                                                                   s22_old);                        \
-        *s11 = nk_sum_two_products_##math_type##_simt_(cos_theta, left_11, sin_theta, left_12);                     \
-        *s21 = nk_sum_two_products_##math_type##_simt_(cos_theta, left_21, sin_theta, left_22);                     \
-        *s22 = nk_sum_two_products_##math_type##_simt_(-sin_theta, left_21, cos_theta, left_22);                    \
-        *s31 = nk_sum_two_products_##math_type##_simt_(cos_theta, s31_old, sin_theta, s32_old);                     \
-        *s32 = nk_sum_two_products_##math_type##_simt_(-sin_theta, s31_old, cos_theta, s32_old);                    \
-        *s33 = s33_old;                                                                                             \
-        nk_##math_type##_t quaternion_sines[3];                                                                     \
-        quaternion_sines[0] = multiply(quaternion[0], sin_half);                                                    \
-        quaternion_sines[1] = multiply(quaternion[1], sin_half);                                                    \
-        quaternion_sines[2] = multiply(quaternion[2], sin_half);                                                    \
-        sin_half = multiply(sin_half, quaternion[3]);                                                               \
-        quaternion[0] = multiply(quaternion[0], cos_half), quaternion[1] = multiply(quaternion[1], cos_half);       \
-        quaternion[2] = multiply(quaternion[2], cos_half), quaternion[3] = multiply(quaternion[3], cos_half);       \
-        quaternion[index_z] += sin_half, quaternion[3] -= quaternion_sines[index_z];                                \
-        quaternion[index_x] += quaternion_sines[index_y], quaternion[index_y] -= quaternion_sines[index_x];         \
-        s11_old = *s22, s21_old = *s32, s22_old = *s33;                                                             \
-        s31_old = *s21, s32_old = *s31, s33_old = *s11;                                                             \
-        *s11 = s11_old, *s21 = s21_old, *s22 = s22_old;                                                             \
-        *s31 = s31_old, *s32 = s32_old, *s33 = s33_old;                                                             \
-    }                                                                                                               \
-                                                                                                                    \
-    NUMKONG_DEVICE void nk_jacobi_eigenanalysis_##math_type##_##suffix##_(                                          \
-        nk_##math_type##_t *s11, nk_##math_type##_t *s21, nk_##math_type##_t *s22, nk_##math_type##_t *s31,         \
-        nk_##math_type##_t *s32, nk_##math_type##_t *s33, nk_##math_type##_t *quaternion) {                         \
-        quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;                                 \
-        for (int iteration = 0; iteration < 16; iteration++) {                                                      \
-            nk_jacobi_conjugation_##math_type##_##suffix##_(0, 1, 2, s11, s21, s22, s31, s32, s33, quaternion);     \
-            nk_jacobi_conjugation_##math_type##_##suffix##_(1, 2, 0, s11, s21, s22, s31, s32, s33, quaternion);     \
-            nk_jacobi_conjugation_##math_type##_##suffix##_(2, 0, 1, s11, s21, s22, s31, s32, s33, quaternion);     \
-            nk_##math_type##_t const off_diagonal = multiply(*s21, *s21) + multiply(*s31, *s31) +                   \
-                                                    multiply(*s32, *s32);                                           \
-            nk_##math_type##_t const diagonal = multiply(*s11, *s11) + multiply(*s22, *s22) + multiply(*s33, *s33); \
-            if (off_diagonal <= tolerance * tolerance * diagonal) break;                                            \
-        }                                                                                                           \
-        nk_##math_type##_t const norm = nk_rsqrt_##math_type##_##suffix##_(                                         \
-            nk_sum_two_products_##math_type##_simt_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +   \
-            nk_sum_two_products_##math_type##_simt_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));   \
-        quaternion[0] *= norm, quaternion[1] *= norm, quaternion[2] *= norm, quaternion[3] *= norm;                 \
-    }                                                                                                               \
-                                                                                                                    \
-    NUMKONG_DEVICE void nk_qr_givens_quaternion_##math_type##_##suffix##_(                                          \
-        nk_##math_type##_t a1, nk_##math_type##_t a2, nk_##math_type##_t *cos_half, nk_##math_type##_t *sin_half) { \
-        nk_##math_type##_t const squares = multiply(a1, a1) + multiply(a2, a2);                                     \
-        nk_##math_type##_t rho = multiply(squares, nk_rsqrt_##math_type##_##suffix##_(squares));                    \
-        rho = squares > epsilon ? rho : 0;                                                                          \
-        *sin_half = rho > epsilon ? a2 : 0;                                                                         \
-        nk_##math_type##_t const absolute_a1 = a1 < 0 ? -a1 : a1;                                                   \
-        *cos_half = absolute_a1 + (rho > epsilon ? rho : epsilon);                                                  \
-        if (a1 < 0) {                                                                                               \
-            nk_##math_type##_t const swapped = *sin_half;                                                           \
-            *sin_half = *cos_half, *cos_half = swapped;                                                             \
-        }                                                                                                           \
-        nk_##math_type##_t const w = nk_rsqrt_##math_type##_##suffix##_(multiply(*cos_half, *cos_half) +            \
-                                                                        multiply(*sin_half, *sin_half));            \
-        *cos_half = multiply(*cos_half, w), *sin_half = multiply(*sin_half, w);                                     \
-    }                                                                                                               \
-                                                                                                                    \
-    NUMKONG_DEVICE void nk_qr_orthogonal_factor_##math_type##_##suffix##_(nk_##math_type##_t const *input,          \
-                                                                          nk_##math_type##_t *q) {                  \
-        nk_##math_type##_t cos_half_1, sin_half_1, cos_half_2, sin_half_2, cos_half_3, sin_half_3;                  \
-        nk_##math_type##_t cos_theta, sin_theta;                                                                    \
-        nk_qr_givens_quaternion_##math_type##_##suffix##_(input[0], input[3], &cos_half_1, &sin_half_1);            \
-        cos_theta = 1 - multiply(2 * sin_half_1, sin_half_1);                                                       \
-        sin_theta = 2 * cos_half_1 * sin_half_1;                                                                    \
-        nk_##math_type##_t const rotated_1 = multiply(cos_theta, input[1]) + multiply(sin_theta, input[4]);         \
-        nk_##math_type##_t const rotated_4 = multiply(cos_theta, input[4]) - multiply(sin_theta, input[1]);         \
-        nk_##math_type##_t const rotated_7 = input[7];                                                              \
-        nk_qr_givens_quaternion_##math_type##_##suffix##_(                                                          \
-            multiply(input[0], cos_theta) + multiply(sin_theta, input[3]), input[6], &cos_half_2, &sin_half_2);     \
-        cos_theta = 1 - multiply(2 * sin_half_2, sin_half_2);                                                       \
-        sin_theta = 2 * cos_half_2 * sin_half_2;                                                                    \
-        nk_##math_type##_t const remaining_7 = multiply(cos_theta, rotated_7) - multiply(sin_theta, rotated_1);     \
-        nk_qr_givens_quaternion_##math_type##_##suffix##_(rotated_4, remaining_7, &cos_half_3, &sin_half_3);        \
-        nk_##math_type##_t const sin_half_1_squared = sin_half_1 * sin_half_1;                                      \
-        nk_##math_type##_t const sin_half_2_squared = sin_half_2 * sin_half_2;                                      \
-        nk_##math_type##_t const sin_half_3_squared = sin_half_3 * sin_half_3;                                      \
-        q[0] = (-1 + 2 * sin_half_1_squared) * (-1 + 2 * sin_half_2_squared);                                       \
-        q[1] = multiply(4 * cos_half_2 * cos_half_3 * (-1 + 2 * sin_half_1_squared) * sin_half_2, sin_half_3) +     \
-               multiply(2 * cos_half_1 * sin_half_1, -1 + 2 * sin_half_3_squared);                                  \
-        q[2] = multiply(4 * cos_half_1 * cos_half_3 * sin_half_1, sin_half_3) -                                     \
-               multiply(2 * cos_half_2 * (-1 + 2 * sin_half_1_squared) * sin_half_2, -1 + 2 * sin_half_3_squared);  \
-        q[3] = 2 * cos_half_1 * sin_half_1 * (1 - 2 * sin_half_2_squared);                                          \
-        q[4] = multiply(-8 * cos_half_1 * cos_half_2 * cos_half_3 * sin_half_1 * sin_half_2, sin_half_3) +          \
-               multiply(-1 + 2 * sin_half_1_squared, -1 + 2 * sin_half_3_squared);                                  \
-        q[5] = multiply(-2 * cos_half_3, sin_half_3) +                                                              \
-               multiply(4 * sin_half_1,                                                                             \
-                        multiply(cos_half_3 * sin_half_1, sin_half_3) +                                             \
-                            multiply(cos_half_1 * cos_half_2 * sin_half_2, -1 + 2 * sin_half_3_squared));           \
-        q[6] = 2 * cos_half_2 * sin_half_2;                                                                         \
-        q[7] = 2 * cos_half_3 * (1 - 2 * sin_half_2_squared) * sin_half_3;                                          \
-        q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);                                       \
-    }                                                                                                               \
-                                                                                                                    \
-    /* The McAdams SVD of @c nk_define_svd3x3_ : left factor, singular values on the diagonal                       \
-     *  positions, and right factor of the row-major @p a . */                                                      \
-    NUMKONG_DEVICE void nk_svd3x3_##math_type##_##suffix##_(                                                        \
-        nk_##math_type##_t const *input, nk_##math_type##_t *svd_left, nk_##math_type##_t *svd_diagonal,            \
-        nk_##math_type##_t *svd_right) {                                                                            \
-        /* Past @p limit Jacobi's squares of Aᵀ × A overflow, so A shrinks by a power of two */                     \
-        nk_##math_type##_t scaled[9], largest = 0, shrink = 1;                                                      \
-        for (int cell = 0; cell != 9; ++cell) {                                                                     \
-            nk_##math_type##_t const magnitude = input[cell] < 0 ? -input[cell] : input[cell];                      \
-            largest = magnitude > largest ? magnitude : largest;                                                    \
-        }                                                                                                           \
-        while (largest * shrink > limit) shrink *= (nk_##math_type##_t)0x1p-16;                                     \
-        nk_##math_type##_t const *a = input;                                                                        \
-        if (shrink != 1) {                                                                                          \
-            for (int cell = 0; cell != 9; ++cell) scaled[cell] = input[cell] * shrink;                              \
-            a = scaled;                                                                                             \
-        }                                                                                                           \
-        nk_##math_type##_t ata[9], quaternion[4], product[9];                                                       \
-        for (int row = 0; row != 3; ++row)                                                                          \
-            for (int column = row; column != 3; ++column)                                                           \
-                ata[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                            \
-                    a[row], a[column], a[3 + row], a[3 + column], a[6 + row], a[6 + column]);                       \
-        ata[3] = ata[1], ata[6] = ata[2], ata[7] = ata[5];                                                          \
-        nk_jacobi_eigenanalysis_##math_type##_##suffix##_(&ata[0], &ata[1], &ata[4], &ata[2], &ata[5], &ata[8],     \
-                                                          quaternion);                                              \
-        nk_quaternion_to_mat3x3_##math_type##_simt_(quaternion, svd_right);                                         \
-        for (int row = 0; row != 3; ++row)                                                                          \
-            for (int column = 0; column != 3; ++column)                                                             \
-                product[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                        \
-                    a[row * 3], svd_right[column], a[row * 3 + 1], svd_right[3 + column], a[row * 3 + 2],           \
-                    svd_right[6 + column]);                                                                         \
-        nk_sort_singular_values_##math_type##_simt_(product, svd_right);                                            \
-        nk_##math_type##_t const squared_0 = nk_sum_three_products_##math_type##_##suffix##_(                       \
-            product[0], product[0], product[3], product[3], product[6], product[6]);                                \
-        nk_##math_type##_t const squared_1 = nk_sum_three_products_##math_type##_##suffix##_(                       \
-            product[1], product[1], product[4], product[4], product[7], product[7]);                                \
-        nk_##math_type##_t const squared_2 = nk_sum_three_products_##math_type##_##suffix##_(                       \
-            product[2], product[2], product[5], product[5], product[8], product[8]);                                \
-        nk_qr_orthogonal_factor_##math_type##_##suffix##_(product, svd_left);                                       \
-        svd_diagonal[0] = nk_sqrt_##math_type##_##suffix##_(squared_0) / shrink;                                    \
-        svd_diagonal[4] = nk_sqrt_##math_type##_##suffix##_(squared_1) / shrink;                                    \
-        svd_diagonal[8] = nk_sqrt_##math_type##_##suffix##_(squared_2) / shrink;                                    \
-    }                                                                                                               \
-                                                                                                                    \
-    NUMKONG_DEVICE void nk_rotation_from_svd_##math_type##_##suffix##_(                                             \
-        nk_##math_type##_t const *svd_left, nk_##math_type##_t const *svd_right, nk_##math_type##_t *rotation) {    \
-        for (int row = 0; row != 3; ++row)                                                                          \
-            for (int column = 0; column != 3; ++column)                                                             \
-                rotation[row * 3 + column] = nk_sum_three_products_##math_type##_##suffix##_(                       \
-                    svd_right[row * 3], svd_left[column * 3], svd_right[row * 3 + 1], svd_left[column * 3 + 1],     \
-                    svd_right[row * 3 + 2], svd_left[column * 3 + 2]);                                              \
-    }
-
-nk_define_alignments_svd_simt_(f32, simt, nk_f32_mul_simt_, 5.828427124f, 0.923879532f, 0.3826834323f, 1e-6f, 0x1p-24f,
-                               0x1p29f)
 
 #pragma endregion SVD
 

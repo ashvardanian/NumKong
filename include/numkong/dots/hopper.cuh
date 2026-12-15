@@ -662,7 +662,7 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_hopper_(nk_cross_metric_t metric, nk_diag
                                     nk_cross_norm_finalize_simt_(nk_cross_norm_f32_k, 0, real_norm, 1.0f), slice,
                                     arguments);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_rescan_cells_bf16_simt_(band, metric, arguments, first_row, first_column, nk_cross_tile_hopper_k,
+            nk_cross_rescan_cells_bf16_cuda_(band, metric, arguments, first_row, first_column, nk_cross_tile_hopper_k,
                                              shared.norms, shared.norms + nk_cross_tile_ampere_k);
     }
 }
@@ -1057,7 +1057,7 @@ NUMKONG_DEVICE void nk_cross_scaled_stage_ue4m3_hopper_(nk_cross_scaled_shared_h
     for (unsigned side = 0; side != 2; ++side)
 #pragma unroll 8
         for (unsigned block = 0; block != 8; ++block)
-            shared->scales[side][threadIdx.x][block] = nk_cross_relative_scale_ue4m3_simt_(codes[side][block], 0);
+            shared->scales[side][threadIdx.x][block] = nk_cross_relative_scale_ue4m3_cuda_(codes[side][block], 0);
 }
 
 /** Stages the rebased F32 UE8M0 scales of @p count blocks from @p first, from the first 128
@@ -1119,9 +1119,9 @@ NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(nk_cross_metric_t metric, 
             nk_cross_scaled_wide_simt_(accumulators[column_tile * 4 + half * 2 + pair].f, 0, 0, 0, 0, factors, &dot,
                                        &a_sumsq, &b_sumsq);
             if (normalized)
-                a_sumsq = nk_cross_wide_times_simt_(norms[0][tile_row], factors->a_squares),
-                b_sumsq = nk_cross_wide_times_simt_(norms[1][tile_column], factors->b_squares);
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+                a_sumsq = nk_cross_wide_times_cuda_(norms[0][tile_row], factors->a_squares),
+                b_sumsq = nk_cross_wide_times_cuda_(norms[1][tile_column], factors->b_squares);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1130,7 +1130,7 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_hopper_(nk_cross_metric_t metric, nk_dia
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
     __shared__ nk_cross_wide_sum_t norms[2][nk_cross_tile_ampere_k];
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const depth = arguments->depth, blocks = depth / 16;
     int const normalized = metric != nk_cross_metric_dot_k;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
@@ -1225,13 +1225,13 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp4_hopper_(nk_cross_metric_t metric, 
             // The exact dot spans the whole depth, so the first slice alone holds it.
             if (exact && slice) dot.sum = 0, dot.exponent = 0;
             if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_mxfp4_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp4_cuda_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1239,7 +1239,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_hopper_(nk_cross_metric_t metric, nk_dia
                                                 nk_cross_tile_arguments_t const *arguments) {
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
@@ -1343,13 +1343,13 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e4m3_hopper_(nk_cross_metric_t metr
             // The exact dot spans the whole depth, so the first slice alone holds it.
             if (exact && slice) dot.sum = 0, dot.exponent = 0;
             if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp8e4m3_cuda_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1357,7 +1357,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_hopper_(nk_cross_metric_t metric, nk
                                                     nk_cross_tile_arguments_t const *arguments) {
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
@@ -1461,13 +1461,13 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e2m3_hopper_(nk_cross_metric_t metr
             // The exact dot spans the whole depth, so the first slice alone holds it.
             if (exact && slice) dot.sum = 0, dot.exponent = 0;
             if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_mxfp6e2m3_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp6e2m3_cuda_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1475,7 +1475,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_hopper_(nk_cross_metric_t metric, nk
                                                     nk_cross_tile_arguments_t const *arguments) {
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
@@ -1579,13 +1579,13 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e3m2_hopper_(nk_cross_metric_t metr
             // The exact dot spans the whole depth, so the first slice alone holds it.
             if (exact && slice) dot.sum = 0, dot.exponent = 0;
             if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_mxfp6e3m2_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp6e3m2_cuda_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1593,7 +1593,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_hopper_(nk_cross_metric_t metric, nk
                                                     nk_cross_tile_arguments_t const *arguments) {
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
@@ -1696,13 +1696,13 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e5m2_hopper_(nk_cross_metric_t metr
             // The exact dot spans the whole depth, so the first slice alone holds it.
             if (exact && slice) dot.sum = 0, dot.exponent = 0;
             if (exact && !slice) {
-                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_simt_(
+                dot = nk_cross_scaled_exact_wide_mxfp8e5m2_cuda_(
                     arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,
                     arguments->b + column * arguments->b_stride,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
-                nk_cross_scaled_apply_factors_simt_(factors, &dot, &a_sumsq, &b_sumsq);
+                nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_simt_(metric, dot, a_sumsq, b_sumsq);
+            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1710,7 +1710,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_hopper_(nk_cross_metric_t metric, nk
                                                     nk_cross_tile_arguments_t const *arguments) {
     // The 64-byte swizzle's zero base offset needs the widened step on a 512-byte boundary
     __shared__ __align__(1024) nk_cross_scaled_shared_hopper_t shared;
-    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_simt_(arguments);
+    nk_cross_scaled_factors_simt_t const factors = nk_cross_scaled_factors_cuda_(arguments);
     nk_size_t const blocks = arguments->depth / 32;
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3, group = lane >> 2;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
@@ -1870,7 +1870,7 @@ nk_define_cross_pack_size_simt_(nvfp4, hopper, e2m1x2, cross_wide_sum, /*depth_s
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(nvfp4, hopper)
 nk_define_cross_pack_rows_cuda_(nvfp4, hopper, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_nvfp4_simt_, /*depth_simd_dimensions=*/32,
+                                nk_cross_scaled_pack_norm_nvfp4_cuda_, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, nvfp4, hopper, nvfp4_hopper, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1885,7 +1885,7 @@ nk_define_cross_pack_size_simt_(mxfp4, hopper, e2m1x2, cross_wide_sum, /*depth_s
                                 /*dimensions_per_value=*/2)
 nk_define_cross_packed_shape_cuda_(mxfp4, hopper)
 nk_define_cross_pack_rows_cuda_(mxfp4, hopper, e2m1x2, e2m1x2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp4_simt_, /*depth_simd_dimensions=*/32,
+                                nk_cross_scaled_pack_norm_mxfp4_cuda_, /*depth_simd_dimensions=*/32,
                                 /*dimensions_per_value=*/2, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp4, hopper, mxfp4_hopper, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
                       /*dimensions_per_value=*/2)
@@ -1900,7 +1900,7 @@ nk_define_cross_pack_size_simt_(mxfp8e4m3, hopper, e4m3, cross_wide_sum, /*depth
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e4m3, hopper)
 nk_define_cross_pack_rows_cuda_(mxfp8e4m3, hopper, e4m3, e4m3, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp8e4m3_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp8e4m3_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e4m3, hopper, mxfp8e4m3_hopper, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1915,7 +1915,7 @@ nk_define_cross_pack_size_simt_(mxfp6e2m3, hopper, e2m3, cross_wide_sum, /*depth
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp6e2m3, hopper)
 nk_define_cross_pack_rows_cuda_(mxfp6e2m3, hopper, e2m3, e2m3, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp6e2m3_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp6e2m3_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp6e2m3, hopper, mxfp6e2m3_hopper, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1930,7 +1930,7 @@ nk_define_cross_pack_size_simt_(mxfp6e3m2, hopper, e3m2, cross_wide_sum, /*depth
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp6e3m2, hopper)
 nk_define_cross_pack_rows_cuda_(mxfp6e3m2, hopper, e3m2, e3m2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp6e3m2_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp6e3m2_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp6e3m2, hopper, mxfp6e3m2_hopper, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)
@@ -1945,7 +1945,7 @@ nk_define_cross_pack_size_simt_(mxfp8e5m2, hopper, e5m2, cross_wide_sum, /*depth
                                 /*dimensions_per_value=*/1)
 nk_define_cross_packed_shape_cuda_(mxfp8e5m2, hopper)
 nk_define_cross_pack_rows_cuda_(mxfp8e5m2, hopper, e5m2, e5m2, nk_load_b8_simt_, cross_wide_sum,
-                                nk_cross_scaled_pack_norm_mxfp8e5m2_simt_, /*depth_simd_dimensions=*/16,
+                                nk_cross_scaled_pack_norm_mxfp8e5m2_cuda_, /*depth_simd_dimensions=*/16,
                                 /*dimensions_per_value=*/1, NUMKONG_NULL)
 nk_define_cross_cuda_(dot, mxfp8e5m2, hopper, mxfp8e5m2_hopper, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
                       /*dimensions_per_value=*/1)

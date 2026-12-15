@@ -564,15 +564,6 @@ NUMKONG_DEVICE void nk_shapes_tree_plan_simt_(nk_shapes_network_simt_t *network)
 nk_define_shapes_points_simt_(f32, f64)
 nk_define_shapes_points_simt_(f16, f32)
 
-NUMKONG_DEVICE nk_f64_t nk_shapes_point_cost_f32_simt_(nk_shapes_points_f32_simt_t const *points, nk_u32_t row,
-                                                       nk_u32_t column) {
-    nk_f64_t const delta_x = points->row_x[row] - points->column_x[column];
-    nk_f64_t const delta_y = points->row_y[row] - points->column_y[column];
-    nk_f64_t const delta_z = points->row_z[row] - points->column_z[column];
-    // Unfused like the serial cost, as near-ties between plans follow its last bit
-    return __dadd_rn(__dadd_rn(__dmul_rn(delta_x, delta_x), __dmul_rn(delta_y, delta_y)), __dmul_rn(delta_z, delta_z));
-}
-
 /** Widens the row pack's points into the team's state, times @p factor onto the pair's unit. */
 NUMKONG_DEVICE void nk_shapes_load_rows_f32_simt_(nk_shapes_network_simt_t const *network,
                                                   nk_shapes_points_f32_simt_t *points, nk_f32_t const *axes,
@@ -582,103 +573,9 @@ NUMKONG_DEVICE void nk_shapes_load_rows_f32_simt_(nk_shapes_network_simt_t const
         points->row_z[row] = axes[2 * axis_stride + row] * factor;
 }
 
-/** The simplex tree's potentials walked from its root, as @c nk_shapes_tree_potentials_serial_
- *  sets them. Runs on one thread. */
-NUMKONG_DEVICE void nk_shapes_tree_potentials_f32_simt_(nk_shapes_network_simt_t *network,
-                                                        nk_shapes_potentials_f64_simt_t *potentials,
-                                                        nk_shapes_points_f32_simt_t const *points) {
-    nk_u32_t const no_node = 0xFFFFFFFFu, row_nodes = network->rows;
-    nk_u32_t node = 0;
-    potentials->tree_potentials[0] = 0;
-    for (;;) {
-        if (network->tree_first_children[node] != no_node) node = network->tree_first_children[node];
-        else {
-            while (node && network->tree_next_siblings[node] == no_node) node = network->tree_parents[node];
-            if (!node) return;
-            node = network->tree_next_siblings[node];
-        }
-        nk_u32_t const above = network->tree_parents[node];
-        if (node < row_nodes)
-            potentials->tree_potentials[node] = potentials->tree_potentials[above] +
-                                                nk_shapes_point_cost_f32_simt_(points, node, above - row_nodes);
-        else
-            potentials->tree_potentials[node] = potentials->tree_potentials[above] -
-                                                nk_shapes_point_cost_f32_simt_(points, above, node - row_nodes);
-    }
-}
-
-/** The reduced cost of the arc @p offset past @p start in the plan's grid, wrapping at its end. */
-NUMKONG_DEVICE nk_f64_t nk_shapes_reduced_cost_f32_simt_(nk_shapes_network_simt_t const *network,
-                                                         nk_shapes_potentials_f64_simt_t const *potentials,
-                                                         nk_shapes_points_f32_simt_t const *points, nk_size_t start,
-                                                         nk_size_t offset) {
-    nk_u32_t const rows = network->rows, columns = network->columns;
-    nk_size_t const arcs = (nk_size_t)rows * columns;
-    nk_size_t position = start + offset;
-    position = position >= arcs ? position - arcs : position;
-    nk_u32_t const row = (nk_u32_t)(position / columns), column = (nk_u32_t)(position % columns);
-    return nk_shapes_point_cost_f32_simt_(points, row, column) - potentials->tree_potentials[row] +
-           potentials->tree_potentials[rows + column];
-}
-
-/** The least reduced cost of the block of @p count arcs from @p start among this thread's arcs,
- *  a team apart, into @p value and its offset into @p index , both kept when none is lower. */
-NUMKONG_DEVICE void nk_shapes_price_block_f32_simt_(nk_shapes_network_simt_t const *network,
-                                                    nk_shapes_potentials_f64_simt_t const *potentials,
-                                                    nk_shapes_points_f32_simt_t const *points, nk_size_t start,
-                                                    nk_size_t count, nk_f64_t *value, nk_u32_t *index) {
-    for (nk_size_t offset = network->thread; offset < count; offset += network->team) {
-        nk_f64_t const reduced = nk_shapes_reduced_cost_f32_simt_(network, potentials, points, start, offset);
-        if (reduced < *value) *value = reduced, *index = (nk_u32_t)offset;
-    }
-}
-
-/** The plan's mean cost, and its cross-covariance Σ flow / (n × m) × bⱼ × aᵢᵀ over the unrotated
- *  column points at @p column_axes , as @c nk_shapes_procrustes_next_f64_serial_ sums them: arc by
- *  arc as @c nk_shapes_plan_arc_serial_ lists them, the matches of equal clouds by row, else the
- *  tree's nodes, every product and sum rounding on its own. */
-NUMKONG_DEVICE nk_f64_t nk_shapes_plan_moments_f32_simt_(nk_shapes_network_simt_t const *network,
-                                                         nk_shapes_points_f32_simt_t const *points,
-                                                         nk_f32_t const *column_axes, nk_size_t axis_stride,
-                                                         nk_f64_t *cross_covariance) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_u32_t const rows = network->rows, columns = network->columns;
-    int const matched = rows == columns;
-    nk_f64_t const mass = (nk_f64_t)((nk_size_t)rows * columns);
-    nk_f64_t cost = 0;
-    for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = 0;
-    for (nk_u32_t arc = 0; arc != (matched ? rows : rows + columns - 1); ++arc) {
-        nk_u32_t const node = arc + 1, above = matched ? 0 : network->tree_parents[node];
-        nk_u32_t const row = matched ? arc : node < rows ? node : above;
-        nk_u32_t const column = matched ? network->row_reached_columns[arc] : (node < rows ? above : node) - rows;
-        nk_u32_t const flow = matched ? columns : network->tree_flows[node];
-        nk_f64_t const arc_cost = nk_shapes_point_cost_f32_simt_(points, row, column);
-        cost = __dadd_rn(cost, matched ? arc_cost : __dmul_rn((nk_f64_t)flow, arc_cost));
-        if (!flow) continue;
-        nk_f64_t const weight = (nk_f64_t)flow / mass;
-        nk_f64_t const row_point[3] = {points->row_x[row], points->row_y[row], points->row_z[row]};
-        for (int column_axis = 0; column_axis != 3; ++column_axis) {
-            nk_f64_t const weighted = __dmul_rn(weight, (nk_f64_t)column_axes[column_axis * axis_stride + column]);
-            for (int row_axis = 0; row_axis != 3; ++row_axis)
-                cross_covariance[column_axis * 3 + row_axis] = __dadd_rn(cross_covariance[column_axis * 3 + row_axis],
-                                                                         __dmul_rn(weighted, row_point[row_axis]));
-        }
-    }
-    return cost / (matched ? (nk_f64_t)rows : mass);
-}
-
 #pragma endregion Transport F32
 
 #pragma region Transport F16
-
-NUMKONG_DEVICE nk_f32_t nk_shapes_point_cost_f16_simt_(nk_shapes_points_f16_simt_t const *points, nk_u32_t row,
-                                                       nk_u32_t column) {
-    nk_f32_t const delta_x = points->row_x[row] - points->column_x[column];
-    nk_f32_t const delta_y = points->row_y[row] - points->column_y[column];
-    nk_f32_t const delta_z = points->row_z[row] - points->column_z[column];
-    // Unfused like the serial cost, as near-ties between plans follow its last bit
-    return __fadd_rn(__fadd_rn(__fmul_rn(delta_x, delta_x), __fmul_rn(delta_y, delta_y)), __fmul_rn(delta_z, delta_z));
-}
 
 NUMKONG_DEVICE void nk_shapes_load_rows_f16_simt_(nk_shapes_network_simt_t const *network,
                                                   nk_shapes_points_f16_simt_t *points, nk_f16_t const *axes,
@@ -689,17 +586,6 @@ NUMKONG_DEVICE void nk_shapes_load_rows_f16_simt_(nk_shapes_network_simt_t const
         nk_f16_to_f32_simt_(axes + 2 * axis_stride + row, points->row_z + row);
         points->row_x[row] *= factor, points->row_y[row] *= factor, points->row_z[row] *= factor;
     }
-}
-
-/** An arc's cost on the pair's fixed-point grid: its F32 squared distance capped, scaled to the
- *  grid and truncated, all exact, or the negated gradient of a Frank-Wolfe step. */
-NUMKONG_DEVICE nk_i64_t nk_shapes_fixed_cost_f16_simt_(nk_shapes_network_simt_t const *network,
-                                                       nk_shapes_points_f16_simt_t const *points, nk_u32_t row,
-                                                       nk_u32_t column) {
-    if (network->gradient)
-        return -(network->gradient[(nk_size_t)row * network->columns + column] >> network->gradient_shift);
-    nk_f32_t const cost = fminf(nk_shapes_point_cost_f16_simt_(points, row, column), network->fixed_cap);
-    return __float2ll_rz(cost * network->fixed_scales[0] * network->fixed_scales[1]);
 }
 
 /** The serial tolerance of a pair of f16 clouds whose radii sum to @p radii , over @p points
@@ -727,64 +613,192 @@ NUMKONG_DEVICE void nk_shapes_network_fix_simt_(nk_shapes_network_simt_t *networ
     network->fixed_tolerance = (nk_i64_t)ldexpf(tolerance, scale_exponent);
 }
 
-/** Relaxes the open columns through @p row , reached at distance @p base , for a Dijkstra step: a
- *  column whose distance falls remembers the row. Each thread scans its columns a team apart. */
-NUMKONG_DEVICE void nk_shapes_relax_row_f16_simt_(nk_shapes_network_simt_t *network,
-                                                  nk_shapes_points_f16_simt_t const *points, nk_u32_t row,
-                                                  nk_i64_t base) {
-    nk_i64_t const row_potential = network->fixed_row_potentials[row];
-    for (nk_u32_t column = network->thread; column < network->columns; column += network->team) {
-        if (network->column_closed[column]) continue;
-        nk_i64_t const candidate = base + (nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -
-                                           network->fixed_column_potentials[column] - row_potential);
-        if (candidate < network->fixed_distances[column])
-            network->fixed_distances[column] = candidate, network->column_predecessors[column] = row;
-    }
-}
-
-/** The simplex tree's potentials down its preorder, each parent's before its children's, on one
- *  thread of the team. */
-NUMKONG_DEVICE void nk_shapes_tree_potentials_f16_simt_(nk_shapes_network_simt_t *network,
-                                                        nk_shapes_points_f16_simt_t const *points) {
-    nk_u32_t const row_nodes = network->rows, nodes = row_nodes + network->columns;
-    network->fixed_tree_potentials[0] = 0;
-    for (nk_u32_t position = 1; position != nodes; ++position) {
-        nk_u32_t const node = network->tree_order[position];
-        nk_u32_t const above = network->tree_parents[node];
-        if (node < row_nodes)
-            network->fixed_tree_potentials[node] = network->fixed_tree_potentials[above] +
-                                                   nk_shapes_fixed_cost_f16_simt_(network, points, node,
-                                                                                  above - row_nodes);
-        else
-            network->fixed_tree_potentials[node] = network->fixed_tree_potentials[above] -
-                                                   nk_shapes_fixed_cost_f16_simt_(network, points, above,
-                                                                                  node - row_nodes);
-    }
-}
-
-/** The reduced cost of the arc @p offset past @p start in the plan's grid, wrapping at its end. */
-NUMKONG_DEVICE nk_i64_t nk_shapes_reduced_cost_f16_simt_(nk_shapes_network_simt_t const *network,
-                                                         nk_shapes_points_f16_simt_t const *points, nk_size_t start,
-                                                         nk_size_t offset) {
-    nk_u32_t const rows = network->rows, columns = network->columns;
-    nk_size_t const arcs = (nk_size_t)rows * columns;
-    nk_size_t position = start + offset;
-    position = position >= arcs ? position - arcs : position;
-    nk_u32_t const row = (nk_u32_t)(position / columns), column = (nk_u32_t)(position % columns);
-    return nk_shapes_fixed_cost_f16_simt_(network, points, row, column) - network->fixed_tree_potentials[row] +
-           network->fixed_tree_potentials[rows + column];
-}
-
-NUMKONG_DEVICE void nk_shapes_price_block_f16_simt_(nk_shapes_network_simt_t const *network,
-                                                    nk_shapes_points_f16_simt_t const *points, nk_size_t start,
-                                                    nk_size_t count, nk_i64_t *value, nk_u32_t *index) {
-    for (nk_size_t offset = network->thread; offset < count; offset += network->team) {
-        nk_i64_t const reduced = nk_shapes_reduced_cost_f16_simt_(network, points, start, offset);
-        if (reduced < *value) *value = reduced, *index = (nk_u32_t)offset;
-    }
-}
-
 #pragma endregion Transport F16
+
+#pragma region Transport Costs
+
+/** Generates the squared distance between point @p row of an @p input_type pair's rows and point
+ *  @p column of its columns in @p math_type for @p vendor , every product and sum rounding on its
+ *  own like the serial cost, as near-ties between plans follow its last bit. */
+#define nk_define_shapes_point_cost_simt_(input_type, math_type, vendor)                                \
+    NUMKONG_DEVICE nk_##math_type##_t nk_shapes_point_cost_##input_type##_##vendor##_(                  \
+        nk_shapes_points_##input_type##_simt_t const *points, nk_u32_t row, nk_u32_t column) {          \
+        nk_##math_type##_t const delta_x = points->row_x[row] - points->column_x[column];               \
+        nk_##math_type##_t const delta_y = points->row_y[row] - points->column_y[column];               \
+        nk_##math_type##_t const delta_z = points->row_z[row] - points->column_z[column];               \
+        return nk_##math_type##_add_rn_##vendor##_(                                                     \
+            nk_##math_type##_add_rn_##vendor##_(nk_##math_type##_mul_rn_##vendor##_(delta_x, delta_x),  \
+                                                nk_##math_type##_mul_rn_##vendor##_(delta_y, delta_y)), \
+            nk_##math_type##_mul_rn_##vendor##_(delta_z, delta_z));                                     \
+    }
+
+/** Generates the arc costs, simplex tree potentials and block pricing of f32 and f16 transport
+ *  pairs for @p vendor , @c cuda or @c rocm , over the point costs it generates. */
+#define nk_define_shapes_costs_simt_(vendor)                                                                           \
+    nk_define_shapes_point_cost_simt_(f32, f64, vendor)                                                                \
+    nk_define_shapes_point_cost_simt_(f16, f32, vendor)                                                                \
+                                                                                                                       \
+    /* The simplex tree's potentials walked from its root, as @c nk_shapes_tree_potentials_serial_                     \
+     *  sets them. Runs on one thread. */                                                                              \
+    NUMKONG_DEVICE void nk_shapes_tree_potentials_f32_##vendor##_(nk_shapes_network_simt_t *network,                   \
+                                                                  nk_shapes_potentials_f64_simt_t *potentials,         \
+                                                                  nk_shapes_points_f32_simt_t const *points) {         \
+        nk_u32_t const no_node = 0xFFFFFFFFu, row_nodes = network->rows;                                               \
+        nk_u32_t node = 0;                                                                                             \
+        potentials->tree_potentials[0] = 0;                                                                            \
+        for (;;) {                                                                                                     \
+            if (network->tree_first_children[node] != no_node) node = network->tree_first_children[node];              \
+            else {                                                                                                     \
+                while (node && network->tree_next_siblings[node] == no_node) node = network->tree_parents[node];       \
+                if (!node) return;                                                                                     \
+                node = network->tree_next_siblings[node];                                                              \
+            }                                                                                                          \
+            nk_u32_t const above = network->tree_parents[node];                                                        \
+            if (node < row_nodes)                                                                                      \
+                potentials->tree_potentials[node] = potentials->tree_potentials[above] +                               \
+                                                    nk_shapes_point_cost_f32_##vendor##_(points, node,                 \
+                                                                                         above - row_nodes);           \
+            else                                                                                                       \
+                potentials->tree_potentials[node] = potentials->tree_potentials[above] -                               \
+                                                    nk_shapes_point_cost_f32_##vendor##_(points, above,                \
+                                                                                         node - row_nodes);            \
+        }                                                                                                              \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The reduced cost of the arc @p offset past @p start in the plan's grid, wrapping at its                         \
+     *  end. */                                                                                                        \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_reduced_cost_f32_##vendor##_(                                                    \
+        nk_shapes_network_simt_t const *network, nk_shapes_potentials_f64_simt_t const *potentials,                    \
+        nk_shapes_points_f32_simt_t const *points, nk_size_t start, nk_size_t offset) {                                \
+        nk_u32_t const rows = network->rows, columns = network->columns;                                               \
+        nk_size_t const arcs = (nk_size_t)rows * columns;                                                              \
+        nk_size_t position = start + offset;                                                                           \
+        position = position >= arcs ? position - arcs : position;                                                      \
+        nk_u32_t const row = (nk_u32_t)(position / columns), column = (nk_u32_t)(position % columns);                  \
+        return nk_shapes_point_cost_f32_##vendor##_(points, row, column) - potentials->tree_potentials[row] +          \
+               potentials->tree_potentials[rows + column];                                                             \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The least reduced cost of the block of @p count arcs from @p start among this thread's arcs,                    \
+     *  a team apart, into @p value and its offset into @p index , both kept when none is lower. */                    \
+    NUMKONG_DEVICE void nk_shapes_price_block_f32_##vendor##_(                                                         \
+        nk_shapes_network_simt_t const *network, nk_shapes_potentials_f64_simt_t const *potentials,                    \
+        nk_shapes_points_f32_simt_t const *points, nk_size_t start, nk_size_t count, nk_f64_t *value,                  \
+        nk_u32_t *index) {                                                                                             \
+        for (nk_size_t offset = network->thread; offset < count; offset += network->team) {                            \
+            nk_f64_t const reduced = nk_shapes_reduced_cost_f32_##vendor##_(network, potentials, points, start,        \
+                                                                            offset);                                   \
+            if (reduced < *value) *value = reduced, *index = (nk_u32_t)offset;                                         \
+        }                                                                                                              \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The plan's mean cost, and its cross-covariance Σ flow / (n × m) × bⱼ × aᵢᵀ over the unrotated         \
+     *  column points at @p column_axes , as @c nk_shapes_procrustes_next_f64_serial_ sums them: arc                   \
+     *  by arc as @c nk_shapes_plan_arc_serial_ lists them, the matches of equal clouds by row, else                   \
+     *  the tree's nodes, every product and sum rounding on its own. */                                                \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_plan_moments_f32_##vendor##_(                                                    \
+        nk_shapes_network_simt_t const *network, nk_shapes_points_f32_simt_t const *points,                            \
+        nk_f32_t const *column_axes, nk_size_t axis_stride, nk_f64_t *cross_covariance) {                              \
+        nk_u32_t const rows = network->rows, columns = network->columns;                                               \
+        int const matched = rows == columns;                                                                           \
+        nk_f64_t const mass = (nk_f64_t)((nk_size_t)rows * columns);                                                   \
+        nk_f64_t cost = 0;                                                                                             \
+        for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = 0;                                              \
+        for (nk_u32_t arc = 0; arc != (matched ? rows : rows + columns - 1); ++arc) {                                  \
+            nk_u32_t const node = arc + 1, above = matched ? 0 : network->tree_parents[node];                          \
+            nk_u32_t const row = matched ? arc : node < rows ? node : above;                                           \
+            nk_u32_t const column = matched ? network->row_reached_columns[arc] : (node < rows ? above : node) - rows; \
+            nk_u32_t const flow = matched ? columns : network->tree_flows[node];                                       \
+            nk_f64_t const arc_cost = nk_shapes_point_cost_f32_##vendor##_(points, row, column);                       \
+            cost = nk_f64_add_rn_##vendor##_(                                                                          \
+                cost, matched ? arc_cost : nk_f64_mul_rn_##vendor##_((nk_f64_t)flow, arc_cost));                       \
+            if (!flow) continue;                                                                                       \
+            nk_f64_t const weight = (nk_f64_t)flow / mass;                                                             \
+            nk_f64_t const row_point[3] = {points->row_x[row], points->row_y[row], points->row_z[row]};                \
+            for (int column_axis = 0; column_axis != 3; ++column_axis) {                                               \
+                nk_f64_t const weighted = nk_f64_mul_rn_##vendor##_(                                                   \
+                    weight, (nk_f64_t)column_axes[column_axis * axis_stride + column]);                                \
+                for (int row_axis = 0; row_axis != 3; ++row_axis)                                                      \
+                    cross_covariance[column_axis * 3 + row_axis] = nk_f64_add_rn_##vendor##_(                          \
+                        cross_covariance[column_axis * 3 + row_axis],                                                  \
+                        nk_f64_mul_rn_##vendor##_(weighted, row_point[row_axis]));                                     \
+            }                                                                                                          \
+        }                                                                                                              \
+        return cost / (matched ? (nk_f64_t)rows : mass);                                                               \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* An arc's cost on the pair's fixed-point grid: its F32 squared distance capped, scaled to the                    \
+     *  grid and truncated, all exact, or the negated gradient of a Frank-Wolfe step. */                               \
+    NUMKONG_DEVICE nk_i64_t nk_shapes_fixed_cost_f16_##vendor##_(nk_shapes_network_simt_t const *network,              \
+                                                                 nk_shapes_points_f16_simt_t const *points,            \
+                                                                 nk_u32_t row, nk_u32_t column) {                      \
+        if (network->gradient)                                                                                         \
+            return -(network->gradient[(nk_size_t)row * network->columns + column] >> network->gradient_shift);        \
+        nk_f32_t const cost = fminf(nk_shapes_point_cost_f16_##vendor##_(points, row, column), network->fixed_cap);    \
+        return __float2ll_rz(cost * network->fixed_scales[0] * network->fixed_scales[1]);                              \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* Relaxes the open columns through @p row , reached at distance @p base , for a Dijkstra step:                    \
+     *  a column whose distance falls remembers the row. Each thread scans its columns a team                          \
+     *  apart. */                                                                                                      \
+    NUMKONG_DEVICE void nk_shapes_relax_row_f16_##vendor##_(                                                           \
+        nk_shapes_network_simt_t *network, nk_shapes_points_f16_simt_t const *points, nk_u32_t row, nk_i64_t base) {   \
+        nk_i64_t const row_potential = network->fixed_row_potentials[row];                                             \
+        for (nk_u32_t column = network->thread; column < network->columns; column += network->team) {                  \
+            if (network->column_closed[column]) continue;                                                              \
+            nk_i64_t const candidate = base + (nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column) -    \
+                                               network->fixed_column_potentials[column] - row_potential);              \
+            if (candidate < network->fixed_distances[column])                                                          \
+                network->fixed_distances[column] = candidate, network->column_predecessors[column] = row;              \
+        }                                                                                                              \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The simplex tree's potentials down its preorder, each parent's before its children's, on one                    \
+     *  thread of the team. */                                                                                         \
+    NUMKONG_DEVICE void nk_shapes_tree_potentials_f16_##vendor##_(nk_shapes_network_simt_t *network,                   \
+                                                                  nk_shapes_points_f16_simt_t const *points) {         \
+        nk_u32_t const row_nodes = network->rows, nodes = row_nodes + network->columns;                                \
+        network->fixed_tree_potentials[0] = 0;                                                                         \
+        for (nk_u32_t position = 1; position != nodes; ++position) {                                                   \
+            nk_u32_t const node = network->tree_order[position];                                                       \
+            nk_u32_t const above = network->tree_parents[node];                                                        \
+            if (node < row_nodes)                                                                                      \
+                network->fixed_tree_potentials[node] = network->fixed_tree_potentials[above] +                         \
+                                                       nk_shapes_fixed_cost_f16_##vendor##_(network, points, node,     \
+                                                                                            above - row_nodes);        \
+            else                                                                                                       \
+                network->fixed_tree_potentials[node] = network->fixed_tree_potentials[above] -                         \
+                                                       nk_shapes_fixed_cost_f16_##vendor##_(network, points, above,    \
+                                                                                            node - row_nodes);         \
+        }                                                                                                              \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The reduced cost of the arc @p offset past @p start in the plan's grid, wrapping at its                         \
+     *  end. */                                                                                                        \
+    NUMKONG_DEVICE nk_i64_t nk_shapes_reduced_cost_f16_##vendor##_(nk_shapes_network_simt_t const *network,            \
+                                                                   nk_shapes_points_f16_simt_t const *points,          \
+                                                                   nk_size_t start, nk_size_t offset) {                \
+        nk_u32_t const rows = network->rows, columns = network->columns;                                               \
+        nk_size_t const arcs = (nk_size_t)rows * columns;                                                              \
+        nk_size_t position = start + offset;                                                                           \
+        position = position >= arcs ? position - arcs : position;                                                      \
+        nk_u32_t const row = (nk_u32_t)(position / columns), column = (nk_u32_t)(position % columns);                  \
+        return nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column) -                                    \
+               network->fixed_tree_potentials[row] + network->fixed_tree_potentials[rows + column];                    \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The least reduced cost of the block of @p count arcs from @p start , as the f32 pair prices                     \
+     *  it. */                                                                                                         \
+    NUMKONG_DEVICE void nk_shapes_price_block_f16_##vendor##_(                                                         \
+        nk_shapes_network_simt_t const *network, nk_shapes_points_f16_simt_t const *points, nk_size_t start,           \
+        nk_size_t count, nk_i64_t *value, nk_u32_t *index) {                                                           \
+        for (nk_size_t offset = network->thread; offset < count; offset += network->team) {                            \
+            nk_i64_t const reduced = nk_shapes_reduced_cost_f16_##vendor##_(network, points, start, offset);           \
+            if (reduced < *value) *value = reduced, *index = (nk_u32_t)offset;                                         \
+        }                                                                                                              \
+    }
+
+#pragma endregion Transport Costs
 
 #pragma region Gromov Wasserstein
 
@@ -820,20 +834,6 @@ NUMKONG_DEVICE nk_f64_t nk_shapes_gradient_cost_f32_simt_(nk_shapes_gromov_f32_s
     return -gromov->gradient[(nk_size_t)row * columns + column];
 }
 
-/** The reduced cost of an f32 pair's assignment arc at @p row_potential , held at zero against
- *  rounding, the arc costing −G when @p gromov is given and the squared distance of @p points
- *  else, unfused in the association of @c nk_shapes_relax_row_f64_serial_ . */
-NUMKONG_DEVICE nk_f64_t nk_shapes_assignment_reduced_f32_simt_(nk_shapes_gromov_f32_simt_t const *gromov,
-                                                               nk_shapes_points_f32_simt_t const *points,
-                                                               nk_f64_t const *column_potentials, nk_u32_t columns,
-                                                               nk_u32_t row, nk_u32_t column, nk_f64_t row_potential) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const cost = gromov ? nk_shapes_gradient_cost_f32_simt_(gromov, columns, row, column)
-                                 : nk_shapes_point_cost_f32_simt_(points, row, column);
-    nk_f64_t const reduced = __dsub_rn(__dsub_rn(cost, row_potential), column_potentials[column]);
-    return reduced > 0 ? reduced : 0;
-}
-
 /** The arc of @p column with the least row from @p lowest_row on, or none past its last row. */
 NUMKONG_DEVICE nk_u32_t nk_shapes_column_arc_simt_(nk_shapes_network_simt_t const *network, nk_u32_t column,
                                                    nk_u32_t lowest_row) {
@@ -846,37 +846,56 @@ NUMKONG_DEVICE nk_u32_t nk_shapes_column_arc_simt_(nk_shapes_network_simt_t cons
     return found;
 }
 
-/** The exact line-search step of @c nk_shapes_gromov_line_search_f64_serial_ , rounded as it is. */
-NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_line_search_f64_simt_(nk_f64_t vertex_score, nk_f64_t vertex_curvature,
-                                                               nk_f64_t plan_score) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const slope = __dsub_rn(vertex_score, plan_score);
-    nk_f64_t const curvature = __dadd_rn(__dsub_rn(vertex_curvature, __dmul_rn(2.0, vertex_score)), plan_score);
-    nk_f64_t const quadratic = __dmul_rn(-2.0, curvature), linear = __dmul_rn(-4.0, slope);
-    nk_f64_t step = __dadd_rn(quadratic, linear) < 0 ? 1 : 0;
-    if (quadratic > 0) {
-        step = __ddiv_rn(-linear, __dmul_rn(2.0, quadratic));
-        step = step < 0 ? 0 : step > 1 ? 1 : step;
+/** Generates the assignment reduced costs, line search, plan scores and losses of
+ *  Gromov-Wasserstein for @p vendor , @c cuda or @c rocm , each rounded as its serial twin. */
+#define nk_define_shapes_gromov_simt_(vendor)                                                                         \
+    /* The reduced cost of an f32 pair's assignment arc at @p row_potential , held at zero against                    \
+     *  rounding, the arc costing −G when @p gromov is given and the squared distance of @p points                  \
+     *  else, unfused in the association of @c nk_shapes_relax_row_f64_serial_ . */                                   \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_assignment_reduced_f32_##vendor##_(                                             \
+        nk_shapes_gromov_f32_simt_t const *gromov, nk_shapes_points_f32_simt_t const *points,                         \
+        nk_f64_t const *column_potentials, nk_u32_t columns, nk_u32_t row, nk_u32_t column, nk_f64_t row_potential) { \
+        nk_f64_t const cost = gromov ? nk_shapes_gradient_cost_f32_simt_(gromov, columns, row, column)                \
+                                     : nk_shapes_point_cost_f32_##vendor##_(points, row, column);                     \
+        nk_f64_t const reduced = nk_f64_sub_rn_##vendor##_(nk_f64_sub_rn_##vendor##_(cost, row_potential),            \
+                                                           column_potentials[column]);                                \
+        return reduced > 0 ? reduced : 0;                                                                             \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The exact line-search step of @c nk_shapes_gromov_line_search_f64_serial_ , rounded as it                      \
+     *  is. */                                                                                                        \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_line_search_f64_##vendor##_(                                             \
+        nk_f64_t vertex_score, nk_f64_t vertex_curvature, nk_f64_t plan_score) {                                      \
+        nk_f64_t const slope = nk_f64_sub_rn_##vendor##_(vertex_score, plan_score);                                   \
+        nk_f64_t const curvature = nk_f64_add_rn_##vendor##_(                                                         \
+            nk_f64_sub_rn_##vendor##_(vertex_curvature, nk_f64_mul_rn_##vendor##_(2.0, vertex_score)), plan_score);   \
+        nk_f64_t const quadratic = nk_f64_mul_rn_##vendor##_(-2.0, curvature),                                        \
+                       linear = nk_f64_mul_rn_##vendor##_(-4.0, slope);                                               \
+        nk_f64_t step = nk_f64_add_rn_##vendor##_(quadratic, linear) < 0 ? 1 : 0;                                     \
+        if (quadratic > 0) {                                                                                          \
+            step = nk_f64_div_rn_##vendor##_(-linear, nk_f64_mul_rn_##vendor##_(2.0, quadratic));                     \
+            step = step < 0 ? 0 : step > 1 ? 1 : step;                                                                \
+        }                                                                                                             \
+        return step;                                                                                                  \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The new ⟨G, P⟩ of @c nk_shapes_gromov_land_f64_serial_ after a step to a vertex of ⟨G, V⟩ and          \
+     *  ⟨Gᵥ, V⟩ in @p scores , rounded as it is. */                                                             \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_mix_f64_##vendor##_(nk_f64_t plan_score, nk_f64_t const *scores,         \
+                                                                 nk_f64_t keep, nk_f64_t step) {                      \
+        nk_f64_t const towards = nk_f64_add_rn_##vendor##_(nk_f64_mul_rn_##vendor##_(keep, plan_score),               \
+                                                           nk_f64_mul_rn_##vendor##_(step, scores[0]));               \
+        nk_f64_t const away = nk_f64_add_rn_##vendor##_(nk_f64_mul_rn_##vendor##_(keep, scores[0]),                   \
+                                                        nk_f64_mul_rn_##vendor##_(step, scores[1]));                  \
+        return nk_f64_add_rn_##vendor##_(nk_f64_mul_rn_##vendor##_(keep, towards),                                    \
+                                         nk_f64_mul_rn_##vendor##_(step, away));                                      \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The loss of an f32 pair, both clouds' @p spreads minus twice the plan's score, as                              \
+     *  @c nk_shapes_gromov_next_f64_serial_ rounds it. */                                                            \
+    NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_loss_f32_##vendor##_(nk_f64_t spreads, nk_f64_t plan_score) {            \
+        return nk_f64_sub_rn_##vendor##_(spreads, nk_f64_mul_rn_##vendor##_(2.0, plan_score));                        \
     }
-    return step;
-}
-
-/** The new ⟨G, P⟩ of @c nk_shapes_gromov_land_f64_serial_ after a step to a vertex of ⟨G, V⟩ and
- *  ⟨Gᵥ, V⟩ in @p scores , rounded as it is. */
-NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_mix_f64_simt_(nk_f64_t plan_score, nk_f64_t const *scores, nk_f64_t keep,
-                                                       nk_f64_t step) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t const towards = __dadd_rn(__dmul_rn(keep, plan_score), __dmul_rn(step, scores[0]));
-    nk_f64_t const away = __dadd_rn(__dmul_rn(keep, scores[0]), __dmul_rn(step, scores[1]));
-    return __dadd_rn(__dmul_rn(keep, towards), __dmul_rn(step, away));
-}
-
-/** The loss Σ Dx² / n² + Σ Dy² / m² − 2 ⟨G, P⟩ of an f32 pair from both clouds' @p spreads , as
- *  @c nk_shapes_gromov_next_f64_serial_ rounds it. */
-NUMKONG_DEVICE nk_f64_t nk_shapes_gromov_loss_f32_simt_(nk_f64_t spreads, nk_f64_t plan_score) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    return __dsub_rn(spreads, __dmul_rn(2.0, plan_score));
-}
 
 NUMKONG_DEVICE void nk_shapes_tree_potentials_gradient_f32_simt_(nk_shapes_network_simt_t *network,
                                                                  nk_shapes_potentials_f64_simt_t *potentials,
@@ -1005,15 +1024,16 @@ NUMKONG_DEVICE int nk_shapes_finite_f64_simt_(nk_f64_t x) {
 /** @copydoc nk_shapes_finite_f64_simt_ */
 NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_uint(x) & 0x7F800000u) != 0x7F800000u; }
 
-/** Generates the @p math_type eigenvector basis of a pack's moments and the header closing it, as
- *  their serial twins sort and close them, storing the point count as @p points_type . */
-#define nk_define_shapes_pack_basis_simt_(math_type, points_type)                                                  \
+/** Generates the @p math_type eigenvector basis of a pack's moments and the header closing it for
+ *  @p vendor , as their serial twins sort and close them, counting points in @p points_type ,
+ *  over the quaternion matrix of @p suffix . */
+#define nk_define_shapes_pack_basis_simt_(math_type, suffix, points_type, vendor)                                  \
     /* The eigenvector basis rows and ties, as the serial twin sorts them. */                                      \
-    NUMKONG_DEVICE void nk_shapes_sorted_basis_##math_type##_simt_(                                                \
+    NUMKONG_DEVICE void nk_shapes_sorted_basis_##math_type##_##vendor##_(                                          \
         nk_##math_type##_t const *spreads, nk_##math_type##_t const *quaternion, nk_##math_type##_t tie_tolerance, \
         nk_##math_type##_t *basis, int *upper_tied, int *lower_tied) {                                             \
         nk_##math_type##_t axes[9];                                                                                \
-        nk_quaternion_to_mat3x3_##math_type##_simt_(quaternion, axes);                                             \
+        nk_quaternion_to_mat3x3_##math_type##_##suffix##_(quaternion, axes);                                       \
         nk_##math_type##_t eigenvalue_0 = spreads[0], eigenvalue_1 = spreads[2], eigenvalue_2 = spreads[5];        \
         int should_swap = eigenvalue_0 < eigenvalue_1;                                                             \
         for (int row = 0; row != 3; ++row)                                                                         \
@@ -1035,7 +1055,7 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
     }                                                                                                              \
                                                                                                                    \
     /* The header from the stored points' moments, as the serial twin closes it. */                                \
-    NUMKONG_DEVICE void nk_shapes_close_pack_##math_type##_simt_(                                                  \
+    NUMKONG_DEVICE void nk_shapes_close_pack_##math_type##_##vendor##_(                                            \
         nk_shapes_packed_header_##math_type##_t *header, nk_size_t count, nk_##math_type##_t const *centroid,      \
         nk_##math_type##_t *moments, nk_##math_type##_t max_radius) {                                              \
         nk_cond_swap_##math_type##_simt_(moments[0] < moments[2], &moments[0], &moments[2]);                       \
@@ -1050,12 +1070,12 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
                                  : nk_##math_type##_nan_();                                                        \
     }
 
-/** Generates the @p math_type eigenanalysis and frame of a pack over the SVD and roots of
- *  @p suffix , the sweeps stopping at @p epsilon . */
-#define nk_define_shapes_pack_frame_simt_(math_type, suffix, epsilon)                                                  \
+/** Generates the @p math_type eigenanalysis and frame of a pack for @p vendor over its SVD and the
+ *  roots of @p suffix , the sweeps stopping at @p epsilon . */
+#define nk_define_shapes_pack_frame_simt_(math_type, suffix, epsilon, vendor)                                          \
     /* The Jacobi eigenanalysis of the 6 lower-triangle entries of @p matrix , stopping once its                       \
      *  off-diagonal converges, as the serial Jacobi eigenanalysis does. */                                            \
-    NUMKONG_DEVICE void nk_shapes_eigenanalysis_##math_type##_##suffix##_(nk_##math_type##_t *matrix,                  \
+    NUMKONG_DEVICE void nk_shapes_eigenanalysis_##math_type##_##vendor##_(nk_##math_type##_t *matrix,                  \
                                                                           nk_##math_type##_t *quaternion) {            \
         quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;                                    \
         for (int sweep = 0; sweep != 16; ++sweep) {                                                                    \
@@ -1071,14 +1091,16 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
             if (off_diagonal <= epsilon * epsilon * diagonal) break;                                                   \
         }                                                                                                              \
         nk_##math_type##_t const inverse_length = nk_rsqrt_##math_type##_##suffix##_(                                  \
-            nk_sum_two_products_##math_type##_simt_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +      \
-            nk_sum_two_products_##math_type##_simt_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));      \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[0], quaternion[0], quaternion[1],                 \
+                                                          quaternion[1]) +                                             \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[2], quaternion[2], quaternion[3],                 \
+                                                          quaternion[3]));                                             \
         quaternion[0] *= inverse_length, quaternion[1] *= inverse_length;                                              \
         quaternion[2] *= inverse_length, quaternion[3] *= inverse_length;                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* The frame quaternion and its matrix, as the serial twin derives them. */                                        \
-    NUMKONG_DEVICE void nk_shapes_frame_##math_type##_##suffix##_(                                                     \
+    NUMKONG_DEVICE void nk_shapes_frame_##math_type##_##vendor##_(                                                     \
         nk_##math_type##_t const *basis, int upper_tied, nk_##math_type##_t *frame, nk_##math_type##_t *axes) {        \
         int const first = upper_tied ? 0 : 1;                                                                          \
         for (int row = 0; row != 3; ++row)                                                                             \
@@ -1106,16 +1128,14 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
             quaternion[2] = divisor / 4, quaternion[3] = (axes[3] - axes[1]) / divisor;                                \
         }                                                                                                              \
         nk_##math_type##_t const inverse_norm = nk_rsqrt_##math_type##_##suffix##_(                                    \
-            nk_sum_two_products_##math_type##_simt_(quaternion[0], quaternion[0], quaternion[1], quaternion[1]) +      \
-            nk_sum_two_products_##math_type##_simt_(quaternion[2], quaternion[2], quaternion[3], quaternion[3]));      \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[0], quaternion[0], quaternion[1],                 \
+                                                          quaternion[1]) +                                             \
+            nk_sum_two_products_##math_type##_##suffix##_(quaternion[2], quaternion[2], quaternion[3],                 \
+                                                          quaternion[3]));                                             \
         frame[0] = -quaternion[0] * inverse_norm, frame[1] = -quaternion[1] * inverse_norm;                            \
         frame[2] = -quaternion[2] * inverse_norm, frame[3] = quaternion[3] * inverse_norm;                             \
-        nk_quaternion_to_mat3x3_##math_type##_simt_(frame, axes);                                                      \
+        nk_quaternion_to_mat3x3_##math_type##_##suffix##_(frame, axes);                                                \
     }
-
-nk_define_shapes_pack_basis_simt_(f64, nk_u64_t)
-nk_define_shapes_pack_basis_simt_(f32, nk_u32_t)
-nk_define_shapes_pack_frame_simt_(f32, simt, 0x1p-24f)
 
 nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rsqrt_f32_simt_, 0x1p-7f, NUMKONG_DEVICE,
                          simt)
@@ -1131,8 +1151,9 @@ nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rs
  *  butterfly step adds the same two values in either order, and the broadcast of lane zero's
  *  values, bit for bit with negative zeros, so each @p math_type takes a single instance. Tied
  *  eigenvalues settle through @p turn_plane and @p pick_axis , which @c nk_define_shapes_settle_
- *  generates beside @p compute_sqrt , @p compute_eigenanalysis and @p compute_frame . */
-#define nk_define_shapes_pack_simt_(input_type, math_type, load_and_convert, convert_and_store, compute_sqrt,         \
+ *  generates beside @p compute_sqrt , @p compute_eigenanalysis and @p compute_frame ; the axes
+ *  come from the quaternion matrix of @p suffix . */
+#define nk_define_shapes_pack_simt_(input_type, math_type, suffix, load_and_convert, convert_and_store, compute_sqrt, \
                                     compute_eigenanalysis, compute_frame, turn_plane, pick_axis, tie_tolerance,       \
                                     vendor)                                                                           \
     NUMKONG_DEVICE void nk_shapes_warp_sum_##math_type##_##vendor##_(nk_##math_type##_t *values, int count) {         \
@@ -1191,8 +1212,8 @@ nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rs
         if (lane == 0) {                                                                                              \
             int upper_tied, lower_tied;                                                                               \
             compute_eigenanalysis(covariance, quaternion);                                                            \
-            nk_shapes_sorted_basis_##math_type##_simt_(covariance, quaternion, tie_tolerance, basis, &upper_tied,     \
-                                                       &lower_tied);                                                  \
+            nk_shapes_sorted_basis_##math_type##_##vendor##_(covariance, quaternion, tie_tolerance, basis,            \
+                                                             &upper_tied, &lower_tied);                               \
             if (upper_tied && lower_tied) pick_axis(points, count, centroid, basis);                                  \
             else if (upper_tied || lower_tied) turn_plane(points, count, centroid, basis);                            \
             compute_frame(basis, upper_tied, frame, axes);                                                            \
@@ -1202,7 +1223,7 @@ nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rs
         nk_##math_type##_t const limit = sizeof(nk_##input_type##_t) == 2 ? 0x1.ffp15 : 0x1.ffp127;                   \
         /* Points past the storage range pack again by the least power of two keeping them finite */                  \
         for (int attempt = 0; attempt != 2; ++attempt) {                                                              \
-            nk_quaternion_to_mat3x3_##math_type##_simt_(frame, axes);                                                 \
+            nk_quaternion_to_mat3x3_##math_type##_##suffix##_(frame, axes);                                           \
             for (int cell = 0; cell != 9; ++cell) axes[cell] /= scale;                                                \
             for (int entry = 0; entry != 6; ++entry) moments[entry] = 0;                                              \
             max_norm_squared = 0;                                                                                     \
@@ -1251,7 +1272,8 @@ nk_define_shapes_settle_(f16, f32, nk_f16_to_f32_simt_, nk_sqrt_f32_simt_, nk_rs
         for (int entry = 0; entry != 6; ++entry) moments[entry] /= points_count;                                      \
         compute_eigenanalysis(moments, quaternion);                                                                   \
         for (int component = 0; component != 4; ++component) header->frame[component] = frame[component];             \
-        nk_shapes_close_pack_##math_type##_simt_(header, count, centroid, moments, compute_sqrt(max_norm_squared));   \
+        nk_shapes_close_pack_##math_type##_##vendor##_(header, count, centroid, moments,                              \
+                                                       compute_sqrt(max_norm_squared));                               \
     }
 
 #pragma endregion Warp Pack
@@ -1309,64 +1331,6 @@ NUMKONG_DEVICE nk_f32_t nk_shapes_coordinate_f16_simt_(nk_f16_t const *coordinat
     return __half2float(__ushort_as_half(*(unsigned short const *)coordinate));
 }
 
-/** The least squared distance from the outer point to the inner points of F32 under each of the 8
- *  axis flips whose bit @p live_flips holds, widened to F64 and rounded in the serial order, each
- *  times @p squared_unit , the square of the inner cloud's unit. The other flips read 0, so they
- *  add nothing to a sum. */
-NUMKONG_DEVICE void nk_shapes_nearest_squares_f32_simt_(nk_f64_t outer_x, nk_f64_t outer_y, nk_f64_t outer_z,
-                                                        nk_f32_t const *inner_axes, nk_size_t inner_stride,
-                                                        nk_size_t inner_count, unsigned live_flips,
-                                                        nk_f64_t squared_unit, nk_f64_t *nearest) {
-    for (int flip = 0; flip != 8; ++flip) nearest[flip] = (live_flips >> flip) & 1 ? NUMKONG_F64_INF : 0;
-    for (nk_size_t index = 0; index != inner_count; ++index) {
-        nk_f64_t const inner_x = inner_axes[index], inner_y = inner_axes[inner_stride + index],
-                       inner_z = inner_axes[2 * inner_stride + index];
-        // A flip negates an inner axis, turning its difference into a sum
-        nk_f64_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;
-        nk_f64_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;
-        nk_f64_t const minus_z = outer_z - inner_z, plus_z = outer_z + inner_z;
-        nk_f64_t const minus_xx = __dmul_rn(minus_x, minus_x), plus_xx = __dmul_rn(plus_x, plus_x);
-        nk_f64_t const minus_yy = __dmul_rn(minus_y, minus_y), plus_yy = __dmul_rn(plus_y, plus_y);
-        nk_f64_t const minus_zz = __dmul_rn(minus_z, minus_z), plus_zz = __dmul_rn(plus_z, plus_z);
-        nk_f64_t const planar[4] = {minus_xx + minus_yy, plus_xx + minus_yy, minus_xx + plus_yy, plus_xx + plus_yy};
-        for (int flip = 0; flip != 8; ++flip) {
-            if (!((live_flips >> flip) & 1)) continue;
-            nk_f64_t const distance_squared = planar[flip & 3] + ((flip & 4) ? plus_zz : minus_zz);
-            nearest[flip] = distance_squared < nearest[flip] ? distance_squared : nearest[flip];
-        }
-    }
-    for (int flip = 0; flip != 8; ++flip) nearest[flip] *= squared_unit;
-}
-
-/** The least squared distance from the outer point to the inner points of F16 under each of the 8
- *  axis flips whose bit @p live_flips holds, widened to F32 and rounded in the serial order, each
- *  times @p squared_unit , the square of the inner cloud's unit. The other flips read 0, so they
- *  add nothing to a sum. The minimum is @c fminf , one instruction where a select takes two, as no
- *  square is NaN or −0. */
-NUMKONG_DEVICE void nk_shapes_nearest_squares_f16_simt_(nk_f32_t outer_x, nk_f32_t outer_y, nk_f32_t outer_z,
-                                                        nk_f16_t const *inner_axes, nk_size_t inner_stride,
-                                                        nk_size_t inner_count, unsigned live_flips,
-                                                        nk_f32_t squared_unit, nk_f32_t *nearest) {
-    for (int flip = 0; flip != 8; ++flip) nearest[flip] = (live_flips >> flip) & 1 ? NUMKONG_F32_INF : 0;
-    for (nk_size_t index = 0; index != inner_count; ++index) {
-        nk_f32_t const inner_x = nk_shapes_coordinate_f16_simt_(inner_axes + index);
-        nk_f32_t const inner_y = nk_shapes_coordinate_f16_simt_(inner_axes + inner_stride + index);
-        nk_f32_t const inner_z = nk_shapes_coordinate_f16_simt_(inner_axes + 2 * inner_stride + index);
-        // A flip negates an inner axis, turning its difference into a sum
-        nk_f32_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;
-        nk_f32_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;
-        nk_f32_t const minus_z = outer_z - inner_z, plus_z = outer_z + inner_z;
-        nk_f32_t const minus_xx = __fmul_rn(minus_x, minus_x), plus_xx = __fmul_rn(plus_x, plus_x);
-        nk_f32_t const minus_yy = __fmul_rn(minus_y, minus_y), plus_yy = __fmul_rn(plus_y, plus_y);
-        nk_f32_t const minus_zz = __fmul_rn(minus_z, minus_z), plus_zz = __fmul_rn(plus_z, plus_z);
-        nk_f32_t const planar[4] = {minus_xx + minus_yy, plus_xx + minus_yy, minus_xx + plus_yy, plus_xx + plus_yy};
-        for (int flip = 0; flip != 8; ++flip)
-            if ((live_flips >> flip) & 1)
-                nearest[flip] = fminf(planar[flip & 3] + ((flip & 4) ? plus_zz : minus_zz), nearest[flip]);
-    }
-    for (int flip = 0; flip != 8; ++flip) nearest[flip] *= squared_unit;
-}
-
 /** Generates a lower bound of the Hausdorff distance between two packs of @p input_type points
  *  from their headers alone: the gap between their largest radii, less 8 roundings of @p epsilon
  *  of those radii, as each is stored 3 off and the gap and the computed distance add 5. */
@@ -1386,187 +1350,266 @@ NUMKONG_DEVICE void nk_shapes_nearest_squares_f16_simt_(nk_f32_t outer_x, nk_f32
 nk_define_shapes_hausdorff_bound_simt_(f32, f64, 0x1p-53)
 nk_define_shapes_hausdorff_bound_simt_(f16, f32, 0x1p-24f)
 
-/** The Chamfer distance between two packs of F32 points on one thread, for clouds too small to
- *  split across a warp. Distances up to @p limit are exact; past it, the thread may stop early and
- *  return a lower bound that also lies past @p limit . */
-NUMKONG_DEVICE nk_f64_t nk_chamfer_packed_f32_simt_(void const *a_packed, void const *b_packed, nk_f64_t limit) {
-    nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
-    nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
-    if (!nk_shapes_packs_finite_f32_simt_(a_packed, b_packed)) return nk_f64_nan_();
-    if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F64_INF;
-    nk_size_t a_stride, b_stride;
-    nk_f32_t const *a_axes = nk_shapes_packed_axes_f32_simt_(a_packed, &a_stride);
-    nk_f32_t const *b_axes = nk_shapes_packed_axes_f32_simt_(b_packed, &b_stride);
-    // Per flip, the finished directions' mean distances: F/n after one, F/n + B/m after both
-    nk_f64_t means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int direction = 0; direction != 2; ++direction) {
-        nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
-        nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
-        nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
-        // The pass runs on the inner cloud's unit, with the outer points moved onto it
-        nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);
-        nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;
-        nk_f64_t const squared_unit = inner_unit * inner_unit;
-        nk_f64_t const count = (nk_f64_t)outer_count;
-        nk_f64_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];
-        for (nk_size_t point = 0; point != outer_count; ++point) {
-            nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
-                                                outer_axes[outer_stride + point] * outer_factor,
-                                                outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
-                                                inner_stride, inner_count, 0xFF, squared_unit, nearest);
-            int exceeded = 1;
-            for (int flip = 0; flip != 8; ++flip) {
-                sums[flip] += __dsqrt_rn(nearest[flip]);
-                exceeded &= sums[flip] > (2 * limit - means[flip]) * count;
-            }
-            if (!exceeded) continue;
-            nk_f64_t partial = NUMKONG_F64_INF;
-            for (int flip = 0; flip != 8; ++flip) {
-                nk_f64_t const chamfer = (means[flip] + sums[flip] / count) / 2;
-                partial = chamfer < partial ? chamfer : partial;
-            }
-            if (partial > limit) return partial;
-        }
-        for (int flip = 0; flip != 8; ++flip) means[flip] += sums[flip] / count;
+/** Generates the nearest squares under each flip and the Chamfer and Hausdorff distances of one
+ *  thread between two packs of f32 or f16 points, rounded by @p vendor , @c cuda or @c rocm . */
+#define nk_define_shapes_chamfer_hausdorff_simt_(vendor)                                                              \
+    /* The least squared distance from the outer point to the inner points of F32 under each of the                   \
+     *  8 axis flips whose bit @p live_flips holds, widened to F64 and rounded in the serial order,                   \
+     *  each times @p squared_unit , the square of the inner cloud's unit. The other flips read 0,                    \
+     *  so they add nothing to a sum. */                                                                              \
+    NUMKONG_DEVICE void nk_shapes_nearest_squares_f32_##vendor##_(                                                    \
+        nk_f64_t outer_x, nk_f64_t outer_y, nk_f64_t outer_z, nk_f32_t const *inner_axes, nk_size_t inner_stride,     \
+        nk_size_t inner_count, unsigned live_flips, nk_f64_t squared_unit, nk_f64_t *nearest) {                       \
+        for (int flip = 0; flip != 8; ++flip) nearest[flip] = (live_flips >> flip) & 1 ? NUMKONG_F64_INF : 0;         \
+        for (nk_size_t index = 0; index != inner_count; ++index) {                                                    \
+            nk_f64_t const inner_x = inner_axes[index], inner_y = inner_axes[inner_stride + index],                   \
+                           inner_z = inner_axes[2 * inner_stride + index];                                            \
+            /* A flip negates an inner axis, turning its difference into a sum */                                     \
+            nk_f64_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;                                   \
+            nk_f64_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;                                   \
+            nk_f64_t const minus_z = outer_z - inner_z, plus_z = outer_z + inner_z;                                   \
+            nk_f64_t const minus_xx = nk_f64_mul_rn_##vendor##_(minus_x, minus_x),                                    \
+                           plus_xx = nk_f64_mul_rn_##vendor##_(plus_x, plus_x);                                       \
+            nk_f64_t const minus_yy = nk_f64_mul_rn_##vendor##_(minus_y, minus_y),                                    \
+                           plus_yy = nk_f64_mul_rn_##vendor##_(plus_y, plus_y);                                       \
+            nk_f64_t const minus_zz = nk_f64_mul_rn_##vendor##_(minus_z, minus_z),                                    \
+                           plus_zz = nk_f64_mul_rn_##vendor##_(plus_z, plus_z);                                       \
+            nk_f64_t const planar[4] = {minus_xx + minus_yy, plus_xx + minus_yy, minus_xx + plus_yy,                  \
+                                        plus_xx + plus_yy};                                                           \
+            for (int flip = 0; flip != 8; ++flip) {                                                                   \
+                if (!((live_flips >> flip) & 1)) continue;                                                            \
+                nk_f64_t const distance_squared = planar[flip & 3] + ((flip & 4) ? plus_zz : minus_zz);               \
+                nearest[flip] = distance_squared < nearest[flip] ? distance_squared : nearest[flip];                  \
+            }                                                                                                         \
+        }                                                                                                             \
+        for (int flip = 0; flip != 8; ++flip) nearest[flip] *= squared_unit;                                          \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The least squared distance from the outer point to the inner points of F16 under each of the                   \
+     *  8 axis flips whose bit @p live_flips holds, widened to F32 and rounded in the serial order,                   \
+     *  each times @p squared_unit , the square of the inner cloud's unit. The other flips read 0,                    \
+     *  so they add nothing to a sum. The minimum is @c fminf , one instruction where a select takes                  \
+     *  two, as no square is NaN or −0. */                                                                          \
+    NUMKONG_DEVICE void nk_shapes_nearest_squares_f16_##vendor##_(                                                    \
+        nk_f32_t outer_x, nk_f32_t outer_y, nk_f32_t outer_z, nk_f16_t const *inner_axes, nk_size_t inner_stride,     \
+        nk_size_t inner_count, unsigned live_flips, nk_f32_t squared_unit, nk_f32_t *nearest) {                       \
+        for (int flip = 0; flip != 8; ++flip) nearest[flip] = (live_flips >> flip) & 1 ? NUMKONG_F32_INF : 0;         \
+        for (nk_size_t index = 0; index != inner_count; ++index) {                                                    \
+            nk_f32_t const inner_x = nk_shapes_coordinate_f16_simt_(inner_axes + index);                              \
+            nk_f32_t const inner_y = nk_shapes_coordinate_f16_simt_(inner_axes + inner_stride + index);               \
+            nk_f32_t const inner_z = nk_shapes_coordinate_f16_simt_(inner_axes + 2 * inner_stride + index);           \
+            /* A flip negates an inner axis, turning its difference into a sum */                                     \
+            nk_f32_t const minus_x = outer_x - inner_x, plus_x = outer_x + inner_x;                                   \
+            nk_f32_t const minus_y = outer_y - inner_y, plus_y = outer_y + inner_y;                                   \
+            nk_f32_t const minus_z = outer_z - inner_z, plus_z = outer_z + inner_z;                                   \
+            nk_f32_t const minus_xx = nk_f32_mul_rn_##vendor##_(minus_x, minus_x),                                    \
+                           plus_xx = nk_f32_mul_rn_##vendor##_(plus_x, plus_x);                                       \
+            nk_f32_t const minus_yy = nk_f32_mul_rn_##vendor##_(minus_y, minus_y),                                    \
+                           plus_yy = nk_f32_mul_rn_##vendor##_(plus_y, plus_y);                                       \
+            nk_f32_t const minus_zz = nk_f32_mul_rn_##vendor##_(minus_z, minus_z),                                    \
+                           plus_zz = nk_f32_mul_rn_##vendor##_(plus_z, plus_z);                                       \
+            nk_f32_t const planar[4] = {minus_xx + minus_yy, plus_xx + minus_yy, minus_xx + plus_yy,                  \
+                                        plus_xx + plus_yy};                                                           \
+            for (int flip = 0; flip != 8; ++flip)                                                                     \
+                if ((live_flips >> flip) & 1)                                                                         \
+                    nearest[flip] = fminf(planar[flip & 3] + ((flip & 4) ? plus_zz : minus_zz), nearest[flip]);       \
+        }                                                                                                             \
+        for (int flip = 0; flip != 8; ++flip) nearest[flip] *= squared_unit;                                          \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The Chamfer distance between two packs of F32 points on one thread, for clouds too small to                    \
+     *  split across a warp. Distances up to @p limit are exact; past it, the thread may stop early                   \
+     *  and return a lower bound that also lies past @p limit . */                                                    \
+    NUMKONG_DEVICE nk_f64_t nk_chamfer_packed_f32_##vendor##_(void const *a_packed, void const *b_packed,             \
+                                                              nk_f64_t limit) {                                       \
+        nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;               \
+        nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;               \
+        if (!nk_shapes_packs_finite_f32_simt_(a_packed, b_packed)) return nk_f64_nan_();                              \
+        if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F64_INF;                                    \
+        nk_size_t a_stride, b_stride;                                                                                 \
+        nk_f32_t const *a_axes = nk_shapes_packed_axes_f32_simt_(a_packed, &a_stride);                                \
+        nk_f32_t const *b_axes = nk_shapes_packed_axes_f32_simt_(b_packed, &b_stride);                                \
+        /* Per flip, the finished directions' mean distances: F/n after one, F/n + B/m after both */                  \
+        nk_f64_t means[8] = {0, 0, 0, 0, 0, 0, 0, 0};                                                                 \
+        for (int direction = 0; direction != 2; ++direction) {                                                        \
+            nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;      \
+            nk_size_t const outer_stride = direction ? b_stride : a_stride,                                           \
+                            inner_stride = direction ? a_stride : b_stride;                                           \
+            nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count; \
+            /* The pass runs on the inner cloud's unit, with the outer points moved onto it */                        \
+            nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);                    \
+            nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;     \
+            nk_f64_t const squared_unit = inner_unit * inner_unit;                                                    \
+            nk_f64_t const count = (nk_f64_t)outer_count;                                                             \
+            nk_f64_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];                                                  \
+            for (nk_size_t point = 0; point != outer_count; ++point) {                                                \
+                nk_shapes_nearest_squares_f32_##vendor##_(                                                            \
+                    outer_axes[point] * outer_factor, outer_axes[outer_stride + point] * outer_factor,                \
+                    outer_axes[2 * outer_stride + point] * outer_factor, inner_axes, inner_stride, inner_count, 0xFF, \
+                    squared_unit, nearest);                                                                           \
+                int exceeded = 1;                                                                                     \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    sums[flip] += nk_f64_sqrt_rn_##vendor##_(nearest[flip]);                                          \
+                    exceeded &= sums[flip] > (2 * limit - means[flip]) * count;                                       \
+                }                                                                                                     \
+                if (!exceeded) continue;                                                                              \
+                nk_f64_t partial = NUMKONG_F64_INF;                                                                   \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    nk_f64_t const chamfer = (means[flip] + sums[flip] / count) / 2;                                  \
+                    partial = chamfer < partial ? chamfer : partial;                                                  \
+                }                                                                                                     \
+                if (partial > limit) return partial;                                                                  \
+            }                                                                                                         \
+            for (int flip = 0; flip != 8; ++flip) means[flip] += sums[flip] / count;                                  \
+        }                                                                                                             \
+        nk_f64_t best = means[0] / 2;                                                                                 \
+        for (int flip = 1; flip != 8; ++flip) best = means[flip] / 2 < best ? means[flip] / 2 : best;                 \
+        return best;                                                                                                  \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The Chamfer distance between two packs of F16 points on one thread, for clouds too small to                    \
+     *  split across a warp. Distances up to @p limit are exact; past it, the thread may stop early                   \
+     *  and return a lower bound that also lies past @p limit . */                                                    \
+    NUMKONG_DEVICE nk_f32_t nk_chamfer_packed_f16_##vendor##_(void const *a_packed, void const *b_packed,             \
+                                                              nk_f32_t limit) {                                       \
+        nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;                          \
+        nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;                          \
+        if (!nk_shapes_packs_finite_f16_simt_(a_packed, b_packed)) return nk_f32_nan_();                              \
+        if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F32_INF;                                    \
+        nk_size_t a_stride, b_stride;                                                                                 \
+        nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(a_packed, &a_stride);                                \
+        nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(b_packed, &b_stride);                                \
+        /* Per flip, the finished directions' mean distances: F/n after one, F/n + B/m after both */                  \
+        nk_f32_t means[8] = {0, 0, 0, 0, 0, 0, 0, 0};                                                                 \
+        for (int direction = 0; direction != 2; ++direction) {                                                        \
+            nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;      \
+            nk_size_t const outer_stride = direction ? b_stride : a_stride,                                           \
+                            inner_stride = direction ? a_stride : b_stride;                                           \
+            nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count; \
+            /* The pass runs on the inner cloud's unit, with the outer points moved onto it */                        \
+            nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);                    \
+            nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;     \
+            nk_f32_t const squared_unit = inner_unit * inner_unit;                                                    \
+            nk_f32_t const count = (nk_f32_t)outer_count;                                                             \
+            nk_f32_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];                                                  \
+            for (nk_size_t point = 0; point != outer_count; ++point) {                                                \
+                nk_shapes_nearest_squares_f16_##vendor##_(                                                            \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,                                \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,                 \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes, \
+                    inner_stride, inner_count, 0xFF, squared_unit, nearest);                                          \
+                int exceeded = 1;                                                                                     \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    sums[flip] += nk_f32_sqrt_rn_##vendor##_(nearest[flip]);                                          \
+                    exceeded &= sums[flip] > (2 * limit - means[flip]) * count;                                       \
+                }                                                                                                     \
+                if (!exceeded) continue;                                                                              \
+                nk_f32_t partial = NUMKONG_F32_INF;                                                                   \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    nk_f32_t const chamfer = (means[flip] + sums[flip] / count) / 2;                                  \
+                    partial = chamfer < partial ? chamfer : partial;                                                  \
+                }                                                                                                     \
+                if (partial > limit) return partial;                                                                  \
+            }                                                                                                         \
+            for (int flip = 0; flip != 8; ++flip) means[flip] += sums[flip] / count;                                  \
+        }                                                                                                             \
+        nk_f32_t best = means[0] / 2;                                                                                 \
+        for (int flip = 1; flip != 8; ++flip) best = means[flip] / 2 < best ? means[flip] / 2 : best;                 \
+        return best;                                                                                                  \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The Hausdorff distance between two packs of F32 points on one thread, for clouds too small to                  \
+     *  split across a warp. Distances up to @p limit are exact; past it, the thread may return                       \
+     *  early, even before reading a point, with a lower bound that also lies past @p limit . A                       \
+     *  square root keeps the order of its inputs, so the farthest nearest point is found among                       \
+     *  squares. */                                                                                                   \
+    NUMKONG_DEVICE nk_f64_t nk_hausdorff_packed_f32_##vendor##_(void const *a_packed, void const *b_packed,           \
+                                                                nk_f64_t limit) {                                     \
+        nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;               \
+        nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;               \
+        if (!nk_shapes_packs_finite_f32_simt_(a_packed, b_packed)) return nk_f64_nan_();                              \
+        if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F64_INF;                                    \
+        nk_f64_t const bound = nk_hausdorff_bound_packed_f32_simt_(a_packed, b_packed);                               \
+        if (bound > limit) return bound;                                                                              \
+        nk_size_t a_stride, b_stride;                                                                                 \
+        nk_f32_t const *a_axes = nk_shapes_packed_axes_f32_simt_(a_packed, &a_stride);                                \
+        nk_f32_t const *b_axes = nk_shapes_packed_axes_f32_simt_(b_packed, &b_stride);                                \
+        nk_f64_t const limit_squared = limit * limit;                                                                 \
+        nk_f64_t farthest[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];                                                  \
+        for (int direction = 0; direction != 2; ++direction) {                                                        \
+            nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;      \
+            nk_size_t const outer_stride = direction ? b_stride : a_stride,                                           \
+                            inner_stride = direction ? a_stride : b_stride;                                           \
+            nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count; \
+            /* The pass runs on the inner cloud's unit, with the outer points moved onto it */                        \
+            nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);                    \
+            nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;     \
+            nk_f64_t const squared_unit = inner_unit * inner_unit;                                                    \
+            for (nk_size_t point = 0; point != outer_count; ++point) {                                                \
+                nk_shapes_nearest_squares_f32_##vendor##_(                                                            \
+                    outer_axes[point] * outer_factor, outer_axes[outer_stride + point] * outer_factor,                \
+                    outer_axes[2 * outer_stride + point] * outer_factor, inner_axes, inner_stride, inner_count, 0xFF, \
+                    squared_unit, nearest);                                                                           \
+                nk_f64_t least = NUMKONG_F64_INF;                                                                     \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];                 \
+                    least = farthest[flip] < least ? farthest[flip] : least;                                          \
+                }                                                                                                     \
+                if (least > limit_squared && nk_f64_sqrt_rn_##vendor##_(least) > limit)                               \
+                    return nk_f64_sqrt_rn_##vendor##_(least);                                                         \
+            }                                                                                                         \
+        }                                                                                                             \
+        nk_f64_t least = farthest[0];                                                                                 \
+        for (int flip = 1; flip != 8; ++flip) least = farthest[flip] < least ? farthest[flip] : least;                \
+        return nk_f64_sqrt_rn_##vendor##_(least);                                                                     \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* The Hausdorff distance between two packs of F16 points on one thread, for clouds too small to                  \
+     *  split across a warp. Distances up to @p limit are exact; past it, the thread may return                       \
+     *  early, even before reading a point, with a lower bound that also lies past @p limit . A                       \
+     *  square root keeps the order of its inputs, so the farthest nearest point is found among                       \
+     *  squares. */                                                                                                   \
+    NUMKONG_DEVICE nk_f32_t nk_hausdorff_packed_f16_##vendor##_(void const *a_packed, void const *b_packed,           \
+                                                                nk_f32_t limit) {                                     \
+        nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;                          \
+        nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;                          \
+        if (!nk_shapes_packs_finite_f16_simt_(a_packed, b_packed)) return nk_f32_nan_();                              \
+        if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F32_INF;                                    \
+        nk_f32_t const bound = nk_hausdorff_bound_packed_f16_simt_(a_packed, b_packed);                               \
+        if (bound > limit) return bound;                                                                              \
+        nk_size_t a_stride, b_stride;                                                                                 \
+        nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(a_packed, &a_stride);                                \
+        nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(b_packed, &b_stride);                                \
+        nk_f32_t const limit_squared = limit * limit;                                                                 \
+        nk_f32_t farthest[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];                                                  \
+        for (int direction = 0; direction != 2; ++direction) {                                                        \
+            nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;      \
+            nk_size_t const outer_stride = direction ? b_stride : a_stride,                                           \
+                            inner_stride = direction ? a_stride : b_stride;                                           \
+            nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count; \
+            /* The pass runs on the inner cloud's unit, with the outer points moved onto it */                        \
+            nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);                    \
+            nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;     \
+            nk_f32_t const squared_unit = inner_unit * inner_unit;                                                    \
+            for (nk_size_t point = 0; point != outer_count; ++point) {                                                \
+                nk_shapes_nearest_squares_f16_##vendor##_(                                                            \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,                                \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,                 \
+                    nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes, \
+                    inner_stride, inner_count, 0xFF, squared_unit, nearest);                                          \
+                nk_f32_t least = NUMKONG_F32_INF;                                                                     \
+                for (int flip = 0; flip != 8; ++flip) {                                                               \
+                    farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];                 \
+                    least = farthest[flip] < least ? farthest[flip] : least;                                          \
+                }                                                                                                     \
+                if (least > limit_squared && nk_f32_sqrt_rn_##vendor##_(least) > limit)                               \
+                    return nk_f32_sqrt_rn_##vendor##_(least);                                                         \
+            }                                                                                                         \
+        }                                                                                                             \
+        nk_f32_t least = farthest[0];                                                                                 \
+        for (int flip = 1; flip != 8; ++flip) least = farthest[flip] < least ? farthest[flip] : least;                \
+        return nk_f32_sqrt_rn_##vendor##_(least);                                                                     \
     }
-    nk_f64_t best = means[0] / 2;
-    for (int flip = 1; flip != 8; ++flip) best = means[flip] / 2 < best ? means[flip] / 2 : best;
-    return best;
-}
-
-/** The Chamfer distance between two packs of F16 points on one thread, for clouds too small to
- *  split across a warp. Distances up to @p limit are exact; past it, the thread may stop early and
- *  return a lower bound that also lies past @p limit . */
-NUMKONG_DEVICE nk_f32_t nk_chamfer_packed_f16_simt_(void const *a_packed, void const *b_packed, nk_f32_t limit) {
-    nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
-    nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!nk_shapes_packs_finite_f16_simt_(a_packed, b_packed)) return nk_f32_nan_();
-    if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F32_INF;
-    nk_size_t a_stride, b_stride;
-    nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(a_packed, &a_stride);
-    nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(b_packed, &b_stride);
-    // Per flip, the finished directions' mean distances: F/n after one, F/n + B/m after both
-    nk_f32_t means[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int direction = 0; direction != 2; ++direction) {
-        nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
-        nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
-        nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
-        // The pass runs on the inner cloud's unit, with the outer points moved onto it
-        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
-        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
-        nk_f32_t const squared_unit = inner_unit * inner_unit;
-        nk_f32_t const count = (nk_f32_t)outer_count;
-        nk_f32_t sums[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];
-        for (nk_size_t point = 0; point != outer_count; ++point) {
-            nk_shapes_nearest_squares_f16_simt_(
-                nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
-                nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
-                nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
-                inner_stride, inner_count, 0xFF, squared_unit, nearest);
-            int exceeded = 1;
-            for (int flip = 0; flip != 8; ++flip) {
-                sums[flip] += __fsqrt_rn(nearest[flip]);
-                exceeded &= sums[flip] > (2 * limit - means[flip]) * count;
-            }
-            if (!exceeded) continue;
-            nk_f32_t partial = NUMKONG_F32_INF;
-            for (int flip = 0; flip != 8; ++flip) {
-                nk_f32_t const chamfer = (means[flip] + sums[flip] / count) / 2;
-                partial = chamfer < partial ? chamfer : partial;
-            }
-            if (partial > limit) return partial;
-        }
-        for (int flip = 0; flip != 8; ++flip) means[flip] += sums[flip] / count;
-    }
-    nk_f32_t best = means[0] / 2;
-    for (int flip = 1; flip != 8; ++flip) best = means[flip] / 2 < best ? means[flip] / 2 : best;
-    return best;
-}
-
-/** The Hausdorff distance between two packs of F32 points on one thread, for clouds too small to
- *  split across a warp. Distances up to @p limit are exact; past it, the thread may return early,
- *  even before reading a point, with a lower bound that also lies past @p limit . A square root
- *  keeps the order of its inputs, so the farthest nearest point is found among squares. */
-NUMKONG_DEVICE nk_f64_t nk_hausdorff_packed_f32_simt_(void const *a_packed, void const *b_packed, nk_f64_t limit) {
-    nk_size_t const a_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)a_packed)->points;
-    nk_size_t const b_count = (nk_size_t)((nk_shapes_packed_header_f64_t const *)b_packed)->points;
-    if (!nk_shapes_packs_finite_f32_simt_(a_packed, b_packed)) return nk_f64_nan_();
-    if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F64_INF;
-    nk_f64_t const bound = nk_hausdorff_bound_packed_f32_simt_(a_packed, b_packed);
-    if (bound > limit) return bound;
-    nk_size_t a_stride, b_stride;
-    nk_f32_t const *a_axes = nk_shapes_packed_axes_f32_simt_(a_packed, &a_stride);
-    nk_f32_t const *b_axes = nk_shapes_packed_axes_f32_simt_(b_packed, &b_stride);
-    nk_f64_t const limit_squared = limit * limit;
-    nk_f64_t farthest[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];
-    for (int direction = 0; direction != 2; ++direction) {
-        nk_f32_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
-        nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
-        nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
-        // The pass runs on the inner cloud's unit, with the outer points moved onto it
-        nk_f64_t const inner_unit = nk_shapes_unit_f32_simt_(direction ? a_packed : b_packed);
-        nk_f64_t const outer_factor = nk_shapes_unit_f32_simt_(direction ? b_packed : a_packed) / inner_unit;
-        nk_f64_t const squared_unit = inner_unit * inner_unit;
-        for (nk_size_t point = 0; point != outer_count; ++point) {
-            nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
-                                                outer_axes[outer_stride + point] * outer_factor,
-                                                outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
-                                                inner_stride, inner_count, 0xFF, squared_unit, nearest);
-            nk_f64_t least = NUMKONG_F64_INF;
-            for (int flip = 0; flip != 8; ++flip) {
-                farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];
-                least = farthest[flip] < least ? farthest[flip] : least;
-            }
-            if (least > limit_squared && __dsqrt_rn(least) > limit) return __dsqrt_rn(least);
-        }
-    }
-    nk_f64_t least = farthest[0];
-    for (int flip = 1; flip != 8; ++flip) least = farthest[flip] < least ? farthest[flip] : least;
-    return __dsqrt_rn(least);
-}
-
-/** The Hausdorff distance between two packs of F16 points on one thread, for clouds too small to
- *  split across a warp. Distances up to @p limit are exact; past it, the thread may return early,
- *  even before reading a point, with a lower bound that also lies past @p limit . A square root
- *  keeps the order of its inputs, so the farthest nearest point is found among squares. */
-NUMKONG_DEVICE nk_f32_t nk_hausdorff_packed_f16_simt_(void const *a_packed, void const *b_packed, nk_f32_t limit) {
-    nk_size_t const a_count = ((nk_shapes_packed_header_f32_t const *)a_packed)->points;
-    nk_size_t const b_count = ((nk_shapes_packed_header_f32_t const *)b_packed)->points;
-    if (!nk_shapes_packs_finite_f16_simt_(a_packed, b_packed)) return nk_f32_nan_();
-    if (!a_count || !b_count) return a_count == b_count ? 0 : NUMKONG_F32_INF;
-    nk_f32_t const bound = nk_hausdorff_bound_packed_f16_simt_(a_packed, b_packed);
-    if (bound > limit) return bound;
-    nk_size_t a_stride, b_stride;
-    nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(a_packed, &a_stride);
-    nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(b_packed, &b_stride);
-    nk_f32_t const limit_squared = limit * limit;
-    nk_f32_t farthest[8] = {0, 0, 0, 0, 0, 0, 0, 0}, nearest[8];
-    for (int direction = 0; direction != 2; ++direction) {
-        nk_f16_t const *outer_axes = direction ? b_axes : a_axes, *inner_axes = direction ? a_axes : b_axes;
-        nk_size_t const outer_stride = direction ? b_stride : a_stride, inner_stride = direction ? a_stride : b_stride;
-        nk_size_t const outer_count = direction ? b_count : a_count, inner_count = direction ? a_count : b_count;
-        // The pass runs on the inner cloud's unit, with the outer points moved onto it
-        nk_f32_t const inner_unit = nk_shapes_unit_f16_simt_(direction ? a_packed : b_packed);
-        nk_f32_t const outer_factor = nk_shapes_unit_f16_simt_(direction ? b_packed : a_packed) / inner_unit;
-        nk_f32_t const squared_unit = inner_unit * inner_unit;
-        for (nk_size_t point = 0; point != outer_count; ++point) {
-            nk_shapes_nearest_squares_f16_simt_(
-                nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
-                nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
-                nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
-                inner_stride, inner_count, 0xFF, squared_unit, nearest);
-            nk_f32_t least = NUMKONG_F32_INF;
-            for (int flip = 0; flip != 8; ++flip) {
-                farthest[flip] = nearest[flip] > farthest[flip] ? nearest[flip] : farthest[flip];
-                least = farthest[flip] < least ? farthest[flip] : least;
-            }
-            if (least > limit_squared && __fsqrt_rn(least) > limit) return __fsqrt_rn(least);
-        }
-    }
-    nk_f32_t least = farthest[0];
-    for (int flip = 1; flip != 8; ++flip) least = farthest[flip] < least ? farthest[flip] : least;
-    return __fsqrt_rn(least);
-}
 
 #pragma endregion Chamfer and Hausdorff
 
@@ -1739,43 +1782,28 @@ NUMKONG_INLINE nk_size_t nk_gromov_workspace_bytes_simt_(nk_size_t slots, nk_siz
 nk_define_shapes_column_first_simt_(f32, f64)
 nk_define_shapes_column_first_simt_(f16, f32)
 
-/** The rotation 𝑄ₐᵀ × inner × 𝑄ᵦ of @c nk_shapes_rotation_f64_serial_ , taking the column cloud
- *  onto the row cloud. */
-NUMKONG_DEVICE void nk_shapes_rotation_f64_simt_(nk_f64_t const *row_frame, nk_f64_t const *inner,
-                                                 nk_f64_t const *column_frame, nk_f64_t *rotation) {
-#pragma clang fp contract(off) // HIP's `__dmul_rn` would fuse with a following sum
-    nk_f64_t row_axes[9], column_axes[9], inner_column[9];
-    nk_quaternion_to_mat3x3_f64_simt_(row_frame, row_axes);
-    nk_quaternion_to_mat3x3_f64_simt_(column_frame, column_axes);
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            inner_column[row * 3 + column] = __dadd_rn(
-                __dadd_rn(__dmul_rn(inner[row * 3], column_axes[column]),
-                          __dmul_rn(inner[row * 3 + 1], column_axes[3 + column])),
-                __dmul_rn(inner[row * 3 + 2], column_axes[6 + column]));
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            rotation[row * 3 + column] = __dadd_rn(__dadd_rn(__dmul_rn(row_axes[row], inner_column[column]),
-                                                             __dmul_rn(row_axes[3 + row], inner_column[3 + column])),
-                                                   __dmul_rn(row_axes[6 + row], inner_column[6 + column]));
-}
-
-NUMKONG_DEVICE void nk_shapes_rotation_f32_simt_(nk_f32_t const *row_frame, nk_f32_t const *inner,
-                                                 nk_f32_t const *column_frame, nk_f32_t *rotation) {
-    nk_f32_t row_axes[9], column_axes[9], inner_column[9];
-    nk_quaternion_to_mat3x3_f32_simt_(row_frame, row_axes);
-    nk_quaternion_to_mat3x3_f32_simt_(column_frame, column_axes);
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            inner_column[row * 3 + column] = inner[row * 3] * column_axes[column] +
-                                             inner[row * 3 + 1] * column_axes[3 + column] +
-                                             inner[row * 3 + 2] * column_axes[6 + column];
-    for (int row = 0; row != 3; ++row)
-        for (int column = 0; column != 3; ++column)
-            rotation[row * 3 + column] = row_axes[row] * inner_column[column] +
-                                         row_axes[3 + row] * inner_column[3 + column] +
-                                         row_axes[6 + row] * inner_column[6 + column];
-}
+/** Generates the @p math_type rotation 𝑄ₐᵀ × inner × 𝑄ᵦ of @c nk_shapes_rotation_f64_serial_ for
+ *  @p vendor , taking the column cloud onto the row cloud. Each product goes through @p multiply ,
+ *  which rounds it on its own for f64, as the serial twin does, and lets f32 fuse it, over the
+ *  quaternion matrix of @p suffix . */
+#define nk_define_shapes_rotation_simt_(math_type, suffix, multiply, vendor)                                          \
+    NUMKONG_DEVICE void nk_shapes_rotation_##math_type##_##vendor##_(                                                 \
+        nk_##math_type##_t const *row_frame, nk_##math_type##_t const *inner, nk_##math_type##_t const *column_frame, \
+        nk_##math_type##_t *rotation) {                                                                               \
+        nk_##math_type##_t row_axes[9], column_axes[9], inner_column[9];                                              \
+        nk_quaternion_to_mat3x3_##math_type##_##suffix##_(row_frame, row_axes);                                       \
+        nk_quaternion_to_mat3x3_##math_type##_##suffix##_(column_frame, column_axes);                                 \
+        for (int row = 0; row != 3; ++row)                                                                            \
+            for (int column = 0; column != 3; ++column)                                                               \
+                inner_column[row * 3 + column] = multiply(inner[row * 3], column_axes[column]) +                      \
+                                                 multiply(inner[row * 3 + 1], column_axes[3 + column]) +              \
+                                                 multiply(inner[row * 3 + 2], column_axes[6 + column]);               \
+        for (int row = 0; row != 3; ++row)                                                                            \
+            for (int column = 0; column != 3; ++column)                                                               \
+                rotation[row * 3 + column] = multiply(row_axes[row], inner_column[column]) +                          \
+                                             multiply(row_axes[3 + row], inner_column[3 + column]) +                  \
+                                             multiply(row_axes[6 + row], inner_column[6 + column]);                   \
+    }
 
 /** Whether a pair with @p rows and @p columns points, its sides @p swapped , is above the launch's
  *  largest cloud or either side's bound. */
@@ -1846,10 +1874,10 @@ NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_
 #pragma region Transport Walks
 
 /** Generates the finish of an @p input_type pair over @p math_type records and the root
- *  @p compute_sqrt , named for @p suffix : it picks the pair's best flip in the serial order from
- *  its 8 records, and writes its distance and rotation, on one thread of the pair's last block. */
-#define nk_define_shapes_wassersteinprocrustes_finish_simt_(input_type, math_type, compute_sqrt, suffix)               \
-    NUMKONG_DEVICE void nk_wassersteinprocrustes_finish_##input_type##_##suffix##_(                                    \
+ *  @p compute_sqrt for @p vendor : it picks the pair's best flip in the serial order from its
+ *  8 records, and writes its distance and rotation, on one thread of the pair's last block. */
+#define nk_define_shapes_wassersteinprocrustes_finish_simt_(input_type, math_type, compute_sqrt, vendor)               \
+    NUMKONG_DEVICE void nk_wassersteinprocrustes_finish_##input_type##_##vendor##_(                                    \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair,                                           \
         nk_##math_type##_t const volatile *records) {                                                                  \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
@@ -1877,13 +1905,12 @@ NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_
         nk_##math_type##_t inner[9], pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                   \
         for (int cell = 0; cell != 9; ++cell) inner[cell] = records[best_flip * nk_shapes_record_simt_k + 1 + cell];   \
         if (!empty)                                                                                                    \
-            nk_shapes_rotation_##math_type##_simt_(row_header->frame, inner, column_header->frame, pair_rotation);     \
+            nk_shapes_rotation_##math_type##_##vendor##_(row_header->frame, inner, column_header->frame,               \
+                                                         pair_rotation);                                               \
         nk_f32_t *output = schedule->rotations + pair * 9;                                                             \
         for (int cell = 0; cell != 9; ++cell)                                                                          \
             output[cell] = finite ? (nk_f32_t)pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : nk_f32_nan_(); \
     }
-
-nk_define_shapes_wassersteinprocrustes_finish_simt_(f16, f32, nk_sqrt_f32_simt_, simt)
 
 /** Generates the records of an @p input_type pair's flips and starts, @p math_type each, and the
  *  flip a start of Gromov-Wasserstein begins from, with costs below @p infinity . */
@@ -1920,35 +1947,6 @@ nk_define_shapes_wassersteinprocrustes_finish_simt_(f16, f32, nk_sqrt_f32_simt_,
 
 nk_define_shapes_records_simt_(f32, f64, NUMKONG_F64_INF)
 nk_define_shapes_records_simt_(f16, f32, NUMKONG_F32_INF)
-
-NUMKONG_DEVICE void nk_gromovwassersteins_finish_f16_simt_(nk_shapes_transport_schedule_simt_t const *schedule,
-                                                           nk_size_t pair, nk_f32_t const volatile *records) {
-    nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;
-    void const *a = schedule->a_packed[row], *b = schedule->b_packed[column];
-    int const swapped = nk_shapes_column_first_f16_simt_(a, b);
-    nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)(swapped ? b : a);
-    nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)(swapped ? a : b);
-    nk_f32_t *results_row = (nk_f32_t *)((char *)schedule->results + row * schedule->results_stride);
-    nk_f32_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    int const finite = nk_shapes_packs_finite_f16_simt_(a, b);
-    if (!finite) results_row[column] = nk_f32_nan_();
-    else if (!row_header->points || !column_header->points || (__float_as_uint(records[0]) & 0x7FFFFFFFu) > 0x7F800000u)
-        results_row[column] = records[0];
-    else {
-        nk_f32_t best = NUMKONG_F32_INF;
-        for (int start = 0; start != 3; ++start) {
-            if (!(records[start * nk_shapes_record_simt_k] < best)) continue;
-            best = records[start * nk_shapes_record_simt_k];
-            for (int cell = 0; cell != 9; ++cell) inner[cell] = records[start * nk_shapes_record_simt_k + 1 + cell];
-        }
-        results_row[column] = nk_shapes_unit_f16_simt_(column_header) * nk_sqrt_f32_simt_(best) / 2;
-        nk_shapes_rotation_f32_simt_(row_header->frame, inner, column_header->frame, pair_rotation);
-    }
-    if (!schedule->rotations) return;
-    nk_f32_t *output = schedule->rotations + pair * 9;
-    for (int cell = 0; cell != 9; ++cell)
-        output[cell] = finite ? pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : nk_f32_nan_();
-}
 
 #pragma endregion Transport Walks
 
@@ -2046,9 +2044,9 @@ NUMKONG_INLINE nk_f32_t nk_shapes_limit_f64_to_f32_simt_(nk_f64_t limit) {
 }
 
 /** Generates the least of a pair's 8 flip distances and the writer of its best flip, for an
- *  @p input_type pair with @p math_type distances. */
-#define nk_define_shapes_best_flip_simt_(input_type, math_type)                                                      \
-    NUMKONG_DEVICE nk_##math_type##_t nk_shapes_least_flip_##math_type##_simt_(                                      \
+ *  @p input_type pair with @p math_type distances, for @p vendor . */
+#define nk_define_shapes_best_flip_simt_(input_type, math_type, vendor)                                              \
+    NUMKONG_DEVICE nk_##math_type##_t nk_shapes_least_flip_##math_type##_##vendor##_(                                \
         nk_##math_type##_t const *flip_distances) {                                                                  \
         nk_##math_type##_t least = flip_distances[0];                                                                \
         for (int flip = 1; flip != 8; ++flip) least = flip_distances[flip] < least ? flip_distances[flip] : least;   \
@@ -2057,9 +2055,9 @@ NUMKONG_INLINE nk_f32_t nk_shapes_limit_f64_to_f32_simt_(nk_f64_t limit) {
                                                                                                                      \
     /* Writes a pair's best flip and, when asked, its rotation, or the identity for an empty                         \
      *  cloud, as @c nk_shapes_best_flip_f64_serial_ does. Runs on one thread of the pair's team. */                 \
-    NUMKONG_DEVICE void nk_shapes_write_best_flip_##math_type##_simt_(nk_shapes_schedule_simt_t const *schedule,     \
-                                                                      nk_size_t row, nk_size_t column,               \
-                                                                      nk_##math_type##_t const *flip_distances) {    \
+    NUMKONG_DEVICE void nk_shapes_write_best_flip_##math_type##_##vendor##_(                                         \
+        nk_shapes_schedule_simt_t const *schedule, nk_size_t row, nk_size_t column,                                  \
+        nk_##math_type##_t const *flip_distances) {                                                                  \
         int best_flip = 0;                                                                                           \
         for (int flip = 1; flip != 8; ++flip)                                                                        \
             if (flip_distances[flip] < flip_distances[best_flip]) best_flip = flip;                                  \
@@ -2078,15 +2076,12 @@ NUMKONG_INLINE nk_f32_t nk_shapes_limit_f64_to_f32_simt_(nk_f64_t limit) {
         if (row_header->points && column_header->points) {                                                           \
             flip_rotation[0] = (best_flip & 1) ? -1 : 1, flip_rotation[4] = (best_flip & 2) ? -1 : 1;                \
             flip_rotation[8] = (best_flip & 4) ? -1 : 1;                                                             \
-            nk_shapes_rotation_##math_type##_simt_(row_header->frame, flip_rotation, column_header->frame,           \
-                                                   pair_rotation);                                                   \
+            nk_shapes_rotation_##math_type##_##vendor##_(row_header->frame, flip_rotation, column_header->frame,     \
+                                                         pair_rotation);                                             \
         }                                                                                                            \
         nk_f32_t *output = schedule->rotations + (row * schedule->columns + column) * 9;                             \
         for (int cell = 0; cell != 9; ++cell) output[cell] = finite ? (nk_f32_t)pair_rotation[cell] : nk_f32_nan_(); \
     }
-
-nk_define_shapes_best_flip_simt_(f32, f64)
-nk_define_shapes_best_flip_simt_(f16, f32)
 
 #pragma endregion Chamfer and Hausdorff Schedules
 
@@ -2098,154 +2093,162 @@ enum {
     nk_rmsds_threads_simt_k = 128,
 };
 
-/** Σ‖aᵢ − R × bᵢ‖² at the best rotation, folded into Ga + Gb − 2λ and clamped at zero, as
- *  @c nk_rmsds_folded_f32_serial_ computes it from the row-major M = Σ aᵢ × bᵢᵀ. */
-NUMKONG_DEVICE nk_f32_t nk_rmsds_folded_f32_simt_(nk_f32_t const *cross_covariance, nk_f32_t norms_squared) {
-    nk_f32_t const upper = norms_squared / 2;
-    if (!(upper > 0)) return 0;
-    nk_f32_t const inverse = 1 / upper;
-    nk_f32_t const xx = cross_covariance[0] * inverse, xy = cross_covariance[1] * inverse;
-    nk_f32_t const xz = cross_covariance[2] * inverse, yx = cross_covariance[3] * inverse;
-    nk_f32_t const yy = cross_covariance[4] * inverse, yz = cross_covariance[5] * inverse;
-    nk_f32_t const zx = cross_covariance[6] * inverse, zy = cross_covariance[7] * inverse;
-    nk_f32_t const zz = cross_covariance[8] * inverse;
-    nk_f32_t const xx2 = xx * xx, yy2 = yy * yy, zz2 = zz * zz, xy2 = xy * xy, yz2 = yz * yz;
-    nk_f32_t const xz2 = xz * xz, yx2 = yx * yx, zy2 = zy * zy, zx2 = zx * zx;
-    nk_f32_t const xz_plus_zx = xz + zx, yz_plus_zy = yz + zy, xy_plus_yx = xy + yx;
-    nk_f32_t const yz_minus_zy = yz - zy, xz_minus_zx = xz - zx, xy_minus_yx = xy - yx;
-    nk_f32_t const xx_plus_yy = xx + yy, xx_minus_yy = xx - yy;
-    nk_f32_t const off_diagonal = xy2 + xz2 - yx2 - zx2;
-    nk_f32_t const quadratic = -2 * (xx2 + yy2 + zz2 + xy2 + yx2 + xz2 + zx2 + yz2 + zy2);
-    nk_f32_t const linear = 8 *
-                            (xx * yz * zy + yy * zx * xz + zz * xy * yx - xx * yy * zz - yz * zx * xy - zy * yx * xz);
-    nk_f32_t const twice_minor = 2 * (yz * zy - yy * zz);
-    nk_f32_t const squares = yy2 + zz2 - xx2 + yz2 + zy2;
-    nk_f32_t const constant = off_diagonal * off_diagonal + (squares + twice_minor) * (squares - twice_minor) +
-                              (-xz_plus_zx * yz_minus_zy + xy_minus_yx * (xx_minus_yy - zz)) *
-                                  (-xz_minus_zx * yz_plus_zy + xy_minus_yx * (xx_minus_yy + zz)) +
-                              (-xz_plus_zx * yz_plus_zy - xy_plus_yx * (xx_plus_yy - zz)) *
-                                  (-xz_minus_zx * yz_minus_zy - xy_plus_yx * (xx_plus_yy + zz)) +
-                              (xy_plus_yx * yz_plus_zy + xz_plus_zx * (xx_minus_yy + zz)) *
-                                  (-xy_minus_yx * yz_minus_zy + xz_plus_zx * (xx_plus_yy + zz)) +
-                              (xy_plus_yx * yz_minus_zy + xz_minus_zx * (xx_minus_yy - zz)) *
-                                  (-xy_minus_yx * yz_plus_zy + xz_minus_zx * (xx_plus_yy - zz));
-    nk_f32_t const k00 = xx + yy + zz, k01 = yz_minus_zy, k02 = -xz_minus_zx, k03 = xy_minus_yx;
-    nk_f32_t const k11 = xx - yy - zz, k12 = xy_plus_yx, k13 = xz_plus_zx;
-    nk_f32_t const k22 = -xx + yy - zz, k23 = yz_plus_zy, k33 = -xx - yy + zz;
-    // λ never falls below the largest diagonal entry of K, which stops a rounded step running away
-    nk_f32_t const floor_01 = k00 > k11 ? k00 : k11, floor_23 = k22 > k33 ? k22 : k33;
-    nk_f32_t const floor = floor_01 > floor_23 ? floor_01 : floor_23;
-    // ‖M‖ sets the scale of K's eigenvalues, so the adjugate's rounding noise is that cubed
-    nk_f32_t const frobenius = __fsqrt_rn(-quadratic / 2),
-                   noise = 64 * 0x1p-24f * 8 * frobenius * frobenius * frobenius;
-    nk_f32_t eigenvalue = 1, slope = 0;
-    for (int iteration = 0; iteration != 50; ++iteration) {
-        nk_f32_t const squared = eigenvalue * eigenvalue;
-        nk_f32_t const cubic = (squared + quadratic) * eigenvalue;
-        nk_f32_t const shifted = cubic + linear;
-        nk_f32_t const derivative = 2 * squared * eigenvalue + cubic + shifted;
-        // A repeated largest root leaves no slope, and the iterate already sits on it
-        if (!(derivative > 0)) break;
-        slope = derivative;
-        nk_f32_t const step = (shifted * eigenvalue + constant) / derivative;
-        eigenvalue -= step;
-        if (eigenvalue < floor) {
-            eigenvalue = floor;
-            break;
-        }
-        if (!(nk_f32_abs_(step) > 1e-7f)) break;
-    }
-    // Newton lands within ε of a root as steep as an isotropic or planar frame's, so it stays
-    int refined = slope > 4 * frobenius * frobenius * frobenius;
-    for (int refinement = refined ? 2 : 0; refinement != 2; ++refinement) {
-        nk_f32_t const a00 = k00 - eigenvalue, a11 = k11 - eigenvalue, a22 = k22 - eigenvalue;
-        nk_f32_t const a33 = k33 - eigenvalue;
-        nk_f32_t const s0 = a00 * a11 - k01 * k01, s1 = a00 * k12 - k01 * k02, s2 = a00 * k13 - k01 * k03;
-        nk_f32_t const s3 = k01 * k12 - a11 * k02, s4 = k01 * k13 - a11 * k03, s5 = k02 * k13 - k12 * k03;
-        nk_f32_t const c0 = k02 * k13 - k03 * k12, c1 = k02 * k23 - k03 * a22, c2 = k02 * a33 - k03 * k23;
-        nk_f32_t const c3 = k12 * k23 - k13 * a22, c4 = k12 * a33 - k13 * k23, c5 = a22 * a33 - k23 * k23;
-        nk_f32_t const adjugate[4][4] = {{a11 * c5 - k12 * c4 + k13 * c3, -k01 * c5 + k02 * c4 - k03 * c3,
-                                          k13 * s5 - k23 * s4 + a33 * s3, -k12 * s5 + a22 * s4 - k23 * s3},
-                                         {-k01 * c5 + k12 * c2 - k13 * c1, a00 * c5 - k02 * c2 + k03 * c1,
-                                          -k03 * s5 + k23 * s2 - a33 * s1, k02 * s5 - a22 * s2 + k23 * s1},
-                                         {k01 * c4 - a11 * c2 + k13 * c0, -a00 * c4 + k01 * c2 - k03 * c0,
-                                          k03 * s4 - k13 * s2 + a33 * s0, -k02 * s4 + k12 * s2 - k23 * s0},
-                                         {-k01 * c3 + a11 * c1 - k12 * c0, a00 * c3 - k01 * c1 + k02 * c0,
-                                          -k03 * s3 + k13 * s1 - k23 * s0, k02 * s3 - k12 * s1 + a22 * s0}};
-        // The eigenvalue nearest λ dominates the adjugate, with either sign once λ lands below it
-        int column = 0;
-        for (int candidate = 1; candidate != 4; ++candidate)
-            if (nk_f32_abs_(adjugate[candidate][candidate]) > nk_f32_abs_(adjugate[column][column])) column = candidate;
-        if (!(nk_f32_abs_(adjugate[column][column]) > noise)) break;
-        nk_f32_t const *vector = adjugate[column];
-        nk_f32_t const image[4] = {k00 * vector[0] + k01 * vector[1] + k02 * vector[2] + k03 * vector[3],
-                                   k01 * vector[0] + k11 * vector[1] + k12 * vector[2] + k13 * vector[3],
-                                   k02 * vector[0] + k12 * vector[1] + k22 * vector[2] + k23 * vector[3],
-                                   k03 * vector[0] + k13 * vector[1] + k23 * vector[2] + k33 * vector[3]};
-        nk_f32_t const length = vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2] +
-                                vector[3] * vector[3];
-        nk_f32_t const quotient =
-            (vector[0] * image[0] + vector[1] * image[1] + vector[2] * image[2] + vector[3] * image[3]) / length;
-        // λ lies between the diagonal bound and the iterate, so a quotient outside is noise
-        if (!(quotient >= floor && quotient <= eigenvalue)) break;
-        eigenvalue = quotient, refined = 1;
-    }
-    nk_f32_t residual = 2 * upper * (1 - eigenvalue);
-    // Exactly linear frames repeat the root, so they fold over the Kabsch SVD rotation instead
-    if (!refined) {
-        nk_f32_t const transposed[9] = {cross_covariance[0], cross_covariance[3], cross_covariance[6],
-                                        cross_covariance[1], cross_covariance[4], cross_covariance[7],
-                                        cross_covariance[2], cross_covariance[5], cross_covariance[8]};
-        nk_f32_t svd_left[9], svd_diagonal[9], svd_right[9], rotation[9], trace = 0;
-        nk_svd3x3_f32_simt_(transposed, svd_left, svd_diagonal, svd_right);
-        nk_rotation_from_svd_f32_simt_(svd_left, svd_right, rotation);
-        if (nk_det3x3_f32_simt_(rotation) < 0) {
-            svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];
-            nk_rotation_from_svd_f32_simt_(svd_left, svd_right, rotation);
-        }
-        for (int cell = 0; cell != 9; ++cell) trace += rotation[cell] * cross_covariance[cell];
-        residual = norms_squared - 2 * trace;
-    }
-    return residual < 0 ? 0 : residual;
-}
-
-/** Superposed RMSD of one pair of F16 packs on one thread: M and both G in F32, folded. A pair of
- *  unequal sizes reports NaN, as a launch cannot read the packs to refuse it. */
-NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void const *column_packed) {
-    nk_size_t const count = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;
-    if (count != ((nk_shapes_packed_header_f32_t const *)column_packed)->points) return nk_f32_nan_();
-    if (!nk_shapes_packs_finite_f16_simt_(row_packed, column_packed)) return nk_f32_nan_();
-    if (!count) return 0;
-    // Both frames on the larger of their units, by exact powers of two
-    nk_f32_t const a_unit = nk_shapes_unit_f16_simt_(row_packed), b_unit = nk_shapes_unit_f16_simt_(column_packed);
-    nk_f32_t const unit = a_unit > b_unit ? a_unit : b_unit, a_factor = a_unit / unit, b_factor = b_unit / unit;
-    nk_size_t axis_stride;
-    nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(row_packed, &axis_stride);
-    nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(column_packed, &axis_stride);
-    nk_f32_t cross_covariance[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, a_norm = 0, b_norm = 0, a[3], b[3];
-    for (nk_size_t index = 0; index != count; ++index) {
-        for (int axis = 0; axis != 3; ++axis) {
-            a[axis] = nk_shapes_coordinate_f16_simt_(a_axes + axis * axis_stride + index) * a_factor;
-            b[axis] = nk_shapes_coordinate_f16_simt_(b_axes + axis * axis_stride + index) * b_factor;
-            a_norm += a[axis] * a[axis], b_norm += b[axis] * b[axis];
-        }
-        for (int row = 0; row != 3; ++row)
-            for (int column = 0; column != 3; ++column) cross_covariance[row * 3 + column] += a[row] * b[column];
-    }
-    nk_f32_t const residual = nk_rmsds_folded_f32_simt_(cross_covariance, a_norm + b_norm);
-    return unit * __fsqrt_rn(residual / (nk_f32_t)count);
-}
-
-/** Generates the f32 and f64 RMSD pairs over the SVD and roots of @p vendor , @c cuda or
- *  @c rocm . */
+/** Generates the f32 fold and the f16, f32 and f64 RMSD pairs over the SVD, roots and rounding of
+ *  @p vendor , @c cuda or @c rocm . */
 #define nk_define_shapes_rmsds_simt_(vendor)                                                                          \
+    /* The sum of squared distances at the best rotation, clamped at zero, as computed by                             \
+     *  @c nk_rmsds_folded_f32_serial_ from the norms and the row-major cross-covariance. */                          \
+    NUMKONG_DEVICE nk_f32_t nk_rmsds_folded_f32_##vendor##_(nk_f32_t const *cross_covariance,                         \
+                                                            nk_f32_t norms_squared) {                                 \
+        nk_f32_t const upper = norms_squared / 2;                                                                     \
+        if (!(upper > 0)) return 0;                                                                                   \
+        nk_f32_t const inverse = 1 / upper;                                                                           \
+        nk_f32_t const xx = cross_covariance[0] * inverse, xy = cross_covariance[1] * inverse;                        \
+        nk_f32_t const xz = cross_covariance[2] * inverse, yx = cross_covariance[3] * inverse;                        \
+        nk_f32_t const yy = cross_covariance[4] * inverse, yz = cross_covariance[5] * inverse;                        \
+        nk_f32_t const zx = cross_covariance[6] * inverse, zy = cross_covariance[7] * inverse;                        \
+        nk_f32_t const zz = cross_covariance[8] * inverse;                                                            \
+        nk_f32_t const xx2 = xx * xx, yy2 = yy * yy, zz2 = zz * zz, xy2 = xy * xy, yz2 = yz * yz;                     \
+        nk_f32_t const xz2 = xz * xz, yx2 = yx * yx, zy2 = zy * zy, zx2 = zx * zx;                                    \
+        nk_f32_t const xz_plus_zx = xz + zx, yz_plus_zy = yz + zy, xy_plus_yx = xy + yx;                              \
+        nk_f32_t const yz_minus_zy = yz - zy, xz_minus_zx = xz - zx, xy_minus_yx = xy - yx;                           \
+        nk_f32_t const xx_plus_yy = xx + yy, xx_minus_yy = xx - yy;                                                   \
+        nk_f32_t const off_diagonal = xy2 + xz2 - yx2 - zx2;                                                          \
+        nk_f32_t const quadratic = -2 * (xx2 + yy2 + zz2 + xy2 + yx2 + xz2 + zx2 + yz2 + zy2);                        \
+        nk_f32_t const linear = 8 * (xx * yz * zy + yy * zx * xz + zz * xy * yx - xx * yy * zz - yz * zx * xy -       \
+                                     zy * yx * xz);                                                                   \
+        nk_f32_t const twice_minor = 2 * (yz * zy - yy * zz);                                                         \
+        nk_f32_t const squares = yy2 + zz2 - xx2 + yz2 + zy2;                                                         \
+        nk_f32_t const constant = off_diagonal * off_diagonal + (squares + twice_minor) * (squares - twice_minor) +   \
+                                  (-xz_plus_zx * yz_minus_zy + xy_minus_yx * (xx_minus_yy - zz)) *                    \
+                                      (-xz_minus_zx * yz_plus_zy + xy_minus_yx * (xx_minus_yy + zz)) +                \
+                                  (-xz_plus_zx * yz_plus_zy - xy_plus_yx * (xx_plus_yy - zz)) *                       \
+                                      (-xz_minus_zx * yz_minus_zy - xy_plus_yx * (xx_plus_yy + zz)) +                 \
+                                  (xy_plus_yx * yz_plus_zy + xz_plus_zx * (xx_minus_yy + zz)) *                       \
+                                      (-xy_minus_yx * yz_minus_zy + xz_plus_zx * (xx_plus_yy + zz)) +                 \
+                                  (xy_plus_yx * yz_minus_zy + xz_minus_zx * (xx_minus_yy - zz)) *                     \
+                                      (-xy_minus_yx * yz_plus_zy + xz_minus_zx * (xx_plus_yy - zz));                  \
+        nk_f32_t const k00 = xx + yy + zz, k01 = yz_minus_zy, k02 = -xz_minus_zx, k03 = xy_minus_yx;                  \
+        nk_f32_t const k11 = xx - yy - zz, k12 = xy_plus_yx, k13 = xz_plus_zx;                                        \
+        nk_f32_t const k22 = -xx + yy - zz, k23 = yz_plus_zy, k33 = -xx - yy + zz;                                    \
+        /* λ never falls below the largest diagonal entry of K, which stops a rounded step running                   \
+         *  away */                                                                                                   \
+        nk_f32_t const floor_01 = k00 > k11 ? k00 : k11, floor_23 = k22 > k33 ? k22 : k33;                            \
+        nk_f32_t const floor = floor_01 > floor_23 ? floor_01 : floor_23;                                             \
+        /* ‖M‖ sets the scale of K's eigenvalues, so the adjugate's rounding noise is that cubed */                   \
+        nk_f32_t const frobenius = nk_f32_sqrt_rn_##vendor##_(-quadratic / 2),                                        \
+                       noise = 64 * 0x1p-24f * 8 * frobenius * frobenius * frobenius;                                 \
+        nk_f32_t eigenvalue = 1, slope = 0;                                                                           \
+        for (int iteration = 0; iteration != 50; ++iteration) {                                                       \
+            nk_f32_t const squared = eigenvalue * eigenvalue;                                                         \
+            nk_f32_t const cubic = (squared + quadratic) * eigenvalue;                                                \
+            nk_f32_t const shifted = cubic + linear;                                                                  \
+            nk_f32_t const derivative = 2 * squared * eigenvalue + cubic + shifted;                                   \
+            /* A repeated largest root leaves no slope, and the iterate already sits on it */                         \
+            if (!(derivative > 0)) break;                                                                             \
+            slope = derivative;                                                                                       \
+            nk_f32_t const step = (shifted * eigenvalue + constant) / derivative;                                     \
+            eigenvalue -= step;                                                                                       \
+            if (eigenvalue < floor) {                                                                                 \
+                eigenvalue = floor;                                                                                   \
+                break;                                                                                                \
+            }                                                                                                         \
+            if (!(nk_f32_abs_(step) > 1e-7f)) break;                                                                  \
+        }                                                                                                             \
+        /* Newton lands within ε of a root as steep as an isotropic or planar frame's, so it                         \
+         *  stays */                                                                                                  \
+        int refined = slope > 4 * frobenius * frobenius * frobenius;                                                  \
+        for (int refinement = refined ? 2 : 0; refinement != 2; ++refinement) {                                       \
+            nk_f32_t const a00 = k00 - eigenvalue, a11 = k11 - eigenvalue, a22 = k22 - eigenvalue;                    \
+            nk_f32_t const a33 = k33 - eigenvalue;                                                                    \
+            nk_f32_t const s0 = a00 * a11 - k01 * k01, s1 = a00 * k12 - k01 * k02, s2 = a00 * k13 - k01 * k03;        \
+            nk_f32_t const s3 = k01 * k12 - a11 * k02, s4 = k01 * k13 - a11 * k03, s5 = k02 * k13 - k12 * k03;        \
+            nk_f32_t const c0 = k02 * k13 - k03 * k12, c1 = k02 * k23 - k03 * a22, c2 = k02 * a33 - k03 * k23;        \
+            nk_f32_t const c3 = k12 * k23 - k13 * a22, c4 = k12 * a33 - k13 * k23, c5 = a22 * a33 - k23 * k23;        \
+            nk_f32_t const adjugate[4][4] = {{a11 * c5 - k12 * c4 + k13 * c3, -k01 * c5 + k02 * c4 - k03 * c3,        \
+                                              k13 * s5 - k23 * s4 + a33 * s3, -k12 * s5 + a22 * s4 - k23 * s3},       \
+                                             {-k01 * c5 + k12 * c2 - k13 * c1, a00 * c5 - k02 * c2 + k03 * c1,        \
+                                              -k03 * s5 + k23 * s2 - a33 * s1, k02 * s5 - a22 * s2 + k23 * s1},       \
+                                             {k01 * c4 - a11 * c2 + k13 * c0, -a00 * c4 + k01 * c2 - k03 * c0,        \
+                                              k03 * s4 - k13 * s2 + a33 * s0, -k02 * s4 + k12 * s2 - k23 * s0},       \
+                                             {-k01 * c3 + a11 * c1 - k12 * c0, a00 * c3 - k01 * c1 + k02 * c0,        \
+                                              -k03 * s3 + k13 * s1 - k23 * s0, k02 * s3 - k12 * s1 + a22 * s0}};      \
+            /* The eigenvalue nearest λ dominates the adjugate, with either sign once λ lands below                 \
+             *  it */                                                                                                 \
+            int column = 0;                                                                                           \
+            for (int candidate = 1; candidate != 4; ++candidate)                                                      \
+                if (nk_f32_abs_(adjugate[candidate][candidate]) > nk_f32_abs_(adjugate[column][column]))              \
+                    column = candidate;                                                                               \
+            if (!(nk_f32_abs_(adjugate[column][column]) > noise)) break;                                              \
+            nk_f32_t const *vector = adjugate[column];                                                                \
+            nk_f32_t const image[4] = {k00 * vector[0] + k01 * vector[1] + k02 * vector[2] + k03 * vector[3],         \
+                                       k01 * vector[0] + k11 * vector[1] + k12 * vector[2] + k13 * vector[3],         \
+                                       k02 * vector[0] + k12 * vector[1] + k22 * vector[2] + k23 * vector[3],         \
+                                       k03 * vector[0] + k13 * vector[1] + k23 * vector[2] + k33 * vector[3]};        \
+            nk_f32_t const length = vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2] +           \
+                                    vector[3] * vector[3];                                                            \
+            nk_f32_t const quotient =                                                                                 \
+                (vector[0] * image[0] + vector[1] * image[1] + vector[2] * image[2] + vector[3] * image[3]) / length; \
+            /* λ lies between the diagonal bound and the iterate, so a quotient outside is noise */                   \
+            if (!(quotient >= floor && quotient <= eigenvalue)) break;                                                \
+            eigenvalue = quotient, refined = 1;                                                                       \
+        }                                                                                                             \
+        nk_f32_t residual = 2 * upper * (1 - eigenvalue);                                                             \
+        /* Exactly linear frames repeat the root, so they fold over the Kabsch SVD rotation                           \
+         *  instead */                                                                                                \
+        if (!refined) {                                                                                               \
+            nk_f32_t const transposed[9] = {cross_covariance[0], cross_covariance[3], cross_covariance[6],            \
+                                            cross_covariance[1], cross_covariance[4], cross_covariance[7],            \
+                                            cross_covariance[2], cross_covariance[5], cross_covariance[8]};           \
+            nk_f32_t svd_left[9], svd_diagonal[9], svd_right[9], rotation[9], trace = 0;                              \
+            nk_svd3x3_f32_simt_(transposed, svd_left, svd_diagonal, svd_right);                                       \
+            nk_rotation_from_svd_f32_simt_(svd_left, svd_right, rotation);                                            \
+            if (nk_det3x3_f32_simt_(rotation) < 0) {                                                                  \
+                svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];             \
+                nk_rotation_from_svd_f32_simt_(svd_left, svd_right, rotation);                                        \
+            }                                                                                                         \
+            for (int cell = 0; cell != 9; ++cell) trace += rotation[cell] * cross_covariance[cell];                   \
+            residual = norms_squared - 2 * trace;                                                                     \
+        }                                                                                                             \
+        return residual < 0 ? 0 : residual;                                                                           \
+    }                                                                                                                 \
+                                                                                                                      \
+    /* Superposed RMSD of one pair of F16 packs on one thread: M and both G in F32, folded. A pair                    \
+     *  of unequal sizes reports NaN, as a launch cannot read the packs to refuse it. */                              \
+    NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_##vendor##_(void const *row_packed, void const *column_packed) {        \
+        nk_size_t const count = ((nk_shapes_packed_header_f32_t const *)row_packed)->points;                          \
+        if (count != ((nk_shapes_packed_header_f32_t const *)column_packed)->points) return nk_f32_nan_();            \
+        if (!nk_shapes_packs_finite_f16_simt_(row_packed, column_packed)) return nk_f32_nan_();                       \
+        if (!count) return 0;                                                                                         \
+        /* Both frames on the larger of their units, by exact powers of two */                                        \
+        nk_f32_t const a_unit = nk_shapes_unit_f16_simt_(row_packed),                                                 \
+                       b_unit = nk_shapes_unit_f16_simt_(column_packed);                                              \
+        nk_f32_t const unit = a_unit > b_unit ? a_unit : b_unit, a_factor = a_unit / unit, b_factor = b_unit / unit;  \
+        nk_size_t axis_stride;                                                                                        \
+        nk_f16_t const *a_axes = nk_shapes_packed_axes_f16_simt_(row_packed, &axis_stride);                           \
+        nk_f16_t const *b_axes = nk_shapes_packed_axes_f16_simt_(column_packed, &axis_stride);                        \
+        nk_f32_t cross_covariance[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0}, a_norm = 0, b_norm = 0, a[3], b[3];               \
+        for (nk_size_t index = 0; index != count; ++index) {                                                          \
+            for (int axis = 0; axis != 3; ++axis) {                                                                   \
+                a[axis] = nk_shapes_coordinate_f16_simt_(a_axes + axis * axis_stride + index) * a_factor;             \
+                b[axis] = nk_shapes_coordinate_f16_simt_(b_axes + axis * axis_stride + index) * b_factor;             \
+                a_norm += a[axis] * a[axis], b_norm += b[axis] * b[axis];                                             \
+            }                                                                                                         \
+            for (int row = 0; row != 3; ++row)                                                                        \
+                for (int column = 0; column != 3; ++column) cross_covariance[row * 3 + column] += a[row] * b[column]; \
+        }                                                                                                             \
+        nk_f32_t const residual = nk_rmsds_folded_f32_##vendor##_(cross_covariance, a_norm + b_norm);                 \
+        return unit * nk_f32_sqrt_rn_##vendor##_(residual / (nk_f32_t)count);                                         \
+    }                                                                                                                 \
+                                                                                                                      \
     /* The proper rotation R minimizing Σ |aᵢ − R × bᵢ|², from the SVD of                                    \
-     *  H = Σ bᵢ × aᵢᵀ, row major, as @c nk_rmsds_rotation_f64_serial_ fits it. */                            \
+     *  H = Σ bᵢ × aᵢᵀ, row major, as @c nk_rmsds_rotation_f64_serial_ fits it, under its public              \
+     *  @c _simt_ name. */                                                                                            \
     NUMKONG_DEVICE void nk_rmsds_rotation_f64_simt_(nk_f64_t const *cross_covariance, nk_f64_t *rotation) {           \
         nk_f64_t svd_left[9], svd_diagonal[9], svd_right[9];                                                          \
         nk_svd3x3_f64_##vendor##_(cross_covariance, svd_left, svd_diagonal, svd_right);                               \
         nk_rotation_from_svd_f64_##vendor##_(svd_left, svd_right, rotation);                                          \
-        if (nk_det3x3_f64_simt_(rotation) < 0) {                                                                      \
+        if (nk_det3x3_f64_##vendor##_(rotation) < 0) {                                                                \
             svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];                 \
             nk_rotation_from_svd_f64_##vendor##_(svd_left, svd_right, rotation);                                      \
         }                                                                                                             \
@@ -2281,7 +2284,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                                 ((nk_f64_t)b_axes[column * axis_stride + index] * b_factor);                          \
                 sum += residual * residual;                                                                           \
             }                                                                                                         \
-        return unit * __dsqrt_rn(sum / (nk_f64_t)count);                                                              \
+        return unit * nk_f64_sqrt_rn_##vendor##_(sum / (nk_f64_t)count);                                              \
     }                                                                                                                 \
                                                                                                                       \
     /* Superposed RMSD of one pair of F64 packs on one thread, like the F32 pair with both sums                       \
@@ -2302,9 +2305,9 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         for (nk_size_t index = 0; index != count; ++index)                                                            \
             for (int column = 0; column != 3; ++column)                                                               \
                 for (int row = 0; row != 3; ++row)                                                                    \
-                    nk_dot2_f64_simt_(&sums[column * 3 + row], &compensations[column * 3 + row],                      \
-                                      b_axes[column * axis_stride + index] * b_factor,                                \
-                                      a_axes[row * axis_stride + index] * a_factor);                                  \
+                    nk_dot2_f64_##vendor##_(&sums[column * 3 + row], &compensations[column * 3 + row],                \
+                                            b_axes[column * axis_stride + index] * b_factor,                          \
+                                            a_axes[row * axis_stride + index] * a_factor);                            \
         nk_f64_t cross_covariance[9], rotation[9], sum = 0, compensation = 0;                                         \
         for (int cell = 0; cell != 9; ++cell) cross_covariance[cell] = sums[cell] + compensations[cell];              \
         nk_rmsds_rotation_f64_simt_(cross_covariance, rotation);                                                      \
@@ -2313,9 +2316,10 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_f64_t residual = a_axes[axis * axis_stride + index] * a_factor;                                    \
                 for (int column = 0; column != 3; ++column)                                                           \
                     residual -= rotation[axis * 3 + column] * (b_axes[column * axis_stride + index] * b_factor);      \
-                nk_dot2_f64_simt_(&sum, &compensation, residual, residual);                                           \
+                nk_dot2_f64_##vendor##_(&sum, &compensation, residual, residual);                                     \
             }                                                                                                         \
-        return unit * __dsqrt_rn(nk_f64_compensated_sum_##vendor##_(sum, compensation) / (nk_f64_t)count);            \
+        return unit *                                                                                                 \
+               nk_f64_sqrt_rn_##vendor##_(nk_f64_compensated_sum_##vendor##_(sum, compensation) / (nk_f64_t)count);   \
     }
 
 #pragma endregion RMSD
@@ -2390,6 +2394,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
  *  and Gromov-Wasserstein flips, starts and walks, and the warp entry points, each named for it. */
 #define nk_define_shapes_transport_simt_(vendor)                                                                       \
     nk_define_shapes_wassersteinprocrustes_finish_simt_(f32, f64, nk_sqrt_f64_##vendor##_, vendor)                     \
+    nk_define_shapes_wassersteinprocrustes_finish_simt_(f16, f32, nk_sqrt_f32_simt_, vendor)                           \
                                                                                                                        \
     /* Picks a pair's best start in the serial order from its 3 records, and writes its distance and                   \
      *  rotation. Runs on one thread of the last block of the pair. */                                                 \
@@ -2416,12 +2421,44 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                     inner[cell] = records[start * nk_shapes_record_simt_k + 1 + cell];                                 \
             }                                                                                                          \
             results_row[column] = nk_shapes_unit_f32_simt_(column_header) * nk_sqrt_f64_##vendor##_(best) / 2;         \
-            nk_shapes_rotation_f64_simt_(row_header->frame, inner, column_header->frame, pair_rotation);               \
+            nk_shapes_rotation_f64_##vendor##_(row_header->frame, inner, column_header->frame, pair_rotation);         \
         }                                                                                                              \
         if (!schedule->rotations) return;                                                                              \
         nk_f32_t *output = schedule->rotations + pair * 9;                                                             \
         for (int cell = 0; cell != 9; ++cell)                                                                          \
             output[cell] = finite ? (nk_f32_t)pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : nk_f32_nan_(); \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* The same for an f16 pair, over F32 records. */                                                                  \
+    NUMKONG_DEVICE void nk_gromovwassersteins_finish_f16_##vendor##_(                                                  \
+        nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair, nk_f32_t const volatile *records) {       \
+        nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
+        void const *a = schedule->a_packed[row], *b = schedule->b_packed[column];                                      \
+        int const swapped = nk_shapes_column_first_f16_simt_(a, b);                                                    \
+        nk_shapes_packed_header_f32_t const *row_header = (nk_shapes_packed_header_f32_t const *)(swapped ? b : a);    \
+        nk_shapes_packed_header_f32_t const *column_header = (nk_shapes_packed_header_f32_t const *)(swapped ? a : b); \
+        nk_f32_t *results_row = (nk_f32_t *)((nk_byte_t *)schedule->results + row * schedule->results_stride);         \
+        nk_f32_t inner[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};               \
+        int const finite = nk_shapes_packs_finite_f16_simt_(a, b);                                                     \
+        if (!finite) results_row[column] = nk_f32_nan_();                                                              \
+        else if (!row_header->points || !column_header->points ||                                                      \
+                 (__float_as_uint(records[0]) & 0x7FFFFFFFu) > 0x7F800000u)                                            \
+            results_row[column] = records[0];                                                                          \
+        else {                                                                                                         \
+            nk_f32_t best = NUMKONG_F32_INF;                                                                           \
+            for (int start = 0; start != 3; ++start) {                                                                 \
+                if (!(records[start * nk_shapes_record_simt_k] < best)) continue;                                      \
+                best = records[start * nk_shapes_record_simt_k];                                                       \
+                for (int cell = 0; cell != 9; ++cell)                                                                  \
+                    inner[cell] = records[start * nk_shapes_record_simt_k + 1 + cell];                                 \
+            }                                                                                                          \
+            results_row[column] = nk_shapes_unit_f16_simt_(column_header) * nk_sqrt_f32_simt_(best) / 2;               \
+            nk_shapes_rotation_f32_##vendor##_(row_header->frame, inner, column_header->frame, pair_rotation);         \
+        }                                                                                                              \
+        if (!schedule->rotations) return;                                                                              \
+        nk_f32_t *output = schedule->rotations + pair * 9;                                                             \
+        for (int cell = 0; cell != 9; ++cell)                                                                          \
+            output[cell] = finite ? pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell] : nk_f32_nan_();           \
     }                                                                                                                  \
                                                                                                                        \
     /* Waits for every thread of the team: the block's barrier, then across blocks an arrival count                    \
@@ -2643,7 +2680,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         nk_size_t block = 10, cursor = 0;                                                                              \
         nk_i64_t shipped = 0;                                                                                          \
         while (block * block < arcs) ++block;                                                                          \
-        if (thread == 0) nk_shapes_tree_potentials_f32_simt_(network, potentials, points);                             \
+        if (thread == 0) nk_shapes_tree_potentials_f32_##vendor##_(network, potentials, points);                       \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
         for (;;) {                                                                                                     \
             nk_size_t entering = arcs;                                                                                 \
@@ -2651,7 +2688,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_size_t const count = arcs - scanned < block ? arcs - scanned : block;                               \
                 nk_f64_t value = -tolerance;                                                                           \
                 nk_u32_t index = no_node;                                                                              \
-                nk_shapes_price_block_f32_simt_(network, potentials, points, cursor, count, &value, &index);           \
+                nk_shapes_price_block_f32_##vendor##_(network, potentials, points, cursor, count, &value, &index);     \
                 nk_shapes_team_argmin_##vendor##_(network, &value, &index, parity);                                    \
                 nk_size_t const block_start = cursor;                                                                  \
                 cursor += count, cursor = cursor >= arcs ? cursor - arcs : cursor;                                     \
@@ -2660,8 +2697,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 /* Keyed by offset, the least's own standing when no earlier arc ties */                               \
                 nk_f64_t const tie_cost = value + tolerance;                                                           \
                 nk_size_t offset = thread;                                                                             \
-                while (offset < index && !(nk_shapes_reduced_cost_f32_simt_(network, potentials, points, block_start,  \
-                                                                            offset) < tie_cost))                       \
+                while (offset < index && !(nk_shapes_reduced_cost_f32_##vendor##_(network, potentials, points,         \
+                                                                                  block_start, offset) < tie_cost))    \
                     offset += team;                                                                                    \
                 nk_f64_t tied_key = offset < index ? (nk_f64_t)offset : NUMKONG_F64_INF;                               \
                 nk_u32_t tied = offset < index ? (nk_u32_t)offset : index;                                             \
@@ -2674,7 +2711,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             if (thread == 0) {                                                                                         \
                 nk_u32_t const row = (nk_u32_t)(entering / columns), column = (nk_u32_t)(entering % columns);          \
                 shipped += nk_shapes_tree_pivot_f32_simt_(network, potentials, row, column,                            \
-                                                          nk_shapes_point_cost_f32_simt_(points, row, column) -        \
+                                                          nk_shapes_point_cost_f32_##vendor##_(points, row, column) -  \
                                                               potentials->tree_potentials[row] +                       \
                                                               potentials->tree_potentials[rows + column]);             \
             }                                                                                                          \
@@ -2702,8 +2739,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         for (nk_u32_t column = network->thread; column < columns; column += network->team) {                           \
             if (network->column_closed[column]) continue;                                                              \
             nk_f64_t const reached = nk_f64_add_rn_##vendor##_(                                                        \
-                base, nk_shapes_assignment_reduced_f32_simt_(gromov, points, potentials->column_potentials, columns,   \
-                                                             row, column, row_potential));                             \
+                base, nk_shapes_assignment_reduced_f32_##vendor##_(gromov, points, potentials->column_potentials,      \
+                                                                   columns, row, column, row_potential));              \
             if (reached < potentials->distances[column])                                                               \
                 potentials->distances[column] = reached, network->row_reached_arcs[column] = row;                      \
             if (potentials->distances[column] < value) value = potentials->distances[column], index = column;          \
@@ -2795,7 +2832,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             nk_f64_t nearest = NUMKONG_F64_INF;                                                                        \
             nk_u32_t least = 0;                                                                                        \
             for (nk_u32_t column = 0; column != count; ++column) {                                                     \
-                nk_f64_t const reached = nk_shapes_assignment_reduced_f32_simt_(                                       \
+                nk_f64_t const reached = nk_shapes_assignment_reduced_f32_##vendor##_(                                 \
                     gromov, points, potentials->column_potentials, count, row, column, 0);                             \
                 if (reached < nearest) nearest = reached, least = column;                                              \
             }                                                                                                          \
@@ -2808,7 +2845,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_f64_t const nearest = potentials->row_potentials[row];                                              \
                 nk_f64_t const matched_distance = matched == no_node                                                   \
                                                       ? 0                                                              \
-                                                      : nk_shapes_assignment_reduced_f32_simt_(                        \
+                                                      : nk_shapes_assignment_reduced_f32_##vendor##_(                  \
                                                             gromov, points, potentials->column_potentials, count, row, \
                                                             matched, 0);                                               \
                 if (matched != no_node &&                                                                              \
@@ -2860,7 +2897,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             /* Thread 0 sums in serial's order, and the team sum shares them after every read */                       \
             nk_f64_t moments[10] = {0};                                                                                \
             if (network->thread == 0)                                                                                  \
-                moments[9] = nk_shapes_plan_moments_f32_simt_(network, points, column_axes, axis_stride, moments);     \
+                moments[9] = nk_shapes_plan_moments_f32_##vendor##_(network, points, column_axes, axis_stride,         \
+                                                                    moments);                                          \
             nk_shapes_team_sum_f64_##vendor##_(network, moments, 10);                                                  \
             nk_f64_t const cost = moments[9];                                                                          \
             if (!(cost < *best)) return;                                                                               \
@@ -2873,7 +2911,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             nk_svd3x3_f64_##vendor##_(moments, svd_left, svd_diagonal, svd_right);                                     \
             nk_rotation_from_svd_f64_##vendor##_(svd_left, svd_right, current);                                        \
             /* Each start stays among the rotations, or among the reflections, it began with */                        \
-            if (nk_det3x3_f64_simt_(current) * flip_determinant < 0) {                                                 \
+            if (nk_det3x3_f64_##vendor##_(current) * flip_determinant < 0) {                                           \
                 svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];              \
                 nk_rotation_from_svd_f64_##vendor##_(svd_left, svd_right, current);                                    \
             }                                                                                                          \
@@ -2912,7 +2950,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             nk_i64_t best = NUMKONG_I64_MAX;                                                                           \
             nk_u32_t best_row = 0;                                                                                     \
             for (nk_u32_t row = 0; row != network->rows; ++row) {                                                      \
-                nk_i64_t const cost = nk_shapes_fixed_cost_f16_simt_(network, points, row, column);                    \
+                nk_i64_t const cost = nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column);              \
                 if (cost < best) best = cost, best_row = row;                                                          \
             }                                                                                                          \
             network->fixed_column_potentials[column] = best, network->column_predecessors[column] = best_row;          \
@@ -2921,7 +2959,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         for (nk_u32_t row = thread; row < network->rows; row += team) {                                                \
             nk_i64_t best = NUMKONG_I64_MAX;                                                                           \
             for (nk_u32_t column = 0; column != network->columns; ++column) {                                          \
-                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -                \
+                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column) -          \
                                          network->fixed_column_potentials[column];                                     \
                 best = reduced < best ? reduced : best;                                                                \
             }                                                                                                          \
@@ -2931,7 +2969,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         if (thread == 0)                                                                                               \
             for (nk_u32_t column = 0; column != network->columns; ++column) {                                          \
                 nk_u32_t const row = network->column_predecessors[column];                                             \
-                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -                \
+                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column) -          \
                                          network->fixed_column_potentials[column] -                                    \
                                          network->fixed_row_potentials[row];                                           \
                 nk_u32_t const supply = network->row_supplies[row], demand = network->column_demands[column];          \
@@ -2968,8 +3006,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_u32_t const column = network->arc_columns[arc];                                                     \
                 if (network->column_closed[column]) continue;                                                          \
                 network->column_closed[column] = 1, network->visits[tail++] = rows + column;                           \
-                network->fixed_column_potentials[column] = nk_shapes_fixed_cost_f16_simt_(network, points, node,       \
-                                                                                          column) -                    \
+                network->fixed_column_potentials[column] = nk_shapes_fixed_cost_f16_##vendor##_(network, points, node, \
+                                                                                                column) -              \
                                                            network->fixed_row_potentials[node];                        \
             }                                                                                                          \
             for (nk_u32_t column = node - rows, arc = node < rows ? no_node : network->column_arcs[column];            \
@@ -2977,7 +3015,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_u32_t const row = network->arc_rows[arc];                                                           \
                 if (network->row_reached_columns[row]) continue;                                                       \
                 network->row_reached_columns[row] = 1, network->visits[tail++] = row;                                  \
-                network->fixed_row_potentials[row] = nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -    \
+                network->fixed_row_potentials[row] = nk_shapes_fixed_cost_f16_##vendor##_(network, points, row,        \
+                                                                                          column) -                    \
                                                      network->fixed_column_potentials[column];                         \
             }                                                                                                          \
         }                                                                                                              \
@@ -2985,7 +3024,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         for (nk_u32_t row = thread; row < rows; row += team) {                                                         \
             nk_i64_t best = NUMKONG_I64_MAX;                                                                           \
             for (nk_u32_t column = 0; column != network->columns; ++column) {                                          \
-                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_simt_(network, points, row, column) -                \
+                nk_i64_t const reduced = nk_shapes_fixed_cost_f16_##vendor##_(network, points, row, column) -          \
                                          network->fixed_column_potentials[column];                                     \
                 best = reduced < best ? reduced : best;                                                                \
             }                                                                                                          \
@@ -3011,7 +3050,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         nk_u32_t const columns = network->columns;                                                                     \
         nk_i64_t const source_potential = network->fixed_row_potentials[source];                                       \
         for (nk_u32_t column = thread; column < columns; column += team) {                                             \
-            network->fixed_distances[column] = nk_shapes_fixed_cost_f16_simt_(network, points, source, column) -       \
+            network->fixed_distances[column] = nk_shapes_fixed_cost_f16_##vendor##_(network, points, source, column) - \
                                                network->fixed_column_potentials[column] - source_potential;            \
             network->column_predecessors[column] = source, network->column_closed[column] = 0;                         \
         }                                                                                                              \
@@ -3035,7 +3074,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_u32_t const row = network->arc_rows[arc];                                                           \
                 if (thread == 0 && network->row_reached_columns[row] == no_node)                                       \
                     network->row_reached_columns[row] = index, network->row_reached_arcs[row] = arc;                   \
-                nk_shapes_relax_row_f16_simt_(network, points, row, value);                                            \
+                nk_shapes_relax_row_f16_##vendor##_(network, points, row, value);                                      \
             }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
@@ -3078,7 +3117,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_f32_t const flow = (nk_f32_t)network->arc_flows[arc];                                               \
                 nk_f32_t const row_point[3] = {points->row_x[row], points->row_y[row], points->row_z[row]};            \
                 sums[9] = nk_f32_add_rn_##vendor##_(                                                                   \
-                    sums[9], nk_f32_mul_rn_##vendor##_(flow, nk_shapes_point_cost_f16_simt_(points, row, column)));    \
+                    sums[9],                                                                                           \
+                    nk_f32_mul_rn_##vendor##_(flow, nk_shapes_point_cost_f16_##vendor##_(points, row, column)));       \
                 nk_f32_t const weight = flow / mass;                                                                   \
                 for (int axes = 0; axes != 9; ++axes)                                                                  \
                     sums[axes] = nk_f32_add_rn_##vendor##_(                                                            \
@@ -3192,7 +3232,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         nk_i64_t const tolerance = network->fixed_tolerance;                                                           \
         nk_size_t block = 10, cursor = 0;                                                                              \
         while (block * block < arcs) ++block;                                                                          \
-        if (thread == 0) nk_shapes_tree_potentials_f16_simt_(network, points);                                         \
+        if (thread == 0) nk_shapes_tree_potentials_f16_##vendor##_(network, points);                                   \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
         for (;;) {                                                                                                     \
             nk_size_t entering = arcs;                                                                                 \
@@ -3200,7 +3240,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_size_t const count = arcs - scanned < block ? arcs - scanned : block;                               \
                 nk_i64_t value = -tolerance;                                                                           \
                 nk_u32_t index = no_node;                                                                              \
-                nk_shapes_price_block_f16_simt_(network, points, cursor, count, &value, &index);                       \
+                nk_shapes_price_block_f16_##vendor##_(network, points, cursor, count, &value, &index);                 \
                 nk_shapes_team_argmin_i64_##vendor##_(network, &value, &index, parity);                                \
                 nk_size_t const block_start = cursor;                                                                  \
                 cursor += count, cursor = cursor >= arcs ? cursor - arcs : cursor;                                     \
@@ -3210,7 +3250,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_i64_t const tie_cost = value + tolerance;                                                           \
                 nk_size_t offset = thread;                                                                             \
                 while (offset < index &&                                                                               \
-                       !(nk_shapes_reduced_cost_f16_simt_(network, points, block_start, offset) < tie_cost))           \
+                       !(nk_shapes_reduced_cost_f16_##vendor##_(network, points, block_start, offset) < tie_cost))     \
                     offset += team;                                                                                    \
                 nk_i64_t tied_key = offset < index ? (nk_i64_t)offset : NUMKONG_I64_MAX;                               \
                 nk_u32_t tied = offset < index ? (nk_u32_t)offset : index;                                             \
@@ -3221,8 +3261,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             }                                                                                                          \
             if (entering == arcs) break;                                                                               \
             nk_u32_t const row = (nk_u32_t)(entering / columns), column = (nk_u32_t)(entering % columns);              \
-            nk_shapes_tree_pivot_f16_##vendor##_(network, row, column,                                                 \
-                                                 nk_shapes_reduced_cost_f16_simt_(network, points, entering, 0));      \
+            nk_shapes_tree_pivot_f16_##vendor##_(                                                                      \
+                network, row, column, nk_shapes_reduced_cost_f16_##vendor##_(network, points, entering, 0));           \
         }                                                                                                              \
         if (thread == 0) nk_shapes_tree_plan_simt_(network);                                                           \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
@@ -3433,7 +3473,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             for (nk_u32_t column = 0; column != columns; ++column) {                                                   \
                 nk_size_t const cell = (nk_size_t)row * columns + column;                                              \
                 gromov->plan[cell] = 1 / mass;                                                                         \
-                gromov->gradient[cell] = __ddiv_rn(                                                                    \
+                gromov->gradient[cell] = nk_f64_div_rn_##vendor##_(                                                    \
                     nk_f64_mul_rn_##vendor##_(row_sum, gromov->vertex_gradient[column]), mass);                        \
                 row_score = nk_f64_add_rn_##vendor##_(                                                                 \
                     row_score, nk_f64_mul_rn_##vendor##_(gromov->gradient[cell], gromov->plan[cell]));                 \
@@ -3506,11 +3546,11 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             if (nk_f64_mul_rn_##vendor##_(4.0, nk_f64_sub_rn_##vendor##_(scores[0], plan_score)) <=                    \
                 potentials->tolerance)                                                                                 \
                 break;                                                                                                 \
-            nk_f64_t const step = nk_shapes_gromov_line_search_f64_simt_(scores[0], scores[1], plan_score);            \
+            nk_f64_t const step = nk_shapes_gromov_line_search_f64_##vendor##_(scores[0], scores[1], plan_score);      \
             if (step == 0) break;                                                                                      \
             nk_f64_t const keep = nk_f64_sub_rn_##vendor##_(1.0, step);                                                \
             nk_shapes_plan_step_f32_##vendor##_(network, gromov, keep, step);                                          \
-            plan_score = nk_shapes_gromov_mix_f64_simt_(plan_score, scores, keep, step);                               \
+            plan_score = nk_shapes_gromov_mix_f64_##vendor##_(plan_score, scores, keep, step);                         \
         }                                                                                                              \
         return plan_score;                                                                                             \
     }                                                                                                                  \
@@ -3539,7 +3579,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         }                                                                                                              \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
         *reach = largest;                                                                                              \
-        return __ddiv_rn(spread, (nk_f64_t)((nk_size_t)count * count));                                                \
+        return nk_f64_div_rn_##vendor##_(spread, (nk_f64_t)((nk_size_t)count * count));                                \
     }                                                                                                                  \
                                                                                                                        \
     /* The distances within a cloud of f32 points, rounded as @c nk_shapes_distances_f64_serial_                       \
@@ -3584,7 +3624,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
         nk_f64_t svd_left[9], svd_diagonal[9], svd_right[9];                                                           \
         nk_svd3x3_f64_##vendor##_(sums, svd_left, svd_diagonal, svd_right);                                            \
         /* The McAdams factors are proper, so det H's sign moves into V to fit over O(3) */                            \
-        if (nk_det3x3_f64_simt_(sums) < 0)                                                                             \
+        if (nk_det3x3_f64_##vendor##_(sums) < 0)                                                                       \
             svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];                  \
         nk_rotation_from_svd_f64_##vendor##_(svd_left, svd_right, fit);                                                \
     }                                                                                                                  \
@@ -3607,7 +3647,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 nk_f32_add_rn_##vendor##_(nk_f32_mul_rn_##vendor##_(delta_x, delta_x),                                 \
                                           nk_f32_mul_rn_##vendor##_(delta_y, delta_y)),                                \
                 nk_f32_mul_rn_##vendor##_(delta_z, delta_z));                                                          \
-            distances[cell] = __float2uint_rn(__fsqrt_rn(squares) * distance_scale);                                   \
+            distances[cell] = __float2uint_rn(nk_f32_sqrt_rn_##vendor##_(squares) * distance_scale);                   \
         }                                                                                                              \
         nk_shapes_team_sync_##vendor##_(network);                                                                      \
     }                                                                                                                  \
@@ -3942,8 +3982,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             nk_shapes_record_f16_simt_(slot, nk_shapes_slot_records_simt_k, (nk_u32_t *)slot, flip, 8, cost, rotation, \
                                        last);                                                                          \
             if (*last && !schedule->gromov && threadIdx.x == 0)                                                        \
-                nk_wassersteinprocrustes_finish_f16_simt_(schedule, pair,                                              \
-                                                          (nk_f32_t *)(slot + nk_shapes_slot_records_simt_k));         \
+                nk_wassersteinprocrustes_finish_f16_##vendor##_(schedule, pair,                                        \
+                                                                (nk_f32_t *)(slot + nk_shapes_slot_records_simt_k));   \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \
@@ -4016,8 +4056,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 plan_score = nk_shapes_frank_wolfe_f32_##vendor##_(&network, &potentials, &gromov, plan_score,         \
                                                                    nk_f64_mul_rn_##vendor##_(row_reach, column_reach), \
                                                                    &parity);                                           \
-                loss = nk_shapes_gromov_loss_f32_simt_(nk_f64_add_rn_##vendor##_(row_spread, column_spread),           \
-                                                       plan_score);                                                    \
+                loss = nk_shapes_gromov_loss_f32_##vendor##_(nk_f64_add_rn_##vendor##_(row_spread, column_spread),     \
+                                                             plan_score);                                              \
                 nk_shapes_plan_fit_f32_##vendor##_(&network, &gromov, row_axes, row_stride, column_axes,               \
                                                    column_stride, fit);                                                \
             }                                                                                                          \
@@ -4101,8 +4141,8 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             nk_shapes_record_f16_simt_(slot, nk_shapes_slot_starts_simt_k, (nk_u32_t *)slot + 1, start, 3, loss, fit,  \
                                        last);                                                                          \
             if (*last && threadIdx.x == 0)                                                                             \
-                nk_gromovwassersteins_finish_f16_simt_(schedule, pair,                                                 \
-                                                       (nk_f32_t *)(slot + nk_shapes_slot_starts_simt_k));             \
+                nk_gromovwassersteins_finish_f16_##vendor##_(schedule, pair,                                           \
+                                                             (nk_f32_t *)(slot + nk_shapes_slot_starts_simt_k));       \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \
@@ -4419,7 +4459,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
             }                                                                                                          \
             plan_score = nk_shapes_frank_wolfe_f32_##vendor##_(&network, &potentials, &gromov, plan_score,             \
                                                                gradient_ceiling, &parity);                             \
-            record[0] = nk_shapes_gromov_loss_f32_simt_(spreads, plan_score);                                          \
+            record[0] = nk_shapes_gromov_loss_f32_##vendor##_(spreads, plan_score);                                    \
             if (fitted)                                                                                                \
                 nk_shapes_plan_fit_f32_##vendor##_(&network, &gromov, row_axes, row_stride, column_axes,               \
                                                    column_stride, record + 1);                                         \
@@ -4649,7 +4689,7 @@ NUMKONG_DEVICE nk_f32_t nk_rmsds_pair_f16_simt_(void const *row_packed, void con
                 }                                                                                                      \
                 plan_score = nk_shapes_frank_wolfe_f32_##vendor##_(&network, &potentials, &gromov, plan_score,         \
                                                                    ceiling, &parity);                                  \
-                losses[start] = nk_shapes_gromov_loss_f32_simt_(spreads, plan_score);                                  \
+                losses[start] = nk_shapes_gromov_loss_f32_##vendor##_(spreads, plan_score);                            \
                 if (records)                                                                                           \
                     nk_shapes_plan_fit_f32_##vendor##_(&network, &gromov, row_axes, row_stride, column_axes,           \
                                                        column_stride, fit);                                            \
@@ -5022,7 +5062,7 @@ typedef struct nk_warpingprocrustes_schedule_simt_t {
         if (lane != 0 || !rotation) return distance;                                                                   \
         nk_f32_t pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                       \
         if (rows && columns)                                                                                           \
-            nk_shapes_rotation_f32_simt_(row_header->frame, inner, column_header->frame, pair_rotation);               \
+            nk_shapes_rotation_f32_##vendor##_(row_header->frame, inner, column_header->frame, pair_rotation);         \
         for (int cell = 0; cell != 9; ++cell)                                                                          \
             rotation[cell] = pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell];                                  \
         return distance;                                                                                               \
@@ -5064,7 +5104,7 @@ typedef struct nk_warpingprocrustes_schedule_simt_t {
         if (lane != 0 || !rotation) return distance;                                                                   \
         nk_f64_t pair_rotation[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};                                                       \
         if (rows && columns)                                                                                           \
-            nk_shapes_rotation_f64_simt_(row_header->frame, inner, column_header->frame, pair_rotation);               \
+            nk_shapes_rotation_f64_##vendor##_(row_header->frame, inner, column_header->frame, pair_rotation);         \
         for (int cell = 0; cell != 9; ++cell)                                                                          \
             rotation[cell] = (nk_f32_t)pair_rotation[swapped ? cell % 3 * 3 + cell / 3 : cell];                        \
         return distance;                                                                                               \

@@ -39,14 +39,17 @@ extern "C" {
 
 #pragma region Warp Pack
 
-nk_define_shapes_pack_frame_simt_(f64, rocm, 0x1p-53)
+nk_define_shapes_pack_basis_simt_(f64, rocm, nk_u64_t, rocm)
+nk_define_shapes_pack_basis_simt_(f32, simt, nk_u32_t, rocm)
+nk_define_shapes_pack_frame_simt_(f64, rocm, 0x1p-53, rocm)
+nk_define_shapes_pack_frame_simt_(f32, simt, 0x1p-24f, rocm)
 nk_define_shapes_settle_(f32, f64, nk_assign_from_to_, nk_sqrt_f64_rocm_, nk_rsqrt_f64_rocm_, 0x1p-16, NUMKONG_DEVICE,
                          rocm)
-nk_define_shapes_pack_simt_(f32, f64, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_rocm_,
+nk_define_shapes_pack_simt_(f32, f64, rocm, nk_assign_from_to_, nk_assign_from_to_, nk_sqrt_f64_rocm_,
                             nk_shapes_eigenanalysis_f64_rocm_, nk_shapes_frame_f64_rocm_,
                             nk_shapes_turn_plane_f32_rocm_, nk_shapes_pick_axis_f32_rocm_, 0x1p-16, rocm)
-nk_define_shapes_pack_simt_(f16, f32, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, nk_sqrt_f32_simt_,
-                            nk_shapes_eigenanalysis_f32_simt_, nk_shapes_frame_f32_simt_,
+nk_define_shapes_pack_simt_(f16, f32, simt, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, nk_sqrt_f32_simt_,
+                            nk_shapes_eigenanalysis_f32_rocm_, nk_shapes_frame_f32_rocm_,
                             nk_shapes_turn_plane_f16_simt_, nk_shapes_pick_axis_f16_simt_, 0x1p-7f, rocm)
 
 #pragma endregion Warp Pack
@@ -61,6 +64,10 @@ NUMKONG_DEVICE nk_size_t nk_shapes_next_item_rocm_(nk_shapes_transport_schedule_
     return nk_shapes_warp_first_u32_rocm_(item);
 }
 
+nk_define_shapes_costs_simt_(rocm)
+nk_define_shapes_gromov_simt_(rocm)
+nk_define_shapes_rotation_simt_(f64, rocm, nk_f64_mul_rn_rocm_, rocm)
+nk_define_shapes_rotation_simt_(f32, simt, nk_f32_mul_simt_, rocm)
 nk_define_shapes_rmsds_simt_(rocm)
 nk_define_shapes_transport_simt_(rocm)
 nk_define_shapes_warpingprocrustes_simt_(rocm)
@@ -89,6 +96,10 @@ NUMKONG_DEVICE nk_f64_t nk_warpingprocrustes_warp_packed_f32_rocm_(void const *a
 #pragma endregion Transport
 
 #pragma region Chamfer and Hausdorff
+
+nk_define_shapes_chamfer_hausdorff_simt_(rocm)
+nk_define_shapes_best_flip_simt_(f32, f64, rocm)
+nk_define_shapes_best_flip_simt_(f16, f32, rocm)
 
 /** The Chamfer distances between two packs of F32 points under each of the 8 flips on a team of 32
  *  lanes, which @c nk_chamfer_warp_packed_f32_rocm_ reduces. Distances up to @p limit are exact;
@@ -124,7 +135,7 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f32_rocm_(void const *a_packed,
             nk_size_t const point = first + lane;
             nk_f64_t distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
+                nk_shapes_nearest_squares_f32_rocm_(outer_axes[point] * outer_factor,
                                                     outer_axes[outer_stride + point] * outer_factor,
                                                     outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
                                                     inner_stride, inner_count, live_flips, squared_unit, distances);
@@ -154,7 +165,7 @@ NUMKONG_DEVICE nk_f64_t nk_chamfer_warp_packed_f32_rocm_(void const *a_packed, v
                                                          unsigned lane) {
     nk_f64_t flip_distances[8];
     nk_chamfer_flips_warp_packed_f32_rocm_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f64_simt_(flip_distances);
+    return nk_shapes_least_flip_f64_rocm_(flip_distances);
 }
 
 /** The Chamfer distances between two packs of F16 points under each of the 8 flips on a team of 32
@@ -191,7 +202,7 @@ NUMKONG_DEVICE void nk_chamfer_flips_warp_packed_f16_rocm_(void const *a_packed,
             nk_size_t const point = first + lane;
             nk_f32_t distances[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f16_simt_(
+                nk_shapes_nearest_squares_f16_rocm_(
                     nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
                     nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
                     nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
@@ -222,7 +233,7 @@ NUMKONG_DEVICE nk_f32_t nk_chamfer_warp_packed_f16_rocm_(void const *a_packed, v
                                                          unsigned lane) {
     nk_f32_t flip_distances[8];
     nk_chamfer_flips_warp_packed_f16_rocm_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f32_simt_(flip_distances);
+    return nk_shapes_least_flip_f32_rocm_(flip_distances);
 }
 
 /** The Hausdorff distances between two packs of F32 points under each of the 8 flips on a team of
@@ -261,7 +272,7 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f32_rocm_(void const *a_packe
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f32_simt_(outer_axes[point] * outer_factor,
+                nk_shapes_nearest_squares_f32_rocm_(outer_axes[point] * outer_factor,
                                                     outer_axes[outer_stride + point] * outer_factor,
                                                     outer_axes[2 * outer_stride + point] * outer_factor, inner_axes,
                                                     inner_stride, inner_count, 0xFF, squared_unit, nearest);
@@ -293,7 +304,7 @@ NUMKONG_DEVICE nk_f64_t nk_hausdorff_warp_packed_f32_rocm_(void const *a_packed,
                                                            unsigned lane) {
     nk_f64_t flip_distances[8];
     nk_hausdorff_flips_warp_packed_f32_rocm_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f64_simt_(flip_distances);
+    return nk_shapes_least_flip_f64_rocm_(flip_distances);
 }
 
 /** The Hausdorff distances between two packs of F16 points under each of the 8 flips on a team of
@@ -332,7 +343,7 @@ NUMKONG_DEVICE void nk_hausdorff_flips_warp_packed_f16_rocm_(void const *a_packe
         for (nk_size_t first = 0; first < outer_count; first += 32) {
             nk_size_t const point = first + lane;
             if (point < outer_count) {
-                nk_shapes_nearest_squares_f16_simt_(
+                nk_shapes_nearest_squares_f16_rocm_(
                     nk_shapes_coordinate_f16_simt_(outer_axes + point) * outer_factor,
                     nk_shapes_coordinate_f16_simt_(outer_axes + outer_stride + point) * outer_factor,
                     nk_shapes_coordinate_f16_simt_(outer_axes + 2 * outer_stride + point) * outer_factor, inner_axes,
@@ -365,7 +376,7 @@ NUMKONG_DEVICE nk_f32_t nk_hausdorff_warp_packed_f16_rocm_(void const *a_packed,
                                                            unsigned lane) {
     nk_f32_t flip_distances[8];
     nk_hausdorff_flips_warp_packed_f16_rocm_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f32_simt_(flip_distances);
+    return nk_shapes_least_flip_f32_rocm_(flip_distances);
 }
 
 #pragma endregion Chamfer and Hausdorff
@@ -837,12 +848,12 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         // An oversized pair finishes from a private record that no slower warp still reads
         if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f32_t const unsolvable = nk_f32_nan_();
-            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, &unsolvable);
+            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, &unsolvable);
             continue;
         }
         nk_gromovwassersteins_warp_packed_f16_rocm_(a, b, scratch, records, rank, warps,
                                                     threadIdx.x % nk_shapes_lanes_simt_k);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, start_records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, start_records);
     }
 }
 
@@ -856,7 +867,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
         nk_gromovwassersteins_warp_starts_f16_rocm_(
             schedule.a_packed[pair / schedule.columns], schedule.b_packed[pair % schedule.columns], schedule.row_points,
             schedule.column_points, scratch, threadIdx.x, schedule.rotations != NUMKONG_NULL, records);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_simt_(&schedule, pair, records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, records);
     }
 }
 #endif
@@ -1063,7 +1074,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_chamfer_flips_warp_packed_f32_rocm_(schedule.a_packed[row], schedule.b_packed[column],
                                                (nk_f64_t)schedule.limit, threadIdx.x, flip_distances);
-        if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_simt_(&schedule, row, column, flip_distances);
+        if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_rocm_(&schedule, row, column, flip_distances);
     }
 }
 
@@ -1074,7 +1085,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_hausdorff_flips_warp_packed_f32_rocm_(schedule.a_packed[row], schedule.b_packed[column],
                                                  (nk_f64_t)schedule.limit, threadIdx.x, flip_distances);
-        if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_simt_(&schedule, row, column, flip_distances);
+        if (threadIdx.x == 0) nk_shapes_write_best_flip_f64_rocm_(&schedule, row, column, flip_distances);
     }
 }
 #endif
@@ -1087,7 +1098,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_chamfer_flips_warp_packed_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column],
                                                (nk_f32_t)schedule.limit, threadIdx.x, flip_distances);
-        if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_simt_(&schedule, row, column, flip_distances);
+        if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_rocm_(&schedule, row, column, flip_distances);
     }
 }
 
@@ -1098,7 +1109,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, 1)
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_hausdorff_flips_warp_packed_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column],
                                                  (nk_f32_t)schedule.limit, threadIdx.x, flip_distances);
-        if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_simt_(&schedule, row, column, flip_distances);
+        if (threadIdx.x == 0) nk_shapes_write_best_flip_f32_rocm_(&schedule, row, column, flip_distances);
     }
 }
 #endif
@@ -1239,7 +1250,7 @@ static __global__ void __launch_bounds__(nk_rmsds_threads_simt_k, 1)
          pair += (nk_size_t)gridDim.x * blockDim.x) {
         nk_size_t const row = pair / schedule.columns, column = pair % schedule.columns;
         nk_f32_t *results_row = (nk_f32_t *)((char *)schedule.results + row * schedule.results_stride);
-        results_row[column] = nk_rmsds_pair_f16_simt_(schedule.a_packed[row], schedule.b_packed[column]);
+        results_row[column] = nk_rmsds_pair_f16_rocm_(schedule.a_packed[row], schedule.b_packed[column]);
     }
 }
 #endif

@@ -30,9 +30,9 @@
 
 #include "numkong/attention/blackwell.cuh" // `nk_f32x2_blackwell_`, `nk_f32x2_mul_blackwell_`, `_add_`
 #include "numkong/dots/blackwell.cuh"
-#include "numkong/shapes/cuda.cuh" // `nk_shapes_accessible_cuda_`
+#include "numkong/shapes/cuda.cuh" // `nk_shapes_accessible_cuda_`, `nk_rmsds_folded_f32_cuda_`
 #include "numkong/shapes/serial.h" // `nk_shapes_packed_header_f32_t`, `nk_shapes_alignment_k`
-#include "numkong/shapes/simt.cuh" // `nk_rmsds_folded_f32_simt_`, `nk_shapes_least_flip_f32_simt_`
+#include "numkong/shapes/simt.cuh" // `nk_hausdorff_bound_packed_f16_simt_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -311,7 +311,7 @@ NUMKONG_DEVICE void nk_rmsds_superpose_blackwell_(nk_rmsds_schedule_blackwell_t 
             cross_covariance[cell] = shared->cross_covariances[cell][row][column] * row_factor * column_factor;
         nk_f32_t const norms = shared->row_norms[row] * row_factor * row_factor +
                                shared->column_norms[column] * column_factor * column_factor;
-        nk_f32_t const residual = nk_rmsds_folded_f32_simt_(cross_covariance, norms);
+        nk_f32_t const residual = nk_rmsds_folded_f32_cuda_(cross_covariance, norms);
         nk_f32_t *results_row = (nk_f32_t *)((char *)schedule->results + (row_begin + row) * schedule->results_stride);
         results_row[column_begin + column] = paired && !nk_shapes_packs_finite_f16_simt_(row_pack, column_pack)
                                                  ? nk_f32_nan_()
@@ -328,7 +328,7 @@ NUMKONG_DEVICE void nk_rmsds_superpose_blackwell_(nk_rmsds_schedule_blackwell_t 
 
 /** Lowers the least squared distance under each of the 8 flips whose bit @p live_flips holds by
  *  two inner points, their coordinates paired per axis in @p axis_pairs , rounded as
- *  @c nk_shapes_nearest_squares_f16_simt_ rounds them, and their minimum taken with the old one
+ *  @c nk_shapes_nearest_squares_f16_cuda_ rounds them, and their minimum taken with the old one
  *  in one instruction. */
 NUMKONG_DEVICE void nk_shapes_nearest_pair_f16_blackwell_(nk_f32_t const *outer_point, nk_u32_t const *axis_pairs,
                                                           unsigned live_flips, nk_f32_t *nearest) {
@@ -356,7 +356,7 @@ NUMKONG_DEVICE void nk_shapes_nearest_pair_f16_blackwell_(nk_f32_t const *outer_
 
 /** The least squared distance from @p outer_point to the inner points of F16 under each of the 8
  *  axis flips whose bit @p live_flips holds, times @p squared_unit , equal to
- *  @c nk_shapes_nearest_squares_f16_simt_ , two inner points per step. The other flips read 0, so
+ *  @c nk_shapes_nearest_squares_f16_cuda_ , two inner points per step. The other flips read 0, so
  *  they add nothing to a sum. */
 NUMKONG_DEVICE void nk_shapes_nearest_squares_f16_blackwell_(nk_f32_t const *outer_point, nk_f16_t const *inner_axes,
                                                              nk_size_t inner_stride, nk_size_t inner_count,
@@ -481,7 +481,7 @@ NUMKONG_DEVICE nk_f32_t nk_chamfer_warp_packed_f16_blackwell_(void const *a_pack
                                                               nk_f32_t limit, unsigned lane) {
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
     nk_chamfer_flips_warp_packed_f16_blackwell_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f32_simt_(flip_distances);
+    return nk_shapes_least_flip_f32_cuda_(flip_distances);
 }
 
 /** The Hausdorff distance between two packs of F16 points under each of the 8 flips on a whole
@@ -557,7 +557,7 @@ NUMKONG_DEVICE nk_f32_t nk_hausdorff_warp_packed_f16_blackwell_(void const *a_pa
                                                                 nk_f32_t limit, unsigned lane) {
     nk_f32_t flip_distances[nk_shapes_flips_blackwell_k];
     nk_hausdorff_flips_warp_packed_f16_blackwell_(a_packed, b_packed, limit, lane, flip_distances);
-    return nk_shapes_least_flip_f32_simt_(flip_distances);
+    return nk_shapes_least_flip_f32_cuda_(flip_distances);
 }
 
 #pragma endregion Chamfer and Hausdorff

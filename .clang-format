@@ -137,6 +137,14 @@ StatementMacros:
   - nk_define_shapes_warpingprocrustes_slot_simt_
   - nk_define_shapes_wassersteinprocrustes_finish_simt_
   - nk_define_shapes_points_simt_
+  - nk_define_dots_norms_simt_
+  - nk_define_dots_baseline_tile_simt_
+  - nk_define_dots_block_scales_simt_
+  - nk_define_shapes_point_cost_simt_
+  - nk_define_shapes_costs_simt_
+  - nk_define_shapes_gromov_simt_
+  - nk_define_shapes_chamfer_hausdorff_simt_
+  - nk_define_shapes_rotation_simt_
   - nk_define_shapes_rmsds_simt_
   - nk_define_shapes_warpingprocrustes_simt_
   - nk_define_shapes_headers_

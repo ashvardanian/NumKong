@@ -30,13 +30,15 @@ extern "C" {
 NUMKONG_DEVICE nk_f64_t nk_sum_three_products_f64_cuda_(nk_f64_t left_0, nk_f64_t right_0, nk_f64_t left_1,
                                                         nk_f64_t right_1, nk_f64_t left_2, nk_f64_t right_2) {
     nk_f64_t sum = 0, compensation = 0;
-    nk_dot2_f64_simt_(&sum, &compensation, left_0, right_0);
-    nk_dot2_f64_simt_(&sum, &compensation, left_1, right_1);
-    nk_dot2_f64_simt_(&sum, &compensation, left_2, right_2);
+    nk_dot2_f64_cuda_(&sum, &compensation, left_0, right_0);
+    nk_dot2_f64_cuda_(&sum, &compensation, left_1, right_1);
+    nk_dot2_f64_cuda_(&sum, &compensation, left_2, right_2);
     return nk_f64_compensated_sum_cuda_(sum, compensation);
 }
 nk_define_alignments_svd_simt_(f64, cuda, nk_f64_mul_rn_cuda_, 5.828427124746190, 0.9238795325112867,
-                               0.3826834323650898, 1e-12, 0x1p-53, 0x1p253)
+                               0.3826834323650898, 1e-12, 0x1p-53, 0x1p253, cuda)
+nk_define_alignments_svd_simt_(f32, simt, nk_f32_mul_simt_, 5.828427124f, 0.923879532f, 0.3826834323f, 1e-6f, 0x1p-24f,
+                               0x1p29f, cuda)
 /** @copydoc nk_f64_compensated_sum_ */
 NUMKONG_DEVICE nk_f64_t nk_alignments_total_cuda_(nk_alignments_value_simt_t value) {
     return nk_f64_compensated_sum_cuda_(value.sum, value.compensation);
@@ -313,7 +315,7 @@ NUMKONG_DEVICE void nk_superposition_warp_cuda_(nk_superposition_problem_simt_t 
         nk_f64_t svd_left[9], svd_diagonal[9], svd_right[9];
         nk_svd3x3_f64_cuda_(sums, svd_left, svd_diagonal, svd_right);
         nk_rotation_from_svd_f64_cuda_(svd_left, svd_right, rotation);
-        if (nk_det3x3_f64_simt_(rotation) < 0) {
+        if (nk_det3x3_f64_cuda_(rotation) < 0) {
             svd_right[2] = -svd_right[2], svd_right[5] = -svd_right[5], svd_right[8] = -svd_right[8];
             nk_rotation_from_svd_f64_cuda_(svd_left, svd_right, rotation);
         }

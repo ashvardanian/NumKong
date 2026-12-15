@@ -371,6 +371,11 @@ NUMKONG_DEVICE nk_f64_t nk_f64_sub_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __d
 NUMKONG_DEVICE nk_f64_t nk_f64_mul_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __dmul_rn(a, b); }
 NUMKONG_DEVICE nk_f32_t nk_f32_mul_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fmul_rn(a, b); }
 NUMKONG_DEVICE nk_f32_t nk_f32_add_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fadd_rn(a, b); }
+NUMKONG_DEVICE nk_f32_t nk_f32_sub_rn_cuda_(nk_f32_t a, nk_f32_t b) { return __fsub_rn(a, b); }
+NUMKONG_DEVICE nk_f64_t nk_f64_div_rn_cuda_(nk_f64_t a, nk_f64_t b) { return __ddiv_rn(a, b); }
+NUMKONG_DEVICE nk_f64_t nk_f64_sqrt_rn_cuda_(nk_f64_t a) { return __dsqrt_rn(a); }
+NUMKONG_DEVICE nk_f32_t nk_f32_sqrt_rn_cuda_(nk_f32_t a) { return __fsqrt_rn(a); }
+NUMKONG_DEVICE nk_f32_t nk_f32_fma_rn_cuda_(nk_f32_t a, nk_f32_t b, nk_f32_t c) { return __fmaf_rn(a, b, c); }
 
 /** Rounds a Dot2 sum, dropping the compensation where subtracting infinities made it NaN. */
 NUMKONG_DEVICE nk_f64_t nk_f64_compensated_sum_cuda_(nk_f64_t sum, nk_f64_t compensation) {
@@ -394,6 +399,17 @@ NUMKONG_DEVICE nk_f64_t nk_rsqrt_f64_cuda_(nk_f64_t number) {
     }
     bits = (nk_u64_t)__double_as_longlong(subnormal ? 0x1p27 : 1.0) & result_mask;
     return y * __longlong_as_double((long long)bits);
+}
+
+/** Adds @p a × @p b into the Dot2 pair, as @c nk_dot2_f64_serial_ does. */
+NUMKONG_DEVICE void nk_dot2_f64_cuda_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t a, nk_f64_t b) {
+    nk_f64_t const product = __dmul_rn(a, b);
+    nk_f64_t const product_error = __fma_rn(a, b, -product);
+    nk_f64_t const running_sum = *sum + product;
+    nk_f64_t const recovered_addend = running_sum - *sum;
+    nk_f64_t const sum_error = (*sum - (running_sum - recovered_addend)) + (product - recovered_addend);
+    *sum = running_sum;
+    *compensation += sum_error + product_error;
 }
 nk_define_roots_simt_(f64, cuda, NUMKONG_F64_INF)
 
