@@ -27,7 +27,12 @@ typedef struct GeospatialPackedMatrix {
     /** Size of the pack in bytes. */
     nk_size_t bytes;
 
-    /** The pack the kernels take, aligned to @c nk_default_alignment_k inside @ref storage. */
+    /** The mask @c copy allocated the pack with in unified memory, which frees it, or 0 for a pack
+     *  in @ref storage. */
+    nk_capability_t placement;
+
+    /** The pack the kernels take, aligned to @c nk_default_alignment_k inside @ref storage, or the
+     *  unified block of a copy. */
     void const *pack;
 
     /** The pack and the padding that aligns it. */

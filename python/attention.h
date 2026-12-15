@@ -39,11 +39,11 @@ typedef struct AttentionPackedMatrix {
     /** Total KV tokens across all segments. */
     nk_size_t total_tokens;
 
+    /** The last of the key_offsets it packed with: the rows its key and value gradients span. */
+    nk_size_t key_slots;
+
     /** Size of the packed blob in bytes. */
     nk_size_t nbytes;
-
-    /** The mask that packed it; later calls default to it, as only that mask reads the layout. */
-    nk_capability_t capabilities;
 
     /** Where @ref data lives: a GPU when @c attention_pack packed GPU keys and values, else the
      *  CPU. */

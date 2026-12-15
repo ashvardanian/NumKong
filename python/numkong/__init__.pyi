@@ -389,8 +389,14 @@ class Tensor:
         /,
         *,
         out: Tensor | None = None,
+        capabilities: Capability | int | None = None,
+        stream: int | None = None,
     ) -> Tensor | ScaledTensor:
-        """Return a copy cast to the given dtype, quantizing to a ScaledTensor for a block-scaled target."""
+        """Return a copy cast to the given dtype, quantizing to a ScaledTensor for a block-scaled target.
+
+        A GPU mask, or a CUDA or ROCm tensor, casts on that GPU into `out=`, both C-contiguous, and returns
+        before the cast finishes.
+        """
         ...
 
     @property
@@ -556,6 +562,10 @@ class ScaledTensor:
         /,
     ) -> Tensor | ScaledTensor:
         """Materialize to a dense dtype, or transcode to another block-scaled dtype."""
+        ...
+
+    def copy(self, *, capabilities: Capability | int | None = None, stream: int | None = None) -> ScaledTensor:
+        """Return a deep copy, its elements and block scales copied as Tensor.copy() copies each."""
         ...
 
     def resize(self, *shape: int) -> ScaledTensor:
@@ -821,7 +831,11 @@ class _Dispatch(TypedDict, total=False):
     """Keywords every function that runs kernels accepts, after its own."""
 
     capabilities: Capability | int | None
-    """Capabilities to run within: every CPU one by default, or for packed operands the mask that packed them."""
+    """Capabilities to run within, every CPU one by default, and those a packed operand was packed with.
+
+    A GPU mask runs a function with GPU kernels on that GPU, which needs `out=` there, and a function without
+    them keeps its CPU bits.
+    """
     stream: int | None
     """A GPU stream pointer, left None on the CPU."""
 
@@ -1360,8 +1374,12 @@ class HaversinesPackedMatrix:
         ...
 
     @classmethod
-    def pack_size(cls, points: int, /) -> int:
-        """Return the bytes a pack of the given number of points takes."""
+    def pack_size(cls, points: int, /, *, capabilities: Capability | int | None = None) -> int:
+        """Return the bytes a pack of the given number of points takes for `capabilities`."""
+        ...
+
+    def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> HaversinesPackedMatrix:
+        """Copy the pack into the unified memory of `capabilities`, for GPU haversines_packed() calls."""
         ...
 
     def __len__(self) -> int:
@@ -1395,8 +1413,12 @@ class VincentysPackedMatrix:
         ...
 
     @classmethod
-    def pack_size(cls, points: int, /) -> int:
-        """Return the bytes a pack of the given number of points takes."""
+    def pack_size(cls, points: int, /, *, capabilities: Capability | int | None = None) -> int:
+        """Return the bytes a pack of the given number of points takes for `capabilities`."""
+        ...
+
+    def copy(self, capabilities: Capability | int, *, stream: int | None = None) -> VincentysPackedMatrix:
+        """Copy the pack into the unified memory of `capabilities`, for GPU vincentys_packed() calls."""
         ...
 
     def __len__(self) -> int:
@@ -1412,22 +1434,51 @@ class VincentysPackedMatrix:
 def haversines_pack(
     latitudes: _BufferType, longitudes: _BufferType, /, **dispatch: Unpack[_Dispatch]
 ) -> HaversinesPackedMatrix:
-    """Pack every point as a unit vector on the mean sphere, for haversines_packed()."""
+    """Pack every point as a unit vector on the mean sphere, for haversines_packed().
+
+    On a GPU, the contiguous float64 points live in memory the device reaches, and the pack lands in
+    unified memory of its own, as copy() places one.
+    """
     ...
 
 def vincentys_pack(
     latitudes: _BufferType, longitudes: _BufferType, /, **dispatch: Unpack[_Dispatch]
 ) -> VincentysPackedMatrix:
-    """Pack every point as its longitude and reduced latitude on the WGS-84 ellipsoid, for vincentys_packed()."""
+    """Pack every point as its longitude and reduced latitude on the WGS-84 ellipsoid, for vincentys_packed().
+
+    On a GPU, the points and the pack live as in haversines_pack().
+    """
     ...
 
 # The many-to-many geodesics return [rows,columns] float64 distances in metres.
-def haversines_packed(a: HaversinesPackedMatrix, b: HaversinesPackedMatrix, /, **dispatch: Unpack[_Dispatch]) -> Tensor:
-    """Compute great-circle distances on the sphere of the IUGG mean Earth radius, 6,371,008.8 m."""
+def haversines_packed(
+    a: HaversinesPackedMatrix,
+    b: HaversinesPackedMatrix,
+    /,
+    *,
+    out: _BufferType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor:
+    """Compute great-circle distances on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.
+
+    Packs copied to a GPU by copy() run there under that GPU's `capabilities=`, into `out=`, which the call returns
+    before the kernel finishes.
+    """
     ...
 
-def vincentys_packed(a: VincentysPackedMatrix, b: VincentysPackedMatrix, /, **dispatch: Unpack[_Dispatch]) -> Tensor:
-    """Compute geodesic distances on the WGS-84 ellipsoid with Vincenty's inverse formula."""
+def vincentys_packed(
+    a: VincentysPackedMatrix,
+    b: VincentysPackedMatrix,
+    /,
+    *,
+    out: _BufferType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor:
+    """Compute geodesic distances on the WGS-84 ellipsoid with Vincenty's inverse formula.
+
+    Packs copied to a GPU by copy() run there under that GPU's `capabilities=`, into `out=`, which the call returns
+    before the kernel finishes.
+    """
     ...
 
 # endregion Geospatial
@@ -1567,12 +1618,15 @@ def astype(
     /,
     *,
     out: _BufferType | None = None,
+    **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
     """Cast an N-D buffer to ``dtype`` without first copying it into a Tensor.
 
     A supplied ``out`` must be writable, C-contiguous, have the exact input
     shape and requested dtype, and must not overlap ``a``. Returns ``out`` when
     provided, otherwise a new Tensor.
+
+    On a GPU, `out=` is required and `a` is C-contiguous.
     """
     ...
 
@@ -1598,6 +1652,8 @@ def moments(
       keepdims: Keep each reduced axis as a size-1 dimension.
       out: Preallocated pair of Tensors for the sums and the sums of squares.
       dtype: Input dtype to read `a` as, overriding the one it reports.
+
+    On a GPU, `a` is a C-contiguous Tensor reduced whole, into `out=` of two 0-D Tensors there.
     """
     ...
 
@@ -1623,6 +1679,9 @@ def minmax(
       keepdims: Keep each reduced axis as a size-1 dimension.
       out: Preallocated four Tensors for the minimums, their indices, the maximums and theirs.
       dtype: Input dtype to read `a` as, overriding the one it reports.
+
+    On a GPU, `a` is a C-contiguous Tensor reduced whole, into `out=` of four 0-D Tensors there,
+    where an all-NaN input reports `2**64 - 1` as both indices.
     """
     ...
 
@@ -1771,8 +1830,8 @@ def fma(
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
-    alpha: float = 1,
-    beta: float = 1,
+    alpha: float | Tensor = 1,
+    beta: float | Tensor = 1,
     out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
@@ -1790,6 +1849,8 @@ def fma(
       beta: Scale of `c`.
       out: Output tensor for the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
     ...
 
@@ -1799,8 +1860,8 @@ def blend(
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
-    alpha: float = 1,
-    beta: float = 1,
+    alpha: float | Tensor = 1,
+    beta: float | Tensor = 1,
     out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
@@ -1817,6 +1878,8 @@ def blend(
       beta: Scale of `b`.
       out: Output tensor for the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
     ...
 
@@ -1890,8 +1953,8 @@ def scale(
     /,
     dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     *,
-    alpha: float = 1,
-    beta: float = 0,
+    alpha: float | Tensor = 1,
+    beta: float | Tensor = 0,
     out: _BufferType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
@@ -1907,6 +1970,8 @@ def scale(
       beta: Additive offset.
       out: Output tensor for the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale dtype the device reads.
     """
     ...
 
@@ -1934,6 +1999,8 @@ def add(
       b_dtype: Override of the dtype of `b`.
       out_dtype: Override of the dtype of the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required, and `add` takes two contiguous tensors of the dtype of `out`.
     """
     ...
 
@@ -1991,6 +2058,8 @@ def rmsnorm(
       groups: Independent sub-vectors per row.
       epsilon: Variance epsilon. For e4m3, pass it in code units and fold the output scale into `gamma`.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required and every operand lives in memory the device reaches.
     """
     ...
 
@@ -2023,6 +2092,8 @@ def rmscast(
 
     Integer outputs round to nearest even and saturate, with `gamma` carrying the quantization
     scale; uint8 suits only non-negative activations.
+
+    On a GPU, `out=` is required and every operand lives in memory the device reaches.
     """
     ...
 
@@ -2049,6 +2120,8 @@ def swiglu(
       gate_scale: Tensor scale of `gate`.
       output_scale: Multiplier on the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
+
+    On a GPU, `out=` is required and every operand lives in memory the device reaches.
     """
     ...
 
@@ -2765,12 +2838,15 @@ def attention_packed_gradients(
     keys_before: int | None = None,
     keys_after: int | None = None,
     query_gradient: Tensor | None = None,
+    key_gradient: Tensor | None = None,
+    value_gradient: Tensor | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
 
     The KV-cache must be bfloat16, the one dtype `attention_pack` takes with a gradients kernel.
+    On a GPU, `query_gradient`, `key_gradient` and `value_gradient` are required, as no GPU verb allocates.
     """
     ...
 
@@ -2795,6 +2871,8 @@ def attention_rope(
       head_count: Number of heads per token.
       depth: Even number of channels per head.
       out: Output, same shape and dtype as `x`, may alias `x`, defaulting to `x`.
+
+    On a GPU, every operand lives in memory the device reaches.
     """
     ...
 
@@ -3070,8 +3148,10 @@ def alignment(
     *,
     gap_open: float = 0.0,
     gap_extend: float = 0.0,
+    out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
+    workspace: _BufferType | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, float]:
+) -> tuple[Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
     """Align the rows and columns of a similarity matrix semiglobally, with affine gaps and free end gaps.
 
     Ties prefer the diagonal, then the row gap, then the column gap.
@@ -3080,40 +3160,71 @@ def alignment(
       similarities: The [rows,columns] float64 or float32 scores, with contiguous rows.
       gap_open: The cost of a gap's first step.
       gap_extend: The cost of each further step of a gap.
+      out: The uint32 path rows and path columns, each of at least rows + columns values, a uint64
+        count and a float64 score, which the kernel fills in place, as it lays them out.
+      workspace: Scratch of at least `alignment_workspace(...).smallest_bytes`.
 
     Returns:
       The [matches,2] uint32 matched (row, column) pairs, and the score: the best cell of the last row
-      or column, or zero.
+      or column, or zero. With `out=`, `out` itself.
+
+    On a GPU, `out=` and `workspace=` are required in memory the device reaches.
     """
     ...
 
-def warping(costs: _BufferType, /, **dispatch: Unpack[_Dispatch]) -> tuple[Tensor, float]:
+def warping(
+    costs: _BufferType,
+    /,
+    *,
+    out: tuple[_BufferType, _BufferType, _BufferType, _BufferType] | None = None,
+    workspace: _BufferType | None = None,
+    **dispatch: Unpack[_Dispatch],
+) -> tuple[Tensor, float] | tuple[_BufferType, _BufferType, _BufferType, _BufferType]:
     """Warp the rows onto the columns of a cost matrix, anchored at both corners.
 
     Args:
       costs: The [rows,columns] float64 or float32 costs, with contiguous rows.
+      out: As in alignment(), with the cost in place of the score.
+      workspace: As in alignment().
 
     Returns:
-      The [cells,2] uint32 (row, column) warping path, and its cost.
+      The [cells,2] uint32 (row, column) warping path, and its cost. With `out=`, `out` itself.
     """
+    ...
+
+def alignment_workspace(
+    rows: int,
+    columns: int,
+    dtype: _FloatTypeName,
+    /,
+    **dispatch: Unpack[_Dispatch],
+) -> Workspace:
+    """Return the `workspace` alignment() and warping() take for a [rows,columns] matrix of `dtype`, any buffer alignment included."""
     ...
 
 def superposition(
     a: _BufferType,
     b: _BufferType,
-    path: _BufferType,
+    path: _BufferType | tuple[_BufferType, _BufferType],
     /,
+    *,
+    out: tuple[_BufferType, _BufferType, _BufferType] | None = None,
     **dispatch: Unpack[_Dispatch],
-) -> tuple[Tensor, Tensor, float]:
+) -> tuple[Tensor, Tensor, float] | tuple[_BufferType, _BufferType, _BufferType]:
     """Fit the proper rotation and translation taking the paired points of `a` onto `b`, b ≈ R × a + t.
 
     Args:
       a: The [a_count,3] moving points, C-contiguous float64 or float32.
       b: The [b_count,3] target points, of the same dtype.
-      path: The [pairs,2] uint32 index pairs into `a` and `b`, like alignment() and warping() return.
+      path: The [pairs,2] uint32 index pairs into `a` and `b`, like alignment() and warping() return,
+        or a tuple of the uint32 indices into `a` and those into `b`, like their `out=` holds.
+      out: The float64 rotation of 9 values, translation of 3 and RMSD, filled in place.
 
     Returns:
       The [3,3] float64 rotation, the [3] float64 translation and the RMSD of the paired points.
+      With `out=`, `out` itself.
+
+    On a GPU, `out=` and a tuple `path` are required in memory the device reaches.
     """
     ...
 

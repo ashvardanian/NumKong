@@ -148,8 +148,8 @@ def test_capabilities_keyword_narrows_one_call():
         nk.dot(a, b, stream="not a pointer")
 
 
-def test_packed_matrix_keeps_the_mask_it_was_packed_with():
-    """A packed matrix is read by the capability that packed it, whatever mask later calls default to.
+def test_packed_matrix_is_read_with_the_mask_it_was_packed_with():
+    """A packed matrix keeps no mask, so each call passes the one that packed it, the CPUs by default.
 
     Pack layouts differ per capability, so another capability's kernel refuses the buffer rather than misreading it.
     """
@@ -157,17 +157,21 @@ def test_packed_matrix_keeps_the_mask_it_was_packed_with():
     packed = nk.dots_pack(vectors)
     expected = nk.dots_packed(vectors, packed)
     serial_packed = nk.dots_pack(vectors, capabilities=nk.Capability.SERIAL)
-    assert nk.dots_packed(vectors, packed) == expected
-    assert nk.dots_packed(vectors, serial_packed) == expected
+    assert nk.dots_packed(vectors, serial_packed, capabilities=nk.Capability.SERIAL) == expected
     if serial_packed.nbytes != packed.nbytes:
         with pytest.raises(ValueError, match="packed by another capability"):
-            nk.dots_packed(vectors, packed, capabilities=nk.Capability.SERIAL)
+            nk.dots_packed(vectors, serial_packed)
+    serial_maxsim = nk.maxsim_pack(vectors, capabilities=nk.Capability.SERIAL)
+    if serial_maxsim.nbytes != nk.maxsim_pack(vectors).nbytes:
+        with pytest.raises(ValueError, match="packed by another capability"):
+            nk.maxsim_packed(serial_maxsim, serial_maxsim)
 
 
 def test_gpu_bits_of_the_mask_pick_the_device():
-    """The GPU bits of `capabilities=` pick the device a pack or Gram matrix runs on, which needs an `out=` there.
+    """The GPU bits of `capabilities=` pick the device a verb with GPU kernels runs on, which needs an `out=` there.
 
     No verb allocates, so a Metal mask over a host matrix refuses rather than quietly running on the CPU.
+    A verb that would stage through host memory refuses the mask too, while one without GPU kernels keeps its CPU bits.
     """
     rows = nk.ones((4, 16), dtype="float32")
     metal = 1 << 60
@@ -175,3 +179,22 @@ def test_gpu_bits_of_the_mask_pick_the_device():
         nk.dots_pack(rows, capabilities=metal)
     with pytest.raises(ValueError):
         nk.dots_symmetric(rows, capabilities=metal)
+    with pytest.raises(ValueError, match="out="):
+        nk.scale(rows, capabilities=metal)
+    with pytest.raises(ValueError, match="out="):
+        rows.astype("float16", capabilities=metal)
+    with pytest.raises(ValueError, match="out="):
+        nk.astype(rows, "float16", capabilities=metal)
+    with pytest.raises(ValueError, match="out="):
+        rows.moments(capabilities=metal)
+    with pytest.raises(ValueError, match="out="):
+        nk.alignment(rows, capabilities=metal)
+    with pytest.raises(ValueError, match="contiguous a and b"):
+        nk.add(rows, rows.astype("float16"), out=rows, capabilities=metal)
+    with pytest.raises(ValueError, match="contiguous a and b"):
+        nk.add(rows[:, ::2], rows[:, ::2], out=nk.zeros((4, 8), dtype="float32"), capabilities=metal)
+    with pytest.raises(ValueError, match="CPU only"):
+        nk.add(rows, 1.0, out=rows, capabilities=metal)
+    with pytest.raises(ValueError, match="CPU only"):
+        nk.multiply(rows, rows, out=rows, capabilities=metal)
+    assert nk.cdist(rows, rows, "dot", capabilities=nk.capabilities_enabled_cpu() | metal)[0, 0] == 16

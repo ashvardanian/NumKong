@@ -112,7 +112,7 @@ def test_maxsim_packed_stays_finite_and_near_the_baseline(
     assert qp.nbytes > 0
     assert repr(qp)  # smoke-test repr doesn't crash
 
-    result = nk.maxsim_packed(qp, dp)
+    result = nk.maxsim_packed(qp, dp, capabilities=capabilities)
 
     # MaxSim is an approximation (coarse screening + fine pass); compound
     # angular-distance accumulation amplifies f32 error to ~2% relative.
@@ -139,7 +139,7 @@ def test_maxsim_matches_pack_then_packed(capabilities, dtype: str, np_rng: np.ra
     # Packed path
     qp = nk.maxsim_pack(queries, dtype=dtype, capabilities=capabilities)
     dp = nk.maxsim_pack(documents, dtype=dtype, capabilities=capabilities)
-    packed_result = nk.maxsim_packed(qp, dp)
+    packed_result = nk.maxsim_packed(qp, dp, capabilities=capabilities)
 
     # Convenience path
     _, simd_kernel, _ = KERNELS_MAXSIM["maxsim"]

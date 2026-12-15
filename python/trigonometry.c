@@ -94,6 +94,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj) {
@@ -129,7 +130,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, 0))
         goto cleanup;
 
     {

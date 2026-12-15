@@ -63,6 +63,7 @@ static PyObject *implement_dense_metric( //
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj) {
@@ -291,6 +292,7 @@ static PyObject *implement_curved_metric( //
         if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0 && !dtype_obj) { dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj) {
@@ -373,6 +375,7 @@ static PyObject *implement_sparse_metric( //
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+    capabilities &= nk_cap_cpus_k;
 
     PyObject *return_obj = NULL;
     PyObject *a_obj = args[0];
@@ -849,6 +852,7 @@ PyObject *api_cdist( //
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
 
     // Convert `metric_obj` to `metric_str` and to `metric_kind`
     if (metric_obj) {
@@ -1185,6 +1189,7 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
+    capabilities &= nk_cap_cpus_k;
 
     Py_buffer a_idx_buf, a_val_buf, b_idx_buf, b_val_buf;
     nk_matrix_or_vector_view_t a_idx, a_val, b_idx, b_val;

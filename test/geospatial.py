@@ -14,7 +14,7 @@ Date: December 22, 2025
 from __future__ import annotations
 
 import pytest
-from base import SETTINGS, assert_allclose, collect_errors, numpy_available, timed_call
+from base import GPU, SETTINGS, assert_allclose, collect_errors, numpy_available, requires_cuda_or_rocm, timed_call
 
 import numkong as nk
 
@@ -243,6 +243,24 @@ def test_geospatial_packs_report_their_shape(kind: str, np_rng: np.random.Genera
     assert packed.nbytes == packed_type.pack_size(5)
     assert single.nbytes == packed_type.pack_size(1)
     assert repr(packed) == f"<numkong.{packed_type.__name__} points=5 nbytes={packed.nbytes}>"
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_cuda_or_rocm
+@pytest.mark.parametrize("kind", ["haversines", "vincentys"])
+def test_geospatial_packs_copied_to_a_gpu_match_the_cpu(kind: str, np_rng: np.random.Generator):
+    """Packs copied to or packed on a GPU score there into `out=`, as on the CPU, which Metal has no kernels for."""
+    latitudes, longitudes = random_points(np_rng, 9, 90.0, 180.0)
+    pack, packed = getattr(nk, f"{kind}_pack")(latitudes, longitudes), getattr(nk, f"{kind}_packed")
+    expected = np.asarray(packed(pack, pack))
+    on_gpu = (nk.Tensor(np.ascontiguousarray(points)).copy(capabilities=GPU) for points in (latitudes, longitudes))
+    packed_there = getattr(nk, f"{kind}_pack")(*on_gpu, capabilities=GPU)
+    assert packed_there.nbytes == type(pack).pack_size(9, capabilities=GPU)
+    for device in (pack.copy(GPU), packed_there):
+        out = nk.zeros((9, 9), dtype="float64").copy(capabilities=GPU)
+        assert packed(device, device, out=out, capabilities=GPU) is out
+        nk.synchronize(GPU)
+        assert_allclose(np.asarray(out), expected, atol=1e-6, rtol=1e-9)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

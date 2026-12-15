@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 
 import pytest
-from base import numpy_available
+from base import GPU, assert_allclose, numpy_available, requires_cuda_or_rocm
 
 import numkong as nk
 
@@ -68,6 +68,37 @@ def test_warping_and_alignment_match_numpy(dtype: str, np_rng: np.random.Generat
             expected = _alignment_reference(similarities.astype(np.float64), gap_open, gap_extend)
             assert math.isclose(score, expected, abs_tol=1e-12)
             assert np.asarray(matches).shape[1] == 2
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("capabilities", [None, pytest.param(GPU, marks=requires_cuda_or_rocm)], ids=["host", "gpu"])
+def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.random.Generator):
+    """With `out=`, the verbs fill the index vectors and scalars the kernels write, as their returns hold."""
+    rows, columns = 9, 7
+    place = (lambda tensor: tensor.copy(capabilities=capabilities)) if capabilities else (lambda tensor: tensor)
+    matrix = np_rng.standard_normal((rows, columns))
+    workspace_bytes = nk.alignment_workspace(rows, columns, "float64", capabilities=capabilities).fastest_bytes
+    workspace = place(nk.zeros((workspace_bytes,), dtype="uint8"))
+    for verb in (nk.alignment, nk.warping):
+        dtypes = ((rows + columns,), "uint32"), ((rows + columns,), "uint32"), ((), "uint64"), ((), "float64")
+        out = tuple(place(nk.zeros(shape, dtype=dtype)) for shape, dtype in dtypes)
+        assert verb(place(nk.Tensor(matrix)), out=out, workspace=workspace, capabilities=capabilities) == out
+        if capabilities:
+            nk.synchronize(capabilities)
+        path, score = verb(matrix)
+        count = np.asarray(out[2]).item()
+        pairs = np.stack([np.asarray(out[0])[:count], np.asarray(out[1])[:count]], axis=1)
+        np.testing.assert_array_equal(pairs, np.asarray(path))
+        assert np.asarray(out[3]).item() == pytest.approx(score, rel=1e-12)
+    a, b, indices = np_rng.standard_normal((6, 3)), np_rng.standard_normal((6, 3)), np.arange(6, dtype=np.uint32)
+    fit = tuple(place(nk.zeros(shape, dtype="float64")) for shape in ((3, 3), (3,), ()))
+    split_path = (place(nk.Tensor(indices)), place(nk.Tensor(indices)))
+    assert nk.superposition(place(nk.Tensor(a)), place(nk.Tensor(b)), split_path, out=fit, capabilities=capabilities) == fit
+    if capabilities:
+        nk.synchronize(capabilities)
+    expected = nk.superposition(a, b, np.stack([indices, indices], axis=1))
+    for found, wanted in zip(fit, expected):
+        assert_allclose(np.asarray(found), np.asarray(wanted), atol=1e-9, rtol=1e-9)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

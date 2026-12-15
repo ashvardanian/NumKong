@@ -97,6 +97,20 @@ static int each_parse_count_(PyObject *value, nk_size_t *result) {
     return 1;
 }
 
+/** Points @p scalar at @p object, a 0-D @p dtype Tensor, as GPU kernels read α and β where the
+ *  device reaches and a Python number is not there. */
+static int each_device_scalar_(PyObject *object, nk_dtype_t dtype, char const *name,
+                               nk_scalar_buffer_t const **scalar) {
+    if (!object || !PyObject_TypeCheck(object, TensorType) || ((Tensor *)object)->rank ||
+        ((Tensor *)object)->dtype != dtype) {
+        PyErr_Format(PyExc_TypeError, "%s on a GPU must be a 0-D '%s' Tensor its device reaches", name,
+                     nk_dtype_python_name(dtype));
+        return 0;
+    }
+    *scalar = (nk_scalar_buffer_t const *)((Tensor *)object)->data;
+    return 1;
+}
+
 /** One N-D elementwise call split along its outermost axis, with up to 4 operands, output last. */
 typedef struct {
     each_split_t split;
@@ -205,8 +219,8 @@ static int validate_cast_writeback_target(Py_buffer const *out_buffer, nk_dtype_
 }
 
 /** Acquire an @c out buffer, packed last axis counted in logical dimensions, like the inputs. */
-static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing) {
-    if (!nk_get_buffer(out_obj, out_buffer, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, out_backing)) return 0;
+static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing, int on_gpu) {
+    if (!nk_get_writable_buffer(out_obj, out_buffer, out_backing, on_gpu)) return 0;
     return nk_buffer_logical_shape(out_buffer, resolve_nk_dtype_in_py_buffer(out_buffer), out_backing);
 }
 
@@ -389,10 +403,15 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
+    PyObject *const operands[] = {a_obj, b_obj, c_obj, alpha_obj, beta_obj};
+    int const on_gpu = dispatch_device(operands, 5, out_obj, "fma", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
+
     // Acquire the (N-D, possibly strided) input buffers.
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing) ||
-        !nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing) ||
-        !nk_get_buffer(c_obj, &c_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_backing))
+    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu) ||
+        !nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu) ||
+        !nk_get_device_buffer(c_obj, &c_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_backing, on_gpu))
         goto cleanup;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
@@ -415,14 +434,21 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     // Convert `alpha_obj` to `alpha_buf` and `beta_obj` to `beta_buf`
     nk_scalar_buffer_t alpha_buf, beta_buf;
+    nk_scalar_buffer_t const *alpha = &alpha_buf, *beta = &beta_buf;
     {
         nk_dtype_t scalar_dtype = nk_each_scale_input_dtype(dtype);
         alpha_buf.f64 = 1.0, beta_buf.f64 = 1.0;
-        if (alpha_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
+        }
+        else if (alpha_obj) {
             if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
-        if (beta_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
+        }
+        else if (beta_obj) {
             if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
@@ -442,7 +468,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer, &b_buffer, &c_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 3, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
 
     {
@@ -450,8 +476,8 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
                         .stream = stream,
                         .dtype = dtype,
-                        .alpha = &alpha_buf,
-                        .beta = &beta_buf,
+                        .alpha = alpha,
+                        .beta = beta,
                         .shape = a_buffer.shape,
                         .strides = {a_buffer.strides, b_buffer.strides, c_buffer.strides, result_strides},
                         .data = {a_buffer.buf, b_buffer.buf, c_buffer.buf, result_data},
@@ -550,9 +576,14 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
+    PyObject *const operands[] = {a_obj, b_obj, alpha_obj, beta_obj};
+    int const on_gpu = dispatch_device(operands, 4, out_obj, "blend", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
+
     // Acquire the (N-D, possibly strided) input buffers.
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing) ||
-        !nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing))
+    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu) ||
+        !nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu))
         goto cleanup;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
@@ -574,14 +605,21 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     // Convert `alpha_obj` to `alpha_buf` and `beta_obj` to `beta_buf`
     nk_scalar_buffer_t alpha_buf, beta_buf;
+    nk_scalar_buffer_t const *alpha = &alpha_buf, *beta = &beta_buf;
     {
         nk_dtype_t scalar_dtype = nk_each_scale_input_dtype(dtype);
         alpha_buf.f64 = 1.0, beta_buf.f64 = 1.0;
-        if (alpha_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
+        }
+        else if (alpha_obj) {
             if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
-        if (beta_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
+        }
+        else if (beta_obj) {
             if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
@@ -601,7 +639,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer, &b_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 2, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
 
     {
@@ -609,8 +647,8 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
                         .stream = stream,
                         .dtype = dtype,
-                        .alpha = &alpha_buf,
-                        .beta = &beta_buf,
+                        .alpha = alpha,
+                        .beta = beta,
                         .shape = a_buffer.shape,
                         .strides = {a_buffer.strides, b_buffer.strides, result_strides},
                         .data = {a_buffer.buf, b_buffer.buf, result_data},
@@ -704,8 +742,13 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
+    PyObject *const operands[] = {a_obj, alpha_obj, beta_obj};
+    int const on_gpu = dispatch_device(operands, 3, out_obj, "scale", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
+
     // Acquire the (N-D, possibly strided) input buffer.
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
@@ -720,14 +763,21 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     // Convert `alpha_obj` to `alpha_buf` and `beta_obj` to `beta_buf`
     nk_scalar_buffer_t alpha_buf, beta_buf;
+    nk_scalar_buffer_t const *alpha = &alpha_buf, *beta = &beta_buf;
     {
         nk_dtype_t scalar_dtype = nk_each_scale_input_dtype(dtype);
         alpha_buf.f64 = 1.0, beta_buf.f64 = -0.0; // Preserve negative zeros unless the caller asks for a `beta`.
-        if (alpha_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
+        }
+        else if (alpha_obj) {
             if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
-        if (beta_obj) {
+        if (on_gpu) {
+            if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
+        }
+        else if (beta_obj) {
             if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
@@ -747,7 +797,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&a_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
 
     {
@@ -755,8 +805,8 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         each_nd_t nd = {.kernel = (nk_kernel_punned_t)kernel,
                         .stream = stream,
                         .dtype = dtype,
-                        .alpha = &alpha_buf,
-                        .beta = &beta_buf,
+                        .alpha = alpha,
+                        .beta = beta,
                         .shape = a_buffer.shape,
                         .strides = {a_buffer.strides, result_strides},
                         .data = {a_buffer.buf, result_data},
@@ -848,8 +898,12 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
         epsilon = (nk_f32_t)e;
     }
     if (gamma_obj == Py_None) gamma_obj = NULL;
+    PyObject *const operands[] = {x_obj, gamma_obj};
+    int const on_gpu = dispatch_device(operands, 2, out_obj, "rmsnorm", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
 
-    if (!nk_get_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing)) return NULL;
+    if (!nk_get_device_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing, on_gpu)) return NULL;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -870,7 +924,8 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
-        if (!nk_get_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing)) goto cleanup;
+        if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
+            goto cleanup;
         have_gamma = 1;
         nk_dtype_t gdt = resolve_nk_dtype_in_py_buffer(&gamma_buffer);
         if (gdt != nk_f32_k) {
@@ -898,7 +953,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&x_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
     y_stride = x_buffer.ndim >= 2 ? (nk_size_t)result_strides[x_buffer.ndim - 2] : 0;
     if (out_obj && out_obj != Py_None && !each_rows_of_(&out_buffer, dtype, "out", &out_rows, &out_width, &y_stride)) {
@@ -1035,8 +1090,12 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         epsilon = (nk_f32_t)e;
     }
     if (gamma_obj == Py_None) gamma_obj = NULL;
+    PyObject *const operands[] = {x_obj, gamma_obj};
+    int const on_gpu = dispatch_device(operands, 2, out_obj, "rmscast", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
 
-    if (!nk_get_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing)) return NULL;
+    if (!nk_get_device_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing, on_gpu)) return NULL;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -1058,7 +1117,8 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
-        if (!nk_get_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing)) goto cleanup;
+        if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
+            goto cleanup;
         have_gamma = 1;
         if (resolve_nk_dtype_in_py_buffer(&gamma_buffer) != nk_f32_k) {
             PyErr_SetString(PyExc_TypeError, "gamma must be float32");
@@ -1085,7 +1145,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&x_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
     y_stride = x_buffer.ndim >= 2 ? (nk_size_t)result_strides[x_buffer.ndim - 2] : 0;
     if (out_obj && out_obj != Py_None && !each_rows_of_(&out_buffer, dtype, "out", &out_rows, &out_width, &y_stride)) {
@@ -1202,7 +1262,12 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
         output_scale = (nk_f32_t)s;
     }
 
-    if (!nk_get_buffer(gate_obj, &gate_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gate_backing)) return NULL;
+    PyObject *const operands[] = {gate_obj, up_obj};
+    int const on_gpu = dispatch_device(operands, 2, out_obj, "swiglu", &capabilities);
+    if (on_gpu < 0) return NULL;
+    if (on_gpu) threads = 1;
+
+    if (!nk_get_device_buffer(gate_obj, &gate_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gate_backing, on_gpu)) return NULL;
     if (gate_buffer.ndim < 1 || gate_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", gate_buffer.ndim);
         goto cleanup;
@@ -1218,7 +1283,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     void const *up_ptr = NUMKONG_NULL;
     nk_size_t up_stride = 0;
     if (up_obj) {
-        if (!nk_get_buffer(up_obj, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing)) goto cleanup;
+        if (!nk_get_device_buffer(up_obj, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing, on_gpu)) goto cleanup;
         have_up = 1;
         if (!buffers_shapes_match(&gate_buffer, &up_buffer)) goto cleanup;
         if (resolve_nk_dtype_in_py_buffer(&up_buffer) != dtype) {
@@ -1242,7 +1307,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     int contiguous_tail = 0;
     Py_buffer const *inputs[] = {&gate_buffer};
     if (!elementwise_prepare_out(out_obj, &out_buffer, &out_backing, inputs, 1, dtype, //
-                                 &result_data, result_strides, &contiguous_tail, &return_obj))
+                                 &result_data, result_strides, &contiguous_tail, &return_obj, on_gpu))
         goto cleanup;
     y_stride = gate_buffer.ndim >= 2 ? (nk_size_t)result_strides[gate_buffer.ndim - 2] : 0;
     if (out_obj && out_obj != Py_None &&
@@ -1314,7 +1379,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
-    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing)) goto cleanup;
+    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
@@ -1413,7 +1478,7 @@ cleanup:
 
 /** Handle array + array addition using sum kernel with dtype promotion. */
 static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                 nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads) {
+                                 nk_capability_t capabilities, nk_stream_t stream, nk_size_t threads, int on_gpu) {
     PyObject *return_obj = NULL;
     char *a_promoted = NULL;
     char *b_promoted = NULL;
@@ -1426,14 +1491,14 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     memset(&b_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
-    if (!nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing)) goto cleanup;
-    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing)) goto cleanup;
+    if (!nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu)) goto cleanup;
+    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, on_gpu)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
@@ -1460,6 +1525,13 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
+        goto cleanup;
+    }
+    // Promotion, strided gathers and cast outputs stage in host memory a GPU cannot read
+    if (on_gpu && (a_dtype != dtype || b_dtype != dtype || resolve_nk_dtype_in_py_buffer(&out_buffer) != dtype ||
+                   !strides_are_c_contiguous(dtype, a_buffer.ndim, a_buffer.shape, a_buffer.strides) ||
+                   !strides_are_c_contiguous(dtype, b_buffer.ndim, b_buffer.shape, b_buffer.strides))) {
+        PyErr_SetString(PyExc_ValueError, "add on a GPU needs contiguous a and b in the dtype of out");
         goto cleanup;
     }
 
@@ -1602,13 +1674,20 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     // nk.add(5.0, np.float32([1,2,3])) → scalar + array
     if (a_is_scalar || b_is_scalar) {
+        if (capabilities & nk_cap_gpus_k) {
+            PyErr_SetString(PyExc_ValueError, "add of a scalar runs on the CPU only; use scale for a GPU");
+            return NULL;
+        }
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
         return add_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
     }
 
     // nk.add(np.float32([1,2,3]), np.float32([4,5,6])) → array + array
-    return add_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream, threads);
+    PyObject *const operands[] = {a_obj, b_obj};
+    int const on_gpu = dispatch_device(operands, 2, out_obj, "add", &capabilities);
+    if (on_gpu < 0) return NULL;
+    return add_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream, on_gpu ? 1 : threads, on_gpu);
 }
 
 char const doc_multiply[] =                                                                  //
@@ -1644,7 +1723,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
-    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing)) goto cleanup;
+    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
@@ -1770,7 +1849,7 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         goto cleanup;
     }
     if (!nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing)) goto cleanup;
-    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing)) goto cleanup;
+    if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
@@ -1941,6 +2020,11 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    // Its fma zeroes out and reads α and β on the host, so a GPU kernel cannot serve it
+    if (capabilities & nk_cap_gpus_k) {
+        PyErr_SetString(PyExc_ValueError, "multiply runs on the CPU only; use fma for a GPU");
+        return NULL;
+    }
 
     int a_is_scalar = py_object_is_scalar(a_obj);
     int b_is_scalar = py_object_is_scalar(b_obj);
@@ -2085,6 +2169,7 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
     PyObject *const up_object = args[1] == Py_None ? NULL : args[1];
 
     Py_buffer gate_buffer = {0}, up_buffer = {0}, y_gradient_buffer = {0}, gate_gradient_buffer = {0},
@@ -2278,6 +2363,7 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
     PyObject *const gamma_object = args[1] == Py_None ? NULL : args[1];
 
     Py_buffer x_buffer = {0}, gamma_buffer = {0}, y_gradient_buffer = {0}, x_gradient_buffer = {0},
@@ -2448,6 +2534,7 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
         }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
     if (out_given == Py_None) out_given = NULL;
     if (!gradients) losses_given = out_given;
 

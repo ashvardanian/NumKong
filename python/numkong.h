@@ -228,11 +228,14 @@ int nk_scalar_buffer_export(nk_scalar_buffer_t const *source, nk_dtype_t source_
 int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing);
 
 /**
- *  @brief Acquire a writable buffer as @c nk_get_buffer does, but for a GPU kernel, which alone
- *      reads it, also describe a GPU Tensor.
+ *  @brief Acquire a buffer as @c nk_get_buffer does, but for a GPU kernel, which alone reads it,
+ *      also describe a GPU Tensor.
  *  @param[in] on_gpu Whether a GPU kernel receives the buffer.
  *  @return 1 on success, 0 on failure (with Python exception set).
  */
+int nk_get_device_buffer(PyObject *object, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing, int on_gpu);
+
+/** @c nk_get_device_buffer of a writable buffer. */
 int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu);
 
 /** Convert @p record to a <tt>numkong.Workspace</tt>, or return NULL with a Python exception set. */
@@ -306,8 +309,8 @@ int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities);
  *  @brief Parse the `capabilities=` or `stream=` keyword of every kernel-running function.
  *  @param[in] key Keyword name; any other than these two raises @c TypeError.
  *  @param[in] value A @c Capability mask, or a stream pointer as an integer; None keeps a default.
- *  @param[in,out] capabilities Mask to find kernels with, kept to this machine's CPU capabilities,
- *      as a GPU mask comes from the operands, a pack, or @c parse_capabilities_keyword instead.
+ *  @param[in,out] capabilities Mask to find kernels with, GPU bits included: a verb without GPU
+ *      kernels keeps @c nk_cap_cpus_k of it, and one with them resolves it by @c dispatch_device.
  *  @param[in,out] stream Stream to pass kernels, null on the CPU.
  *  @return 1 on success, 0 on failure (Python exception set).
  */

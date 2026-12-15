@@ -29,8 +29,8 @@ typedef struct ShapesPackedMatrix {
     /** The most points in any cloud, which sizes the transport workspaces without reading packs. */
     nk_size_t largest;
 
-    /** The mask @c copy placed the packs with, or @c nk_cap_cpus_k on the Python heap. */
-    nk_capability_t capabilities;
+    /** The mask @c copy allocated @ref unified with, which frees it, or 0 when it owns no block. */
+    nk_capability_t placement;
 
     /** The block @c copy gathered the table and packs into, which this matrix owns, or NULL. */
     void *unified;

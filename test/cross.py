@@ -355,6 +355,7 @@ def test_dots_packed_gradients_match_the_float64_reference(
         a_gradient=fused[:rows, :depth],
         b_gradient=fused[:columns, depth : 2 * depth],
         threads=3,
+        capabilities=capabilities,
     )
     if rows and columns and depth:
         with pytest.raises(ValueError):
@@ -364,6 +365,7 @@ def test_dots_packed_gradients_match_the_float64_reference(
                 c_gradient,
                 a_gradient=fused[:rows, :depth],
                 b_gradient=fused[:columns, depth - 1 : 2 * depth - 1],
+                capabilities=capabilities,
             )
     # dA multiplies c_gradient narrowed into the dtype of a, so the reference narrows it too
     c_narrowed = np.asarray(nk.Tensor(c_gradient).astype(dtype).astype("float32"), dtype=np.float64)
@@ -373,7 +375,9 @@ def test_dots_packed_gradients_match_the_float64_reference(
     a_wide, c_wide = np.asarray(a_base, dtype=np.float64), c_gradient.astype(np.float64)
     magnitude = np.abs(c_wide).T @ np.abs(a_wide)
     expected_b, bound = c_wide.T @ a_wide, (rows + 2) * 2.0**-22 * magnitude + (rows + 1) * 2.0**-150
-    _, b_gradient_one_thread = nk.dots_packed_gradients(make_nk(a_raw, dtype), b_transposed, c_gradient, threads=1)
+    _, b_gradient_one_thread = nk.dots_packed_gradients(
+        make_nk(a_raw, dtype), b_transposed, c_gradient, threads=1, capabilities=capabilities
+    )
     assert np.all(np.abs(np.asarray(b_gradient) - expected_b) <= bound)
     assert np.all(np.abs(np.asarray(b_gradient_one_thread) - expected_b) <= bound)
 
@@ -402,8 +406,7 @@ def test_dots_packed_gradients_keep_gradients_past_the_dtype_finite(capabilities
         c_gradient = np.array(gradients, dtype=np.float32)
         weights = nk.Tensor(np.array(weights_values, dtype=np.float32)).astype(dtype)
         packed = nk.dots_pack(weights, transposed=True, capabilities=capabilities)
-        # The pack's tier serves dA under the default capabilities too
-        a_gradient, _ = nk.dots_packed_gradients(nk.zeros((1, 2), dtype=dtype), packed, c_gradient)
+        a_gradient, _ = nk.dots_packed_gradients(nk.zeros((1, 2), dtype=dtype), packed, c_gradient, capabilities=capabilities)
         with np.errstate(invalid="ignore", over="ignore"):
             expected = c_gradient.astype(np.float64) @ np.array(weights_values, dtype=np.float64)
         assert_allclose(np.asarray(a_gradient), expected, atol=0, rtol=2.0**-8)
@@ -433,7 +436,10 @@ def test_transposed_pack_multiplies_like_a_pack_of_the_copy(capabilities, dtype,
     a = make_nk(a_raw, dtype)
     direct = nk.dots_pack(make_nk(w_raw, dtype), transposed=True, capabilities=capabilities)
     copied = nk.dots_pack(make_nk(np.ascontiguousarray(w_raw.T), dtype), capabilities=capabilities)
-    assert_allclose(np.asarray(nk.dots_packed(a, direct)), np.asarray(nk.dots_packed(a, copied)))
+    assert_allclose(
+        np.asarray(nk.dots_packed(a, direct, capabilities=capabilities)),
+        np.asarray(nk.dots_packed(a, copied, capabilities=capabilities)),
+    )
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -452,8 +458,8 @@ def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
-def test_matmul_operator_multiplies_by_a_packed_matrix(capabilities, np_rng: np.random.Generator):
-    """Test the @ operator with a PackedMatrix (Tensor @ PackedMatrix)."""
+def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generator):
+    """Test the @ operator with a PackedMatrix (Tensor @ PackedMatrix), which takes no mask, so packs with the default."""
     rows, columns, depth = 8, 16, 64
     a_matrix, _ = make_random((rows, depth), "float32", np_rng)
     b_matrix, _ = make_random((columns, depth), "float32", np_rng)
@@ -462,7 +468,7 @@ def test_matmul_operator_multiplies_by_a_packed_matrix(capabilities, np_rng: np.
     a_tensor_view = np.asarray(a_tensor)
     np.copyto(a_tensor_view, a_matrix)
 
-    b_packed = nk.dots_pack(b_matrix, dtype="float32", capabilities=capabilities)
+    b_packed = nk.dots_pack(b_matrix, dtype="float32")
     result = np.asarray(a_tensor @ b_packed)
     expected = a_matrix @ b_matrix.T
 

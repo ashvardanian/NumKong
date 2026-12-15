@@ -12,10 +12,12 @@ Date: July 7, 2026
 
 import pytest
 from base import (
+    GPU,
     assert_allclose,
     make_nk,
     make_random,
     numpy_available,
+    requires_gpu,
     tolerances_for_dtype,
 )
 
@@ -325,12 +327,12 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         for _ in range(2)
     )
     output_gradient = (np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32)
-    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=nk.Capability.SERIAL)
+    serial = nk.Capability.SERIAL
+    kv = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=serial)
 
     log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
-    out = nk.attention_packed(
-        q, kv, query_offsets=query_offsets, keys_before=keys_before, keys_after=keys_after, log_sum_exp=log_sum_exp
-    )
+    band_keywords = dict(keys_before=keys_before, keys_after=keys_after, capabilities=serial)
+    out = nk.attention_packed(q, kv, query_offsets=query_offsets, log_sum_exp=log_sum_exp, **band_keywords)
     # The query gradient lands in a slice of a wider buffer, so its row stride exceeds the output's.
     query_gradient_buffer = nk.Tensor(np.full((query_tokens, head_count * depth + 4), np.nan, dtype=np.float32))
     gradients = nk.attention_packed_gradients(
@@ -340,10 +342,9 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
         output=out,
         output_gradient=output_gradient,
         log_sum_exp=log_sum_exp,
-        keys_before=keys_before,
-        keys_after=keys_after,
         query_gradient=query_gradient_buffer[:, : head_count * depth],
         threads=0,
+        **band_keywords,
     )
     rounded = [np.from_dlpack(t.astype("f32")).astype(np.float64) for t in (q, k, v)]
     expected = reference_attention_gradients(
@@ -352,6 +353,75 @@ def test_attention_gradients_match_the_float64_reference(band, np_rng: np.random
     for result, reference in zip(gradients, expected):
         assert_allclose(np.from_dlpack(result), reference, atol=1e-4 * max(1.0, np.abs(reference).max()))
     assert np.isnan(np.from_dlpack(query_gradient_buffer)[:, head_count * depth :]).all()
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_gpu
+def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_rng: np.random.Generator):
+    """A GPU pack runs the forward and its gradients into caller outputs, as the serial pack returns them, and a CPU
+    mask refuses it."""
+    key_offsets = np.array([0, 24, 24, 37], dtype=np.uint32)
+    query_offsets = np.array([0, 9, 11, 15], dtype=np.uint32)
+    head_count, key_value_head_count, depth = 4, 2, 64
+    query_tokens, key_tokens = int(query_offsets[-1]), int(key_offsets[-1])
+    q, k, v = (
+        nk.Tensor((np_rng.standard_normal((rows, heads * depth)) * 0.3).astype(np.float32)).astype("bfloat16")
+        for rows, heads in ((query_tokens, head_count), (key_tokens, key_value_head_count), (key_tokens, key_value_head_count))
+    )
+    output_gradient = nk.Tensor((np_rng.standard_normal((query_tokens, head_count * depth)) * 0.3).astype(np.float32))
+    serial = nk.attention_pack(k, v, key_offsets=key_offsets, depth=depth, capabilities=nk.Capability.SERIAL)
+    log_sum_exp = np.empty((query_tokens, head_count), dtype=np.float32)
+    out = nk.attention_packed(
+        q, serial, query_offsets=query_offsets, log_sum_exp=log_sum_exp, capabilities=nk.Capability.SERIAL
+    )
+    expected = nk.attention_packed_gradients(
+        q,
+        serial,
+        query_offsets=query_offsets,
+        output=out,
+        output_gradient=output_gradient,
+        log_sum_exp=log_sum_exp,
+        capabilities=nk.Capability.SERIAL,
+    )
+
+    def zeros(*shape):
+        return nk.zeros(shape, dtype="float32").copy(capabilities=GPU)
+
+    pack_bytes = nk.AttentionPackedMatrix.pack_size(
+        key_value_head_count, depth, key_tokens, len(key_offsets) - 1, dtype="bfloat16", capabilities=GPU
+    )
+    offsets = nk.Tensor(key_offsets).copy(capabilities=GPU)
+    storage = nk.zeros((pack_bytes,), dtype="uint8").copy(capabilities=GPU)
+    kv = nk.attention_pack(
+        k.copy(capabilities=GPU), v.copy(capabilities=GPU), key_offsets=offsets, depth=depth, out=storage, capabilities=GPU
+    )
+    queries, query_offsets = q.copy(capabilities=GPU), nk.Tensor(query_offsets).copy(capabilities=GPU)
+    output, device_log_sum_exp = zeros(query_tokens, head_count * depth), zeros(query_tokens, head_count)
+    nk.attention_packed(
+        queries, kv, query_offsets=query_offsets, out=output, log_sum_exp=device_log_sum_exp, capabilities=GPU
+    )
+    gradients = zeros(query_tokens, head_count * depth), zeros(key_tokens, key_value_head_count * depth), zeros(
+        key_tokens, key_value_head_count * depth
+    )
+    returned = nk.attention_packed_gradients(
+        queries,
+        kv,
+        query_offsets=query_offsets,
+        output=output,
+        output_gradient=output_gradient.copy(capabilities=GPU),
+        log_sum_exp=device_log_sum_exp,
+        query_gradient=gradients[0],
+        key_gradient=gradients[1],
+        value_gradient=gradients[2],
+        capabilities=GPU,
+    )
+    nk.synchronize(GPU)
+    assert returned == gradients
+    with pytest.raises(ValueError, match="packed by another capability"):
+        nk.attention_packed(queries, kv, query_offsets=query_offsets, capabilities=nk.Capability.SERIAL)
+    for found, wanted in zip(gradients, expected):
+        wanted = np.asarray(wanted)
+        assert_allclose(np.asarray(found), wanted, atol=1e-3 * max(1.0, np.abs(wanted).max()), rtol=1e-3)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -430,6 +500,21 @@ def test_rope_rotates_halves_out_of_place_and_in_place(capabilities, geom, dtype
     nk.attention_rope(nk_inplace, cos, sin, head_count, depth, capabilities=capabilities)
     y_inplace = np.asarray(nk_inplace if dtype == "float32" else nk_inplace.astype("float32"))
     assert_allclose(y_inplace, expected, atol=atol, rtol=rtol)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_gpu
+def test_rope_on_a_gpu_rotates_in_place_as_the_cpu(np_rng: np.random.Generator):
+    """A GPU rotates `x` in place, which stands in for `out=`, as the CPU does."""
+    rows, head_count, depth = 5, 2, 16
+    angles = np_rng.standard_normal((rows, depth // 2)).astype(np.float32)
+    cos, sin = (nk.Tensor(np.ascontiguousarray(f(angles), dtype=np.float32)) for f in (np.cos, np.sin))
+    x = nk.Tensor(np_rng.standard_normal((rows, head_count * depth)).astype(np.float32))
+    device = x.copy(capabilities=GPU)
+    nk.attention_rope(device, cos.copy(capabilities=GPU), sin.copy(capabilities=GPU), head_count, depth, capabilities=GPU)
+    nk.synchronize(GPU)
+    nk.attention_rope(x, cos, sin, head_count, depth)
+    assert_allclose(np.asarray(device), np.asarray(x), atol=1e-6, rtol=1e-6)
 
 
 if __name__ == "__main__":

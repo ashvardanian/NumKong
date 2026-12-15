@@ -20,12 +20,14 @@ from base import (
     ALGEBRAIC_NDIMS,
     NUMKONG_ATOL,
     NUMKONG_RTOL,
+    GPU,
     SETTINGS,
     assert_allclose,
     make_nk,
     make_random,
     numpy_available,
     precise_decimal,
+    requires_cuda_or_rocm,
     tolerances_for_dtype,
 )
 
@@ -162,6 +164,23 @@ def test_minmax_matches_numpy(capabilities, ndim: int, dtype: str, np_rng: np.ra
     assert int(nk_argmin) == ref_argmin
     assert_allclose(nk_max, ref_max, rtol=rtol, atol=atol)
     assert int(nk_argmax) == ref_argmax
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_cuda_or_rocm
+def test_moments_and_minmax_on_a_gpu_fill_out_as_the_cpu_returns(np_rng: np.random.Generator):
+    """A GPU reduces a whole Tensor into 0-D `out=` Tensors, matching the CPU's scalars, and refuses an axis."""
+    source = nk.Tensor(np_rng.standard_normal((7, 33)).astype(np.float32))
+    device = source.copy(capabilities=GPU)
+    sums = tuple(nk.zeros((), dtype="float64").copy(capabilities=GPU) for _ in range(2))
+    extremes = tuple(nk.zeros((), dtype=dtype).copy(capabilities=GPU) for dtype in ("float32", "uint64") * 2)
+    assert nk.moments(device, out=sums, capabilities=GPU) == sums
+    assert device.minmax(out=extremes, capabilities=GPU) == extremes
+    nk.synchronize(GPU)
+    assert_allclose([np.asarray(total).item() for total in sums], source.moments(), rtol=1e-6, atol=1e-6)
+    assert [np.asarray(extreme).item() for extreme in extremes] == list(source.minmax())
+    with pytest.raises(ValueError, match="reduces every element"):
+        device.moments(axis=0, out=sums, capabilities=GPU)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

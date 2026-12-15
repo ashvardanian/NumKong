@@ -223,6 +223,11 @@ requires_free_threading = pytest.mark.skipif(
     reason="needs a free-threaded Python 3.13t or newer with the GIL disabled",
 )
 requires_metal = pytest.mark.skipif(not nk.count_devices_metal(), reason="no Metal device")
+GPU_VENDOR = next((vendor for vendor in ("cuda", "rocm", "metal") if getattr(nk, f"count_devices_{vendor}")()), None)
+"""The first vendor with a device, whose device 0 the GPU tests run on, or None."""
+GPU = getattr(nk, f"capabilities_enabled_{GPU_VENDOR}")(0) if GPU_VENDOR else 0
+requires_gpu = pytest.mark.skipif(not GPU_VENDOR, reason="no CUDA, ROCm or Metal device")
+requires_cuda_or_rocm = pytest.mark.skipif(GPU_VENDOR not in ("cuda", "rocm"), reason="no CUDA or ROCm device")
 requires_numpy_dtype_registration = pytest.mark.skipif(
     not hasattr(nk.bfloat16, "dtype"), reason="needs NumPy dtype registration"
 )

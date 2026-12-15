@@ -20,6 +20,7 @@ import pytest
 from base import (
     ALGEBRAIC_DTYPES,
     ALGEBRAIC_NDIMS,
+    GPU,
     NUMKONG_ATOL,
     NUMKONG_RTOL,
     SETTINGS,
@@ -30,6 +31,8 @@ from base import (
     make_random,
     numpy_available,
     precise_decimal,
+    requires_cuda_or_rocm,
+    requires_gpu,
     timed_call,
     tolerances_for_dtype,
 )
@@ -993,6 +996,36 @@ def test_rmscast_int8_rounds_and_saturates():
     gamma = np.array([0.25, 1.75, 2.25, -2.25, 126.25, 127.75, 300.0, -300.0], dtype=np.float32)
     y = np.asarray(nk.rmscast(x, gamma, dtype="int8"))
     np.testing.assert_array_equal(y, np.array([[0, -2, 2, 2, 126, -128, 127, 127]], dtype=np.int8))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_gpu
+@pytest.mark.parametrize(
+    "verb",
+    ["add", "rmscast", "swiglu"]
+    + [pytest.param(verb, marks=requires_cuda_or_rocm) for verb in ("scale", "blend", "fma", "rmsnorm")],
+)
+def test_elementwise_verbs_on_a_gpu_match_the_cpu(verb: str, np_rng: np.random.Generator):
+    """Each verb with GPU kernels runs there into `out=`, reading α and β from 0-D Tensors the device reaches.
+
+    Metal has no float32 kernels for scale, blend, fma and rmsnorm.
+    """
+    a, b, c = (np_rng.standard_normal((7, 96)).astype(np.float32) for _ in range(3))
+    calls = {
+        "add": lambda put, **kw: nk.add(put(a), put(b), **kw),
+        "scale": lambda put, **kw: nk.scale(put(a), alpha=put(0.5), beta=put(-2.0), **kw),
+        "blend": lambda put, **kw: nk.blend(put(a), put(b), alpha=put(0.5), beta=put(-2.0), **kw),
+        "fma": lambda put, **kw: nk.fma(put(a), put(b), put(c), alpha=put(0.5), beta=put(-2.0), **kw),
+        "rmsnorm": lambda put, **kw: nk.rmsnorm(put(a), **kw),
+        "rmscast": lambda put, **kw: nk.rmscast(put(a), dtype="bfloat16", **kw),
+        "swiglu": lambda put, **kw: nk.swiglu(put(a), put(b), **kw),
+    }
+    expected = calls[verb](lambda value: value)
+    out = nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU)
+    calls[verb](lambda value: nk.Tensor(np.asarray(value, dtype=np.float32)).copy(capabilities=GPU), out=out, capabilities=GPU)
+    nk.synchronize(GPU)
+    tolerance = 1e-2 if verb == "rmscast" else 1e-5
+    assert_allclose(np.asarray(out.astype("float32")), np.asarray(expected.astype("float32")), tolerance, tolerance)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

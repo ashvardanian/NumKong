@@ -839,10 +839,13 @@ int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing
     return 0;
 }
 
-int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    int const flags = PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT;
+int nk_get_device_buffer(PyObject *object, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing, int on_gpu) {
     if (!on_gpu || py_object_device(object).device_type == kDLCPU) return nk_get_buffer(object, buffer, flags, backing);
     return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
+}
+
+int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
+    return nk_get_device_buffer(object, buffer, PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT, backing, on_gpu);
 }
 
 int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backing_t *backing) {
@@ -957,12 +960,8 @@ int parse_capabilities_keyword(PyObject *value, nk_capability_t *capabilities) {
 }
 
 int parse_dispatch_keyword(PyObject *key, PyObject *value, nk_capability_t *capabilities, nk_stream_t *stream) {
-    if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
-        if (!parse_capabilities_keyword(value, capabilities)) return 0;
-        // The library drops what this CPU lacks, and a GPU capability would get host pointers
-        *capabilities &= nk_cap_cpus_k;
-        return 1;
-    }
+    if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0)
+        return parse_capabilities_keyword(value, capabilities);
     if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) {
         *stream = value == Py_None ? NULL : PyLong_AsVoidPtr(value);
         return !PyErr_Occurred();
@@ -1037,6 +1036,22 @@ int device_capabilities(DLDevice device, nk_capability_t *capabilities) {
                  device.device_type == kDLROCM ? "ROCm" : "CUDA", (int)device.device_id,
                  status == nk_success_k ? "this build lacks its capabilities" : nk_status_name(status));
     return 0;
+}
+
+int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
+                    nk_capability_t *capabilities) {
+    DLDevice const device = py_object_device(operands[0]);
+    for (size_t index = 1; index <= count; ++index) {
+        PyObject *const operand = index < count ? operands[index] : out;
+        if (operand && operand != Py_None && !same_device(py_object_device(operand), device))
+            return PyErr_Format(PyExc_ValueError, "%s needs every operand and out on one device", name), -1;
+    }
+    if (device.device_type != kDLCPU && !device_capabilities(device, capabilities)) return -1;
+    if (!(*capabilities & nk_cap_gpus_k)) return *capabilities &= nk_cap_cpus_k, 0;
+    *capabilities &= nk_cap_gpus_k;
+    if (!out || out == Py_None)
+        return PyErr_Format(PyExc_ValueError, "%s on a GPU needs out=, a Tensor its device reaches", name), -1;
+    return 1;
 }
 
 /** Counts what @p count_devices sees, zero rather than an error without its runtime or kernels. */
@@ -1417,6 +1432,8 @@ static PyMethodDef nk_methods[] = {
     {"alignment", (PyCFunction)api_alignment, METH_FASTCALL | METH_KEYWORDS, doc_alignment},
     {"warping", (PyCFunction)api_warping, METH_FASTCALL | METH_KEYWORDS, doc_warping},
     {"superposition", (PyCFunction)api_superposition, METH_FASTCALL | METH_KEYWORDS, doc_superposition},
+    {"alignment_workspace", (PyCFunction)api_alignment_workspace, METH_FASTCALL | METH_KEYWORDS,
+     doc_alignment_workspace},
     {"wassersteinprocrustes_packed", (PyCFunction)api_wassersteinprocrustes_packed, METH_FASTCALL | METH_KEYWORDS,
      doc_wassersteinprocrustes_packed},
     {"gromovwassersteins_packed", (PyCFunction)api_gromovwassersteins_packed, METH_FASTCALL | METH_KEYWORDS,
@@ -1519,7 +1536,7 @@ static char const doc_module[] =                                                
     "\n"                                                                                             //
     "Dispatch:\n"                                                                                    //
     " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"          //
-    "   `capabilities_enabled_cpu()`, or for packed operands to the mask that packed them.\n"        //
+    "   `capabilities_enabled_cpu()`, which a packed operand must have been packed with.\n"          //
     " - They also take `stream=`, a GPU stream pointer as an integer, None on the CPU.\n"            //
     " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"       //
     "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n" //

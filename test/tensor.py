@@ -23,6 +23,7 @@ from collections.abc import Callable
 
 import pytest
 from base import (
+    GPU,
     NUMKONG_ATOL,
     NUMKONG_RTOL,
     SETTINGS,
@@ -33,6 +34,7 @@ from base import (
     ml_dtypes_available,
     numpy_available,
     requires_free_threading,
+    requires_gpu,
     requires_numpy_dtype_registration,
     to_array,
     tolerances_for_dtype,
@@ -133,6 +135,20 @@ def test_astype_linearizes_strided_input():
 
     assert result.shape == source.shape
     assert_allclose(np.asarray(result), source.astype(np.float32))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_gpu
+def test_astype_on_a_gpu_rounds_as_the_cpu(np_rng: np.random.Generator):
+    """`Tensor.astype` and `nk.astype` with `out=` and `capabilities=` cast on the GPU to the CPU's bfloat16 bits."""
+    source = np_rng.standard_normal((5, 33)).astype(np.float32)
+    out, module_out = (nk.zeros((5, 33), dtype="bfloat16").copy(capabilities=GPU) for _ in range(2))
+    assert nk.Tensor(source).copy(capabilities=GPU).astype("bfloat16", out=out, capabilities=GPU) is out
+    assert nk.astype(nk.Tensor(source).copy(capabilities=GPU), "bfloat16", out=module_out, capabilities=GPU) is module_out
+    nk.synchronize(GPU)
+    expected = np.asarray(nk.Tensor(source).astype("bfloat16").astype("float32"))
+    np.testing.assert_array_equal(np.asarray(out.astype("float32")), expected)
+    np.testing.assert_array_equal(np.asarray(module_out.astype("float32")), expected)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -1439,11 +1455,11 @@ def test_dots_packed_row_ranges_tile_the_result(capabilities, np_rng: np.random.
     right_matrix = np.ascontiguousarray(make_random((columns, depth), "float32", np_rng)[0])
     right_packed = nk.dots_pack(right_matrix, dtype="float32", capabilities=capabilities)
 
-    reference = np.array(nk.dots_packed(left_matrix, right_packed))
+    reference = np.array(nk.dots_packed(left_matrix, right_packed, capabilities=capabilities))
 
     output = nk.zeros((rows, columns), dtype="float64")
-    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=0, rows_end=50)
-    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=50, rows_end=100)
+    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=0, rows_end=50, capabilities=capabilities)
+    nk.dots_packed(left_matrix, right_packed, out=output, rows_begin=50, rows_end=100, capabilities=capabilities)
 
     assert_allclose(np.array(output), reference, err_msg="Row-range split differs from full computation")
 
@@ -1485,11 +1501,11 @@ def test_dots_packed_threads_match_serial(capabilities, threads, count, np_rng: 
     right_packed = nk.dots_pack(right_matrix, dtype="float32", capabilities=capabilities)
     right_packed_parallel = nk.dots_pack(right_matrix, dtype="float32", threads=threads, capabilities=capabilities)
 
-    serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1))
-    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads))
+    serial = np.array(nk.dots_packed(left_matrix, right_packed, threads=1, capabilities=capabilities))
+    parallel = np.array(nk.dots_packed(left_matrix, right_packed_parallel, threads=threads, capabilities=capabilities))
     assert_allclose(parallel, serial, err_msg=f"threads={threads} diverges from threads=1 at count={count}")
     # the @ operator auto-threads and must land within tolerance of the serial result too
-    at_result = np.array(make_nk(left_matrix, "float32") @ right_packed)
+    at_result = np.array(make_nk(left_matrix, "float32") @ nk.dots_pack(right_matrix, dtype="float32"))
     assert_allclose(at_result, serial, err_msg=f"@ diverges from threads=1 at count={count}")
 
 
@@ -1734,6 +1750,24 @@ def test_scaled_tensor_components_export_without_a_copy(np_rng: np.random.Genera
     assert nk.zeros(tuple(scales.shape), dtype="ue4m3").dtype == "ue4m3"
     assert tuple(nk.from_dlpack(scales).shape) == tuple(scales.shape)
     assert tuple(nk.from_dlpack(quantized.elements).shape) == tuple(quantized.elements.shape)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_scaled_tensor_copy_keeps_codes_scales_and_tensor_scale(np_rng: np.random.Generator):
+    """`ScaledTensor.copy(capabilities=)` gives fresh codes and block scales that decode as the source, and no `out=`."""
+    source = nk.Tensor(np_rng.standard_normal((4, 64)).astype(np.float32)).astype("nvfp4")
+    copied = source.copy(capabilities=nk.capabilities_enabled_cpu())
+    assert copied.elements.data_ptr != source.elements.data_ptr
+    assert (copied.dtype, copied.block_size, copied.tensor_scale) == (
+        source.dtype,
+        source.block_size,
+        source.tensor_scale,
+    )
+    np.testing.assert_array_equal(np.asarray(copied.astype("float32")), np.asarray(source.astype("float32")))
+    with pytest.raises(TypeError):
+        source.copy(nk.capabilities_enabled_cpu())
+    with pytest.raises(TypeError, match="no `out`"):
+        source.copy(out=source.elements)
 
 
 # endregion Block-Scaled — ScaledTensor

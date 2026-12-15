@@ -25,14 +25,6 @@
 
 #include "numkong/shapes.h"
 
-/** Reads @p value as a mask keeping the GPU bits @c parse_dispatch_keyword drops. */
-static int shapes_parse_capabilities(PyObject *value, nk_capability_t *capabilities) {
-    unsigned long long const bits = PyLong_AsUnsignedLongLong(value);
-    if (bits == (unsigned long long)-1 && PyErr_Occurred()) return 0;
-    *capabilities = (nk_capability_t)bits;
-    return 1;
-}
-
 /** Reads the pose and bounds of pack @p index into every non-null output, f32 for f16 packs and f64
  *  for the others. */
 static nk_status_t shapes_packed_shape(ShapesPackedMatrix const *packed, nk_size_t index, nk_size_t *points,
@@ -90,7 +82,7 @@ static PyObject *shapes_packed_view(ShapesPackedMatrix *source, Py_ssize_t start
     if (!view) return NULL;
     view->dtype = source->dtype;
     view->clouds = (nk_size_t)count;
-    view->capabilities = source->capabilities;
+    view->placement = 0;
     view->unified = NULL;
     view->unified_bytes = 0;
     view->owner = (PyObject *)source;
@@ -119,7 +111,7 @@ static void ShapesPackedMatrix_dealloc(PyObject *self) {
     ShapesPackedMatrix *packed = (ShapesPackedMatrix *)self;
     // The stream it was made on may be freed by now, so it returns on the default one
     if (packed->unified)
-        nk_unused_(nk_memory_free_unified_best(packed->unified, packed->unified_bytes, packed->capabilities, NULL));
+        nk_unused_(nk_memory_free_unified_best(packed->unified, packed->unified_bytes, packed->placement, NULL));
     Py_XDECREF(packed->owner);
     Py_DECREF(Py_TYPE(self));
     PyObject_Free(self);
@@ -353,11 +345,11 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
         }
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    if (!capabilities_object) {
+    if (!capabilities_object || capabilities_object == Py_None) {
         PyErr_SetString(PyExc_TypeError, "copy() missing required argument 'capabilities'");
         return NULL;
     }
-    if (!shapes_parse_capabilities(capabilities_object, &capabilities)) return NULL;
+    if (!parse_capabilities_keyword(capabilities_object, &capabilities)) return NULL;
 
     nk_shapes_pack_size_punned_t size_fn = NULL;
     nk_capability_t cap = nk_cap_serial_k;
@@ -382,7 +374,7 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     copy->dtype = source->dtype;
     copy->clouds = source->clouds;
     copy->largest = source->largest;
-    copy->capabilities = capabilities;
+    copy->placement = capabilities;
     copy->unified = NULL;
     copy->unified_bytes = block_bytes;
     copy->owner = NULL;
@@ -510,6 +502,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
         }
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
+    capabilities &= nk_cap_cpus_k;
     if (dtype_argument == Py_None) dtype_argument = NULL;
 
     nk_dtype_t dtype = dtype_argument ? py_object_to_nk_dtype(dtype_argument) : nk_dtype_unknown_k;
@@ -574,7 +567,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     packed->dtype = dtype;
     packed->clouds = (nk_size_t)count;
     packed->largest = 0;
-    packed->capabilities = nk_cap_cpus_k;
+    packed->placement = 0;
     packed->unified = NULL;
     packed->unified_bytes = 0;
     packed->owner = NULL;
@@ -817,14 +810,9 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
                      nk_dtype_to_pybuffer_typestr(b->dtype));
         return NULL;
     }
-    nk_capability_t const gpu = a->capabilities & nk_cap_gpus_k;
-    if (gpu != (b->capabilities & nk_cap_gpus_k)) {
-        PyErr_Format(PyExc_ValueError, "%s needs a and b copied to one GPU", name);
-        return NULL;
-    }
+    nk_capability_t const gpu = capabilities & nk_cap_gpus_k;
     int const on_gpu = gpu != 0;
-    // `capabilities=` narrows the CPU dispatch only, while a GPU runs the mask of its packs
-    if (on_gpu) capabilities = gpu;
+    capabilities = on_gpu ? gpu : capabilities & nk_cap_cpus_k;
     nk_dtype_t const dtype = a->dtype;
     nk_dtype_t const out_dtype = nk_kernel_output_dtype(kind, dtype);
 
@@ -957,8 +945,7 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
     ShapesPackedMatrix *a = (ShapesPackedMatrix *)args[0];
     ShapesPackedMatrix *b = (ShapesPackedMatrix *)args[1];
     nk_size_t threads = 1;
-    nk_capability_t const gpu = a->capabilities & nk_cap_gpus_k;
-    nk_capability_t capabilities = gpu ? gpu : nk_cap_cpus_k;
+    nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_t stream = NULL;
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
@@ -967,10 +954,6 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
             Py_ssize_t t = PyLong_AsSsize_t(args[nargs + i]);
             if (t == -1 && PyErr_Occurred()) return NULL;
             threads = (nk_size_t)(t >= 0 ? t : 0);
-        }
-        // Sizes are computed on the host, so unlike `parse_dispatch_keyword` it keeps GPU bits
-        else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
-            if (args[nargs + i] != Py_None && !shapes_parse_capabilities(args[nargs + i], &capabilities)) return NULL;
         }
         else if (!parse_dispatch_keyword(key, args[nargs + i], &capabilities, &stream)) return NULL;
     }
@@ -993,8 +976,8 @@ char const doc_chamfers_packed_workspace[] =                                    
     "The workspace= that chamfers_packed(a, b, threads=threads) takes, sized for the\n"       //
     "largest clouds of a and b, as a Workspace of fastest_bytes, smallest_bytes and\n"        //
     "bytes_per_slot, any buffer alignment included, and Workspace(0, 0, 0) when it takes\n"   //
-    "none. capabilities= sizes it for that mask, defaulting to the mask a was copied with,\n" //
-    "and a GPU, which runs one launch, ignores threads=.\n\n"                                 //
+    "none. capabilities= sizes it for that mask, defaulting to the CPUs, and a GPU, which\n"   //
+    "runs one launch, ignores threads=.\n\n"                                                  //
     "Signature:\n"                                                                            //
     "  >>> def chamfers_packed_workspace(a, b, /, *, threads=1) -> Workspace: ...";
 
@@ -1053,12 +1036,12 @@ char const doc_rmsds_packed[] =                                                 
     "    output dtype, returned in place of a new Tensor.\n"                                  //
     "  threads (int, optional): Worker threads, defaulting to 1.\n"                           //
     "  stream (int, optional): The GPU stream handle to queue on, defaulting to 0.\n\n"       //
-    "Packs from a.copy(capabilities=gpu) run on that GPU in one launch, ignoring threads=\n"  //
-    "and capabilities=. There out= and any workspace= are required, as no verb allocates,\n"  //
-    "and the outputs are Tensor.copy(capabilities=gpu), DLPack GPU Tensors or buffers over\n" //
-    "managed or pinned memory; Metal takes only the first, and float16 packs only. The\n"     //
-    "runtime checks each per call, raising BufferError for memory the device cannot reach,\n" //
-    "which includes slices of those packs in steps until they are copied.\n\n"                //
+    "With capabilities=gpu, packs from a.copy(capabilities=gpu) run on that GPU in one\n"    //
+    "launch, ignoring threads=. There out= and any workspace= are required, as no verb\n"    //
+    "allocates, and the outputs are Tensor.copy(capabilities=gpu), DLPack GPU Tensors or\n"  //
+    "buffers over managed or pinned memory; Metal takes only the first, and float16 packs\n"  //
+    "only. The runtime checks each per call, raising BufferError for memory the device\n"    //
+    "cannot reach, which includes slices of those packs in steps until they are copied.\n\n" //
     "Returns:\n"                                                                              //
     "  Tensor: The [rows,columns] distances, float32 for float16 packs and float64\n"         //
     "    for the others.\n\n"                                                                 //

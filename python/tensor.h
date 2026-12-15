@@ -202,6 +202,15 @@ int tensor_export_buffer(Tensor *tensor, Py_buffer *view, int flags);
  */
 int device_capabilities(DLDevice device, nk_capability_t *capabilities);
 
+/**
+ *  @brief Resolve where a verb over @p count @p operands and @p out runs, all on one device: the
+ *      GPU of a device Tensor or of a GPU @p capabilities, keeping its GPU bits and needing @p out,
+ *      or else the CPU, keeping @c nk_cap_cpus_k. Operands and @p out may be NULL or None.
+ *  @return 1 on a GPU, 0 on the CPU, -1 with a Python error set.
+ */
+int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
+                    nk_capability_t *capabilities);
+
 /** Drain the recycled view-header free-list; call once at interpreter teardown. */
 void nk_tensor_view_freelist_clear(void);
 
@@ -349,7 +358,7 @@ int elementwise_prepare_out(                                                    
     PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing, //
     Py_buffer const **inputs, size_t input_count, nk_dtype_t dtype,             //
     char **result_data, Py_ssize_t *result_strides, int *contiguous_tail,       //
-    PyObject **return_obj);
+    PyObject **return_obj, int on_gpu);
 
 extern char const doc_from_pointer[];
 extern char const doc_empty[];

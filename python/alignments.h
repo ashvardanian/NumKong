@@ -16,10 +16,12 @@ extern "C" {
 PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_warping(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 extern char const doc_alignment[];
 extern char const doc_warping[];
 extern char const doc_superposition[];
+extern char const doc_alignment_workspace[];
 
 #ifdef __cplusplus
 }

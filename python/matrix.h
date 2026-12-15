@@ -58,8 +58,8 @@ typedef struct PackedMatrix {
     /** Number of columns in original matrix, the depth. */
     nk_size_t depth;
 
-    /** The mask that packed it; later calls default to it, as only that mask reads the layout. */
-    nk_capability_t capabilities;
+    /** Bytes of the packed layout at @ref data, which the mask that packed it sized. */
+    nk_size_t bytes;
 
     /** Where @ref data lives: a GPU when @c dots_pack packed a GPU matrix, else the CPU. */
     DLDevice device;

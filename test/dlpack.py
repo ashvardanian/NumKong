@@ -374,6 +374,15 @@ def test_host_packs_refuse_gpu_tensors(keyword: str):
         nk.chamfers_packed(packed, packed, **{keyword: tensor})
 
 
+def test_scalars_on_another_device_are_refused():
+    """α and β are operands too, so one on a GPU beside host operands raises before any kernel reads it."""
+    numpy = pytest.importorskip("numpy", reason="NumPy is not installed")
+    a, alpha = numpy.ones(4), nk.from_dlpack(_DeviceTensor())
+    for verb, operands in ((nk.scale, (a,)), (nk.blend, (a, a)), (nk.fma, (a, a, a))):
+        with pytest.raises(ValueError, match="one device"):
+            verb(*operands, alpha=alpha)
+
+
 def test_cupy_device_memory_keeps_its_device(cupy):
     """Plain ``cudaMalloc`` GPU memory (kDLCUDA) imports as a GPU tensor on that device."""
     src = cupy.arange(16, dtype=cupy.float32)

@@ -549,9 +549,9 @@ char const doc_from_dlpack[] =                                                  
     "  - kDLOneAPI     — Intel oneAPI USM (host / shared variants only).\n"                               //
     "  - kDLMetal      — Apple Silicon unified memory, as used by MLX.\n\n"                               //
     "Accepts kDLCUDA and kDLROCM device memory as a GPU tensor, which keeps its device. Only the\n"       //
-    "GPU paths of the dots, attention and shape functions take it; element access, NumPy\n"               //
-    "conversion and every CPU kernel raise BufferError. No stream is synchronized: order the\n"           //
-    "producer's work before the stream= passed to those functions.\n"                                     //
+    "GPU paths of the dots, attention, elementwise, astype and shape functions take it; element\n"        //
+    "access, NumPy conversion and every CPU kernel raise BufferError. No stream is synchronized:\n"       //
+    "order the producer's work before the stream= passed to those functions.\n"                           //
     "Other device memory, such as kDLOpenCL, kDLVulkan, kDLWebGPU, kDLHexagon, kDLMAIA and kDLTrn,\n"     //
     "is rejected with a clear ValueError naming the device code.\n\n"                                     //
     "Verified producers (zero-copy round-trip in tests):\n"                                               //

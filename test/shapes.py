@@ -598,7 +598,7 @@ def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: i
     }
     if kind not in sizes:
         return {}
-    bytes_needed = sizes[kind](packs, packs).fastest_bytes
+    bytes_needed = sizes[kind](packs, packs, capabilities=gpu).fastest_bytes
     return {"workspace": nk.zeros(bytes_needed, dtype="uint8").copy(capabilities=gpu, stream=stream)}
 
 
@@ -612,7 +612,7 @@ def test_metal_matches_serial(kind: str, np_rng: np.random.Generator):
     """Every kind on Metal lands within tolerance of the serial kernels."""
     gpu, heap, packs, out = metal_operands(np_rng, kind)
     expected = np.asarray(METAL_KINDS[kind](heap, heap, capabilities=nk.Capability.SERIAL))
-    result = METAL_KINDS[kind](packs, packs, out=out, **metal_call_arguments(kind, packs, gpu))
+    result = METAL_KINDS[kind](packs, packs, out=out, capabilities=gpu, **metal_call_arguments(kind, packs, gpu))
     assert result is out
     nk.synchronize(gpu)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES[kind])
@@ -626,7 +626,7 @@ def test_metal_keeps_distances_within_the_limit(kind: str, np_rng: np.random.Gen
     gpu, heap, packs, out = metal_operands(np_rng, kind)
     exact = np.asarray(KINDS[kind](heap, heap, capabilities=nk.Capability.SERIAL))
     limit = float(np.median(exact))
-    KINDS[kind](packs, packs, out=out, limit=limit)
+    KINDS[kind](packs, packs, out=out, limit=limit, capabilities=gpu)
     nk.synchronize(gpu)
     found = np.asarray(out)
     within = exact <= limit
@@ -647,7 +647,7 @@ def test_metal_rotations_superpose(kind: str, np_rng: np.random.Generator):
     a, b = nk.shapes_pack(cloud, dtype="float16").copy(gpu), nk.shapes_pack(moved, dtype="float16").copy(gpu)
     out = nk.zeros((1, 1), dtype="float32").copy(capabilities=gpu)
     rotations = nk.zeros((1, 1, 3, 3), dtype="float32").copy(capabilities=gpu)
-    KINDS[kind](a, b, out=out, rotations=rotations, **metal_call_arguments(kind, a, gpu))
+    KINDS[kind](a, b, out=out, rotations=rotations, capabilities=gpu, **metal_call_arguments(kind, a, gpu))
     nk.synchronize(gpu)
     rotation_found = np.asarray(rotations)[0, 0].astype(np.float64)
     centered_cloud, centered_moved = (
@@ -665,13 +665,13 @@ def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
     _, heap, packs, out = metal_operands(np_rng, "chamfers", stream=stream)
     expected = np.asarray(nk.chamfers_packed(heap, heap, capabilities=nk.Capability.SERIAL))
     np.asarray(out)[:] = -1.0
-    nk.chamfers_packed(packs, packs, out=out, stream=stream)
+    nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
     nk.synchronize(gpu, stream=stream)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES["chamfers"])
 
     # Metal retains what a command uses, so nothing here dangles before the join
     np.asarray(out)[:] = -1.0
-    nk.chamfers_packed(packs, packs, out=out, stream=stream)
+    nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
     del packs
     gc.collect()
     nk.synchronize(gpu, stream=stream)
@@ -685,17 +685,19 @@ def test_metal_refuses_what_it_cannot_reach(np_rng: np.random.Generator):
     """Plain NumPy outputs and heap packs raise before a kernel runs, and every GPU call needs its outputs."""
     gpu, heap, packs, out = metal_operands(np_rng, "chamfers")
     with pytest.raises(BufferError):
-        nk.chamfers_packed(packs, packs, out=np.zeros((3, 3), dtype=np.float32))
+        nk.chamfers_packed(packs, packs, out=np.zeros((3, 3), dtype=np.float32), capabilities=gpu)
     with pytest.raises(BufferError):
-        KINDS["hausdorffs"](packs, packs, out=out, rotations=np.zeros((3, 3, 3, 3), dtype=np.float32))
+        KINDS["hausdorffs"](packs, packs, out=out, rotations=np.zeros((3, 3, 3, 3), dtype=np.float32), capabilities=gpu)
     with pytest.raises(ValueError, match="on a GPU needs out="):
-        nk.chamfers_packed(packs, packs)
-    with pytest.raises(ValueError, match="copied to one GPU"):
-        nk.chamfers_packed(packs, heap, out=out)
-    with pytest.raises(ValueError, match="on a GPU needs out="):
-        nk.wassersteinprocrustes_packed(packs, packs, out=out)
+        nk.chamfers_packed(packs, packs, capabilities=gpu)
     with pytest.raises(BufferError):
-        nk.chamfers_packed(packs[::2], packs[::2], out=nk.zeros((2, 2), dtype="float32").copy(capabilities=gpu))
+        nk.chamfers_packed(packs, heap, out=out, capabilities=gpu)
+    with pytest.raises(ValueError, match="on a GPU needs out="):
+        nk.wassersteinprocrustes_packed(packs, packs, out=out, capabilities=gpu)
+    with pytest.raises(BufferError):
+        nk.chamfers_packed(
+            packs[::2], packs[::2], out=nk.zeros((2, 2), dtype="float32").copy(capabilities=gpu), capabilities=gpu
+        )
     nk.synchronize(gpu)
 
 

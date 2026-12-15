@@ -22,8 +22,8 @@ typedef struct MaxSimPackedMatrix {
     nk_size_t vectors;
     nk_size_t depth;
 
-    /** The mask that packed it; later calls default to it, as only that mask reads the layout. */
-    nk_capability_t capabilities;
+    /** Bytes of the packed layout at @ref start, which the mask that packed it sized. */
+    nk_size_t bytes;
     char start[];
 } MaxSimPackedMatrix;
 
