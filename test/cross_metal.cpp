@@ -35,6 +35,31 @@ static error_stats_t test_metal_bound_lifetime() {
     return stats;
 }
 
+/** Queues verbs right behind each repack of one buffer, while its kernel may be writing the header
+ *  whose capability the host checks, and expects none refused as another tier's pack. */
+static error_stats_t test_metal_repacks_pass_host_checks() {
+    constexpr std::size_t segments = 256, depth = 64, stride = depth * sizeof(nk_bf16_t);
+    error_stats_t stats(comparison_family_t::exact_k);
+    auto backend = make_backend<metal_backend_t>();
+    auto rows = make_vector<bf16_t>(backend, segments * depth);
+    auto output = make_vector<f32_t>(backend, depth);
+    auto offsets = make_vector<u32_t>(backend, segments + 1);
+    auto packed = make_vector<std::byte>(
+        backend, pack_size_bytes(stats, nk_attention_pack_size_bf16_metal, 1, depth, segments, segments));
+    for (std::size_t segment = 0; segment <= segments; ++segment) offsets[segment] = u32_t(nk_u32_t(segment));
+    for (std::size_t repack = 0; repack != 1024; ++repack) {
+        backend.call(nk_attention_pack_bf16_metal, 1, depth, offsets.raw_values_data(), nullptr, segments,
+                     rows.raw_values_data(), stride, rows.raw_values_data(), stride, packed.raw_values_data(), 0,
+                     segments);
+        for (std::size_t verb = 0; verb != 8; ++verb)
+            backend.call(nk_attention_packed_bf16_metal, 1, 1, depth, offsets.raw_values_data(), 1, 1.0f,
+                         NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX, rows.raw_values_data(), stride, packed.raw_values_data(),
+                         output.raw_values_data(), depth * sizeof(nk_f32_t), nullptr, 0, 1, nullptr, 0);
+        if (repack % 16 == 15 && !stats.expect_status(backend.synchronize())) return stats;
+    }
+    return stats;
+}
+
 /** Every Metal baseline entry point, on any Apple GPU of family 7 or newer. */
 static void run_cross_metal_baseline_cases() {
     auto const metal = nk_cap_metal_k;
@@ -150,6 +175,7 @@ static void run_cross_metal_baseline_cases() {
         "nk_euclideans_symmetric_mxfp8e5m2_metal", test_euclideans_symmetric<mxfp8e5m2_t, metal_backend_t>, metal,
         with_workspace(nk_euclideans_symmetric_mxfp8e5m2_metal, nk_euclideans_symmetric_workspace_mxfp8e5m2_metal));
     run_kernel_case("test_metal_bound_lifetime", test_metal_bound_lifetime, metal);
+    run_kernel_case("test_metal_repacks_pass_host_checks", test_metal_repacks_pass_host_checks, metal);
     run_kernel_case("nk_dots_packed_i8_metal", test_dots_packed<i8_t, metal_backend_t>, metal, backend,
                     nk_dots_pack_size_i8_metal, nk_dots_packed_shape_i8_metal, nk_dots_pack_i8_metal,
                     with_workspace(nk_dots_packed_i8_metal, nk_dots_packed_workspace_i8_metal));

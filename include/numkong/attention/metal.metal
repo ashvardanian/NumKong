@@ -159,12 +159,16 @@ inline ulong nk_attention_directory_metal_(device uint const *key_offsets, devic
                                            uint lane) {
     ulong const payload_offset = nk_attention_payload_offset_metal_(a.segments);
     if (payload_offset > a.packed_bytes) return 0;
-    for (ulong byte = lane; byte < payload_offset; byte += 32) packed[byte] = 0;
+    for (ulong byte = 64 + lane; byte < payload_offset; byte += 32) packed[byte] = 0;
     simdgroup_barrier(mem_flags::mem_device);
     device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
+    // The host may be checking the capability it stored, so nothing zeroes it on the way
     if (!lane) {
         header->key_value_head_count = uint(a.key_value_head_count), header->depth = uint(a.depth);
         header->segments = uint(a.segments), header->capability = a.capability;
+        header->key_tensor_scale = 0, header->value_tensor_scale = 0;
+        header->overflowed = 0, header->append_ticket = 0, header->mismatched = 0, header->append_refused = 0;
+        for (uint reserved = 0; reserved != 5; ++reserved) header->reserved[reserved] = 0;
     }
     device ulong *payload_offsets = (device ulong *)(packed + 64);
     device uint *offsets_copy = (device uint *)(payload_offsets + a.segments);
