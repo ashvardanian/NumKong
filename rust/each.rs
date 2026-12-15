@@ -7,6 +7,8 @@
 //!   - [`EachSum`]: Elementwise addition of two vectors
 //!   - [`EachBlend`]: Weighted blend of two vectors
 //!   - [`EachFma`]: Fused multiply-add (a * alpha + b * beta)
+//!   - [`EachSwiGlu`], [`EachRmsNorm`] and [`EachRmsCast`]: Fused activations and normalizations
+//!   - Every verb's `_on` twin, queued on the stream of a [`crate::Scope`]
 //! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::TensorRef`]:
 //!   - [`ScaleOps`], [`SumOps`], [`BlendOps`], [`FmaOps`]: Tensor wrappers around the slice traits
 //!   - [`AllCloseOps`]: Tolerance-based equality for any [`crate::tensor::TensorRef`]
@@ -49,10 +51,14 @@
 //! Author: Ash Vardanian
 //! Date: March 8, 2026
 
-use core::{ffi::c_void, ptr::null_mut};
+use core::{
+    ffi::c_void,
+    ops::{Add, Mul},
+    ptr::null_mut,
+};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, Status, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, check_len},
     types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
@@ -79,20 +85,20 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_f16_best(
-        a: *const u16,
+        a: *const f16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut f16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_bf16_best(
-        a: *const u16,
+        a: *const bf16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut bf16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -169,38 +175,38 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_e4m3_best(
-        a: *const u8,
+        a: *const e4m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e4m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_e5m2_best(
-        a: *const u8,
+        a: *const e5m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e5m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_e2m3_best(
-        a: *const u8,
+        a: *const e2m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e2m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_e3m2_best(
-        a: *const u8,
+        a: *const e3m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e3m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -222,18 +228,18 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_f16_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const f16,
+        b: *const f16,
         n: nk_size_t,
-        result: *mut u16,
+        result: *mut f16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_bf16_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const bf16,
+        b: *const bf16,
         n: nk_size_t,
-        result: *mut u16,
+        result: *mut bf16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -302,34 +308,34 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_e4m3_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e4m3,
+        b: *const e4m3,
         n: nk_size_t,
-        result: *mut u8,
+        result: *mut e4m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_e5m2_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e5m2,
+        b: *const e5m2,
         n: nk_size_t,
-        result: *mut u8,
+        result: *mut e5m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_e2m3_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e2m3,
+        b: *const e2m3,
         n: nk_size_t,
-        result: *mut u8,
+        result: *mut e2m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_e3m2_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e3m2,
+        b: *const e3m2,
         n: nk_size_t,
-        result: *mut u8,
+        result: *mut e3m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -355,22 +361,22 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_f16_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const f16,
+        b: *const f16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut f16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_bf16_best(
-        a: *const u16,
-        b: *const u16,
+        a: *const bf16,
+        b: *const bf16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut bf16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -455,42 +461,42 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_e4m3_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e4m3,
+        b: *const e4m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e4m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_e5m2_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e5m2,
+        b: *const e5m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e5m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_e2m3_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e2m3,
+        b: *const e2m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e2m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_e3m2_best(
-        a: *const u8,
-        b: *const u8,
+        a: *const e3m2,
+        b: *const e3m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e3m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -518,24 +524,24 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_f16_best(
-        a: *const u16,
-        b: *const u16,
-        c: *const u16,
+        a: *const f16,
+        b: *const f16,
+        c: *const f16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut f16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_bf16_best(
-        a: *const u16,
-        b: *const u16,
-        c: *const u16,
+        a: *const bf16,
+        b: *const bf16,
+        c: *const bf16,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u16,
+        result: *mut bf16,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -562,46 +568,46 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_e4m3_best(
-        a: *const u8,
-        b: *const u8,
-        c: *const u8,
+        a: *const e4m3,
+        b: *const e4m3,
+        c: *const e4m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e4m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_e5m2_best(
-        a: *const u8,
-        b: *const u8,
-        c: *const u8,
+        a: *const e5m2,
+        b: *const e5m2,
+        c: *const e5m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e5m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_e2m3_best(
-        a: *const u8,
-        b: *const u8,
-        c: *const u8,
+        a: *const e2m3,
+        b: *const e2m3,
+        c: *const e2m3,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e2m3,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_e3m2_best(
-        a: *const u8,
-        b: *const u8,
-        c: *const u8,
+        a: *const e3m2,
+        b: *const e3m2,
+        c: *const e3m2,
         n: nk_size_t,
         alpha: *const f32,
         beta: *const f32,
-        result: *mut u8,
+        result: *mut e3m2,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -674,78 +680,78 @@ unsafe extern "C" {
 
     // Complex elementwise operations — interleaved real/imag layout, n = number of complex pairs
     fn nk_each_sum_f32c_best(
-        a: *const f32,
-        b: *const f32,
+        a: *const f32c,
+        b: *const f32c,
         n: nk_size_t,
-        result: *mut f32,
+        result: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_sum_f64c_best(
-        a: *const f64,
-        b: *const f64,
+        a: *const f64c,
+        b: *const f64c,
         n: nk_size_t,
-        result: *mut f64,
+        result: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_f32c_best(
-        a: *const f32,
+        a: *const f32c,
         n: nk_size_t,
-        alpha: *const f32,
-        beta: *const f32,
-        result: *mut f32,
+        alpha: *const f32c,
+        beta: *const f32c,
+        result: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_scale_f64c_best(
-        a: *const f64,
+        a: *const f64c,
         n: nk_size_t,
-        alpha: *const f64,
-        beta: *const f64,
-        result: *mut f64,
+        alpha: *const f64c,
+        beta: *const f64c,
+        result: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_f32c_best(
-        a: *const f32,
-        b: *const f32,
+        a: *const f32c,
+        b: *const f32c,
         n: nk_size_t,
-        alpha: *const f32,
-        beta: *const f32,
-        result: *mut f32,
+        alpha: *const f32c,
+        beta: *const f32c,
+        result: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_blend_f64c_best(
-        a: *const f64,
-        b: *const f64,
+        a: *const f64c,
+        b: *const f64c,
         n: nk_size_t,
-        alpha: *const f64,
-        beta: *const f64,
-        result: *mut f64,
+        alpha: *const f64c,
+        beta: *const f64c,
+        result: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_f32c_best(
-        a: *const f32,
-        b: *const f32,
-        c: *const f32,
+        a: *const f32c,
+        b: *const f32c,
+        c: *const f32c,
         n: nk_size_t,
-        alpha: *const f32,
-        beta: *const f32,
-        result: *mut f32,
+        alpha: *const f32c,
+        beta: *const f32c,
+        result: *mut f32c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_fma_f64c_best(
-        a: *const f64,
-        b: *const f64,
-        c: *const f64,
+        a: *const f64c,
+        b: *const f64c,
+        c: *const f64c,
         n: nk_size_t,
-        alpha: *const f64,
-        beta: *const f64,
-        result: *mut f64,
+        alpha: *const f64c,
+        beta: *const f64c,
+        result: *mut f64c,
         capabilities: nk_capability_t,
         stream: *mut c_void,
     ) -> nk_status_t;
@@ -764,9 +770,9 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_swiglu_bf16_best(
-        gate: *const u16,
-        up: *const u16,
-        y: *mut u16,
+        gate: *const bf16,
+        up: *const bf16,
+        y: *mut bf16,
         rows: nk_size_t,
         columns: nk_size_t,
         gate_stride: nk_size_t,
@@ -778,9 +784,9 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_swiglu_e4m3_best(
-        gate: *const u8,
-        up: *const u8,
-        y: *mut u8,
+        gate: *const e4m3,
+        up: *const e4m3,
+        y: *mut e4m3,
         rows: nk_size_t,
         columns: nk_size_t,
         gate_stride: nk_size_t,
@@ -805,9 +811,9 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_rmsnorm_bf16_best(
-        x: *const u16,
+        x: *const bf16,
         gamma: *const f32,
-        y: *mut u16,
+        y: *mut bf16,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -818,9 +824,9 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> nk_status_t;
     fn nk_each_rmsnorm_e4m3_best(
-        x: *const u8,
+        x: *const e4m3,
         gamma: *const f32,
-        y: *mut u8,
+        y: *mut e4m3,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -833,7 +839,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_bf16_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u16,
+        y: *mut bf16,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -846,7 +852,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_f16_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u16,
+        y: *mut f16,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -859,7 +865,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_e4m3_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u8,
+        y: *mut e4m3,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -872,7 +878,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_e5m2_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u8,
+        y: *mut e5m2,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -885,7 +891,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_e2m3_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u8,
+        y: *mut e2m3,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -898,7 +904,7 @@ unsafe extern "C" {
     fn nk_each_rmscast_e3m2_best(
         x: *const f32,
         gamma: *const f32,
-        y: *mut u8,
+        y: *mut e3m2,
         rows: nk_size_t,
         groups: nk_size_t,
         columns: nk_size_t,
@@ -949,131 +955,196 @@ unsafe extern "C" {
     ) -> nk_status_t;
 }
 
-// Complex fallback helpers
+/// The C signature of every `nk_each_scale_*_best`, over the values and their coefficients.
+type ScaleKernel<Scalar, Coefficient> = unsafe extern "C" fn(
+    *const Scalar,
+    nk_size_t,
+    *const Coefficient,
+    *const Coefficient,
+    *mut Scalar,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
 
-fn complex_each_sum_fallback<Scalar>(a: &[Scalar], b: &[Scalar], result: &mut [Scalar]) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar>,
-{
-    check_len(a.len(), b.len())?;
-    check_len(a.len(), result.len())?;
-    for ((left, right), out) in a.iter().zip(b.iter()).zip(result.iter_mut()) {
-        *out = *left + *right;
+/// The C signature of every `nk_each_sum_*_best`.
+type SumKernel<Scalar> = unsafe extern "C" fn(
+    *const Scalar,
+    *const Scalar,
+    nk_size_t,
+    *mut Scalar,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+/// The C signature of every `nk_each_blend_*_best`, over the values and their coefficients.
+type BlendKernel<Scalar, Coefficient> = unsafe extern "C" fn(
+    *const Scalar,
+    *const Scalar,
+    nk_size_t,
+    *const Coefficient,
+    *const Coefficient,
+    *mut Scalar,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+/// The C signature of every `nk_each_fma_*_best`, over the values and their coefficients.
+type FmaKernel<Scalar, Coefficient> = unsafe extern "C" fn(
+    *const Scalar,
+    *const Scalar,
+    *const Scalar,
+    nk_size_t,
+    *const Coefficient,
+    *const Coefficient,
+    *mut Scalar,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+/// The C signature of every `nk_each_swiglu_*_best`.
+type SwiGluKernel<Scalar> = unsafe extern "C" fn(
+    *const Scalar,
+    *const Scalar,
+    *mut Scalar,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    f32,
+    f32,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+/// The C signature of every `nk_each_rmsnorm_*_best` and `nk_each_rmscast_*_best`.
+type RmsNormKernel<Input, Output> = unsafe extern "C" fn(
+    *const Input,
+    *const f32,
+    *mut Output,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    nk_size_t,
+    f32,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+mod private {
+    use super::{BlendKernel, FmaKernel, RmsNormKernel, ScaleKernel, SumKernel, SwiGluKernel};
+
+    /// The scale kernel of one input type, over coefficients of `Coefficient`.
+    pub trait Scale<Coefficient>: Sized {
+        const SCALE: ScaleKernel<Self, Coefficient>;
     }
-    Ok(())
+
+    /// The sum kernel of one input type.
+    pub trait Sum: Sized {
+        const SUM: SumKernel<Self>;
+    }
+
+    /// The blend kernel of one input type, over coefficients of `Coefficient`.
+    pub trait Blend<Coefficient>: Sized {
+        const BLEND: BlendKernel<Self, Coefficient>;
+    }
+
+    /// The fused multiply-add kernel of one input type, over coefficients of `Coefficient`.
+    pub trait Fma<Coefficient>: Sized {
+        const FMA: FmaKernel<Self, Coefficient>;
+    }
+
+    /// The SwiGLU kernel of one type.
+    pub trait SwiGlu: Sized {
+        const SWIGLU: SwiGluKernel<Self>;
+    }
+
+    /// The RMSNorm kernel of one type.
+    pub trait RmsNorm: Sized {
+        const RMSNORM: RmsNormKernel<Self, Self>;
+    }
+
+    /// The RMSNorm kernel into one type from the `Input` its dot products write.
+    pub trait RmsCast<Input>: Sized {
+        const RMSCAST: RmsNormKernel<Input, Self>;
+    }
 }
 
-fn complex_each_scale_fallback<Scalar>(
-    a: &[Scalar],
-    alpha: Scalar,
-    beta: Scalar,
-    result: &mut [Scalar],
-) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    check_len(a.len(), result.len())?;
-    for (value, out) in a.iter().zip(result.iter_mut()) {
-        *out = alpha * *value + beta;
+// Rust kernels of `f16c` and `bf16c`, which C lacks, so they run on CPU capabilities only.
+
+unsafe extern "C" fn complex_scale<Scalar: Copy + Add<Output = Scalar> + Mul<Output = Scalar>>(
+    a: *const Scalar,
+    n: nk_size_t,
+    alpha: *const Scalar,
+    beta: *const Scalar,
+    result: *mut Scalar,
+    capabilities: nk_capability_t,
+    _: *mut c_void,
+) -> nk_status_t {
+    if capabilities & Capabilities::GPUS.bits() != 0 {
+        return Status::MissingKernel as nk_status_t;
     }
-    Ok(())
+    for i in 0..n {
+        unsafe { *result.add(i) = *alpha * *a.add(i) + *beta };
+    }
+    Status::Success as nk_status_t
 }
 
-fn complex_each_blend_fallback<Scalar>(
-    a: &[Scalar],
-    b: &[Scalar],
-    alpha: Scalar,
-    beta: Scalar,
-    result: &mut [Scalar],
-) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    check_len(a.len(), b.len())?;
-    check_len(a.len(), result.len())?;
-    for ((left, right), out) in a.iter().zip(b.iter()).zip(result.iter_mut()) {
-        *out = alpha * *left + beta * *right;
+unsafe extern "C" fn complex_sum<Scalar: Copy + Add<Output = Scalar>>(
+    a: *const Scalar,
+    b: *const Scalar,
+    n: nk_size_t,
+    result: *mut Scalar,
+    capabilities: nk_capability_t,
+    _: *mut c_void,
+) -> nk_status_t {
+    if capabilities & Capabilities::GPUS.bits() != 0 {
+        return Status::MissingKernel as nk_status_t;
     }
-    Ok(())
+    for i in 0..n {
+        unsafe { *result.add(i) = *a.add(i) + *b.add(i) };
+    }
+    Status::Success as nk_status_t
 }
 
-fn complex_each_fma_fallback<Scalar>(
-    a: &[Scalar],
-    b: &[Scalar],
-    c: &[Scalar],
-    alpha: Scalar,
-    beta: Scalar,
-    result: &mut [Scalar],
-) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    check_len(a.len(), b.len())?;
-    check_len(a.len(), c.len())?;
-    check_len(a.len(), result.len())?;
-    for (((left, right), third), out) in a.iter().zip(b.iter()).zip(c.iter()).zip(result.iter_mut()) {
-        *out = alpha * *left * *right + beta * *third;
+unsafe extern "C" fn complex_blend<Scalar: Copy + Add<Output = Scalar> + Mul<Output = Scalar>>(
+    a: *const Scalar,
+    b: *const Scalar,
+    n: nk_size_t,
+    alpha: *const Scalar,
+    beta: *const Scalar,
+    result: *mut Scalar,
+    capabilities: nk_capability_t,
+    _: *mut c_void,
+) -> nk_status_t {
+    if capabilities & Capabilities::GPUS.bits() != 0 {
+        return Status::MissingKernel as nk_status_t;
     }
-    Ok(())
+    for i in 0..n {
+        unsafe { *result.add(i) = *alpha * *a.add(i) + *beta * *b.add(i) };
+    }
+    Status::Success as nk_status_t
 }
 
-// In-place complex fallbacks: read-modify-write through a single `&mut` — sound, with no aliased
-// `&[T]` over the same storage. `data` is both the `a` operand and the result.
-
-fn complex_each_sum_inplace_fallback<Scalar>(data: &mut [Scalar], other: &[Scalar]) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar>,
-{
-    check_len(data.len(), other.len())?;
-    for (out, right) in data.iter_mut().zip(other.iter()) {
-        *out = *out + *right;
+unsafe extern "C" fn complex_fma<Scalar: Copy + Add<Output = Scalar> + Mul<Output = Scalar>>(
+    a: *const Scalar,
+    b: *const Scalar,
+    c: *const Scalar,
+    n: nk_size_t,
+    alpha: *const Scalar,
+    beta: *const Scalar,
+    result: *mut Scalar,
+    capabilities: nk_capability_t,
+    _: *mut c_void,
+) -> nk_status_t {
+    if capabilities & Capabilities::GPUS.bits() != 0 {
+        return Status::MissingKernel as nk_status_t;
     }
-    Ok(())
-}
-
-fn complex_each_scale_inplace_fallback<Scalar>(data: &mut [Scalar], alpha: Scalar, beta: Scalar) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    for out in data.iter_mut() {
-        *out = alpha * *out + beta;
+    for i in 0..n {
+        unsafe { *result.add(i) = *alpha * *a.add(i) * *b.add(i) + *beta * *c.add(i) };
     }
-    Ok(())
-}
-
-fn complex_each_blend_inplace_fallback<Scalar>(
-    data: &mut [Scalar],
-    other: &[Scalar],
-    alpha: Scalar,
-    beta: Scalar,
-) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    check_len(data.len(), other.len())?;
-    for (out, right) in data.iter_mut().zip(other.iter()) {
-        *out = alpha * *out + beta * *right;
-    }
-    Ok(())
-}
-
-fn complex_each_fma_inplace_fallback<Scalar>(
-    data: &mut [Scalar],
-    b: &[Scalar],
-    alpha: Scalar,
-    beta: Scalar,
-) -> Result<(), Error>
-where
-    Scalar: Copy + core::ops::Add<Output = Scalar> + core::ops::Mul<Output = Scalar>,
-{
-    check_len(data.len(), b.len())?;
-    // In-place fused multiply-add matches `each_fma` with the `c` operand bound to `a`, the same
-    // storage — exactly how out-of-place `mul_tensor` wires `c = self`.
-    for (out, right) in data.iter_mut().zip(b.iter()) {
-        let value = *out;
-        *out = alpha * value * *right + beta * value;
-    }
-    Ok(())
+    Status::Success as nk_status_t
 }
 
 // region: Scale
@@ -1087,7 +1158,7 @@ where
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachScale: Sized + StorageElement {
+pub trait EachScale: Sized + StorageElement + private::Scale<<Self as EachScale>::Scalar> {
     /// Type of the scale and shift coefficients.
     type Scalar;
 
@@ -1106,583 +1177,197 @@ pub trait EachScale: Sized + StorageElement {
     /// let expected = [-1.0_f32, 0.0, 1.0];
     /// assert!(output.iter().zip(expected).all(|(found, wanted)| (found - wanted).abs() < 1e-5));
     /// ```
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error>;
+    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
+        check_len(a.len(), result.len())?;
+        let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::SCALE(a.as_ptr(), n, &alpha, &beta, result, capabilities, null_mut()) }.check()
+    }
 
     /// In-place affine: dataᵢ = α × dataᵢ + β.
     ///
     /// Both source and destination pointers are derived from the single `&mut`, so no aliased
     /// `&[Self]` + `&mut [Self]` over the same storage is formed.
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error>;
+    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
+        let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::SCALE(data, n, &alpha, &beta, data, capabilities, null_mut()) }.check()
+    }
+
+    /// [`each_scale`](Self::each_scale) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
+    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn each_scale_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        a: &'scope [Self],
+        alpha: &'scope Self::Scalar,
+        beta: &'scope Self::Scalar,
+        result: &'scope mut [Self],
+    ) -> Result<(), Error> {
+        check_len(a.len(), result.len())?;
+        let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
+        unsafe { Self::SCALE(a.as_ptr(), n, alpha, beta, result, stream.capabilities().bits(), stream.as_raw()) }
+            .check()
+    }
 }
 
 impl EachScale for f64 {
     type Scalar = f64;
-    fn each_scale(a: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_f64_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_f64_best(p as *const f64, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f64> for f64 {
+    const SCALE: ScaleKernel<Self, f64> = nk_each_scale_f64_best;
 }
 
 impl EachScale for f32 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_f32_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_f32_best(p as *const f32, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f32> for f32 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_f32_best;
 }
 
 impl EachScale for f16 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_f16_best(
-                a.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_f16_best(
-                p as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for f16 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_f16_best;
 }
 
 impl EachScale for bf16 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_bf16_best(
-                a.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_bf16_best(
-                p as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for bf16 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_bf16_best;
 }
 
 impl EachScale for i8 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_i8_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_i8_best(p as *const i8, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f32> for i8 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_i8_best;
 }
 
 impl EachScale for u8 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_u8_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_u8_best(p as *const u8, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f32> for u8 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_u8_best;
 }
 
 impl EachScale for i16 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_i16_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_i16_best(p as *const i16, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f32> for i16 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_i16_best;
 }
 
 impl EachScale for u16 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_u16_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_u16_best(p as *const u16, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f32> for u16 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_u16_best;
 }
 
 impl EachScale for i32 {
     type Scalar = f64;
-    fn each_scale(a: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_i32_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_i32_best(p as *const i32, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f64> for i32 {
+    const SCALE: ScaleKernel<Self, f64> = nk_each_scale_i32_best;
 }
 
 impl EachScale for u32 {
     type Scalar = f64;
-    fn each_scale(a: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_u32_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_u32_best(p as *const u32, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f64> for u32 {
+    const SCALE: ScaleKernel<Self, f64> = nk_each_scale_u32_best;
 }
 
 impl EachScale for i64 {
     type Scalar = f64;
-    fn each_scale(a: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_i64_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_i64_best(p as *const i64, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f64> for i64 {
+    const SCALE: ScaleKernel<Self, f64> = nk_each_scale_i64_best;
 }
 
 impl EachScale for u64 {
     type Scalar = f64;
-    fn each_scale(a: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_u64_best(
-                a.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_scale_u64_best(p as *const u64, len, &alpha, &beta, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Scale<f64> for u64 {
+    const SCALE: ScaleKernel<Self, f64> = nk_each_scale_u64_best;
 }
 
 impl EachScale for e4m3 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_e4m3_best(
-                a.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_e4m3_best(
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for e4m3 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_e4m3_best;
 }
 
 impl EachScale for e5m2 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_e5m2_best(
-                a.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_e5m2_best(
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for e5m2 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_e5m2_best;
 }
 
 impl EachScale for e2m3 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_e2m3_best(
-                a.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_e2m3_best(
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for e2m3 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_e2m3_best;
 }
 
 impl EachScale for e3m2 {
     type Scalar = f32;
-    fn each_scale(a: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_e3m2_best(
-                a.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_e3m2_best(
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32> for e3m2 {
+    const SCALE: ScaleKernel<Self, f32> = nk_each_scale_e3m2_best;
 }
 
 impl EachScale for f64c {
     type Scalar = f64c;
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_f64c_best(
-                a.as_ptr() as *const f64,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_f64c_best(
-                p as *const f64,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f64c> for f64c {
+    const SCALE: ScaleKernel<Self, f64c> = nk_each_scale_f64c_best;
 }
 
 impl EachScale for f32c {
     type Scalar = f32c;
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_scale_f32c_best(
-                a.as_ptr() as *const f32,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_scale_f32c_best(
-                p as *const f32,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Scale<f32c> for f32c {
+    const SCALE: ScaleKernel<Self, f32c> = nk_each_scale_f32c_best;
 }
 
 impl EachScale for f16c {
     type Scalar = f16c;
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
-        complex_each_scale_fallback(a, alpha, beta, result)
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        complex_each_scale_inplace_fallback(data, alpha, beta)
-    }
+impl private::Scale<f16c> for f16c {
+    const SCALE: ScaleKernel<Self, f16c> = complex_scale;
 }
 
 impl EachScale for bf16c {
     type Scalar = bf16c;
-    fn each_scale(a: &[Self], alpha: Self::Scalar, beta: Self::Scalar, result: &mut [Self]) -> Result<(), Error> {
-        complex_each_scale_fallback(a, alpha, beta, result)
-    }
+}
 
-    fn each_scale_inplace(data: &mut [Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        complex_each_scale_inplace_fallback(data, alpha, beta)
-    }
+impl private::Scale<bf16c> for bf16c {
+    const SCALE: ScaleKernel<Self, bf16c> = complex_scale;
 }
 
 // endregion: Scale
@@ -1698,576 +1383,161 @@ impl EachScale for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachSum: Sized + StorageElement {
+pub trait EachSum: Sized + StorageElement + private::Sum {
     /// Writes resultᵢ = aᵢ + bᵢ into the pre-sized output slice.
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error>;
+    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
+        check_len(a.len(), b.len())?;
+        check_len(a.len(), result.len())?;
+        let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::SUM(a.as_ptr(), b.as_ptr(), n, result, capabilities, null_mut()) }.check()
+    }
 
     /// In-place sum: dataᵢ = dataᵢ + otherᵢ.
     ///
     /// `data` is both the `a` operand and the result; its source and destination pointers come from
     /// the single `&mut`, while `other` is disjoint storage — no aliased `&[Self]` + `&mut [Self]`
     /// over the same buffer is formed.
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error>;
-}
-
-impl EachSum for f64 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_f64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
     fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
         check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_f64_best(p as *const f64, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
+        let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::SUM(data, other.as_ptr(), n, data, capabilities, null_mut()) }.check()
     }
-}
 
-impl EachSum for f32 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
+    /// [`each_sum`](Self::each_sum) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU every operand must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn each_sum_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        a: &'scope [Self],
+        b: &'scope [Self],
+        result: &'scope mut [Self],
+    ) -> Result<(), Error> {
         check_len(a.len(), b.len())?;
         check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_f32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_f32_best(p as *const f32, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
+        let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
+        unsafe { Self::SUM(a.as_ptr(), b.as_ptr(), n, result, stream.capabilities().bits(), stream.as_raw()) }.check()
     }
 }
 
-impl EachSum for f16 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for f64 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_f16_best(
-                p as *const u16,
-                other.as_ptr() as *const u16,
-                len,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for f64 {
+    const SUM: SumKernel<Self> = nk_each_sum_f64_best;
 }
 
-impl EachSum for bf16 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for f32 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_bf16_best(
-                p as *const u16,
-                other.as_ptr() as *const u16,
-                len,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for f32 {
+    const SUM: SumKernel<Self> = nk_each_sum_f32_best;
 }
 
-impl EachSum for i8 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_i8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for f16 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_i8_best(p as *const i8, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for f16 {
+    const SUM: SumKernel<Self> = nk_each_sum_f16_best;
 }
 
-impl EachSum for u8 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_u8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for bf16 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_u8_best(p as *const u8, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for bf16 {
+    const SUM: SumKernel<Self> = nk_each_sum_bf16_best;
 }
 
-impl EachSum for i16 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_i16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for i8 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_i16_best(p as *const i16, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for i8 {
+    const SUM: SumKernel<Self> = nk_each_sum_i8_best;
 }
 
-impl EachSum for u16 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_u16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for u8 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_u16_best(p as *const u16, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for u8 {
+    const SUM: SumKernel<Self> = nk_each_sum_u8_best;
 }
 
-impl EachSum for i32 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_i32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for i16 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_i32_best(p as *const i32, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for i16 {
+    const SUM: SumKernel<Self> = nk_each_sum_i16_best;
 }
 
-impl EachSum for u32 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_u32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for u16 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_u32_best(p as *const u32, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for u16 {
+    const SUM: SumKernel<Self> = nk_each_sum_u16_best;
 }
 
-impl EachSum for i64 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_i64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for i32 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_i64_best(p as *const i64, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for i32 {
+    const SUM: SumKernel<Self> = nk_each_sum_i32_best;
 }
 
-impl EachSum for u64 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_u64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for u32 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe { nk_each_sum_u64_best(p as *const u64, other.as_ptr(), len, p, Capabilities::CPUS.bits(), null_mut()) }
-            .check()
-    }
+impl private::Sum for u32 {
+    const SUM: SumKernel<Self> = nk_each_sum_u32_best;
 }
 
-impl EachSum for e4m3 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for i64 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_e4m3_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for i64 {
+    const SUM: SumKernel<Self> = nk_each_sum_i64_best;
 }
 
-impl EachSum for e5m2 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for u64 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_e5m2_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for u64 {
+    const SUM: SumKernel<Self> = nk_each_sum_u64_best;
 }
 
-impl EachSum for e2m3 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for e4m3 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_e2m3_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for e4m3 {
+    const SUM: SumKernel<Self> = nk_each_sum_e4m3_best;
 }
 
-impl EachSum for e3m2 {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for e5m2 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_e3m2_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for e5m2 {
+    const SUM: SumKernel<Self> = nk_each_sum_e5m2_best;
 }
 
-impl EachSum for f64c {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_f64c_best(
-                a.as_ptr() as *const f64,
-                b.as_ptr() as *const f64,
-                a.len(),
-                result.as_mut_ptr() as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for e2m3 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_f64c_best(
-                p as *const f64,
-                other.as_ptr() as *const f64,
-                len,
-                p as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for e2m3 {
+    const SUM: SumKernel<Self> = nk_each_sum_e2m3_best;
 }
 
-impl EachSum for f32c {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_sum_f32c_best(
-                a.as_ptr() as *const f32,
-                b.as_ptr() as *const f32,
-                a.len(),
-                result.as_mut_ptr() as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl EachSum for e3m2 {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_sum_f32c_best(
-                p as *const f32,
-                other.as_ptr() as *const f32,
-                len,
-                p as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Sum for e3m2 {
+    const SUM: SumKernel<Self> = nk_each_sum_e3m2_best;
 }
 
-impl EachSum for f16c {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        complex_each_sum_fallback(a, b, result)
-    }
+impl EachSum for f64c {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        complex_each_sum_inplace_fallback(data, other)
-    }
+impl private::Sum for f64c {
+    const SUM: SumKernel<Self> = nk_each_sum_f64c_best;
 }
 
-impl EachSum for bf16c {
-    fn each_sum(a: &[Self], b: &[Self], result: &mut [Self]) -> Result<(), Error> {
-        complex_each_sum_fallback(a, b, result)
-    }
+impl EachSum for f32c {}
 
-    fn each_sum_inplace(data: &mut [Self], other: &[Self]) -> Result<(), Error> {
-        complex_each_sum_inplace_fallback(data, other)
-    }
+impl private::Sum for f32c {
+    const SUM: SumKernel<Self> = nk_each_sum_f32c_best;
+}
+
+impl EachSum for f16c {}
+
+impl private::Sum for f16c {
+    const SUM: SumKernel<Self> = complex_sum;
+}
+
+impl EachSum for bf16c {}
+
+impl private::Sum for bf16c {
+    const SUM: SumKernel<Self> = complex_sum;
 }
 
 // endregion: Sum
@@ -2283,9 +1553,10 @@ impl EachSum for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachBlend: Sized + StorageElement {
+pub trait EachBlend: Sized + StorageElement + private::Blend<<Self as EachBlend>::Scalar> {
     /// Type of the blend coefficients.
     type Scalar;
+
     /// Writes resultᵢ = α × aᵢ + β × bᵢ into the pre-sized output slice.
     fn each_blend(
         a: &[Self],
@@ -2293,7 +1564,12 @@ pub trait EachBlend: Sized + StorageElement {
         alpha: Self::Scalar,
         beta: Self::Scalar,
         result: &mut [Self],
-    ) -> Result<(), Error>;
+    ) -> Result<(), Error> {
+        check_len(a.len(), b.len())?;
+        check_len(a.len(), result.len())?;
+        let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::BLEND(a.as_ptr(), b.as_ptr(), n, &alpha, &beta, result, capabilities, null_mut()) }.check()
+    }
 
     /// In-place blend: dataᵢ = α × dataᵢ + β × otherᵢ.
     ///
@@ -2305,793 +1581,190 @@ pub trait EachBlend: Sized + StorageElement {
         other: &[Self],
         alpha: Self::Scalar,
         beta: Self::Scalar,
-    ) -> Result<(), Error>;
+    ) -> Result<(), Error> {
+        check_len(data.len(), other.len())?;
+        let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::BLEND(data, other.as_ptr(), n, &alpha, &beta, data, capabilities, null_mut()) }.check()
+    }
+
+    /// [`each_blend`](Self::each_blend) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
+    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn each_blend_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        a: &'scope [Self],
+        b: &'scope [Self],
+        alpha: &'scope Self::Scalar,
+        beta: &'scope Self::Scalar,
+        result: &'scope mut [Self],
+    ) -> Result<(), Error> {
+        check_len(a.len(), b.len())?;
+        check_len(a.len(), result.len())?;
+        let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
+        let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+        unsafe { Self::BLEND(a.as_ptr(), b.as_ptr(), n, alpha, beta, result, capabilities, stream) }.check()
+    }
 }
 
 impl EachBlend for f64 {
     type Scalar = f64;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_f64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_f64_best(
-                p as *const f64,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64> for f64 {
+    const BLEND: BlendKernel<Self, f64> = nk_each_blend_f64_best;
 }
 
 impl EachBlend for f32 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_f32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_f32_best(
-                p as *const f32,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for f32 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_f32_best;
 }
 
 impl EachBlend for f16 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_f16_best(
-                p as *const u16,
-                other.as_ptr() as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for f16 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_f16_best;
 }
 
 impl EachBlend for bf16 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_bf16_best(
-                p as *const u16,
-                other.as_ptr() as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for bf16 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_bf16_best;
 }
 
 impl EachBlend for i8 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_i8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_i8_best(
-                p as *const i8,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for i8 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_i8_best;
 }
 
 impl EachBlend for u8 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_u8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_u8_best(
-                p as *const u8,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for u8 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_u8_best;
 }
 
 impl EachBlend for i16 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_i16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_i16_best(
-                p as *const i16,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for i16 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_i16_best;
 }
 
 impl EachBlend for u16 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_u16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_u16_best(
-                p as *const u16,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for u16 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_u16_best;
 }
 
 impl EachBlend for i32 {
     type Scalar = f64;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_i32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_i32_best(
-                p as *const i32,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64> for i32 {
+    const BLEND: BlendKernel<Self, f64> = nk_each_blend_i32_best;
 }
 
 impl EachBlend for u32 {
     type Scalar = f64;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_u32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_u32_best(
-                p as *const u32,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64> for u32 {
+    const BLEND: BlendKernel<Self, f64> = nk_each_blend_u32_best;
 }
 
 impl EachBlend for i64 {
     type Scalar = f64;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_i64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_i64_best(
-                p as *const i64,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64> for i64 {
+    const BLEND: BlendKernel<Self, f64> = nk_each_blend_i64_best;
 }
 
 impl EachBlend for u64 {
     type Scalar = f64;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_u64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_u64_best(
-                p as *const u64,
-                other.as_ptr(),
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64> for u64 {
+    const BLEND: BlendKernel<Self, f64> = nk_each_blend_u64_best;
 }
 
 impl EachBlend for e4m3 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_e4m3_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for e4m3 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_e4m3_best;
 }
 
 impl EachBlend for e5m2 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_e5m2_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for e5m2 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_e5m2_best;
 }
 
 impl EachBlend for e2m3 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_e2m3_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for e2m3 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_e2m3_best;
 }
 
 impl EachBlend for e3m2 {
     type Scalar = f32;
-    fn each_blend(a: &[Self], b: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(data: &mut [Self], other: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_e3m2_best(
-                p as *const u8,
-                other.as_ptr() as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32> for e3m2 {
+    const BLEND: BlendKernel<Self, f32> = nk_each_blend_e3m2_best;
 }
 
 impl EachBlend for f64c {
     type Scalar = f64c;
-    fn each_blend(
-        a: &[Self],
-        b: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_f64c_best(
-                a.as_ptr() as *const f64,
-                b.as_ptr() as *const f64,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(
-        data: &mut [Self],
-        other: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-    ) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_f64c_best(
-                p as *const f64,
-                other.as_ptr() as *const f64,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f64c> for f64c {
+    const BLEND: BlendKernel<Self, f64c> = nk_each_blend_f64c_best;
 }
 
 impl EachBlend for f32c {
     type Scalar = f32c;
-    fn each_blend(
-        a: &[Self],
-        b: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_blend_f32c_best(
-                a.as_ptr() as *const f32,
-                b.as_ptr() as *const f32,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_blend_inplace(
-        data: &mut [Self],
-        other: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-    ) -> Result<(), Error> {
-        check_len(data.len(), other.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_blend_f32c_best(
-                p as *const f32,
-                other.as_ptr() as *const f32,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Blend<f32c> for f32c {
+    const BLEND: BlendKernel<Self, f32c> = nk_each_blend_f32c_best;
 }
 
 impl EachBlend for f16c {
     type Scalar = f16c;
-    fn each_blend(
-        a: &[Self],
-        b: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        complex_each_blend_fallback(a, b, alpha, beta, result)
-    }
+}
 
-    fn each_blend_inplace(
-        data: &mut [Self],
-        other: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-    ) -> Result<(), Error> {
-        complex_each_blend_inplace_fallback(data, other, alpha, beta)
-    }
+impl private::Blend<f16c> for f16c {
+    const BLEND: BlendKernel<Self, f16c> = complex_blend;
 }
 
 impl EachBlend for bf16c {
     type Scalar = bf16c;
-    fn each_blend(
-        a: &[Self],
-        b: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        complex_each_blend_fallback(a, b, alpha, beta, result)
-    }
+}
 
-    fn each_blend_inplace(
-        data: &mut [Self],
-        other: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-    ) -> Result<(), Error> {
-        complex_each_blend_inplace_fallback(data, other, alpha, beta)
-    }
+impl private::Blend<bf16c> for bf16c {
+    const BLEND: BlendKernel<Self, bf16c> = complex_blend;
 }
 
 // endregion: Blend
@@ -3107,9 +1780,10 @@ impl EachBlend for bf16c {
 ///
 /// Implemented for: `f64`, `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`,
 /// `u64`, `e4m3`, `e5m2`, `e2m3`, and `e3m2`.
-pub trait EachFma: Sized + StorageElement {
+pub trait EachFma: Sized + StorageElement + private::Fma<<Self as EachFma>::Scalar> {
     /// Type of the fused multiply-add coefficients.
     type Scalar;
+
     /// Writes resultᵢ = α × aᵢ × bᵢ + β × cᵢ into the pre-sized output slice.
     fn each_fma(
         a: &[Self],
@@ -3118,7 +1792,14 @@ pub trait EachFma: Sized + StorageElement {
         alpha: Self::Scalar,
         beta: Self::Scalar,
         result: &mut [Self],
-    ) -> Result<(), Error>;
+    ) -> Result<(), Error> {
+        check_len(a.len(), b.len())?;
+        check_len(a.len(), c.len())?;
+        check_len(a.len(), result.len())?;
+        let (n, result, capabilities) = (a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::FMA(a.as_ptr(), b.as_ptr(), c.as_ptr(), n, &alpha, &beta, result, capabilities, null_mut()) }
+            .check()
+    }
 
     /// In-place fused multiply-add with the `c` operand bound to `a`:
     /// dataᵢ = α × dataᵢ × bᵢ + β × dataᵢ.
@@ -3127,831 +1808,192 @@ pub trait EachFma: Sized + StorageElement {
     /// `&mut`, while `b` is disjoint storage. This matches out-of-place `mul_tensor`, which wires
     /// `c = self` and is the only in-place FMA caller. No aliased `&[Self]` + `&mut [Self]` over
     /// the same buffer is formed.
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error>;
+    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
+        check_len(data.len(), b.len())?;
+        let (n, data, capabilities) = (data.len(), data.as_mut_ptr(), Capabilities::CPUS.bits());
+        unsafe { Self::FMA(data, b.as_ptr(), data, n, &alpha, &beta, data, capabilities, null_mut()) }.check()
+    }
+
+    /// [`each_fma`](Self::each_fma) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU the kernel reads `alpha` and `beta` there too, so every operand must lie in memory
+    /// the device reaches, like blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn each_fma_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        a: &'scope [Self],
+        b: &'scope [Self],
+        c: &'scope [Self],
+        alpha: &'scope Self::Scalar,
+        beta: &'scope Self::Scalar,
+        result: &'scope mut [Self],
+    ) -> Result<(), Error> {
+        check_len(a.len(), b.len())?;
+        check_len(a.len(), c.len())?;
+        check_len(a.len(), result.len())?;
+        let (n, result, stream) = (a.len(), result.as_mut_ptr(), scope.stream());
+        let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+        unsafe { Self::FMA(a.as_ptr(), b.as_ptr(), c.as_ptr(), n, alpha, beta, result, capabilities, stream) }.check()
+    }
 }
 
 impl EachFma for f64 {
     type Scalar = f64;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_f64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_f64_best(
-                p as *const f64,
-                b.as_ptr(),
-                p as *const f64,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64> for f64 {
+    const FMA: FmaKernel<Self, f64> = nk_each_fma_f64_best;
 }
 
 impl EachFma for f32 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_f32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_f32_best(
-                p as *const f32,
-                b.as_ptr(),
-                p as *const f32,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for f32 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_f32_best;
 }
 
 impl EachFma for f16 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_f16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                c.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_f16_best(
-                p as *const u16,
-                b.as_ptr() as *const u16,
-                p as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for f16 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_f16_best;
 }
 
 impl EachFma for bf16 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_bf16_best(
-                a.as_ptr() as *const u16,
-                b.as_ptr() as *const u16,
-                c.as_ptr() as *const u16,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_bf16_best(
-                p as *const u16,
-                b.as_ptr() as *const u16,
-                p as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u16,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for bf16 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_bf16_best;
 }
 
 impl EachFma for i8 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_i8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_i8_best(
-                p as *const i8,
-                b.as_ptr(),
-                p as *const i8,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for i8 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_i8_best;
 }
 
 impl EachFma for u8 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_u8_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_u8_best(
-                p as *const u8,
-                b.as_ptr(),
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
 }
 
-impl EachFma for e4m3 {
-    type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_e4m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                c.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_e4m3_best(
-                p as *const u8,
-                b.as_ptr() as *const u8,
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-}
-
-impl EachFma for e5m2 {
-    type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_e5m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                c.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_e5m2_best(
-                p as *const u8,
-                b.as_ptr() as *const u8,
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-}
-
-impl EachFma for e2m3 {
-    type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_e2m3_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                c.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_e2m3_best(
-                p as *const u8,
-                b.as_ptr() as *const u8,
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-}
-
-impl EachFma for e3m2 {
-    type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_e3m2_best(
-                a.as_ptr() as *const u8,
-                b.as_ptr() as *const u8,
-                c.as_ptr() as *const u8,
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr() as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
-
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_e3m2_best(
-                p as *const u8,
-                b.as_ptr() as *const u8,
-                p as *const u8,
-                len,
-                &alpha,
-                &beta,
-                p as *mut u8,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for u8 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_u8_best;
 }
 
 impl EachFma for i16 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_i16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_i16_best(
-                p as *const i16,
-                b.as_ptr(),
-                p as *const i16,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for i16 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_i16_best;
 }
 
 impl EachFma for u16 {
     type Scalar = f32;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f32, beta: f32, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_u16_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f32, beta: f32) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_u16_best(
-                p as *const u16,
-                b.as_ptr(),
-                p as *const u16,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32> for u16 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_u16_best;
 }
 
 impl EachFma for i32 {
     type Scalar = f64;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_i32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_i32_best(
-                p as *const i32,
-                b.as_ptr(),
-                p as *const i32,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64> for i32 {
+    const FMA: FmaKernel<Self, f64> = nk_each_fma_i32_best;
 }
 
 impl EachFma for u32 {
     type Scalar = f64;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_u32_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_u32_best(
-                p as *const u32,
-                b.as_ptr(),
-                p as *const u32,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64> for u32 {
+    const FMA: FmaKernel<Self, f64> = nk_each_fma_u32_best;
 }
 
 impl EachFma for i64 {
     type Scalar = f64;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_i64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_i64_best(
-                p as *const i64,
-                b.as_ptr(),
-                p as *const i64,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64> for i64 {
+    const FMA: FmaKernel<Self, f64> = nk_each_fma_i64_best;
 }
 
 impl EachFma for u64 {
     type Scalar = f64;
-    fn each_fma(a: &[Self], b: &[Self], c: &[Self], alpha: f64, beta: f64, result: &mut [Self]) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_u64_best(
-                a.as_ptr(),
-                b.as_ptr(),
-                c.as_ptr(),
-                a.len(),
-                &alpha,
-                &beta,
-                result.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: f64, beta: f64) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_u64_best(
-                p as *const u64,
-                b.as_ptr(),
-                p as *const u64,
-                len,
-                &alpha,
-                &beta,
-                p,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64> for u64 {
+    const FMA: FmaKernel<Self, f64> = nk_each_fma_u64_best;
+}
+
+impl EachFma for e4m3 {
+    type Scalar = f32;
+}
+
+impl private::Fma<f32> for e4m3 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_e4m3_best;
+}
+
+impl EachFma for e5m2 {
+    type Scalar = f32;
+}
+
+impl private::Fma<f32> for e5m2 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_e5m2_best;
+}
+
+impl EachFma for e2m3 {
+    type Scalar = f32;
+}
+
+impl private::Fma<f32> for e2m3 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_e2m3_best;
+}
+
+impl EachFma for e3m2 {
+    type Scalar = f32;
+}
+
+impl private::Fma<f32> for e3m2 {
+    const FMA: FmaKernel<Self, f32> = nk_each_fma_e3m2_best;
 }
 
 impl EachFma for f64c {
     type Scalar = f64c;
-    fn each_fma(
-        a: &[Self],
-        b: &[Self],
-        c: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_f64c_best(
-                a.as_ptr() as *const f64,
-                b.as_ptr() as *const f64,
-                c.as_ptr() as *const f64,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_f64c_best(
-                p as *const f64,
-                b.as_ptr() as *const f64,
-                p as *const f64,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f64,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f64c> for f64c {
+    const FMA: FmaKernel<Self, f64c> = nk_each_fma_f64c_best;
 }
 
 impl EachFma for f32c {
     type Scalar = f32c;
-    fn each_fma(
-        a: &[Self],
-        b: &[Self],
-        c: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        check_len(a.len(), b.len())?;
-        check_len(a.len(), c.len())?;
-        check_len(a.len(), result.len())?;
-        unsafe {
-            nk_each_fma_f32c_best(
-                a.as_ptr() as *const f32,
-                b.as_ptr() as *const f32,
-                c.as_ptr() as *const f32,
-                a.len(),
-                &alpha.re,
-                &beta.re,
-                result.as_mut_ptr() as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        check_len(data.len(), b.len())?;
-        let len = data.len();
-        let p = data.as_mut_ptr();
-        unsafe {
-            nk_each_fma_f32c_best(
-                p as *const f32,
-                b.as_ptr() as *const f32,
-                p as *const f32,
-                len,
-                &alpha.re,
-                &beta.re,
-                p as *mut f32,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
-    }
+impl private::Fma<f32c> for f32c {
+    const FMA: FmaKernel<Self, f32c> = nk_each_fma_f32c_best;
 }
 
 impl EachFma for f16c {
     type Scalar = f16c;
-    fn each_fma(
-        a: &[Self],
-        b: &[Self],
-        c: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        complex_each_fma_fallback(a, b, c, alpha, beta, result)
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        complex_each_fma_inplace_fallback(data, b, alpha, beta)
-    }
+impl private::Fma<f16c> for f16c {
+    const FMA: FmaKernel<Self, f16c> = complex_fma;
 }
 
 impl EachFma for bf16c {
     type Scalar = bf16c;
-    fn each_fma(
-        a: &[Self],
-        b: &[Self],
-        c: &[Self],
-        alpha: Self::Scalar,
-        beta: Self::Scalar,
-        result: &mut [Self],
-    ) -> Result<(), Error> {
-        complex_each_fma_fallback(a, b, c, alpha, beta, result)
-    }
+}
 
-    fn each_fma_inplace(data: &mut [Self], b: &[Self], alpha: Self::Scalar, beta: Self::Scalar) -> Result<(), Error> {
-        complex_each_fma_inplace_fallback(data, b, alpha, beta)
-    }
+impl private::Fma<bf16c> for bf16c {
+    const FMA: FmaKernel<Self, bf16c> = complex_fma;
 }
 
 // endregion: FMA
@@ -4256,7 +2298,7 @@ where
 
 /// Fused SwiGLU of a row-major __\[rows,columns\]__ slice, where `up = None` reduces it to plain
 /// SiLU over `gate.len() / rows` columns: y = silu(gate_scale × gate) × up × output_scale.
-pub trait EachSwiGlu: Sized + StorageElement {
+pub trait EachSwiGlu: Sized + StorageElement + private::SwiGlu {
     /// Fused SwiGLU of 2D tensors: y = silu(gate_scale × gate) × up × output_scale.
     ///
     /// Strides are read from the tensors, so `gate`, `up`, and `y` may be independent strided
@@ -4272,36 +2314,47 @@ pub trait EachSwiGlu: Sized + StorageElement {
     where
         GIn: TensorRef<Self, RG> + ?Sized,
         UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized;
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        swiglu_with(gate, up, y, gate_scale, output_scale, &Stream::default(Capabilities::CPUS))
+    }
+
+    /// [`swiglu_into`](Self::swiglu_into) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU every operand must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn swiglu_on<'scope, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
+        scope: &'scope Scope<'scope, '_>,
+        gate: &'scope GIn,
+        up: Option<&'scope UIn>,
+        y: &'scope mut YOut,
+        gate_scale: f32,
+        output_scale: f32,
+    ) -> Result<(), Error>
+    where
+        GIn: TensorRef<Self, RG> + ?Sized,
+        UIn: TensorRef<Self, RU> + ?Sized,
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        swiglu_with(gate, up, y, gate_scale, output_scale, scope.stream())
+    }
 }
 
-/// Geometry a fused SwiGLU kernel needs once its operands are validated.
-///
-/// `up_ptr` stays typed as the scalar; each backend casts it to the shape its `extern "C"` entry
-/// point expects, which is where a representation cast belongs.
-struct SwigluPlan<Scalar> {
-    rows: usize,
-    columns: usize,
-    gate_stride: usize,
-    y_stride: usize,
-    up_ptr: *const Scalar,
-    up_stride: usize,
-}
-
-/// Validate a SwiGLU's operands and resolve the kernel geometry.
-///
-/// `None` means there is nothing to compute. The optional `up` projection is checked against the
-/// gate's shape only when present, so the fused two-input and the gate-only forms share one path.
-fn validate_swiglu<Scalar, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
+/// [`EachSwiGlu::swiglu_into`] queued on `stream`, checking `up` against the gate's shape only
+/// when present, so the fused two-input and the gate-only forms share one path.
+fn swiglu_with<Scalar, GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
     gate: &GIn,
     up: Option<&UIn>,
-    y: &YOut,
-) -> Result<Option<SwigluPlan<Scalar>>, Error>
+    y: &mut YOut,
+    gate_scale: f32,
+    output_scale: f32,
+    stream: &Stream,
+) -> Result<(), Error>
 where
-    Scalar: StorageElement,
+    Scalar: EachSwiGlu,
     GIn: TensorRef<Scalar, RG> + ?Sized,
     UIn: TensorRef<Scalar, RU> + ?Sized,
-    YOut: TensorRef<Scalar, RY> + ?Sized,
+    YOut: TensorMut<Scalar, RY> + ?Sized,
 {
     if gate.ndim() != 2 {
         return Err(Error::DimensionMismatch { expected: 2, got: gate.ndim() });
@@ -4317,7 +2370,7 @@ where
         return Err(Error::ShapeMismatch { axis, expected, got });
     }
     if rows == 0 || columns == 0 {
-        return Ok(None);
+        return Ok(());
     }
     if gate.stride_bytes(0) < 0 || y.stride_bytes(0) < 0 || up.is_some_and(|u| u.stride_bytes(0) < 0) {
         return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
@@ -4340,124 +2393,42 @@ where
         }
         None => (core::ptr::null(), 0usize),
     };
-    Ok(Some(SwigluPlan { rows, columns, gate_stride, y_stride, up_ptr, up_stride }))
+    let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+    unsafe {
+        Scalar::SWIGLU(
+            gate.as_ptr(),
+            up_ptr,
+            y.as_mut_ptr(),
+            rows,
+            columns,
+            gate_stride,
+            up_stride,
+            y_stride,
+            gate_scale,
+            output_scale,
+            capabilities,
+            stream,
+        )
+    }
+    .check()
 }
 
-impl EachSwiGlu for f32 {
-    fn swiglu_into<GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
-        gate: &GIn,
-        up: Option<&UIn>,
-        y: &mut YOut,
-        gate_scale: f32,
-        output_scale: f32,
-    ) -> Result<(), Error>
-    where
-        GIn: TensorRef<Self, RG> + ?Sized,
-        UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(SwigluPlan { rows, columns, gate_stride, y_stride, up_ptr, up_stride }) =
-            validate_swiglu(gate, up, y)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_swiglu_f32_best(
-                gate.as_ptr(),
-                up_ptr,
-                y.as_mut_ptr(),
-                rows,
-                columns,
-                gate_stride,
-                up_stride,
-                y_stride,
-                gate_scale,
-                output_scale,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachSwiGlu for f32 {}
+
+impl private::SwiGlu for f32 {
+    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_f32_best;
 }
 
-impl EachSwiGlu for bf16 {
-    fn swiglu_into<GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
-        gate: &GIn,
-        up: Option<&UIn>,
-        y: &mut YOut,
-        gate_scale: f32,
-        output_scale: f32,
-    ) -> Result<(), Error>
-    where
-        GIn: TensorRef<Self, RG> + ?Sized,
-        UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(SwigluPlan { rows, columns, gate_stride, y_stride, up_ptr, up_stride }) =
-            validate_swiglu(gate, up, y)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_swiglu_bf16_best(
-                gate.as_ptr() as *const u16,
-                up_ptr as *const u16,
-                y.as_mut_ptr() as *mut u16,
-                rows,
-                columns,
-                gate_stride,
-                up_stride,
-                y_stride,
-                gate_scale,
-                output_scale,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachSwiGlu for bf16 {}
+
+impl private::SwiGlu for bf16 {
+    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_bf16_best;
 }
 
-impl EachSwiGlu for e4m3 {
-    fn swiglu_into<GIn, UIn, YOut, const RG: usize, const RU: usize, const RY: usize>(
-        gate: &GIn,
-        up: Option<&UIn>,
-        y: &mut YOut,
-        gate_scale: f32,
-        output_scale: f32,
-    ) -> Result<(), Error>
-    where
-        GIn: TensorRef<Self, RG> + ?Sized,
-        UIn: TensorRef<Self, RU> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(SwigluPlan { rows, columns, gate_stride, y_stride, up_ptr, up_stride }) =
-            validate_swiglu(gate, up, y)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_swiglu_e4m3_best(
-                gate.as_ptr() as *const u8,
-                up_ptr as *const u8,
-                y.as_mut_ptr() as *mut u8,
-                rows,
-                columns,
-                gate_stride,
-                up_stride,
-                y_stride,
-                gate_scale,
-                output_scale,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachSwiGlu for e4m3 {}
+
+impl private::SwiGlu for e4m3 {
+    const SWIGLU: SwiGluKernel<Self> = nk_each_swiglu_e4m3_best;
 }
 
 // endregion: Fused SwiGLU
@@ -4468,7 +2439,7 @@ impl EachSwiGlu for e4m3 {
 /// where each row holds `groups` independent `columns`-vectors, normalized separately, with
 /// `columns` equal to `x.len() / rows / groups`. `gamma` is an optional per-column gain of length
 /// `columns`, which defaults to unit scale when `None`.
-pub trait EachRmsNorm: Sized + StorageElement {
+pub trait EachRmsNorm: Sized + StorageElement + private::RmsNorm {
     /// Grouped RMSNorm of a 2D __[rows,groups×columns]__ tensor into `y` of the same shape.
     ///
     /// Row strides are read from the tensors, so `x` and `y` may be non-contiguous sub-spans, for
@@ -4483,34 +2454,47 @@ pub trait EachRmsNorm: Sized + StorageElement {
     ) -> Result<(), Error>
     where
         XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized;
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, &Stream::default(Capabilities::CPUS))
+    }
+
+    /// [`rmsnorm_into`](Self::rmsnorm_into) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU every operand must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn rmsnorm_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
+        scope: &'scope Scope<'scope, '_>,
+        x: &'scope XIn,
+        gamma: Option<&'scope [f32]>,
+        y: &'scope mut YOut,
+        groups: usize,
+        epsilon: f32,
+    ) -> Result<(), Error>
+    where
+        XIn: TensorRef<Self, RX> + ?Sized,
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        rmsnorm_with(Self::RMSNORM, x, gamma, y, groups, epsilon, scope.stream())
+    }
 }
 
-/// Geometry a fused RMS-norm kernel needs once its operands are validated.
-struct RmsNormPlan {
-    rows: usize,
-    columns: usize,
-    x_stride: usize,
-    y_stride: usize,
-    gamma_ptr: *const f32,
-}
-
-/// Validate an RMS-norm's operands and resolve the kernel geometry.
-///
-/// `None` means there is nothing to normalize. Note the ordering this preserves: the empty-input
-/// return comes _before_ the gamma-length check, so a zero-row tensor never validates gamma — the
-/// three per-type impls each relied on that, and folding them together keeps it deliberate.
-fn validate_rmsnorm<Input, Output, XIn, YOut, const RX: usize, const RY: usize>(
+/// [`EachRmsNorm::rmsnorm_into`] or [`EachRmsCast::rmscast_into`] through `kernel`, queued on
+/// `stream`. A zero-row tensor returns before the gamma-length check, so it never validates gamma.
+fn rmsnorm_with<Input, Output, XIn, YOut, const RX: usize, const RY: usize>(
+    kernel: RmsNormKernel<Input, Output>,
     x: &XIn,
     gamma: Option<&[f32]>,
-    y: &YOut,
+    y: &mut YOut,
     groups: usize,
-) -> Result<Option<RmsNormPlan>, Error>
+    epsilon: f32,
+    stream: &Stream,
+) -> Result<(), Error>
 where
     Input: StorageElement,
     Output: StorageElement,
     XIn: TensorRef<Input, RX> + ?Sized,
-    YOut: TensorRef<Output, RY> + ?Sized,
+    YOut: TensorMut<Output, RY> + ?Sized,
 {
     if x.ndim() != 2 {
         return Err(Error::DimensionMismatch { expected: 2, got: x.ndim() });
@@ -4533,136 +2517,61 @@ where
         });
     }
     if rows == 0 {
-        return Ok(None);
+        return Ok(());
     }
     let columns = width / groups;
-    if let Some(g) = gamma {
-        if g.len() != columns {
-            return Err(Error::ShapeMismatch { axis: 1, expected: columns, got: g.len() });
-        }
+    if let Some(g) = gamma
+        && g.len() != columns
+    {
+        return Err(Error::ShapeMismatch { axis: 1, expected: columns, got: g.len() });
     }
     if x.stride_bytes(0) < 0 || y.stride_bytes(0) < 0 {
         return Err(Error::InvalidShape { axis: 0, size: rows, reason: "non-negative row strides" });
     }
-    let x_stride = x.stride_bytes(0) as usize;
-    let y_stride = y.stride_bytes(0) as usize;
-    let gamma_ptr = gamma.map_or(core::ptr::null(), |g| g.as_ptr());
-    Ok(Some(RmsNormPlan { rows, columns, x_stride, y_stride, gamma_ptr }))
+    let (x_stride, y_stride) = (x.stride_bytes(0) as usize, y.stride_bytes(0) as usize);
+    let gamma = gamma.map_or(core::ptr::null(), <[f32]>::as_ptr);
+    let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+    unsafe {
+        kernel(
+            x.as_ptr(),
+            gamma,
+            y.as_mut_ptr(),
+            rows,
+            groups,
+            columns,
+            x_stride,
+            y_stride,
+            epsilon,
+            capabilities,
+            stream,
+        )
+    }
+    .check()
 }
 
-impl EachRmsNorm for f32 {
-    fn rmsnorm_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(RmsNormPlan { rows, columns, x_stride, y_stride, gamma_ptr }) = validate_rmsnorm(x, gamma, y, groups)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_rmsnorm_f32_best(
-                x.as_ptr(),
-                gamma_ptr,
-                y.as_mut_ptr(),
-                rows,
-                groups,
-                columns,
-                x_stride,
-                y_stride,
-                epsilon,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachRmsNorm for f32 {}
+
+impl private::RmsNorm for f32 {
+    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_f32_best;
 }
 
-impl EachRmsNorm for bf16 {
-    fn rmsnorm_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(RmsNormPlan { rows, columns, x_stride, y_stride, gamma_ptr }) = validate_rmsnorm(x, gamma, y, groups)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_rmsnorm_bf16_best(
-                x.as_ptr() as *const u16,
-                gamma_ptr,
-                y.as_mut_ptr() as *mut u16,
-                rows,
-                groups,
-                columns,
-                x_stride,
-                y_stride,
-                epsilon,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachRmsNorm for bf16 {}
+
+impl private::RmsNorm for bf16 {
+    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_bf16_best;
 }
 
-impl EachRmsNorm for e4m3 {
-    fn rmsnorm_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        let Some(RmsNormPlan { rows, columns, x_stride, y_stride, gamma_ptr }) = validate_rmsnorm(x, gamma, y, groups)?
-        else {
-            return Ok(());
-        };
-        unsafe {
-            nk_each_rmsnorm_e4m3_best(
-                x.as_ptr() as *const u8,
-                gamma_ptr,
-                y.as_mut_ptr() as *mut u8,
-                rows,
-                groups,
-                columns,
-                x_stride,
-                y_stride,
-                epsilon,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-            .check()?;
-        }
-        Ok(())
-    }
+impl EachRmsNorm for e4m3 {}
+
+impl private::RmsNorm for e4m3 {
+    const RMSNORM: RmsNormKernel<Self, Self> = nk_each_rmsnorm_e4m3_best;
 }
 
 /// Grouped RMSNorm of the values a dot product of `Self` writes back into `Self`, rounding like the
 /// cast into `Self`, so a GEMM output becomes the next GEMM's input in one pass. Integer outputs
 /// round to nearest even and saturate, with `gamma` carrying the quantization scale, and `u8` suits
 /// only non-negative activations.
-pub trait EachRmsCast: Sized + StorageElement {
+pub trait EachRmsCast: Sized + StorageElement + private::RmsCast<<Self as EachRmsCast>::Input> {
     /// What dot products of `Self` write: `f32` for the narrow floats, `f64` for `f32`, and `i32`
     /// or `u32` for `i8` or `u8`.
     type Input: StorageElement;
@@ -4679,213 +2588,101 @@ pub trait EachRmsCast: Sized + StorageElement {
     ) -> Result<(), Error>
     where
         XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized;
-}
-
-/// The C signature of every `nk_each_rmscast_*_best`, over the raw pointer types `X` and `Y`.
-type RmsCastKernel<X, Y> = unsafe extern "C" fn(
-    *const X,
-    *const f32,
-    *mut Y,
-    nk_size_t,
-    nk_size_t,
-    nk_size_t,
-    nk_size_t,
-    nk_size_t,
-    f32,
-    nk_capability_t,
-    *mut c_void,
-) -> nk_status_t;
-
-/// Validates the operands and runs `kernel` from `Input` into `Output` on the CPU.
-fn rmscast_with<Input, Output, X, Y, XIn, YOut, const RX: usize, const RY: usize>(
-    kernel: RmsCastKernel<X, Y>,
-    x: &XIn,
-    gamma: Option<&[f32]>,
-    y: &mut YOut,
-    groups: usize,
-    epsilon: f32,
-) -> Result<(), Error>
-where
-    Input: StorageElement,
-    Output: StorageElement,
-    XIn: TensorRef<Input, RX> + ?Sized,
-    YOut: TensorMut<Output, RY> + ?Sized,
-{
-    let Some(RmsNormPlan { rows, columns, x_stride, y_stride, gamma_ptr }) = validate_rmsnorm(x, gamma, y, groups)?
-    else {
-        return Ok(());
-    };
-    unsafe {
-        kernel(
-            x.as_ptr() as *const X,
-            gamma_ptr,
-            y.as_mut_ptr() as *mut Y,
-            rows,
-            groups,
-            columns,
-            x_stride,
-            y_stride,
-            epsilon,
-            Capabilities::CPUS.bits(),
-            null_mut(),
-        )
-        .check()?;
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, &Stream::default(Capabilities::CPUS))
     }
-    Ok(())
+
+    /// [`rmscast_into`](Self::rmscast_into) queued on the stream of `scope`, with its capabilities.
+    ///
+    /// On a GPU every operand must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn rmscast_on<'scope, XIn, YOut, const RX: usize, const RY: usize>(
+        scope: &'scope Scope<'scope, '_>,
+        x: &'scope XIn,
+        gamma: Option<&'scope [f32]>,
+        y: &'scope mut YOut,
+        groups: usize,
+        epsilon: f32,
+    ) -> Result<(), Error>
+    where
+        XIn: TensorRef<Self::Input, RX> + ?Sized,
+        YOut: TensorMut<Self, RY> + ?Sized,
+    {
+        rmsnorm_with(Self::RMSCAST, x, gamma, y, groups, epsilon, scope.stream())
+    }
 }
 
 impl EachRmsCast for bf16 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_bf16_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for bf16 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_bf16_best;
 }
 
 impl EachRmsCast for f16 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_f16_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for f16 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_f16_best;
 }
 
 impl EachRmsCast for e4m3 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_e4m3_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for e4m3 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e4m3_best;
 }
 
 impl EachRmsCast for e5m2 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_e5m2_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for e5m2 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e5m2_best;
 }
 
 impl EachRmsCast for e2m3 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_e2m3_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for e2m3 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e2m3_best;
 }
 
 impl EachRmsCast for e3m2 {
     type Input = f32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_e3m2_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f32> for e3m2 {
+    const RMSCAST: RmsNormKernel<f32, Self> = nk_each_rmscast_e3m2_best;
 }
 
 impl EachRmsCast for f32 {
     type Input = f64;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_f32_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<f64> for f32 {
+    const RMSCAST: RmsNormKernel<f64, Self> = nk_each_rmscast_f32_best;
 }
 
 impl EachRmsCast for i8 {
     type Input = i32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_i8_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<i32> for i8 {
+    const RMSCAST: RmsNormKernel<i32, Self> = nk_each_rmscast_i8_best;
 }
 
 impl EachRmsCast for u8 {
     type Input = u32;
-    fn rmscast_into<XIn, YOut, const RX: usize, const RY: usize>(
-        x: &XIn,
-        gamma: Option<&[f32]>,
-        y: &mut YOut,
-        groups: usize,
-        epsilon: f32,
-    ) -> Result<(), Error>
-    where
-        XIn: TensorRef<Self::Input, RX> + ?Sized,
-        YOut: TensorMut<Self, RY> + ?Sized,
-    {
-        rmscast_with(nk_each_rmscast_u8_best, x, gamma, y, groups, epsilon)
-    }
+}
+
+impl private::RmsCast<u32> for u8 {
+    const RMSCAST: RmsNormKernel<u32, Self> = nk_each_rmscast_u8_best;
 }
 
 // endregion: Grouped RMSNorm
@@ -5402,5 +3199,80 @@ mod tests {
         let mut y_t = Tensor::<i8>::full(&[1, 8], 0).unwrap();
         i8::rmscast_into(&x_t, Some(&gamma), &mut y_t, 1, 1e-6).unwrap();
         assert_eq!(y_t.as_slice(), &[0, -2, 3, 2, 126, -128, 127, -128]);
+    }
+
+    /// Every `_on` verb, its operands and coefficients in unified memory, writes what its CPU verb
+    /// does, on the first GPU's stream or the CPU's without one.
+    #[test]
+    fn each_verbs_on_a_stream_match() {
+        use crate::capabilities::{Capability, Stream, UnifiedAllocator};
+
+        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
+        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
+        let unified = UnifiedAllocator::new(&stream);
+        let values: Vec<f32> = (0..36).map(|i| ((i % 11) as f32 - 5.0) * 0.375).collect();
+        let (mut a, mut b, mut found) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
+        a.extend(values.iter().copied());
+        b.extend(values.iter().rev().copied());
+        found.resize(values.len(), f32::NAN);
+        let mut coefficients = Vec::new_in(unified);
+        coefficients.extend([1.5_f32, -0.25]);
+        let (alpha, beta) = (&coefficients[0], &coefficients[1]);
+        let mut expected = vec![0.0_f32; values.len()];
+        // Metal has no scale, blend or FMA kernels, which C reports rather than falling back.
+        let metal = stream.capabilities().contains(Capability::Metal);
+        let expect = |queued: Result<(), Error>, found: &[f32], expected: &[f32], tag: &str| match metal {
+            true => assert_eq!(queued, Err(Error::KernelFailed { status: Status::MissingKernel }), "{tag}"),
+            false => {
+                queued.unwrap();
+                assert_slices_close(found, expected, tag);
+            }
+        };
+
+        f32::each_sum(&a, &b, &mut expected).unwrap();
+        stream.scope(|scope| f32::each_sum_on(scope, &a, &b, &mut found)).unwrap();
+        assert_slices_close(&found, &expected, "each_sum_on");
+        // C has no `f16c` kernels, so a CPU stream runs the Rust ones that the CPU verbs run.
+        let complex = [f16c::from_real_imag(f16::from_f32(1.5), f16::from_f32(-2.0)); 3];
+        let (mut complex_found, mut complex_expected) = ([f16c::default(); 3], [f16c::default(); 3]);
+        f16c::each_fma(&complex, &complex, &complex, complex[0], complex[1], &mut complex_expected).unwrap();
+        let cpu = Stream::default(Capabilities::CPUS);
+        let (alpha_c, beta_c) = (&complex[0], &complex[1]);
+        let queued = cpu
+            .scope(|scope| f16c::each_fma_on(scope, &complex, &complex, &complex, alpha_c, beta_c, &mut complex_found));
+        queued.unwrap();
+        assert_eq!(complex_found, complex_expected);
+        f32::each_scale(&a, *alpha, *beta, &mut expected).unwrap();
+        let queued = stream.scope(|scope| f32::each_scale_on(scope, &a, alpha, beta, &mut found));
+        expect(queued, &found, &expected, "each_scale_on");
+        f32::each_blend(&a, &b, *alpha, *beta, &mut expected).unwrap();
+        let queued = stream.scope(|scope| f32::each_blend_on(scope, &a, &b, alpha, beta, &mut found));
+        expect(queued, &found, &expected, "each_blend_on");
+        f32::each_fma(&a, &b, &a, *alpha, *beta, &mut expected).unwrap();
+        let queued = stream.scope(|scope| f32::each_fma_on(scope, &a, &b, &a, alpha, beta, &mut found));
+        expect(queued, &found, &expected, "each_fma_on");
+
+        let (rows, width, groups) = (3, 12, 2);
+        let gate: Tensor<_, _> = Tensor::from_slice_in(&a, &[rows, width], unified).unwrap();
+        let up: Tensor<_, _> = Tensor::from_slice_in(&b, &[rows, width], unified).unwrap();
+        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], f32::NAN, unified).unwrap();
+        let mut y_expected = Tensor::<f32>::full(&[rows, width], 0.0).unwrap();
+        f32::swiglu_into(&gate, Some(&up), &mut y_expected, 1.0, 0.5).unwrap();
+        stream.scope(|scope| f32::swiglu_on(scope, &gate, Some(&up), &mut y, 1.0, 0.5)).unwrap();
+        assert_slices_close(y.as_slice(), y_expected.as_slice(), "swiglu_on");
+
+        let mut gamma = Vec::new_in(unified);
+        gamma.extend((0..width / groups).map(|i| 1.0 + 0.125 * i as f32));
+        let narrow: Vec<bf16> = values.iter().map(|&value| bf16::from_f32(value)).collect();
+        let x: Tensor<_, _> = Tensor::from_slice_in(&narrow, &[rows, width], unified).unwrap();
+        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
+        let mut y_expected = Tensor::<bf16>::full(&[rows, width], bf16::ZERO).unwrap();
+        bf16::rmsnorm_into(&x, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
+        stream.scope(|scope| bf16::rmsnorm_on(scope, &x, Some(&gamma[..]), &mut y, groups, 1e-6)).unwrap();
+        assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmsnorm_on");
+        let mut y: Tensor<_, _> = Tensor::full_in(&[rows, width], bf16::from_f32(f32::NAN), unified).unwrap();
+        bf16::rmscast_into(&gate, Some(&gamma[..]), &mut y_expected, groups, 1e-6).unwrap();
+        stream.scope(|scope| bf16::rmscast_on(scope, &gate, Some(&gamma[..]), &mut y, groups, 1e-6)).unwrap();
+        assert_slices_close(y.as_slice(), y_expected.as_slice(), "rmscast_on");
     }
 }

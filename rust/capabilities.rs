@@ -670,8 +670,12 @@ pub struct Stream {
     owned: bool,
 }
 
+// C calls enter the device the handle names, or the caller's for null (`nk_device_enter_cuda_`).
+unsafe impl Send for Stream {}
+
 impl Stream {
-    /// The default stream of the default device of the group `capabilities` name.
+    /// The default stream of the default device of the group `capabilities` name, which on CUDA and
+    /// ROCm is the device current on the thread that queues on it.
     pub fn default(capabilities: Capabilities) -> Self {
         Stream { capabilities, handle: core::ptr::null_mut(), owned: false }
     }
@@ -1072,5 +1076,24 @@ mod tests {
             assert_eq!(code.check(), Err(Error::KernelFailed { status: Status::Unrecognized }));
         }
         assert_eq!(Status::Unrecognized.to_string(), "an unrecognized status");
+    }
+
+    /// A stream moved into a spawned thread runs a verb there and is freed there.
+    #[test]
+    fn streams_run_verbs_on_the_thread_they_move_to() {
+        use crate::ShapesPackedMatrix;
+
+        let capabilities = Capabilities::enabled_cuda(0).unwrap_or(Capabilities::enabled_cpu());
+        let stream = Stream::new(capabilities, 0).unwrap();
+        let worker = std::thread::spawn(move || {
+            let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let unified = UnifiedAllocator::new(&stream);
+            let packs = ShapesPackedMatrix::new_in(&[&triangle[..]], unified)?;
+            let mut distances = Vec::new_in(unified);
+            distances.resize(1, f64::NAN);
+            stream.scope(|scope| packs.rmsds_on(scope, &packs, &mut distances))?;
+            Ok::<f64, Error>(distances[0])
+        });
+        assert!(worker.join().unwrap().unwrap() < 1e-6);
     }
 }

@@ -82,8 +82,7 @@ fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
     let mut library = cmake::Config::new(manifest);
     library.profile("Release").define("NUMKONG_BUILD_LIBRARIES", "OFF").build_target("numkong_static");
     // Narrow builds are a CMake and C feature, as the SDK reads a left-out kernel as a miss.
-    let features =
-        std::fs::read_to_string(manifest.join("cmake/numkong_features.cmake")).unwrap().replace('(', "( ");
+    let features = std::fs::read_to_string(manifest.join("cmake/numkong_features.cmake")).unwrap().replace('(', "( ");
     let tokens: Vec<&str> = features.split_whitespace().collect();
     for selection in ["FAMILIES", "DTYPES"] {
         let every: Vec<&str> =

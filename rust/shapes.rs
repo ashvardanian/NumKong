@@ -1855,6 +1855,12 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         self.clouds
     }
 
+    /// The most points any packed cloud holds, which sizes the workspace of every packed verb, as
+    /// the `row_points` or `column_points` of [`Shapes::chamfers_packed_workspace`].
+    pub fn largest_cloud_points(&self) -> usize {
+        self.largest
+    }
+
     /// Total points across the packed clouds.
     pub fn points(&self) -> usize {
         (0..self.clouds).map(|index| self.cloud_points(index).unwrap_or(0)).sum()
@@ -3085,10 +3091,13 @@ mod tests {
         let (mut found, mut expected) = (Vec::new_in(allocator), [0.0_f64; 4]);
         found.resize(4, f64::NAN);
         let mut workspace = Vec::new_in(allocator);
-        let chamfers_bytes = f32::chamfers_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
-        let wasserstein_bytes = f32::wassersteinprocrustes_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
-        let gromov_bytes = f32::gromovwassersteins_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
-        let warping_bytes = f32::warpingprocrustes_packed_workspace(7, 7, &stream).unwrap().fastest_bytes;
+        let largest = packs.largest_cloud_points();
+        assert_eq!((largest, packs.points()), (7, 14));
+        let chamfers_bytes = f32::chamfers_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
+        let wasserstein_bytes =
+            f32::wassersteinprocrustes_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
+        let gromov_bytes = f32::gromovwassersteins_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
+        let warping_bytes = f32::warpingprocrustes_packed_workspace(largest, largest, &stream).unwrap().fastest_bytes;
         workspace.resize(chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes).max(warping_bytes), 0_u8);
 
         stream

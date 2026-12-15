@@ -18,7 +18,7 @@ use core::{ffi::c_void, ptr::null_mut};
 use forkunion as fu;
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Allocator, Error, Tensor, TensorMut, TensorRef, TensorView},
     types::{StorageElement, bf16, e2m1x2, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u4x2},
 };
@@ -796,6 +796,8 @@ pub trait Angulars: Dots {
     /// - `a` must point to valid memory for `rows * depth` elements with given stride
     /// - `packed` must be a buffer filled by `Dots::dots_pack`
     /// - `c` must point to valid memory for `rows` × `columns` result elements with given stride
+    /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
+    ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn angulars_packed(
         queries: *const Self,
         packed: *const u8,
@@ -805,6 +807,8 @@ pub trait Angulars: Dots {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error>;
 
     /// Computes symmetric angular distance matrix.
@@ -812,6 +816,8 @@ pub trait Angulars: Dots {
     /// # Safety
     /// - `vectors` must point to valid memory for `vector_count * depth` elements
     /// - `result` must point to valid memory for `vector_count * vector_count` result elements
+    /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
+    ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn angulars_symmetric(
         vectors: *const Self,
         vector_count: usize,
@@ -821,6 +827,8 @@ pub trait Angulars: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error>;
 }
 
@@ -852,6 +860,8 @@ pub trait Euclideans: Dots {
     /// - `a` must point to valid memory for `rows * depth` elements with given stride
     /// - `packed` must be a buffer filled by `Dots::dots_pack`
     /// - `c` must point to valid memory for `rows` × `columns` result elements with given stride
+    /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
+    ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn euclideans_packed(
         queries: *const Self,
         packed: *const u8,
@@ -861,6 +871,8 @@ pub trait Euclideans: Dots {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error>;
 
     /// Computes symmetric euclidean distance matrix.
@@ -868,6 +880,8 @@ pub trait Euclideans: Dots {
     /// # Safety
     /// - `vectors` must point to valid memory for `vector_count * depth` elements
     /// - `result` must point to valid memory for `vector_count * vector_count` result elements
+    /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
+    ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn euclideans_symmetric(
         vectors: *const Self,
         vector_count: usize,
@@ -877,6 +891,8 @@ pub trait Euclideans: Dots {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error>;
 }
 
@@ -892,6 +908,8 @@ impl Angulars for f32 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_f32_best(
@@ -905,8 +923,8 @@ impl Angulars for f32 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -921,6 +939,8 @@ impl Angulars for f32 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_f32_best(
@@ -934,8 +954,8 @@ impl Angulars for f32 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -954,6 +974,8 @@ impl Euclideans for f32 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_f32_best(
@@ -967,8 +989,8 @@ impl Euclideans for f32 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -983,6 +1005,8 @@ impl Euclideans for f32 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_f32_best(
@@ -996,8 +1020,8 @@ impl Euclideans for f32 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1016,6 +1040,8 @@ impl Angulars for f64 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_f64_best(
@@ -1029,8 +1055,8 @@ impl Angulars for f64 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1045,6 +1071,8 @@ impl Angulars for f64 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_f64_best(
@@ -1058,8 +1086,8 @@ impl Angulars for f64 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1078,6 +1106,8 @@ impl Euclideans for f64 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_f64_best(
@@ -1091,8 +1121,8 @@ impl Euclideans for f64 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1107,6 +1137,8 @@ impl Euclideans for f64 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_f64_best(
@@ -1120,8 +1152,8 @@ impl Euclideans for f64 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1140,6 +1172,8 @@ impl Angulars for f16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_f16_best(
@@ -1153,8 +1187,8 @@ impl Angulars for f16 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1169,6 +1203,8 @@ impl Angulars for f16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_f16_best(
@@ -1182,8 +1218,8 @@ impl Angulars for f16 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1202,6 +1238,8 @@ impl Euclideans for f16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_f16_best(
@@ -1215,8 +1253,8 @@ impl Euclideans for f16 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1231,6 +1269,8 @@ impl Euclideans for f16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_f16_best(
@@ -1244,8 +1284,8 @@ impl Euclideans for f16 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1264,6 +1304,8 @@ impl Angulars for bf16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_bf16_best(
@@ -1277,8 +1319,8 @@ impl Angulars for bf16 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1293,6 +1335,8 @@ impl Angulars for bf16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_bf16_best(
@@ -1306,8 +1350,8 @@ impl Angulars for bf16 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1326,6 +1370,8 @@ impl Euclideans for bf16 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_bf16_best(
@@ -1339,8 +1385,8 @@ impl Euclideans for bf16 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1355,6 +1401,8 @@ impl Euclideans for bf16 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_bf16_best(
@@ -1368,8 +1416,8 @@ impl Euclideans for bf16 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1388,6 +1436,8 @@ impl Angulars for i8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_i8_best(
@@ -1401,8 +1451,8 @@ impl Angulars for i8 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1417,6 +1467,8 @@ impl Angulars for i8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_i8_best(
@@ -1430,8 +1482,8 @@ impl Angulars for i8 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1450,6 +1502,8 @@ impl Euclideans for i8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_i8_best(
@@ -1463,8 +1517,8 @@ impl Euclideans for i8 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1479,6 +1533,8 @@ impl Euclideans for i8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_i8_best(
@@ -1492,8 +1548,8 @@ impl Euclideans for i8 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1512,6 +1568,8 @@ impl Angulars for u8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_u8_best(
@@ -1525,8 +1583,8 @@ impl Angulars for u8 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1541,6 +1599,8 @@ impl Angulars for u8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_u8_best(
@@ -1554,8 +1614,8 @@ impl Angulars for u8 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1574,6 +1634,8 @@ impl Euclideans for u8 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_u8_best(
@@ -1587,8 +1649,8 @@ impl Euclideans for u8 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1603,6 +1665,8 @@ impl Euclideans for u8 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_u8_best(
@@ -1616,8 +1680,8 @@ impl Euclideans for u8 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1636,6 +1700,8 @@ impl Angulars for e4m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_e4m3_best(
@@ -1649,8 +1715,8 @@ impl Angulars for e4m3 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1665,6 +1731,8 @@ impl Angulars for e4m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_e4m3_best(
@@ -1678,8 +1746,8 @@ impl Angulars for e4m3 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1698,6 +1766,8 @@ impl Euclideans for e4m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_e4m3_best(
@@ -1711,8 +1781,8 @@ impl Euclideans for e4m3 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1727,6 +1797,8 @@ impl Euclideans for e4m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_e4m3_best(
@@ -1740,8 +1812,8 @@ impl Euclideans for e4m3 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1760,6 +1832,8 @@ impl Angulars for e5m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_e5m2_best(
@@ -1773,8 +1847,8 @@ impl Angulars for e5m2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1789,6 +1863,8 @@ impl Angulars for e5m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_e5m2_best(
@@ -1802,8 +1878,8 @@ impl Angulars for e5m2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1822,6 +1898,8 @@ impl Euclideans for e5m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_e5m2_best(
@@ -1835,8 +1913,8 @@ impl Euclideans for e5m2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1851,6 +1929,8 @@ impl Euclideans for e5m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_e5m2_best(
@@ -1864,8 +1944,8 @@ impl Euclideans for e5m2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1884,6 +1964,8 @@ impl Angulars for e2m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_e2m3_best(
@@ -1897,8 +1979,8 @@ impl Angulars for e2m3 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1913,6 +1995,8 @@ impl Angulars for e2m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_e2m3_best(
@@ -1926,8 +2010,8 @@ impl Angulars for e2m3 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1946,6 +2030,8 @@ impl Angulars for e2m1x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_e2m1_best(
@@ -1959,8 +2045,8 @@ impl Angulars for e2m1x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -1975,6 +2061,8 @@ impl Angulars for e2m1x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_e2m1_best(
@@ -1988,8 +2076,8 @@ impl Angulars for e2m1x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2008,6 +2096,8 @@ impl Euclideans for e2m3 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_e2m3_best(
@@ -2021,8 +2111,8 @@ impl Euclideans for e2m3 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2037,6 +2127,8 @@ impl Euclideans for e2m3 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_e2m3_best(
@@ -2050,8 +2142,8 @@ impl Euclideans for e2m3 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2070,6 +2162,8 @@ impl Euclideans for e2m1x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_e2m1_best(
@@ -2083,8 +2177,8 @@ impl Euclideans for e2m1x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2099,6 +2193,8 @@ impl Euclideans for e2m1x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_e2m1_best(
@@ -2112,8 +2208,8 @@ impl Euclideans for e2m1x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2132,6 +2228,8 @@ impl Angulars for e3m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_e3m2_best(
@@ -2145,8 +2243,8 @@ impl Angulars for e3m2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2161,6 +2259,8 @@ impl Angulars for e3m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_e3m2_best(
@@ -2174,8 +2274,8 @@ impl Angulars for e3m2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2194,6 +2294,8 @@ impl Euclideans for e3m2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_e3m2_best(
@@ -2207,8 +2309,8 @@ impl Euclideans for e3m2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2223,6 +2325,8 @@ impl Euclideans for e3m2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_e3m2_best(
@@ -2236,8 +2340,8 @@ impl Euclideans for e3m2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2256,6 +2360,8 @@ impl Angulars for u4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_u4_best(
@@ -2269,8 +2375,8 @@ impl Angulars for u4x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2284,6 +2390,8 @@ impl Angulars for u4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_u4_best(
@@ -2297,8 +2405,8 @@ impl Angulars for u4x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2315,6 +2423,8 @@ impl Euclideans for u4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_u4_best(
@@ -2328,8 +2438,8 @@ impl Euclideans for u4x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2343,6 +2453,8 @@ impl Euclideans for u4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_u4_best(
@@ -2356,8 +2468,8 @@ impl Euclideans for u4x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2374,6 +2486,8 @@ impl Angulars for i4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_packed_i4_best(
@@ -2387,8 +2501,8 @@ impl Angulars for i4x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2402,6 +2516,8 @@ impl Angulars for i4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_angulars_symmetric_i4_best(
@@ -2415,8 +2531,8 @@ impl Angulars for i4x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2433,6 +2549,8 @@ impl Euclideans for i4x2 {
         depth: usize,
         query_stride: usize,
         output_stride: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_packed_i4_best(
@@ -2446,8 +2564,8 @@ impl Euclideans for i4x2 {
                 output_stride,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2461,6 +2579,8 @@ impl Euclideans for i4x2 {
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
+        capabilities: Capabilities,
+        stream: *mut c_void,
     ) -> Result<(), Error> {
         unsafe {
             nk_euclideans_symmetric_i4_best(
@@ -2474,8 +2594,8 @@ impl Euclideans for i4x2 {
                 rows_end,
                 null_mut(),
                 0,
-                Capabilities::CPUS.bits(),
-                null_mut(),
+                capabilities.bits(),
+                stream,
             )
             .check()
         }
@@ -2504,6 +2624,8 @@ impl<Scalar: Angulars, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<S
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(output)
@@ -2528,9 +2650,77 @@ impl<Scalar: Euclideans, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(output)
+    }
+}
+
+impl<Scalar: Angulars, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
+    /// [`angulars_packed_into`](AngularsPackedOps::angulars_packed_into) of `rows` against this
+    /// pack, queued on the stream of `scope`, as in [`dots_on`](Self::dots_on).
+    pub fn angulars_on<'scope, Rows, Results, const MAX_RANK: usize, const RESULTS_MAX_RANK: usize>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        rows: &'scope Rows,
+        results: &'scope mut Results,
+    ) -> Result<(), Error>
+    where
+        Rows: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+    {
+        let (row_count, columns, depth) = validate_packed_input(rows, self)?;
+        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::angulars_packed(
+                rows.as_ptr(),
+                self.as_ptr(),
+                results.as_mut_ptr(),
+                row_count,
+                columns,
+                depth,
+                rows.stride_bytes(0) as usize,
+                results.stride_bytes(0) as usize,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
+    }
+}
+
+impl<Scalar: Euclideans, Alloc: Allocator> DotsPackedMatrix<Scalar, Alloc> {
+    /// [`euclideans_packed_into`](EuclideansPackedOps::euclideans_packed_into) of `rows`
+    /// against this pack, queued on the stream of `scope`, as in [`dots_on`](Self::dots_on).
+    pub fn euclideans_on<'scope, Rows, Results, const MAX_RANK: usize, const RESULTS_MAX_RANK: usize>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        rows: &'scope Rows,
+        results: &'scope mut Results,
+    ) -> Result<(), Error>
+    where
+        Rows: TensorRef<Scalar, MAX_RANK> + ?Sized,
+        Results: TensorMut<Scalar::SpatialResult, RESULTS_MAX_RANK>,
+    {
+        let (row_count, columns, depth) = validate_packed_input(rows, self)?;
+        validate_matrix_output::<Scalar::SpatialResult, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::euclideans_packed(
+                rows.as_ptr(),
+                self.as_ptr(),
+                results.as_mut_ptr(),
+                row_count,
+                columns,
+                depth,
+                rows.stride_bytes(0) as usize,
+                results.stride_bytes(0) as usize,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
     }
 }
 
@@ -2590,6 +2780,8 @@ where
                     result_stride,
                     rows_begin,
                     rows_end,
+                    Capabilities::CPUS,
+                    null_mut(),
                 ));
             }
         });
@@ -2652,6 +2844,8 @@ where
                     result_stride,
                     rows_begin,
                     rows_end,
+                    Capabilities::CPUS,
+                    null_mut(),
                 ));
             }
         });
@@ -2700,6 +2894,8 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(output)
@@ -2731,6 +2927,8 @@ pub trait AngularsPackedOps<Scalar: Angulars, const MAX_RANK: usize>: TensorRef<
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(())
@@ -2825,6 +3023,8 @@ where
                     depth,
                     query_stride,
                     output_stride,
+                    Capabilities::CPUS,
+                    null_mut(),
                 ));
             }
         });
@@ -2898,6 +3098,8 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(output)
@@ -2929,6 +3131,8 @@ pub trait EuclideansPackedOps<Scalar: Euclideans, const MAX_RANK: usize>: Tensor
                 depth,
                 self.stride_bytes(0) as usize,
                 output.stride_bytes(0) as usize,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(())
@@ -3023,6 +3227,8 @@ where
                     depth,
                     query_stride,
                     output_stride,
+                    Capabilities::CPUS,
+                    null_mut(),
                 ));
             }
         });
@@ -3094,6 +3300,8 @@ impl<'queries, Scalar: Angulars, const MAX_RANK: usize, Alloc: Allocator>
                 output.stride_bytes(0) as usize,
                 0,
                 vector_count,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(())
@@ -3136,6 +3344,8 @@ impl<'queries, Scalar: Euclideans, const MAX_RANK: usize, Alloc: Allocator>
                 output.stride_bytes(0) as usize,
                 0,
                 vector_count,
+                Capabilities::CPUS,
+                null_mut(),
             )?;
         }
         Ok(())
@@ -3163,6 +3373,34 @@ pub trait SymmetricAngularsOps<Scalar: Angulars, const MAX_RANK: usize>: TensorR
         Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
     {
         self.view().angulars_symmetric_into(output)
+    }
+    /// [`angulars_symmetric_into`](Self::angulars_symmetric_into) queued on the stream of
+    /// `scope`, its operands in memory the device reaches, as [`DotsPackedMatrix::dots_on`] asks.
+    fn angulars_symmetric_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        output: &'scope mut Out,
+    ) -> Result<(), Error>
+    where
+        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+    {
+        let (vector_count, depth) = validate_symmetric_input(self)?;
+        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::angulars_symmetric(
+                self.as_ptr(),
+                vector_count,
+                depth,
+                self.stride_bytes(0) as usize,
+                output.as_mut_ptr(),
+                output.stride_bytes(0) as usize,
+                0,
+                vector_count,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
     }
 }
 
@@ -3198,6 +3436,34 @@ pub trait SymmetricEuclideansOps<Scalar: Euclideans, const MAX_RANK: usize>: Ten
     {
         self.view().euclideans_symmetric_into(output)
     }
+    /// [`euclideans_symmetric_into`](Self::euclideans_symmetric_into) queued on the stream of
+    /// `scope`, its operands in memory the device reaches, as [`DotsPackedMatrix::dots_on`] asks.
+    fn euclideans_symmetric_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        output: &'scope mut Out,
+    ) -> Result<(), Error>
+    where
+        Out: TensorMut<Scalar::SpatialResult, OUTPUT_MAX_RANK>,
+    {
+        let (vector_count, depth) = validate_symmetric_input(self)?;
+        validate_matrix_output::<Scalar::SpatialResult, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
+        let stream = scope.stream();
+        unsafe {
+            Scalar::euclideans_symmetric(
+                self.as_ptr(),
+                vector_count,
+                depth,
+                self.stride_bytes(0) as usize,
+                output.as_mut_ptr(),
+                output.stride_bytes(0) as usize,
+                0,
+                vector_count,
+                stream.capabilities(),
+                stream.as_raw(),
+            )
+        }
+    }
 }
 
 impl<Scalar: Euclideans, const R: usize, OutputTensor: TensorRef<Scalar, R>> SymmetricEuclideansOps<Scalar, R>
@@ -3209,8 +3475,9 @@ impl<Scalar: Euclideans, const R: usize, OutputTensor: TensorRef<Scalar, R>> Sym
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::{Stream, UnifiedAllocator};
     use crate::testing::{
-        DIMS, TestableType, align_depth, assert_slices_close, assert_upper_triangle_close, init_thread,
+        DIMS, TestableType, align_depth, assert_close, assert_slices_close, assert_upper_triangle_close, init_thread,
     };
     use crate::types::NumberLike;
 
@@ -3588,5 +3855,39 @@ mod tests {
         check_euclideans_symmetric::<u8>();
         check_euclideans_symmetric::<i4x2>();
         check_euclideans_symmetric::<u4x2>();
+    }
+
+    /// The `_on` verbs over unified memory score as the CPU verbs do within the bounds of their
+    /// F32 inputs, on the first GPU's stream or the CPU's without one.
+    #[test]
+    fn spatials_verbs_on_a_stream_match() {
+        init_thread();
+        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
+        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
+        let unified = UnifiedAllocator::new(&stream);
+        let (rows, columns, depth) = (33, 17, 64);
+        let values: Vec<f32> = (0..rows * depth).map(|i| (i % 7) as f32 - 3.0).collect();
+        let queries = Tensor::<f32, _>::from_slice_in(&values, &[rows, depth], unified).unwrap();
+        let database = Tensor::<f32, _>::from_slice_in(&values[..columns * depth], &[columns, depth], unified).unwrap();
+        let packed = DotsPackedMatrix::new_on(&database, &stream, unified).unwrap();
+        let plain = DotsPackedMatrix::new(&database).unwrap();
+        // Symmetric verbs write only the upper triangle of their square outputs.
+        let check = |found: &[f64], expected: &[f64], width: usize, tag: &str| {
+            for (index, (&found, &expected)) in found.iter().zip(expected).enumerate() {
+                if width != rows || index % width >= index / width {
+                    assert_close(found, expected, f32::atol(), f32::rtol(), &format!("{tag}[{index}]"));
+                }
+            }
+        };
+        let mut found = Tensor::<f64, _>::full_in(&[rows, columns], f64::NAN, unified).unwrap();
+        stream.scope(|scope| packed.angulars_on(scope, &queries, &mut found)).unwrap();
+        check(found.as_slice(), queries.angulars_packed(&plain).unwrap().as_slice(), columns, "angulars_on");
+        stream.scope(|scope| packed.euclideans_on(scope, &queries, &mut found)).unwrap();
+        check(found.as_slice(), queries.euclideans_packed(&plain).unwrap().as_slice(), columns, "euclideans_on");
+        let mut found = Tensor::<f64, _>::full_in(&[rows, rows], f64::NAN, unified).unwrap();
+        stream.scope(|scope| queries.angulars_symmetric_on(scope, &mut found)).unwrap();
+        check(found.as_slice(), queries.angulars_symmetric().unwrap().as_slice(), rows, "angulars_symmetric_on");
+        stream.scope(|scope| queries.euclideans_symmetric_on(scope, &mut found)).unwrap();
+        check(found.as_slice(), queries.euclideans_symmetric().unwrap().as_slice(), rows, "euclideans_symmetric_on");
     }
 }

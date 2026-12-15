@@ -6,6 +6,7 @@
 //!   - [`ReduceMoments`]: Sum and sum-of-squares over a strided slice
 //!   - [`ReduceMinMax`]: Minimum and maximum over a strided slice
 //!   - [`Reductions`]: Blanket trait combining `ReduceMoments + ReduceMinMax`
+//!   - Every verb's `_on` twin, queued on the stream of a [`crate::Scope`]
 //! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::TensorRef`]:
 //!   - [`MomentsOps`]: Per-axis and full-tensor moments / sums / norms
 //!   - [`MinMaxOps`]: Per-axis and full-tensor min / max / argmin / argmax
@@ -17,10 +18,10 @@
 //! Author: Ash Vardanian
 //! Date: March 8, 2026
 
-use core::{ffi::c_void, ptr::null_mut};
+use core::{ffi::c_void, mem::size_of, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, MinMaxAxisResult, MinMaxResult, MomentsAxisResult, Tensor, TensorMut, TensorRef},
     types::{StorageElement, bf16, e2m3, e3m2, e4m3, e5m2, f16, i4x2, u1x8, u4x2},
     vector::VectorIndex,
@@ -413,6 +414,46 @@ unsafe extern "C" {
     ) -> nk_status_t;
 }
 
+/// The C signature of every `nk_reduce_moments_*_best`, over the input and its two outputs.
+type MomentsKernel<Scalar, Sum, SumSq> = unsafe extern "C" fn(
+    *const Scalar,
+    nk_size_t,
+    nk_size_t,
+    *mut Sum,
+    *mut SumSq,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+/// The C signature of every `nk_reduce_minmax_*_best`, over the input and its values.
+type MinMaxKernel<Scalar, Value> = unsafe extern "C" fn(
+    *const Scalar,
+    nk_size_t,
+    nk_size_t,
+    *mut Value,
+    *mut nk_size_t,
+    *mut Value,
+    *mut nk_size_t,
+    nk_capability_t,
+    *mut c_void,
+) -> nk_status_t;
+
+mod private {
+    use super::{MinMaxKernel, MomentsKernel};
+
+    /// The moments kernel of one input type.
+    pub trait Moments<Sum, SumSq>: Sized {
+        const MOMENTS: MomentsKernel<Self, Sum, SumSq>;
+    }
+
+    /// The min-max kernel of one input type, and whether it reports all-NaN data by an index of
+    /// `usize::MAX`.
+    pub trait MinMax<Value>: Sized {
+        const NONE_ON_SENTINEL: bool;
+        const MINMAX: MinMaxKernel<Self, Value>;
+    }
+}
+
 /// Compute first and second moments — sum and sum-of-squares — with stride support.
 ///
 /// Returns `(sum, sum_of_squares)` for all elements in a slice, with optional striding.
@@ -420,224 +461,242 @@ unsafe extern "C" {
 ///
 /// # Errors
 ///
-/// [`Error::KernelFailed`] when no capability of the current
-/// [`Capabilities`] has the kernel.
-pub trait ReduceMoments: StorageElement {
+/// [`Error::InvalidShape`] for a stride wider than an element, and [`Error::KernelFailed`] when no
+/// capability of the current [`Capabilities`] has the kernel.
+pub trait ReduceMoments:
+    StorageElement + private::Moments<<Self as ReduceMoments>::SumOutput, <Self as ReduceMoments>::SumSqOutput>
+{
     /// Type for the sum output.
     type SumOutput: StorageElement;
     /// Type for the sum-of-squares output.
     type SumSqOutput: StorageElement;
+
     /// Compute `(sum, sum_of_squares)` for `data` with the given stride in bytes.
-    /// Use `stride = size_of::<Self>()` for contiguous data.
     ///
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
-    /// between each — pass `size_of::<Self>()` for contiguous storage.
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error>;
+    /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
+    /// past `data`, so it fails with [`Error::InvalidShape`].
+    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
+        if stride > size_of::<Self>() {
+            return Err(Error::InvalidShape {
+                axis: 0,
+                size: stride,
+                reason: "a stride past the element reads past the slice",
+            });
+        }
+        unsafe { moments_strided(data.as_ptr(), data.len(), stride) }
+    }
+
+    /// [`reduce_moments`](Self::reduce_moments) queued on the stream of `scope`, with its
+    /// capabilities, writing `sum` and `sum_of_squares` by the time the stream joins.
+    ///
+    /// On a GPU `data`, `sum` and `sum_of_squares` must lie in memory the device reaches, like
+    /// blocks of a [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn reduce_moments_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        data: &'scope [Self],
+        stride: usize,
+        sum: &'scope mut Self::SumOutput,
+        sum_of_squares: &'scope mut Self::SumSqOutput,
+    ) -> Result<(), Error> {
+        if stride > size_of::<Self>() {
+            return Err(Error::InvalidShape {
+                axis: 0,
+                size: stride,
+                reason: "a stride past the element reads past the slice",
+            });
+        }
+        let (count, stream) = (data.len() * Self::dimensions_per_value(), scope.stream());
+        let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+        unsafe { Self::MOMENTS(data.as_ptr(), count, stride, sum, sum_of_squares, capabilities, stream) }.check()
+    }
 }
 
-unsafe fn reduce_moments_via_ffi<Scalar, Sum: Default, SumSq: Default>(
+/// [`ReduceMoments::reduce_moments`] of `count` values `stride` bytes apart, which strided tensor
+/// lanes call directly, as no slice spans them.
+///
+/// # Safety
+/// Every value read must lie in one allocation.
+pub(crate) unsafe fn moments_strided<Scalar: ReduceMoments>(
     data: *const Scalar,
     count: usize,
     stride: usize,
-    ffi: unsafe extern "C" fn(
-        *const Scalar,
-        nk_size_t,
-        nk_size_t,
-        *mut Sum,
-        *mut SumSq,
-        nk_capability_t,
-        *mut c_void,
-    ) -> nk_status_t,
-) -> Result<(Sum, SumSq), Error>
-where
-    Scalar: StorageElement,
-{
-    unsafe {
-        let mut sum: Sum = Default::default();
-        let mut sumsq: SumSq = Default::default();
-        ffi(
-            data,
-            count * Scalar::dimensions_per_value(),
-            stride,
-            &mut sum,
-            &mut sumsq,
-            Capabilities::CPUS.bits(),
-            null_mut(),
-        )
-        .check()?;
-        Ok((sum, sumsq))
-    }
+) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput), Error> {
+    let (mut sum, mut sum_of_squares) = (Scalar::SumOutput::default(), Scalar::SumSqOutput::default());
+    let (count, capabilities) = (count * Scalar::dimensions_per_value(), Capabilities::CPUS.bits());
+    unsafe { Scalar::MOMENTS(data, count, stride, &mut sum, &mut sum_of_squares, capabilities, null_mut()) }.check()?;
+    Ok((sum, sum_of_squares))
 }
 
 impl ReduceMoments for f64 {
     type SumOutput = f64;
     type SumSqOutput = f64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_f64_best) }
-    }
+impl private::Moments<f64, f64> for f64 {
+    const MOMENTS: MomentsKernel<Self, f64, f64> = nk_reduce_moments_f64_best;
 }
 
 impl ReduceMoments for f32 {
     type SumOutput = f64;
     type SumSqOutput = f64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_f32_best) }
-    }
+impl private::Moments<f64, f64> for f32 {
+    const MOMENTS: MomentsKernel<Self, f64, f64> = nk_reduce_moments_f32_best;
 }
 
 impl ReduceMoments for i8 {
     type SumOutput = i64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_i8_best) }
-    }
+impl private::Moments<i64, u64> for i8 {
+    const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i8_best;
 }
 
 impl ReduceMoments for u8 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u8_best) }
-    }
+impl private::Moments<u64, u64> for u8 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u8_best;
 }
 
 impl ReduceMoments for i16 {
     type SumOutput = i64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_i16_best) }
-    }
+impl private::Moments<i64, u64> for i16 {
+    const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i16_best;
 }
 
 impl ReduceMoments for u16 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u16_best) }
-    }
+impl private::Moments<u64, u64> for u16 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u16_best;
 }
 
 impl ReduceMoments for i32 {
     type SumOutput = i64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_i32_best) }
-    }
+impl private::Moments<i64, u64> for i32 {
+    const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i32_best;
 }
 
 impl ReduceMoments for u32 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u32_best) }
-    }
+impl private::Moments<u64, u64> for u32 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u32_best;
 }
 
 impl ReduceMoments for i64 {
     type SumOutput = i64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_i64_best) }
-    }
+impl private::Moments<i64, u64> for i64 {
+    const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i64_best;
 }
 
 impl ReduceMoments for u64 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u64_best) }
-    }
+impl private::Moments<u64, u64> for u64 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u64_best;
 }
 
 impl ReduceMoments for f16 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_f16_best) }
-    }
+impl private::Moments<f32, f32> for f16 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_f16_best;
 }
 
 impl ReduceMoments for bf16 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_bf16_best) }
-    }
+impl private::Moments<f32, f32> for bf16 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_bf16_best;
 }
 
 impl ReduceMoments for e4m3 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_e4m3_best) }
-    }
+impl private::Moments<f32, f32> for e4m3 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e4m3_best;
 }
 
 impl ReduceMoments for e5m2 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_e5m2_best) }
-    }
+impl private::Moments<f32, f32> for e5m2 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e5m2_best;
 }
 
 impl ReduceMoments for e2m3 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_e2m3_best) }
-    }
+impl private::Moments<f32, f32> for e2m3 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e2m3_best;
 }
 
 impl ReduceMoments for e3m2 {
     type SumOutput = f32;
     type SumSqOutput = f32;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_e3m2_best) }
-    }
+impl private::Moments<f32, f32> for e3m2 {
+    const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e3m2_best;
 }
 
 impl ReduceMoments for i4x2 {
     type SumOutput = i64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_i4_best) }
-    }
+impl private::Moments<i64, u64> for i4x2 {
+    const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i4_best;
 }
 
 impl ReduceMoments for u4x2 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u4_best) }
-    }
+impl private::Moments<u64, u64> for u4x2 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u4_best;
 }
 
 impl ReduceMoments for u1x8 {
     type SumOutput = u64;
     type SumSqOutput = u64;
+}
 
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput), Error> {
-        unsafe { reduce_moments_via_ffi(data.as_ptr(), data.len(), stride, nk_reduce_moments_u1_best) }
-    }
+impl private::Moments<u64, u64> for u1x8 {
+    const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u1_best;
 }
 
 /// Find minimum and maximum values with their indices, with stride support.
@@ -645,268 +704,246 @@ impl ReduceMoments for u1x8 {
 /// Returns `Ok(Some(MinMaxResult))` for all elements in a slice, or `Ok(None)` if all elements are
 /// NaN, for NaN-masking formats. The output value type matches the logical reduced scalar type. A
 /// refusing kernel fails with [`Error::KernelFailed`].
-pub trait ReduceMinMax: StorageElement {
+pub trait ReduceMinMax: StorageElement + private::MinMax<<Self as ReduceMinMax>::Output> {
     /// Output type for the min/max values — matches the C layer's native type.
     type Output: StorageElement;
-    /// Whether `NUMKONG_SIZE_MAX` indicates that the reduction produced no value.
-    const NONE_ON_SENTINEL: bool;
+
     /// Returns `Ok(Some(MinMaxResult))` for the given data with the specified stride, or `Ok(None)`
     /// if all elements are NaN.
     ///
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
-    /// between each — pass `size_of::<Self>()` for contiguous storage.
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error>;
+    /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
+    /// past `data`, so it fails with [`Error::InvalidShape`].
+    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
+        if stride > size_of::<Self>() {
+            return Err(Error::InvalidShape {
+                axis: 0,
+                size: stride,
+                reason: "a stride past the element reads past the slice",
+            });
+        }
+        unsafe { minmax_strided(data.as_ptr(), data.len(), stride) }
+    }
+
+    /// [`reduce_minmax`](Self::reduce_minmax) queued on the stream of `scope`, with its
+    /// capabilities, writing `result` by the time the stream joins, where all-NaN data of a
+    /// NaN-masking type leaves `min_index` at `usize::MAX`.
+    ///
+    /// On a GPU `data` and `result` must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator).
+    fn reduce_minmax_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        data: &'scope [Self],
+        stride: usize,
+        result: &'scope mut MinMaxResult<Self::Output>,
+    ) -> Result<(), Error> {
+        if stride > size_of::<Self>() {
+            return Err(Error::InvalidShape {
+                axis: 0,
+                size: stride,
+                reason: "a stride past the element reads past the slice",
+            });
+        }
+        let (count, stream) = (data.len() * Self::dimensions_per_value(), scope.stream());
+        let MinMaxResult { min_value, min_index, max_value, max_index } = result;
+        let (capabilities, stream) = (stream.capabilities().bits(), stream.as_raw());
+        unsafe {
+            Self::MINMAX(data.as_ptr(), count, stride, min_value, min_index, max_value, max_index, capabilities, stream)
+        }
+        .check()
+    }
 }
 
-unsafe fn reduce_minmax_via_ffi<Scalar, Out: Default>(
+/// [`ReduceMinMax::reduce_minmax`] of `count` values `stride` bytes apart, which strided tensor
+/// lanes call directly, as no slice spans them.
+///
+/// # Safety
+/// Every value read must lie in one allocation.
+pub(crate) unsafe fn minmax_strided<Scalar: ReduceMinMax>(
     data: *const Scalar,
     count: usize,
     stride: usize,
-    none_on_sentinel: bool,
-    ffi: unsafe extern "C" fn(
-        *const Scalar,
-        nk_size_t,
-        nk_size_t,
-        *mut Out,
-        *mut nk_size_t,
-        *mut Out,
-        *mut nk_size_t,
-        nk_capability_t,
-        *mut c_void,
-    ) -> nk_status_t,
-) -> Result<Option<MinMaxResult<Out>>, Error>
-where
-    Scalar: StorageElement,
-{
+) -> Result<Option<MinMaxResult<Scalar::Output>>, Error> {
+    let (min_value, max_value) = (Scalar::Output::default(), Scalar::Output::default());
+    let mut result = MinMaxResult { min_value, min_index: 0, max_value, max_index: 0 };
+    let (count, capabilities) = (count * Scalar::dimensions_per_value(), Capabilities::CPUS.bits());
+    let MinMaxResult { min_value, min_index, max_value, max_index } = &mut result;
     unsafe {
-        let mut result =
-            MinMaxResult { min_value: Out::default(), min_index: 0, max_value: Out::default(), max_index: 0 };
-        ffi(
-            data,
-            count * Scalar::dimensions_per_value(),
-            stride,
-            &mut result.min_value,
-            &mut result.min_index,
-            &mut result.max_value,
-            &mut result.max_index,
-            Capabilities::CPUS.bits(),
-            null_mut(),
-        )
-        .check()?;
-        if none_on_sentinel && result.min_index == usize::MAX {
-            return Ok(None);
-        }
-        Ok(Some(result))
+        Scalar::MINMAX(data, count, stride, min_value, min_index, max_value, max_index, capabilities, null_mut())
     }
+    .check()?;
+    Ok((!Scalar::NONE_ON_SENTINEL || result.min_index != usize::MAX).then_some(result))
 }
 
 impl ReduceMinMax for f64 {
     type Output = f64;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_f64_best)
-        }
-    }
+impl private::MinMax<f64> for f64 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, f64> = nk_reduce_minmax_f64_best;
 }
 
 impl ReduceMinMax for f32 {
     type Output = f32;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_f32_best)
-        }
-    }
+impl private::MinMax<f32> for f32 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, f32> = nk_reduce_minmax_f32_best;
 }
 
 impl ReduceMinMax for i8 {
     type Output = i8;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_i8_best)
-        }
-    }
+impl private::MinMax<i8> for i8 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, i8> = nk_reduce_minmax_i8_best;
 }
 
 impl ReduceMinMax for u8 {
     type Output = u8;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u8_best)
-        }
-    }
+impl private::MinMax<u8> for u8 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u8_best;
 }
 
 impl ReduceMinMax for i16 {
     type Output = i16;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_i16_best)
-        }
-    }
+impl private::MinMax<i16> for i16 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, i16> = nk_reduce_minmax_i16_best;
 }
 
 impl ReduceMinMax for u16 {
     type Output = u16;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u16_best)
-        }
-    }
+impl private::MinMax<u16> for u16 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u16> = nk_reduce_minmax_u16_best;
 }
 
 impl ReduceMinMax for i32 {
     type Output = i32;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_i32_best)
-        }
-    }
+impl private::MinMax<i32> for i32 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, i32> = nk_reduce_minmax_i32_best;
 }
 
 impl ReduceMinMax for u32 {
     type Output = u32;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u32_best)
-        }
-    }
+impl private::MinMax<u32> for u32 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u32> = nk_reduce_minmax_u32_best;
 }
 
 impl ReduceMinMax for i64 {
     type Output = i64;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_i64_best)
-        }
-    }
+impl private::MinMax<i64> for i64 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, i64> = nk_reduce_minmax_i64_best;
 }
 
 impl ReduceMinMax for u64 {
     type Output = u64;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u64_best)
-        }
-    }
+impl private::MinMax<u64> for u64 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u64> = nk_reduce_minmax_u64_best;
 }
 
 impl ReduceMinMax for f16 {
     type Output = f16;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_f16_best)
-        }
-    }
+impl private::MinMax<f16> for f16 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, f16> = nk_reduce_minmax_f16_best;
 }
 
 impl ReduceMinMax for bf16 {
     type Output = bf16;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_bf16_best)
-        }
-    }
+impl private::MinMax<bf16> for bf16 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, bf16> = nk_reduce_minmax_bf16_best;
 }
 
 impl ReduceMinMax for e4m3 {
     type Output = e4m3;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_e4m3_best)
-        }
-    }
+impl private::MinMax<e4m3> for e4m3 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, e4m3> = nk_reduce_minmax_e4m3_best;
 }
 
 impl ReduceMinMax for e5m2 {
     type Output = e5m2;
-    const NONE_ON_SENTINEL: bool = true;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_e5m2_best)
-        }
-    }
+impl private::MinMax<e5m2> for e5m2 {
+    const NONE_ON_SENTINEL: bool = true;
+    const MINMAX: MinMaxKernel<Self, e5m2> = nk_reduce_minmax_e5m2_best;
 }
 
 impl ReduceMinMax for e2m3 {
     type Output = e2m3;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_e2m3_best)
-        }
-    }
+impl private::MinMax<e2m3> for e2m3 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, e2m3> = nk_reduce_minmax_e2m3_best;
 }
 
 impl ReduceMinMax for e3m2 {
     type Output = e3m2;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_e3m2_best)
-        }
-    }
+impl private::MinMax<e3m2> for e3m2 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, e3m2> = nk_reduce_minmax_e3m2_best;
 }
 
 impl ReduceMinMax for i4x2 {
     type Output = i8;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_i4_best)
-        }
-    }
+impl private::MinMax<i8> for i4x2 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, i8> = nk_reduce_minmax_i4_best;
 }
 
 impl ReduceMinMax for u4x2 {
     type Output = u8;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u4_best)
-        }
-    }
+impl private::MinMax<u8> for u4x2 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u4_best;
 }
 
 impl ReduceMinMax for u1x8 {
     type Output = u8;
-    const NONE_ON_SENTINEL: bool = false;
+}
 
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>, Error> {
-        unsafe {
-            reduce_minmax_via_ffi(data.as_ptr(), data.len(), stride, Self::NONE_ON_SENTINEL, nk_reduce_minmax_u1_best)
-        }
-    }
+impl private::MinMax<u8> for u1x8 {
+    const NONE_ON_SENTINEL: bool = false;
+    const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u1_best;
 }
 
 /// `Reductions` bundles reduction operations: ReduceMoments and ReduceMinMax.
@@ -1543,4 +1580,36 @@ mod tests {
     }
 
     // endregion: tensor-shaped MomentsOps / MinMaxOps wrappers
+
+    /// The `_on` verbs, their data and outputs in unified memory, write what the CPU verbs return,
+    /// on the first CUDA or ROCm stream, as Metal has no reductions, or the CPU's without one.
+    #[test]
+    fn reductions_on_a_stream_match() {
+        use crate::capabilities::{Stream, UnifiedAllocator};
+
+        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0));
+        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
+        let unified = UnifiedAllocator::new(&stream);
+        let mut data = Vec::new_in(unified);
+        data.extend((0..1000).map(|i| ((i * 37 % 1009) as f32 - 500.0) * 0.25));
+        let stride = core::mem::size_of::<f32>();
+        let (mut sum, mut sum_of_squares) = (Box::new_in(f64::NAN, unified), Box::new_in(f64::NAN, unified));
+        let unset = MinMaxResult { min_value: f32::NAN, min_index: 0, max_value: f32::NAN, max_index: 0 };
+        let mut extremes = Box::new_in(unset, unified);
+        stream
+            .scope(|scope| {
+                f32::reduce_moments_on(scope, &data, stride, &mut sum, &mut sum_of_squares)?;
+                f32::reduce_minmax_on(scope, &data, stride, &mut extremes)
+            })
+            .unwrap();
+        let (expected_sum, expected_sum_of_squares) = f32::reduce_moments(&data, stride).unwrap();
+        assert_close(*sum, expected_sum, 0.0, 1e-12, "reduce_moments_on sum");
+        assert_close(*sum_of_squares, expected_sum_of_squares, 0.0, 1e-12, "reduce_moments_on squares");
+        assert_eq!(Some(*extremes), f32::reduce_minmax(&data, stride).unwrap());
+        // A stride past the element would read `data.len()` values past the slice.
+        assert!(matches!(f32::reduce_minmax(&data, 2 * stride), Err(Error::InvalidShape { .. })));
+        let refused =
+            stream.scope(|scope| f32::reduce_moments_on(scope, &data, 2 * stride, &mut sum, &mut sum_of_squares));
+        assert!(matches!(refused, Err(Error::InvalidShape { .. })));
+    }
 }

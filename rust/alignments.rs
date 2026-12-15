@@ -9,15 +9,16 @@
 //! Matrices are row-major, `rows × columns` long. Paths are written into the caller's `path_rows`
 //! and `path_columns`, each at least `rows + columns` long, first pair first, and the dynamic
 //! programs take a workspace of [`Alignments::workspace_bytes`] bytes, aligned to
-//! [`crate::DEFAULT_ALIGNMENT`].
+//! [`crate::DEFAULT_ALIGNMENT`]. Each verb has an `_on` twin, queued on the stream of a
+//! [`crate::Scope`].
 //!
 //! # Example
 //!
 //! ```rust,no_run
-//! use numkong::{Alignments, DEFAULT_ALIGNMENT};
+//! use numkong::{Alignments, Capabilities, DEFAULT_ALIGNMENT, Stream};
 //!
 //! let costs = [0.0_f64, 1.0, 1.0, 0.0];
-//! let bytes = f64::workspace_bytes(2, 2).unwrap();
+//! let bytes = f64::workspace_bytes(2, 2, &Stream::default(Capabilities::enabled_cpu())).unwrap();
 //! let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 //! let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 //! let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -31,14 +32,10 @@
 //! Author: Ash Vardanian
 //! Date: November 30, 2026
 
-use core::{
-    ffi::c_void,
-    mem::size_of,
-    ptr::{null, null_mut},
-};
+use core::{ffi::c_void, mem::size_of, ptr::null};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_size_t, nk_status_t},
     tensor::{Error, check_len},
 };
 
@@ -223,7 +220,7 @@ type SuperpositionKernel<Scalar> = unsafe extern "C" fn(
 ) -> nk_status_t;
 
 mod private {
-    use super::{AlignmentKernel, WarpingKernel, SuperpositionKernel, WorkspaceKernel};
+    use super::{AlignmentKernel, SuperpositionKernel, WarpingKernel, WorkspaceKernel};
 
     /// The C kernels of one input type.
     pub trait Sealed: Sized + Copy {
@@ -265,10 +262,12 @@ pub struct Superposition {
 /// `rows + columns`, and [`Error::KernelFailed`] when the kernel refuses, like on a short or
 /// misaligned workspace or a pair index past its chain.
 pub trait Alignments: private::Sealed {
-    /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take.
-    fn workspace_bytes(rows: usize, columns: usize) -> Result<usize, Error> {
+    /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take on the device
+    /// of `stream`, and their `_on` twins on that stream.
+    fn workspace_bytes(rows: usize, columns: usize, stream: &Stream) -> Result<usize, Error> {
         let mut record = WorkspaceRecord::default();
-        unsafe { Self::WORKSPACE(rows, columns, &mut record, Capabilities::CPUS.bits(), null_mut()) }.check()?;
+        unsafe { Self::WORKSPACE(rows, columns, &mut record, stream.capabilities().bits(), stream.as_raw()) }
+            .check()?;
         Ok(record.fastest_bytes)
     }
 
@@ -285,32 +284,21 @@ pub trait Alignments: private::Sealed {
         path_columns: &mut [u32],
         workspace: &mut [u8],
     ) -> Result<(usize, f64), Error> {
-        check_len(cells(rows, columns)?, similarities.len())?;
-        let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
-        let (mut count, mut result) = (0, 0.0);
-        unsafe {
-            Self::ALIGNMENT(
-                similarities.as_ptr(),
-                rows,
-                columns,
-                columns * size_of::<Self>(),
-                null(),
-                null(),
-                gap_open,
-                gap_extend,
-                path_rows.as_mut_ptr(),
-                path_columns.as_mut_ptr(),
-                capacity,
-                &mut count,
-                &mut result,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok((count, result))
+        let (mut count, mut score, stream) = (0, 0.0, Stream::default(Capabilities::CPUS));
+        alignment_with(
+            similarities,
+            rows,
+            columns,
+            gap_open,
+            gap_extend,
+            path_rows,
+            path_columns,
+            &mut count,
+            &mut score,
+            workspace,
+            &stream,
+        )?;
+        Ok((count, score))
     }
 
     /// Warps the rows of `costs` onto its columns, returning the number of path cells written to
@@ -323,30 +311,9 @@ pub trait Alignments: private::Sealed {
         path_columns: &mut [u32],
         workspace: &mut [u8],
     ) -> Result<(usize, f64), Error> {
-        check_len(cells(rows, columns)?, costs.len())?;
-        let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
-        let (mut count, mut result) = (0, 0.0);
-        unsafe {
-            Self::WARPING(
-                costs.as_ptr(),
-                rows,
-                columns,
-                columns * size_of::<Self>(),
-                null(),
-                null(),
-                path_rows.as_mut_ptr(),
-                path_columns.as_mut_ptr(),
-                capacity,
-                &mut count,
-                &mut result,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
-        Ok((count, result))
+        let (mut count, mut cost, stream) = (0, 0.0, Stream::default(Capabilities::CPUS));
+        warping_with(costs, rows, columns, path_rows, path_columns, &mut count, &mut cost, workspace, &stream)?;
+        Ok((count, cost))
     }
 
     /// Fits the points `a[pairs_a[i]]` onto `b[pairs_b[i]]` by a proper rotation and translation.
@@ -356,27 +323,181 @@ pub trait Alignments: private::Sealed {
         pairs_a: &[u32],
         pairs_b: &[u32],
     ) -> Result<Superposition, Error> {
-        check_len(pairs_a.len(), pairs_b.len())?;
         let mut fit = Superposition { rotation: [0.0; 9], translation: [0.0; 3], rmsd: 0.0 };
-        unsafe {
-            Self::SUPERPOSITION(
-                a.as_ptr().cast(),
-                a.len(),
-                b.as_ptr().cast(),
-                b.len(),
-                pairs_a.as_ptr(),
-                pairs_b.as_ptr(),
-                pairs_a.len(),
-                fit.rotation.as_mut_ptr(),
-                fit.translation.as_mut_ptr(),
-                &mut fit.rmsd,
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()?;
+        superposition_with(a, b, pairs_a, pairs_b, &mut fit, &Stream::default(Capabilities::CPUS))?;
         Ok(fit)
     }
+
+    /// [`alignment`](Self::alignment) queued on the stream of `scope`, with its capabilities,
+    /// writing the matched pairs into `path_count` and the score into `score` by the time the
+    /// stream joins.
+    ///
+    /// On a GPU every operand must lie in memory the device reaches, like blocks of a
+    /// [`UnifiedAllocator`](crate::UnifiedAllocator), or the runtime's check refuses them with
+    /// [`Status::DeviceMemoryMismatch`](crate::Status).
+    fn alignment_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        similarities: &'scope [Self],
+        rows: usize,
+        columns: usize,
+        gap_open: f64,
+        gap_extend: f64,
+        path_rows: &'scope mut [u32],
+        path_columns: &'scope mut [u32],
+        path_count: &'scope mut usize,
+        score: &'scope mut f64,
+        workspace: &'scope mut [u8],
+    ) -> Result<(), Error> {
+        let stream = scope.stream();
+        alignment_with(
+            similarities,
+            rows,
+            columns,
+            gap_open,
+            gap_extend,
+            path_rows,
+            path_columns,
+            path_count,
+            score,
+            workspace,
+            stream,
+        )
+    }
+
+    /// [`warping`](Self::warping) queued on the stream of `scope`, as in
+    /// [`alignment_on`](Self::alignment_on), writing the path length into `path_count` and the cost
+    /// into `cost`.
+    fn warping_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        costs: &'scope [Self],
+        rows: usize,
+        columns: usize,
+        path_rows: &'scope mut [u32],
+        path_columns: &'scope mut [u32],
+        path_count: &'scope mut usize,
+        cost: &'scope mut f64,
+        workspace: &'scope mut [u8],
+    ) -> Result<(), Error> {
+        warping_with(costs, rows, columns, path_rows, path_columns, path_count, cost, workspace, scope.stream())
+    }
+
+    /// [`superposition`](Self::superposition) queued on the stream of `scope`, as in
+    /// [`alignment_on`](Self::alignment_on), writing the fit into `fit`.
+    fn superposition_on<'scope>(
+        scope: &'scope Scope<'scope, '_>,
+        a: &'scope [[Self; 3]],
+        b: &'scope [[Self; 3]],
+        pairs_a: &'scope [u32],
+        pairs_b: &'scope [u32],
+        fit: &'scope mut Superposition,
+    ) -> Result<(), Error> {
+        superposition_with(a, b, pairs_a, pairs_b, fit, scope.stream())
+    }
+}
+
+/// [`Alignments::alignment`] queued on `stream`.
+fn alignment_with<Scalar: Alignments>(
+    similarities: &[Scalar],
+    rows: usize,
+    columns: usize,
+    gap_open: f64,
+    gap_extend: f64,
+    path_rows: &mut [u32],
+    path_columns: &mut [u32],
+    path_count: &mut usize,
+    score: &mut f64,
+    workspace: &mut [u8],
+    stream: &Stream,
+) -> Result<(), Error> {
+    check_len(cells(rows, columns)?, similarities.len())?;
+    let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
+    unsafe {
+        Scalar::ALIGNMENT(
+            similarities.as_ptr(),
+            rows,
+            columns,
+            columns * size_of::<Scalar>(),
+            null(),
+            null(),
+            gap_open,
+            gap_extend,
+            path_rows.as_mut_ptr(),
+            path_columns.as_mut_ptr(),
+            capacity,
+            path_count,
+            score,
+            workspace.as_mut_ptr().cast(),
+            workspace.len(),
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    }
+    .check()
+}
+
+/// [`Alignments::warping`] queued on `stream`.
+fn warping_with<Scalar: Alignments>(
+    costs: &[Scalar],
+    rows: usize,
+    columns: usize,
+    path_rows: &mut [u32],
+    path_columns: &mut [u32],
+    path_count: &mut usize,
+    cost: &mut f64,
+    workspace: &mut [u8],
+    stream: &Stream,
+) -> Result<(), Error> {
+    check_len(cells(rows, columns)?, costs.len())?;
+    let capacity = path_capacity(rows, columns, path_rows, path_columns)?;
+    unsafe {
+        Scalar::WARPING(
+            costs.as_ptr(),
+            rows,
+            columns,
+            columns * size_of::<Scalar>(),
+            null(),
+            null(),
+            path_rows.as_mut_ptr(),
+            path_columns.as_mut_ptr(),
+            capacity,
+            path_count,
+            cost,
+            workspace.as_mut_ptr().cast(),
+            workspace.len(),
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    }
+    .check()
+}
+
+/// [`Alignments::superposition`] queued on `stream`.
+fn superposition_with<Scalar: Alignments>(
+    a: &[[Scalar; 3]],
+    b: &[[Scalar; 3]],
+    pairs_a: &[u32],
+    pairs_b: &[u32],
+    fit: &mut Superposition,
+    stream: &Stream,
+) -> Result<(), Error> {
+    check_len(pairs_a.len(), pairs_b.len())?;
+    unsafe {
+        Scalar::SUPERPOSITION(
+            a.as_ptr().cast(),
+            a.len(),
+            b.as_ptr().cast(),
+            b.len(),
+            pairs_a.as_ptr(),
+            pairs_b.as_ptr(),
+            pairs_a.len(),
+            fit.rotation.as_mut_ptr(),
+            fit.translation.as_mut_ptr(),
+            &mut fit.rmsd,
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    }
+    .check()
 }
 
 impl Alignments for f64 {}
@@ -423,7 +544,7 @@ mod tests {
     #[test]
     fn warping_walks_the_cheap_diagonal() {
         let costs = [0.0_f64, 5.0, 5.0, 5.0, 0.0, 5.0, 5.0, 5.0, 0.0];
-        let mut storage = workspace(f64::workspace_bytes(3, 3).unwrap());
+        let mut storage = workspace(f64::workspace_bytes(3, 3, &Stream::default(Capabilities::CPUS)).unwrap());
         let (mut rows, mut columns) = ([0_u32; 6], [0_u32; 6]);
         let (count, cost) = f64::warping(&costs, 3, 3, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
         assert_eq!(count, 3);
@@ -436,7 +557,7 @@ mod tests {
     #[test]
     fn alignment_skips_a_bad_row() {
         let similarities = [1.0_f32, -1.0, -1.0, -1.0, -1.0, 1.0];
-        let mut storage = workspace(f32::workspace_bytes(3, 2).unwrap());
+        let mut storage = workspace(f32::workspace_bytes(3, 2, &Stream::default(Capabilities::CPUS)).unwrap());
         let (mut rows, mut columns) = ([0_u32; 5], [0_u32; 5]);
         let (count, score) =
             f32::alignment(&similarities, 3, 2, 0.25, 0.25, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
@@ -457,5 +578,101 @@ mod tests {
         }
         assert!((fit.translation[0] - 4.0).abs() < 1e-9 && fit.rmsd < 1e-9);
         assert!(f64::superposition(&a, &b[..3], &pairs, &pairs).is_err());
+    }
+
+    /// The `_on` verbs, every operand and output in unified memory, write what the CPU verbs
+    /// return, on the first GPU's stream or the CPU's without one.
+    #[test]
+    fn alignments_on_a_stream_match() {
+        use crate::capabilities::UnifiedAllocator;
+
+        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
+        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
+        let unified = UnifiedAllocator::new(&stream);
+        let (rows, columns) = (5, 7);
+        let mut scores = Vec::new_in(unified);
+        scores.extend((0..rows * columns).map(|i| ((i * 13 % 17) as f32 - 8.0) * 0.5));
+        let (mut path_rows, mut path_columns, mut scratch) =
+            (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
+        path_rows.resize(rows + columns, u32::MAX);
+        path_columns.resize(rows + columns, u32::MAX);
+        scratch.resize(f32::workspace_bytes(rows, columns, &stream).unwrap(), 0_u8);
+        let (mut count, mut result) = (Box::new_in(usize::MAX, unified), Box::new_in(f64::NAN, unified));
+        let mut storage = workspace(f32::workspace_bytes(rows, columns, &Stream::default(Capabilities::CPUS)).unwrap());
+        let (mut expected_rows, mut expected_columns) = ([0_u32; 12], [0_u32; 12]);
+
+        stream
+            .scope(|scope| {
+                f32::alignment_on(
+                    scope,
+                    &scores,
+                    rows,
+                    columns,
+                    0.5,
+                    0.25,
+                    &mut path_rows,
+                    &mut path_columns,
+                    &mut count,
+                    &mut result,
+                    &mut scratch,
+                )
+            })
+            .unwrap();
+        let (expected_count, expected_score) = f32::alignment(
+            &scores,
+            rows,
+            columns,
+            0.5,
+            0.25,
+            &mut expected_rows,
+            &mut expected_columns,
+            aligned(&mut storage),
+        )
+        .unwrap();
+        assert_eq!(*count, expected_count);
+        assert_eq!(
+            (&path_rows[..*count], &path_columns[..*count]),
+            (&expected_rows[..*count], &expected_columns[..*count])
+        );
+        assert_close(*result, expected_score, f64::atol(), f64::rtol(), "alignment_on score");
+
+        stream
+            .scope(|scope| {
+                f32::warping_on(
+                    scope,
+                    &scores,
+                    rows,
+                    columns,
+                    &mut path_rows,
+                    &mut path_columns,
+                    &mut count,
+                    &mut result,
+                    &mut scratch,
+                )
+            })
+            .unwrap();
+        let (expected_count, expected_cost) =
+            f32::warping(&scores, rows, columns, &mut expected_rows, &mut expected_columns, aligned(&mut storage))
+                .unwrap();
+        assert_eq!(*count, expected_count);
+        assert_eq!(
+            (&path_rows[..*count], &path_columns[..*count]),
+            (&expected_rows[..*count], &expected_columns[..*count])
+        );
+        assert_close(*result, expected_cost, f64::atol(), f64::rtol(), "warping_on cost");
+
+        let (mut a, mut b, mut indices) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
+        a.extend([[1.0_f32, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0], [1.0, 1.0, 1.0], [-2.0, 0.5, 1.5]]);
+        b.extend(a.iter().map(|p| [-p[1] + 4.0, p[0], p[2] - 1.0]));
+        indices.extend(0..5_u32);
+        let unset = Superposition { rotation: [f64::NAN; 9], translation: [f64::NAN; 3], rmsd: f64::NAN };
+        let mut fit = Box::new_in(unset, unified);
+        stream.scope(|scope| f32::superposition_on(scope, &a, &b, &indices, &indices, &mut fit)).unwrap();
+        let expected = f32::superposition(&a, &b, &indices, &indices).unwrap();
+        let found = fit.rotation.iter().chain(&fit.translation).chain([&fit.rmsd]);
+        for (found, wanted) in found.zip(expected.rotation.iter().chain(&expected.translation).chain([&expected.rmsd]))
+        {
+            assert_close(*found, *wanted, 1e-6, 0.0, "superposition_on");
+        }
     }
 }

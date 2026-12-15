@@ -346,6 +346,10 @@ i32::sqeuclideans3d(&satellites, &stations, &mut squares).unwrap();
 assert_eq!(squares[2], 10_000); // a meter apart
 ```
 
+`haversines_on` and `vincentys_on` queue on a `Stream::scope`, as the shapes verbs do, on CUDA and ROCm.
+Every capability reads the packs `new_in` writes, so `new_in` with a `UnifiedAllocator` places them for a GPU.
+`new_on` packs on a stream's device instead, and `pack_size` takes the capabilities the pack is sized for.
+
 ## Curved Metrics
 
 Curved-space kernels combine vectors with an extra metric tensor or covariance inverse.
@@ -492,6 +496,22 @@ t.sub_scalar_inplace(0.5).unwrap();
 t.mul_scalar_inplace(2.0).unwrap();
 ```
 
+Every slice verb has an `_on` twin, like `f32::each_scale_on`, `bf16::rmsnorm_on` and `f32::reduce_moments_on`, queued on a `Stream::scope`.
+A GPU kernel reads the coefficients on the device too, so `alpha` and `beta` come by reference, and the reductions write into the caller's outputs rather than returning them.
+Metal has no scale, blend, FMA or reduction kernels, so those verbs fail on it with `Status::MissingKernel`, as C reports.
+
+```rust
+use numkong::{Capabilities, EachScale, Stream, UnifiedAllocator};
+
+let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
+let unified = UnifiedAllocator::new(&stream);
+let (mut x, mut y, mut coefficients) = (Vec::new_in(unified), Vec::new_in(unified), Vec::new_in(unified));
+x.resize(4096, 1.0_f32);
+y.resize(4096, 0.0_f32);
+coefficients.extend([2.0_f32, 0.5]);
+stream.scope(|scope| f32::each_scale_on(scope, &x, &coefficients[0], &coefficients[1], &mut y))?;
+```
+
 ## Trigonometry
 
 The trigonometric kernels share the tensor and view surface.
@@ -592,6 +612,28 @@ The crate checks row contiguity because these kernels assume contiguous rows.
 Caller-side source alignment is not required.
 The owned packed buffer handles its own aligned allocation internally.
 
+`DotsPackedMatrix::new_on` packs in the layout of a stream's device and waits for it, and `dots_on`, `angulars_on` and `euclideans_on` queue on a `Stream::scope`, as the shapes verbs do.
+`pack_into_on` repacks in place the same way, so a loop over operands of one shape allocates only on its first pack.
+A GPU kernel trusts its pack without reading the header back, so a pack from other capabilities than the stream's fails with `Status::PackMismatch` before any kernel runs.
+`AttentionPackedMatrix::new_on`, `pack_into_on`, `attention_on` and `append_on` follow the same rules, with the offsets and counts in memory the device reaches too.
+`append` and `append_on` write new rows into the spare rows of each segment's slot, so a decoding cache grows without a repack.
+Rows past a full slot are dropped, `tokens()` counts only the rows stored, and `append_on` waits for the stream to read those counts back.
+`pack_size` and `reserve` of both packs take the capabilities that will pack, and the attention ones the slot boundaries too, as every pack spans its slots' spare rows.
+`from_packed_bytes_in` and `peek_shape` take the capabilities that packed the bytes, and `attention_rope_on` rotates on a `Stream::scope`.
+
+```rust
+use numkong::{Capabilities, DotsPackedMatrix, Stream, Tensor, UnifiedAllocator};
+
+let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
+let unified = UnifiedAllocator::new(&stream);
+let a = Tensor::<f32, _>::full_in(&[1024, 512], 1.0, unified)?;
+let b = Tensor::<f32, _>::full_in(&[256, 512], 1.0, unified)?;
+
+let b_packed = DotsPackedMatrix::new_on(&b, &stream, unified)?;
+let mut c = Tensor::<f64, _>::full_in(&[1024, 256], 0.0, unified)?;
+stream.scope(|scope| b_packed.dots_on(scope, &a, &mut c))?;
+```
+
 ## Symmetric Kernels for SYRK-Like Workloads
 
 Symmetric kernels are for self-similarity and self-distance.
@@ -606,6 +648,8 @@ let gram = vectors.view().dots_symmetric().unwrap();
 
 assert_eq!(gram.shape(), &[100, 100]);
 ```
+
+`dots_symmetric_on`, `angulars_symmetric_on` and `euclideans_symmetric_on` queue the same work on a `Stream::scope`, with no pack to match.
 
 This family is also where row-window partitioning becomes the natural parallel model.
 That is structurally different from packed `GEMM`-style work against a shared packed RHS.
@@ -685,6 +729,7 @@ let packs = ShapesPackedMatrix::<f16, _>::new_in(&clouds, unified)?;
 
 let (mut results, mut workspace) = (Vec::new_in(unified), Vec::new_in(unified));
 results.resize(clouds.len() * clouds.len(), 0.0_f32);
+let largest = packs.largest_cloud_points(); // what every packed verb's workspace is sized for
 workspace.resize(f16::chamfers_packed_workspace(largest, largest, &stream)?.fastest_bytes, 0_u8);
 stream.scope(|scope| packs.chamfers_on(scope, &packs, &mut results, None, limit, &mut workspace))?;
 ```
@@ -694,12 +739,13 @@ stream.scope(|scope| packs.chamfers_on(scope, &packs, &mut results, None, limit,
 `Alignments`, implemented for `f64` and `f32`, compares ordered chains, like protein backbones or time series, one pair at a time.
 `alignment` is the semiglobal alignment of a similarity matrix with affine gaps, `warping` the dynamic time warping of a cost matrix anchored at both corners, and `superposition` the proper rotation and translation taking the paired points of one chain onto another.
 Paths land in the caller's `path_rows` and `path_columns`, each at least `rows + columns` long, and the two dynamic programs take a workspace of `workspace_bytes` bytes, aligned to `DEFAULT_ALIGNMENT`.
+`workspace_bytes` takes the stream whose device runs them, as the GPUs need other workspaces than the CPU.
 
 ```rust
-use numkong::{Alignments, DEFAULT_ALIGNMENT};
+use numkong::{Alignments, Capabilities, DEFAULT_ALIGNMENT, Stream};
 
 let costs = [0.0_f64, 1.0, 1.0, 0.0];
-let bytes = f64::workspace_bytes(2, 2).unwrap();
+let bytes = f64::workspace_bytes(2, 2, &Stream::default(Capabilities::enabled_cpu())).unwrap();
 let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -710,6 +756,8 @@ assert!(cost.abs() < 1e-12);
 ```
 
 `superposition` takes both chains as slices of `[f64; 3]` points and the path's rows and columns as its pairs, and returns a `Superposition` holding the rotation, the translation and the RMSD.
+`alignment_on`, `warping_on` and `superposition_on` queue on a `Stream::scope` and write the path length, the score and the fit into the caller's memory, which a GPU must reach.
+Metal runs only the `f32` kernels, as Apple GPUs have no `f64`.
 
 ## Tolerance Comparison
 
@@ -767,6 +815,8 @@ let src = Tensor::<f32>::full(&[4, 4], 1.0).unwrap();
 let mut dst = Tensor::<f16>::zeros(&[4, 4]).unwrap();
 src.view().cast_into(&mut dst.span()).unwrap();
 ```
+
+`numkong::cast_on(scope, &source, &mut dest)` queues the slice conversion on a `Stream::scope`, with both slices in memory the device reaches.
 
 ## Parallelism
 

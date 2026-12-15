@@ -4,6 +4,7 @@
 //!
 //! - [`CastDType`]: Trait marking types eligible for bulk casting
 //! - [`cast`]: Bulk-converts a slice from one scalar format to another
+//! - [`cast_on`]: [`cast`] queued on the stream of a [`crate::Scope`]
 //! - [`CastOps`]: Tensor-shaped extension trait — auto-implemented on every
 //!   [`crate::tensor::TensorRef`] so any container can do `tensor.cast::<Destination>()`
 //!
@@ -14,7 +15,7 @@
 use core::{ffi::c_void, ptr::null_mut};
 
 use crate::{
-    capabilities::{Capabilities, StatusCode, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t},
+    capabilities::{Capabilities, Scope, StatusCode, Stream, nk_capability_t, nk_dtype_t, nk_size_t, nk_status_t},
     types::{StorageElement, bf16, bf16c, e2m3, e3m2, e4m3, e5m2, f16, f16c, f32c, f64c},
 };
 
@@ -225,6 +226,23 @@ impl CastDType for u64 {
 /// cast(&f16_data, &mut f32_data);
 /// ```
 pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<(), Error> {
+    cast_with(source, dest, &Stream::default(Capabilities::CPUS))
+}
+
+/// [`cast`] queued on the stream of `scope`, with its capabilities.
+///
+/// On a GPU, `source` and `dest` must lie in memory the device reaches, like blocks of a
+/// [`UnifiedAllocator`](crate::UnifiedAllocator).
+pub fn cast_on<'scope, S: CastDType, D: CastDType>(
+    scope: &'scope Scope<'scope, '_>,
+    source: &'scope [S],
+    dest: &'scope mut [D],
+) -> Result<(), Error> {
+    cast_with(source, dest, scope.stream())
+}
+
+/// [`cast`] queued on `stream`.
+fn cast_with<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D], stream: &Stream) -> Result<(), Error> {
     check_len(source.len(), dest.len())?;
     unsafe {
         nk_cast_best(
@@ -233,8 +251,8 @@ pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<
             dest.as_mut_ptr() as *mut c_void,
             D::dtype_code(),
             source.len(),
-            Capabilities::CPUS.bits(),
-            null_mut(),
+            stream.capabilities().bits(),
+            stream.as_raw(),
         )
     }
     .check()
@@ -982,6 +1000,25 @@ mod tests {
         assert_eq!(complexified.shape(), &[3, 2]);
         assert_eq!(complexified.as_slice()[0], f32c::from_real_imag(0.0, 0.0));
         assert_eq!(complexified.as_slice()[5], f32c::from_real_imag(10.0, 0.0));
+    }
+
+    /// `cast_on`, its slices in unified memory, writes what `cast` does, on the first GPU's stream
+    /// or the CPU's without one.
+    #[test]
+    fn cast_on_a_stream_matches_cast() {
+        use crate::capabilities::{Stream, UnifiedAllocator};
+
+        let device = Capabilities::enabled_cuda(0).or(Capabilities::enabled_rocm(0)).or(Capabilities::enabled_metal(0));
+        let stream = Stream::new(device.unwrap_or(Capabilities::enabled_cpu()), 0).unwrap();
+        let unified = UnifiedAllocator::new(&stream);
+        let values = [1.0_f32, -0.5, 3.140625, 65504.0, 1e-3, -7.0e10];
+        let (mut source, mut found) = (Vec::new_in(unified), Vec::new_in(unified));
+        source.extend_from_slice(&values);
+        found.resize(values.len(), bf16(0));
+        stream.scope(|scope| cast_on(scope, &source, &mut found)).unwrap();
+        let mut expected = [bf16(0); 6];
+        cast(&values, &mut expected).unwrap();
+        assert_eq!(found.iter().map(|value| value.0).collect::<Vec<_>>(), expected.map(|value| value.0));
     }
 
     // region: Block-scaled tests

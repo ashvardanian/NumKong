@@ -185,8 +185,8 @@ pub use trigonometry::{TrigAtan, TrigAtanOps, TrigCos, TrigCosOps, TrigSin, Trig
 pub use curved::{Bilinear, Mahalanobis};
 
 // Re-export many-to-many shape distances
-pub use shapes::{Shapes, ShapesPackedMatrix, Workspace};
 pub use alignments::{Alignments, Superposition};
+pub use shapes::{Shapes, ShapesPackedMatrix, Workspace};
 
 // Re-export geospatial
 pub use geospatial::{HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatrix};
@@ -195,7 +195,7 @@ pub use geospatial::{HaversinesPackedMatrix, SqEuclideans3D, VincentysPackedMatr
 pub use sparse::{SparseDot, SparseIntersect};
 
 // Re-export cast operations
-pub use cast::{CastDType, CastOps, DenseToScaledOps, cast};
+pub use cast::{CastDType, CastOps, DenseToScaledOps, cast, cast_on};
 
 // Re-export block-scaled formats and casts
 pub use cast::{
@@ -418,7 +418,7 @@ mod tests {
         let values = Tensor::<bf16>::full(&[tokens, heads * depth], bf16::from_f32(0.75)).unwrap();
 
         // The `pack_size` query must predict the produced blob size exactly.
-        let predicted = AttentionPackedMatrix::<bf16>::pack_size(heads, depth, tokens, offsets.len() - 1).unwrap();
+        let predicted = AttentionPackedMatrix::<bf16>::pack_size(heads, depth, &offsets, Capabilities::CPUS).unwrap();
 
         // Serial pack via the typed constructor.
         let kv_serial = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();

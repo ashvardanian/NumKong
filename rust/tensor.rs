@@ -82,7 +82,7 @@ use crate::{
     cast::{CastDType, cast},
     dot::Dot,
     each::{EachBlend, EachFma, EachScale, EachSum},
-    reduce::{ReduceMinMax, ReduceMoments, SumSqToF64},
+    reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
     trigonometry::{TrigAtan, TrigCos, TrigSin},
     types::{DimMut, DimRef, FloatConvertible, StorageElement},
@@ -5137,7 +5137,7 @@ where
             let (tail, count, _stride_magnitude) = uniform_stride_tail(shape, strides);
             if tail == shape.len() {
                 let (ptr, count, stride, _) = normalize_reduction_lane(data, count, strides[shape.len() - 1]);
-                return Scalar::reduce_moments(core::slice::from_raw_parts(ptr, count), stride);
+                return moments_strided(ptr, count, stride);
             }
             if tail >= 2 {
                 let mut collapsed_shape = [0usize; DEFAULT_MAX_RANK];
@@ -5153,7 +5153,7 @@ where
         }
         if shape.len() == 1 {
             let (lane_ptr, lane_len, lane_stride, _) = normalize_reduction_lane(data, shape[0], strides[0]);
-            return Scalar::reduce_moments(core::slice::from_raw_parts(lane_ptr, lane_len), lane_stride);
+            return moments_strided(lane_ptr, lane_len, lane_stride);
         }
 
         let mut sum = Scalar::SumOutput::default();
@@ -5192,17 +5192,15 @@ where
             if tail == shape.len() {
                 let (lane_ptr, lane_len, lane_stride, reversed) =
                     normalize_reduction_lane(data, count, strides[shape.len() - 1]);
-                return Ok(Scalar::reduce_minmax(core::slice::from_raw_parts(lane_ptr, lane_len), lane_stride)?.map(
-                    |lane| {
-                        let min_index = if reversed { lane_len - 1 - lane.min_index } else { lane.min_index };
-                        let max_index = if reversed { lane_len - 1 - lane.max_index } else { lane.max_index };
-                        MinMaxResult {
-                            min_index: logical_offset + min_index,
-                            max_index: logical_offset + max_index,
-                            ..lane
-                        }
-                    },
-                ));
+                return Ok(minmax_strided(lane_ptr, lane_len, lane_stride)?.map(|lane| {
+                    let min_index = if reversed { lane_len - 1 - lane.min_index } else { lane.min_index };
+                    let max_index = if reversed { lane_len - 1 - lane.max_index } else { lane.max_index };
+                    MinMaxResult {
+                        min_index: logical_offset + min_index,
+                        max_index: logical_offset + max_index,
+                        ..lane
+                    }
+                }));
             }
             if tail >= 2 {
                 let mut collapsed_shape = [0usize; DEFAULT_MAX_RANK];
@@ -5219,17 +5217,11 @@ where
         }
         if shape.len() == 1 {
             let (lane_ptr, lane_len, lane_stride, reversed) = normalize_reduction_lane(data, shape[0], strides[0]);
-            return Ok(Scalar::reduce_minmax(core::slice::from_raw_parts(lane_ptr, lane_len), lane_stride)?.map(
-                |lane| {
-                    let min_index = if reversed { lane_len - 1 - lane.min_index } else { lane.min_index };
-                    let max_index = if reversed { lane_len - 1 - lane.max_index } else { lane.max_index };
-                    MinMaxResult {
-                        min_index: logical_offset + min_index,
-                        max_index: logical_offset + max_index,
-                        ..lane
-                    }
-                },
-            ));
+            return Ok(minmax_strided(lane_ptr, lane_len, lane_stride)?.map(|lane| {
+                let min_index = if reversed { lane_len - 1 - lane.min_index } else { lane.min_index };
+                let max_index = if reversed { lane_len - 1 - lane.max_index } else { lane.max_index };
+                MinMaxResult { min_index: logical_offset + min_index, max_index: logical_offset + max_index, ..lane }
+            }));
         }
 
         let inner_len: usize = shape[1..].iter().product();
@@ -6134,8 +6126,7 @@ where
         for_each_axis_lane(self, axis, |lane_ptr, lane_len, lane_stride, output_index| {
             let (lane_ptr, lane_len, lane_stride, _) =
                 unsafe { normalize_reduction_lane(lane_ptr, lane_len, lane_stride) };
-            let moments =
-                unsafe { Scalar::reduce_moments(core::slice::from_raw_parts(lane_ptr, lane_len), lane_stride) };
+            let moments = unsafe { moments_strided(lane_ptr, lane_len, lane_stride) };
             let (sum, sumsq) = match moments {
                 Ok(moments) => moments,
                 Err(error) => {
@@ -6346,7 +6337,7 @@ where
             }
             let (lane_ptr, lane_len, lane_stride, reversed) =
                 unsafe { normalize_reduction_lane(lane_ptr, lane_len, lane_stride) };
-            let lane = unsafe { Scalar::reduce_minmax(core::slice::from_raw_parts(lane_ptr, lane_len), lane_stride) };
+            let lane = unsafe { minmax_strided(lane_ptr, lane_len, lane_stride) };
             let MinMaxResult { min_value, min_index, max_value, max_index } = match lane {
                 Ok(Some(extremes)) => extremes,
                 Ok(None) => {
