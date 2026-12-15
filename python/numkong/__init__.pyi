@@ -1764,6 +1764,7 @@ def argmax(
 
 # region Vector Math
 
+@overload
 def fma(
     a: _BufferType,
     b: _BufferType,
@@ -1773,13 +1774,13 @@ def fma(
     *,
     alpha: float = 1,
     beta: float = 1,
-    out: _BufferType | None = None,
+    out: None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute alpha × a × b + beta × c element-wise over three tensors of one shape.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: First tensor, of any rank.
@@ -1793,6 +1794,24 @@ def fma(
     """
     ...
 
+@overload
+def fma(
+    a: _BufferType,
+    b: _BufferType,
+    c: _BufferType,
+    /,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    *,
+    alpha: float = 1,
+    beta: float = 1,
+    out: _BufferType,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `fma` into `out` and return None; see the overload without `out`."""
+    ...
+
+@overload
 def blend(
     a: _BufferType,
     b: _BufferType,
@@ -1801,13 +1820,13 @@ def blend(
     *,
     alpha: float = 1,
     beta: float = 1,
-    out: _BufferType | None = None,
+    out: None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute alpha × a + beta × b element-wise over two tensors of one shape.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: First tensor, of any rank.
@@ -1820,21 +1839,38 @@ def blend(
     """
     ...
 
+@overload
+def blend(
+    a: _BufferType,
+    b: _BufferType,
+    /,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    *,
+    alpha: float = 1,
+    beta: float = 1,
+    out: _BufferType,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `blend` into `out` and return None; see the overload without `out`."""
+    ...
+
 # endregion Vector Math
 
 # region Trigonometry
 
+@overload
 def sin(
     a: _BufferType,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: None = None,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute the sine of every element.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: Input tensor of any rank, angles in radians.
@@ -1843,17 +1879,30 @@ def sin(
     """
     ...
 
+@overload
+def sin(
+    a: _BufferType,
+    /,
+    dtype: _FloatTypeName | _MiniFloatType | None = None,
+    *,
+    out: _BufferType,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `sin` into `out` and return None; see the overload without `out`."""
+    ...
+
+@overload
 def cos(
     a: _BufferType,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: None = None,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute the cosine of every element.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: Input tensor of any rank, angles in radians.
@@ -1862,17 +1911,30 @@ def cos(
     """
     ...
 
+@overload
+def cos(
+    a: _BufferType,
+    /,
+    dtype: _FloatTypeName | _MiniFloatType | None = None,
+    *,
+    out: _BufferType,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `cos` into `out` and return None; see the overload without `out`."""
+    ...
+
+@overload
 def atan(
     a: _BufferType,
     /,
     dtype: _FloatTypeName | _MiniFloatType | None = None,
     *,
-    out: _BufferType | None = None,
+    out: None = None,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute the arctangent of every element, in radians.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: Input tensor of any rank.
@@ -1881,10 +1943,23 @@ def atan(
     """
     ...
 
+@overload
+def atan(
+    a: _BufferType,
+    /,
+    dtype: _FloatTypeName | _MiniFloatType | None = None,
+    *,
+    out: _BufferType,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `atan` into `out` and return None; see the overload without `out`."""
+    ...
+
 # endregion Trigonometry
 
 # region Elementwise Arithmetic
 
+@overload
 def scale(
     a: _BufferType,
     /,
@@ -1892,13 +1967,13 @@ def scale(
     *,
     alpha: float = 1,
     beta: float = 0,
-    out: _BufferType | None = None,
+    out: None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Compute alpha × a + beta element-wise over a tensor of any rank.
 
-    Returns a new Tensor, or None after writing into `out`.
+    Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: Input tensor of any rank.
@@ -1910,21 +1985,37 @@ def scale(
     """
     ...
 
+@overload
+def scale(
+    a: _BufferType,
+    /,
+    dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    *,
+    alpha: float = 1,
+    beta: float = 0,
+    out: _BufferType,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `scale` into `out` and return None; see the overload without `out`."""
+    ...
+
+@overload
 def add(
     a: _BufferType | float | int,
     b: _BufferType | float | int,
     /,
     *,
-    out: _BufferType | None = None,
+    out: None = None,
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> Tensor:
     """Add two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
 
-    Equivalent to `a + b`. Returns a new Tensor, or None after writing into `out`.
+    Equivalent to `a + b`. Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: First operand, a tensor or a scalar.
@@ -1937,21 +2028,38 @@ def add(
     """
     ...
 
-def multiply(
+@overload
+def add(
     a: _BufferType | float | int,
     b: _BufferType | float | int,
     /,
     *,
-    out: _BufferType | None = None,
+    out: _BufferType,
     a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
     threads: int = 1,
     **dispatch: Unpack[_Dispatch],
-) -> Tensor | None:
+) -> None:
+    """Write the result of `add` into `out` and return None; see the overload without `out`."""
+    ...
+
+@overload
+def multiply(
+    a: _BufferType | float | int,
+    b: _BufferType | float | int,
+    /,
+    *,
+    out: None = None,
+    a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> Tensor:
     """Multiply two tensors, or a tensor and a scalar, element-wise with NumPy broadcasting.
 
-    Equivalent to `a * b`. Returns a new Tensor, or None after writing into `out`.
+    Equivalent to `a * b`. Returns a new Tensor; pass `out` to write into a buffer and get None instead.
 
     Args:
       a: First operand, a tensor or a scalar.
@@ -1962,6 +2070,22 @@ def multiply(
       out_dtype: Override of the dtype of the result.
       threads: Threads over tiles of rows, 0 for every core the affinity mask allows.
     """
+    ...
+
+@overload
+def multiply(
+    a: _BufferType | float | int,
+    b: _BufferType | float | int,
+    /,
+    *,
+    out: _BufferType,
+    a_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    b_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    out_dtype: _FloatTypeName | _IntegralTypeName | _MiniFloatType | None = None,
+    threads: int = 1,
+    **dispatch: Unpack[_Dispatch],
+) -> None:
+    """Write the result of `multiply` into `out` and return None; see the overload without `out`."""
     ...
 
 # endregion Elementwise Arithmetic
