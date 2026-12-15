@@ -993,13 +993,26 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
 
 #pragma region Pack
 
-/** Writes the directory after the header the host stored, one block walking the segments 128 at a
- *  time. */
+/** Writes the header, recording the packing @p capability, and the directory, one block walking the
+ *  segments 128 at a time. */
 NUMKONG_DEVICE void nk_attention_pack_directory_cuda_(unsigned char *packed, nk_size_t key_value_head_count,
                                                       nk_size_t depth, nk_u32_t const *key_offsets,
                                                       nk_u32_t const *key_lengths, nk_size_t segment_count,
-                                                      nk_size_t row_bytes, nk_size_t directory_bytes) {
+                                                      nk_size_t row_bytes, nk_size_t directory_bytes,
+                                                      nk_capability_t capability) {
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
+    nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)packed;
+    if (threadIdx.x == 0) {
+        header->key_value_head_count = (nk_u32_t)key_value_head_count;
+        header->depth = (nk_u32_t)depth;
+        header->segments = (nk_u32_t)segment_count;
+        header->key_tensor_scale = 0, header->value_tensor_scale = 0;
+        header->overflowed = 0, header->append_ticket = 0, header->mismatched = 0, header->append_refused = 0;
+        header->capability = capability;
+        for (unsigned reserved_index = 0; reserved_index < sizeof(header->reserved) / sizeof(header->reserved[0]);
+             ++reserved_index)
+            header->reserved[reserved_index] = 0;
+    }
     nk_u64_t *payload_offsets = (nk_u64_t *)(packed + sizeof(nk_attention_packed_header_t));
     nk_u32_t *offsets_copy = (nk_u32_t *)(payload_offsets + segment_count);
     nk_u32_t *lengths_copy = offsets_copy + segment_count + 1;
@@ -1039,9 +1052,9 @@ NUMKONG_INLINE int nk_attention_operands_accessible_cuda_(nk_cross_operand_t con
            nk_memory_accessible_cuda_(values->tensor_scale, values->tensor_scale ? sizeof(nk_f32_t) : 0);
 }
 
-/** Stores the header, recording the packing @p capability, and launches the directory writer for a
- *  window starting at task 0, then @p payload_kernel over the window; @p directory_kernel is the
- *  tier's own @ref nk_attention_pack_directory_cuda_ . */
+/** Launches the directory writer, recording the packing @p capability, for a window starting at
+ *  task 0, then @p payload_kernel over the window; @p directory_kernel is the tier's own
+ *  @ref nk_attention_pack_directory_cuda_ . */
 NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
     void const *directory_kernel, void const *payload_kernel, nk_capability_t capability, nk_size_t row_bytes,
     nk_cross_operand_t const *keys, nk_cross_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth,
@@ -1064,19 +1077,17 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
     nk_size_t const directory_bytes = nk_attention_payload_offset_simt_(segment_count, row_bytes) -
                                       sizeof(nk_attention_packed_header_t);
     if (tasks_begin == 0) {
-        nk_attention_packed_header_t header = {0};
-        header.key_value_head_count = (nk_u32_t)key_value_head_count, header.depth = (nk_u32_t)depth;
-        header.segments = (nk_u32_t)segment_count, header.capability = capability;
-        nk_status_t const written = nk_write_cuda_(packed, &header, sizeof(header), stream);
-        if (written != nk_success_k) return written;
-        void *directory_arguments[8] = {&packed,
+        // Only host checks read the capability, so it lands now; the kernel rewrites it in order
+        if (nk_address_hosted_cuda_(packed)) ((nk_attention_packed_header_t *)packed)->capability = capability;
+        void *directory_arguments[9] = {&packed,
                                         &key_value_head_count,
                                         &depth,
                                         &key_offsets,
                                         &key_lengths,
                                         &segment_count,
                                         (void *)&row_bytes,
-                                        (void *)&directory_bytes};
+                                        (void *)&directory_bytes,
+                                        (void *)&capability};
         nk_status_t const status = nk_launch_cuda_(directory_kernel, 1, nk_attention_threads_k, directory_arguments, 0,
                                                    stream);
         if (status != nk_success_k) return status;
@@ -1146,9 +1157,10 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_cuda_(
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_pack_directory_cuda_kernel_(unsigned char *packed, nk_size_t key_value_head_count, nk_size_t depth,
                                              nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                             nk_size_t segment_count, nk_size_t row_bytes, nk_size_t directory_bytes) {
+                                             nk_size_t segment_count, nk_size_t row_bytes, nk_size_t directory_bytes,
+                                             nk_capability_t capability) {
     nk_attention_pack_directory_cuda_(packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                      row_bytes, directory_bytes);
+                                      row_bytes, directory_bytes, capability);
 }
 #if NUMKONG_DTYPE_BF16
 nk_define_attention_baseline_cuda_(bf16, cuda, bf16)

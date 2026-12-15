@@ -96,12 +96,12 @@ struct nk_attention_pack_arguments_metal_t {
     ulong keys, values, key_offsets, key_lengths, packed, key_scales, value_scales, key_tensor_scale,
         value_tensor_scale;
     ulong key_value_head_count, depth, head_bytes, segments, key_stride, value_stride, tasks_begin, tasks_end;
-    ulong key_bytes, value_bytes, packed_bytes, lengths_bytes;
+    ulong key_bytes, value_bytes, packed_bytes, lengths_bytes, capability;
     ulong code_bytes, key_scales_stride, value_scales_stride, key_scales_bytes, value_scales_bytes;
     uint key_tensor_present, value_tensor_present;
 };
 
-static_assert(sizeof(nk_attention_pack_arguments_metal_t) == 216, "mirrors the C record in attention/metal.h");
+static_assert(sizeof(nk_attention_pack_arguments_metal_t) == 224, "mirrors the C record in attention/metal.h");
 
 /** The launch record of the attention kernels, laid out as @c nk_attention_arguments_metal_t. It
  *  opens with the GPU addresses of the queries, the pack, the outputs, the query offsets, the
@@ -151,16 +151,21 @@ inline uint nk_attention_key_count_metal_(device uint const *key_offsets, device
     return a.lengths_bytes ? key_lengths[segment] : key_offsets[segment + 1] - key_offsets[segment];
 }
 
-/** Writes the directory after the header the host stored, one simdgroup walking the segments 32
- *  at a time, each segment's planes past the slots before it, and returns the slot positions of
- *  all the segments. */
+/** Writes the header, recording the packing capability, and the directory, one simdgroup walking
+ *  the segments 32 at a time, each segment's planes past the slots before it, and returns the slot
+ *  positions of every segment. */
 inline ulong nk_attention_directory_metal_(device uint const *key_offsets, device uint const *key_lengths,
                                            device uchar *packed, constant nk_attention_pack_arguments_metal_t &a,
                                            uint lane) {
     ulong const payload_offset = nk_attention_payload_offset_metal_(a.segments);
     if (payload_offset > a.packed_bytes) return 0;
-    for (ulong byte = 64 + lane; byte < payload_offset; byte += 32) packed[byte] = 0;
+    for (ulong byte = lane; byte < payload_offset; byte += 32) packed[byte] = 0;
     simdgroup_barrier(mem_flags::mem_device);
+    device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
+    if (!lane) {
+        header->key_value_head_count = uint(a.key_value_head_count), header->depth = uint(a.depth);
+        header->segments = uint(a.segments), header->capability = a.capability;
+    }
     device ulong *payload_offsets = (device ulong *)(packed + 64);
     device uint *offsets_copy = (device uint *)(payload_offsets + a.segments);
     device uint *lengths_copy = offsets_copy + a.segments + 1;

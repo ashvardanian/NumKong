@@ -1298,25 +1298,17 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_rocm_(void const *kernel, unsigned ti
                                       column_count, stream);
 }
 
-/** Stores the header of a pack starting at column zero, recording the packing @p capability, then
- *  launches @p kernel with one 32-lane group per packed column, walked with a grid stride, which
- *  records the tensor scale of @p b. */
+/** Launches @p kernel with one 32-lane group per packed column, walked with a grid stride, which
+ *  records the packing @p capability and the tensor scale of @p b. */
 NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void const *finish_kernel,
                                                       nk_cross_operand_t const *b, nk_size_t column_count,
                                                       nk_size_t depth, nk_size_t depth_bytes, nk_size_t b_stride,
                                                       void *b_packed, nk_size_t columns_begin, nk_size_t columns_end,
-                                                      nk_size_t depth_values_padded, nk_size_t row_bytes,
-                                                      nk_capability_t capability, nk_size_t scales_stride,
-                                                      nk_stream_t stream) {
-    if (columns_begin == 0) {
-        nk_cross_packed_buffer_header_t header = {0};
-        header.column_count = (nk_u32_t)column_count, header.depth_dimensions = (nk_u32_t)depth;
-        header.depth_padded_values = (nk_u32_t)depth_values_padded, header.scales_stride = (nk_u32_t)scales_stride;
-        header.tensor_scale = 1, header.capability = capability;
-        header.norms_offset = (nk_u32_t)(sizeof(header) + column_count * (row_bytes + scales_stride));
-        nk_status_t const written = nk_write_rocm_(b_packed, &header, sizeof(header), stream);
-        if (written != nk_success_k) return written;
-    }
+                                                      nk_size_t depth_values_padded, nk_capability_t capability,
+                                                      nk_size_t scales_stride, nk_stream_t stream) {
+    // Only host checks read the capability, so it lands now; the kernel rewrites it in stream order
+    if (columns_begin == 0 && nk_address_hosted_rocm_(b_packed))
+        ((nk_cross_packed_buffer_header_t *)b_packed)->capability = capability;
     nk_size_t const columns = columns_end > columns_begin ? columns_end - columns_begin : 0;
     nk_size_t const needed = nk_size_divide_round_up_(columns, nk_cross_pack_groups_k);
     nk_size_t const blocks = needed == 0 ? 1 : needed < 65535 ? needed : 65535;
@@ -1324,11 +1316,11 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
     nk_u8_t const *scale_values = b->scales;
     nk_size_t scale_values_stride = b->scales_stride;
     nk_f32_t const *tensor_scale = b->tensor_scale;
-    void *arguments[13];
+    void *arguments[14];
     arguments[0] = &elements, arguments[1] = &column_count, arguments[2] = &depth, arguments[3] = &depth_bytes;
     arguments[4] = &b_stride, arguments[5] = &b_packed, arguments[6] = &columns_begin, arguments[7] = &columns_end;
-    arguments[8] = &depth_values_padded, arguments[9] = &scale_values, arguments[10] = &scale_values_stride;
-    arguments[11] = &tensor_scale, arguments[12] = &scales_stride;
+    arguments[8] = &depth_values_padded, arguments[9] = &capability, arguments[10] = &scale_values;
+    arguments[11] = &scale_values_stride, arguments[12] = &tensor_scale, arguments[13] = &scales_stride;
     nk_status_t const status = nk_launch_rocm_(kernel, blocks, nk_cross_pack_threads_simt_k, arguments, 0, stream);
     if (status != nk_success_k || !finish_kernel || !columns) return status;
     nk_size_t const finish_needed = nk_size_divide_round_up_(columns, nk_cross_pack_threads_simt_k);
@@ -1342,9 +1334,9 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
 
 /**
  *  @brief Generates a pack into the serial layout on the device: its size, the shape accessor
- *      reading its header, in place where the host reaches it, its kernel and the launching entry.
+ *      copying a device-resident packed buffer's header back, its kernel and the launching entry.
  *
- *  The kernel gives one 32-lane group to each column. The host stores the header only when
+ *  The kernel gives one 32-lane group to each column. The header is written only when
  *  @p columns_begin is zero, and each packed column gets its row and its norm, so disjoint column
  *  ranges may be packed by separate calls, exactly as with @c nk_define_cross_pack_.
  *
@@ -1365,9 +1357,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
         void const *b_packed, nk_size_t *columns, nk_size_t *depth, nk_stream_t stream) {                            \
         if ((nk_size_t)b_packed & 15) return nk_misaligned_k;                                                        \
         nk_cross_packed_buffer_header_t header;                                                                      \
-        nk_status_t const status = nk_address_hosted_rocm_(b_packed)                                                 \
-                                       ? (header = *(nk_cross_packed_buffer_header_t const *)b_packed, nk_success_k) \
-                                       : nk_read_rocm_(&header, b_packed, sizeof(header), stream);                   \
+        nk_status_t const status = nk_read_rocm_(&header, b_packed, sizeof(header), stream);                         \
         if (status != nk_success_k) return status;                                                                   \
         if (header.capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                                 \
         *columns = header.column_count, *depth = header.depth_dimensions;                                            \
@@ -1377,13 +1367,23 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
         nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_(                                                     \
             unsigned char const *b, nk_size_t column_count, nk_size_t depth, nk_size_t depth_bytes,                  \
             nk_size_t b_stride, unsigned char *b_packed, nk_size_t columns_begin, nk_size_t columns_end,             \
-            nk_size_t depth_values_padded, nk_byte_t const *b_scales, nk_size_t b_scales_stride,                     \
-            nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {                                               \
+            nk_size_t depth_values_padded, nk_capability_t capability, nk_byte_t const *b_scales,                    \
+            nk_size_t b_scales_stride, nk_f32_t const *b_tensor_scale, nk_size_t scales_stride) {                    \
         nk_size_t const row_bytes = depth_values_padded * sizeof(nk_##packed_value_type##_t);                        \
         nk_f32_t const tensor_scale = b_tensor_scale ? *b_tensor_scale : 1;                                          \
-        /* The host stored the rest of the header, but only a device reads a device tensor scale */                  \
-        if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0)                                               \
-            ((nk_cross_packed_buffer_header_t *)b_packed)->tensor_scale = tensor_scale;                              \
+        if (columns_begin == 0 && blockIdx.x == 0 && threadIdx.x == 0) {                                             \
+            nk_cross_packed_buffer_header_t *header = (nk_cross_packed_buffer_header_t *)b_packed;                   \
+            header->column_count = (nk_u32_t)column_count;                                                           \
+            header->depth_dimensions = (nk_u32_t)depth;                                                              \
+            header->depth_padded_values = (nk_u32_t)depth_values_padded;                                             \
+            header->scales_stride = (nk_u32_t)scales_stride;                                                         \
+            header->tensor_scale = tensor_scale;                                                                     \
+            header->norms_offset = (nk_u32_t)(sizeof(nk_cross_packed_buffer_header_t) +                              \
+                                              column_count * (row_bytes + scales_stride));                           \
+            header->capability = capability;                                                                         \
+            for (unsigned reserved_index = 0; reserved_index < 8; ++reserved_index)                                  \
+                header->reserved[reserved_index] = 0;                                                                \
+        }                                                                                                            \
         unsigned char *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);                                    \
         unsigned char *scales = rows + column_count * row_bytes;                                                     \
         nk_##norm_value_type##_t *norms = (nk_##norm_value_type##_t *)(scales + column_count * scales_stride);       \
@@ -1425,7 +1425,6 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
         void const *kernel = (void const *)nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_;                  \
         return nk_cross_pack_launch_rocm_(kernel, finish_kernel, &b, column_count, depth, depth_bytes, b_stride,     \
                                           b_packed, columns_begin, columns_end, depth_values_padded,                 \
-                                          depth_values_padded * sizeof(nk_##packed_value_type##_t),                  \
                                           nk_cap_##isa_suffix##_k, scales_stride, stream);                           \
     }
 

@@ -75,7 +75,7 @@ typedef struct {
     nk_u64_t keys, values, key_offsets, key_lengths, packed, key_scales, value_scales, key_tensor_scale,
         value_tensor_scale;
     nk_u64_t key_value_head_count, depth, head_bytes, segments, key_stride, value_stride, tasks_begin, tasks_end;
-    nk_u64_t key_bytes, value_bytes, packed_bytes, lengths_bytes;
+    nk_u64_t key_bytes, value_bytes, packed_bytes, lengths_bytes, capability;
     nk_u64_t code_bytes, key_scales_stride, value_scales_stride, key_scales_bytes, value_scales_bytes;
     nk_u32_t key_tensor_present, value_tensor_present;
 } nk_attention_pack_arguments_metal_t;
@@ -216,11 +216,10 @@ NUMKONG_INLINE nk_status_t nk_attention_packed_shape_metal_(void const *packed, 
                                                                     segments, key_offsets, key_lengths));
 }
 
-/** Stores the header, recording the packing @p capability, and encodes @p directory_kernel for a
- *  window starting at task 0, then @p pack_kernel over the window, a threadgroup per task. Rows of
- *  @p key_value_head_count heads hold @p code_bytes of codes per head and, for block-scaled
- *  operands, @p scale_blocks block scales per head, while the planes hold @p head_bytes per head
- *  and per row. */
+/** Encodes @p directory_kernel, recording the packing @p capability, for a window starting at task
+ *  0, then @p pack_kernel over the window, a threadgroup per task. Rows of @p key_value_head_count
+ *  heads hold @p code_bytes of codes per head and, for block-scaled operands, @p scale_blocks block
+ *  scales per head, while the planes hold @p head_bytes per head and row. */
 NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     nk_capability_t capability, char const *directory_kernel, char const *pack_kernel, nk_size_t head_bytes,
     nk_size_t code_bytes, nk_size_t scale_blocks, nk_size_t key_value_head_count, nk_size_t depth,
@@ -289,7 +288,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     arguments.value_bytes = payload ? nk_count_metal_(buffers[1], "length") - offsets[1] : 0;
     arguments.packed_bytes = nk_count_metal_(buffers[4], "length") - offsets[4];
     arguments.lengths_bytes = lengths ? nk_count_metal_(buffers[3], "length") - offsets[3] : 0;
-    arguments.code_bytes = code_bytes;
+    arguments.capability = capability, arguments.code_bytes = code_bytes;
     arguments.key_scales_stride = keys.scales_stride, arguments.value_scales_stride = values.scales_stride;
     arguments.key_scales_bytes = scales ? nk_count_metal_(buffers[5], "length") - offsets[5] : 0;
     arguments.value_scales_bytes = scales ? nk_count_metal_(buffers[6], "length") - offsets[6] : 0;
@@ -298,10 +297,8 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_metal_(
     nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
 
     if (tasks_begin == 0) {
-        nk_attention_packed_header_t header = {0};
-        header.key_value_head_count = (nk_u32_t)key_value_head_count, header.depth = (nk_u32_t)depth;
-        header.segments = (nk_u32_t)segment_count, header.capability = capability;
-        *(nk_attention_packed_header_t *)packed = header;
+        // Only host checks read the capability, so it lands now; the kernel rewrites it in order
+        ((nk_attention_packed_header_t *)packed)->capability = capability;
         void *const pipeline = nk_pipeline_metal_(call.context, nk_attention_source_metal_, directory_kernel,
                                                   NUMKONG_METAL_LANGUAGE_4_0_);
         if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
@@ -382,7 +379,7 @@ NUMKONG_INLINE nk_status_t nk_attention_append_launch_metal_(
     arguments.value_bytes = nk_count_metal_(buffers[1], "length") - offsets[1];
     arguments.packed_bytes = nk_count_metal_(buffers[3], "length") - offsets[3];
     arguments.lengths_bytes = nk_count_metal_(buffers[2], "length") - offsets[2];
-    arguments.code_bytes = code_bytes;
+    arguments.capability = nk_cap_metal_k, arguments.code_bytes = code_bytes;
     arguments.key_scales_stride = keys.scales_stride, arguments.value_scales_stride = values.scales_stride;
     arguments.key_scales_bytes = scale_blocks ? nk_count_metal_(buffers[4], "length") - offsets[4] : 0;
     arguments.value_scales_bytes = scale_blocks ? nk_count_metal_(buffers[5], "length") - offsets[5] : 0;

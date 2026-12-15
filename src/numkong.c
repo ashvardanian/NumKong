@@ -196,8 +196,7 @@ NUMKONG_API nk_status_t nk_capabilities_enabled_metal(nk_size_t ordinal, nk_capa
 }
 
 NUMKONG_API nk_status_t nk_stream_synchronize_serial(nk_stream_t stream) {
-    nk_assert_(stream == NUMKONG_NULL);
-    return nk_success_k;
+    return stream ? nk_device_memory_mismatch_k : nk_success_k;
 }
 
 NUMKONG_API nk_status_t nk_allocator_init_unified_best(nk_allocator_t *allocator, nk_capability_t capabilities) {

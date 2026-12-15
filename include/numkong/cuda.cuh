@@ -156,18 +156,6 @@ NUMKONG_INLINE nk_status_t nk_read_cuda_(void *host, void const *device, nk_size
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
-/** Stores the pack header of @p bytes at @p host into @p device: in place where the host
- *  reaches it, so the host reads it at once without waiting, and else queued on @p stream. */
-NUMKONG_INLINE nk_status_t nk_write_cuda_(void *device, void const *host, nk_size_t bytes, nk_stream_t stream) {
-    if (nk_address_hosted_cuda_(device)) return nk_copy_bytes_(device, host, bytes), nk_success_k;
-    int caller = 0;
-    nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
-    if (entered != nk_success_k) return entered;
-    cudaError_t const status = cudaMemcpyAsync(device, host, bytes, cudaMemcpyHostToDevice, (cudaStream_t)stream);
-    nk_device_leave_cuda_(caller);
-    return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
-}
-
 /** Swaps @p desired into @p slot if it holds @p expected, returning what it held, for every thread
  *  at once. */
 NUMKONG_INLINE void *nk_compare_exchange_pointer_cuda_(void **slot, void *expected, void *desired) {
