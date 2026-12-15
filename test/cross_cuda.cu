@@ -1019,6 +1019,15 @@ void run_cross_cuda_cases() {
     run_kernel_case("nk_attention_packed_nvfp4_hopper", test_attention_packed<nvfp4_t, cuda_backend_t>, hopper,
                     nk_attention_pack_size_nvfp4_hopper, nk_attention_pack_nvfp4_hopper,
                     with_workspace(nk_attention_packed_nvfp4_hopper, nk_attention_packed_workspace_nvfp4_hopper));
+    run_kernel_case("nk_attention_append_bf16_hopper", test_attention_append<bf16_t, cuda_backend_t>, hopper,
+                    nk_attention_pack_size_bf16_hopper, nk_attention_packed_shape_bf16_hopper,
+                    nk_attention_pack_bf16_hopper, nk_attention_append_bf16_hopper);
+    run_kernel_case("nk_attention_append_e4m3_hopper", test_attention_append<e4m3_t, cuda_backend_t>, hopper,
+                    nk_attention_pack_size_e4m3_hopper, nk_attention_packed_shape_e4m3_hopper,
+                    nk_attention_pack_e4m3_hopper, nk_attention_append_e4m3_hopper);
+    run_kernel_case("nk_attention_append_i8_hopper", test_attention_append<i8_t, cuda_backend_t>, hopper,
+                    nk_attention_pack_size_i8_hopper, nk_attention_packed_shape_i8_hopper, nk_attention_pack_i8_hopper,
+                    nk_attention_append_i8_hopper);
     run_kernel_case("nk_attention_append_nvfp4_hopper", test_attention_append<nvfp4_t, cuda_backend_t>, hopper,
                     nk_attention_pack_size_nvfp4_hopper, nk_attention_packed_shape_nvfp4_hopper,
                     nk_attention_pack_nvfp4_hopper, nk_attention_append_nvfp4_hopper);
@@ -1428,6 +1437,18 @@ void run_cross_cuda_cases() {
     run_kernel_case("nk_attention_packed_nvfp4_blackwell", test_attention_packed<nvfp4_t, cuda_backend_t>, blackwell,
                     nk_attention_pack_size_nvfp4_blackwell, nk_attention_pack_nvfp4_blackwell,
                     with_workspace(nk_attention_packed_nvfp4_blackwell, nk_attention_packed_workspace_nvfp4_blackwell));
+    run_kernel_case("nk_attention_append_bf16_blackwell", test_attention_append<bf16_t, cuda_backend_t>, blackwell,
+                    nk_attention_pack_size_bf16_blackwell, nk_attention_packed_shape_bf16_blackwell,
+                    nk_attention_pack_bf16_blackwell, nk_attention_append_bf16_blackwell);
+    run_kernel_case("nk_attention_append_f16_blackwell", test_attention_append<f16_t, cuda_backend_t>, blackwell,
+                    nk_attention_pack_size_f16_blackwell, nk_attention_packed_shape_f16_blackwell,
+                    nk_attention_pack_f16_blackwell, nk_attention_append_f16_blackwell);
+    run_kernel_case("nk_attention_append_e4m3_blackwell", test_attention_append<e4m3_t, cuda_backend_t>, blackwell,
+                    nk_attention_pack_size_e4m3_blackwell, nk_attention_packed_shape_e4m3_blackwell,
+                    nk_attention_pack_e4m3_blackwell, nk_attention_append_e4m3_blackwell);
+    run_kernel_case("nk_attention_append_i8_blackwell", test_attention_append<i8_t, cuda_backend_t>, blackwell,
+                    nk_attention_pack_size_i8_blackwell, nk_attention_packed_shape_i8_blackwell,
+                    nk_attention_pack_i8_blackwell, nk_attention_append_i8_blackwell);
     run_kernel_case("nk_attention_append_nvfp4_blackwell", test_attention_append<nvfp4_t, cuda_backend_t>, blackwell,
                     nk_attention_pack_size_nvfp4_blackwell, nk_attention_packed_shape_nvfp4_blackwell,
                     nk_attention_pack_nvfp4_blackwell, nk_attention_append_nvfp4_blackwell);
@@ -1667,6 +1688,9 @@ void run_cross_cuda_cases() {
         test_attention_packed<nvfp4_t, cuda_backend_t, attention_weights_t::bits_2_k>, blackwellrtx,
         nk_attention_pack_size_nvfp4_blackwellrtx, nk_attention_pack_nvfp4_blackwellrtx,
         with_workspace(nk_attention_packed_nvfp4_blackwellrtx, nk_attention_packed_workspace_nvfp4_blackwellrtx));
+    run_kernel_case("nk_attention_append_e4m3_blackwellrtx", test_attention_append<e4m3_t, cuda_backend_t>,
+                    blackwellrtx, nk_attention_pack_size_e4m3_blackwellrtx, nk_attention_packed_shape_e4m3_blackwellrtx,
+                    nk_attention_pack_e4m3_blackwellrtx, nk_attention_append_e4m3_blackwellrtx);
     run_kernel_case("nk_attention_append_nvfp4_blackwellrtx", test_attention_append<nvfp4_t, cuda_backend_t>,
                     blackwellrtx, nk_attention_pack_size_nvfp4_blackwellrtx,
                     nk_attention_packed_shape_nvfp4_blackwellrtx, nk_attention_pack_nvfp4_blackwellrtx,
@@ -1694,6 +1718,22 @@ void run_cross_cuda_cases() {
         "nk_attention_packed_nvfp4_blackwellultra", test_attention_packed<nvfp4_t, cuda_backend_t>, blackwellultra,
         nk_attention_pack_size_nvfp4_blackwellultra, nk_attention_pack_nvfp4_blackwellultra,
         with_workspace(nk_attention_packed_nvfp4_blackwellultra, nk_attention_packed_workspace_nvfp4_blackwellultra));
+    run_kernel_case("nk_attention_append_bf16_blackwellultra", test_attention_append<bf16_t, cuda_backend_t>,
+                    blackwellultra, nk_attention_pack_size_bf16_blackwellultra,
+                    nk_attention_packed_shape_bf16_blackwellultra, nk_attention_pack_bf16_blackwellultra,
+                    nk_attention_append_bf16_blackwellultra);
+    run_kernel_case("nk_attention_append_f16_blackwellultra", test_attention_append<f16_t, cuda_backend_t>,
+                    blackwellultra, nk_attention_pack_size_f16_blackwellultra,
+                    nk_attention_packed_shape_f16_blackwellultra, nk_attention_pack_f16_blackwellultra,
+                    nk_attention_append_f16_blackwellultra);
+    run_kernel_case("nk_attention_append_e4m3_blackwellultra", test_attention_append<e4m3_t, cuda_backend_t>,
+                    blackwellultra, nk_attention_pack_size_e4m3_blackwellultra,
+                    nk_attention_packed_shape_e4m3_blackwellultra, nk_attention_pack_e4m3_blackwellultra,
+                    nk_attention_append_e4m3_blackwellultra);
+    run_kernel_case("nk_attention_append_i8_blackwellultra", test_attention_append<i8_t, cuda_backend_t>,
+                    blackwellultra, nk_attention_pack_size_i8_blackwellultra,
+                    nk_attention_packed_shape_i8_blackwellultra, nk_attention_pack_i8_blackwellultra,
+                    nk_attention_append_i8_blackwellultra);
     run_kernel_case("nk_attention_append_nvfp4_blackwellultra", test_attention_append<nvfp4_t, cuda_backend_t>,
                     blackwellultra, nk_attention_pack_size_nvfp4_blackwellultra,
                     nk_attention_packed_shape_nvfp4_blackwellultra, nk_attention_pack_nvfp4_blackwellultra,

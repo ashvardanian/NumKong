@@ -680,7 +680,7 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_mxfp8e5m2_best(nk_size_t h
  *  BF16 heads of 64 or 128 dimensions with 16-byte aligned rows, given a workspace of
  *  @p query_token_count × @p head_count × (2 × @p depth + 4) bytes, as
  *  @c nk_attention_packed_gradients_workspace_bf16_best reports, and add the @p query_gradient
- *  partials of different key blocks in F32 in any order, so their low bits may vary run to run.
+ *  partials of different key blocks in F32 in any order.
  *  Other calls, and calls without a workspace, take the two-pass path.
  *
  *  @param[in] head_count Query heads.
@@ -4117,6 +4117,37 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_bf16_rocm(
     nk_size_t output_stride, nk_f32_t const *log_sum_exp, nk_f32_t *query_gradient, nk_size_t query_gradient_stride,
     nk_f32_t *key_gradient, nk_f32_t *value_gradient, nk_size_t key_value_gradient_stride, nk_size_t tasks_begin,
     nk_size_t tasks_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream);
+/** @copydoc nk_attention_pack_size_bf16_best */
+NUMKONG_API nk_status_t nk_attention_pack_size_f16_rocm(nk_size_t key_value_head_count, nk_size_t depth,
+                                                        nk_size_t token_count, nk_size_t segment_count,
+                                                        nk_size_t *bytes);
+/** @copydoc nk_attention_packed_shape_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_shape_f16_rocm(void const *key_value_packed,
+                                                           nk_size_t *key_value_head_count, nk_size_t *depth,
+                                                           nk_size_t *segments, nk_u32_t const **key_offsets,
+                                                           nk_u32_t const **key_lengths, nk_stream_t stream);
+/** @copydoc nk_attention_pack_bf16_best */
+NUMKONG_API nk_status_t nk_attention_pack_f16_rocm(nk_size_t key_value_head_count, nk_size_t depth,
+                                                   nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
+                                                   nk_size_t segment_count, nk_f16_t const *keys, nk_size_t key_stride,
+                                                   nk_f16_t const *values, nk_size_t value_stride,
+                                                   void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end,
+                                                   nk_stream_t stream);
+/** @copydoc nk_attention_append_f16_best */
+NUMKONG_API nk_status_t nk_attention_append_f16_rocm(nk_size_t key_value_head_count, nk_size_t depth,
+                                                     nk_u32_t const *append_counts, nk_size_t segment_count,
+                                                     nk_f16_t const *keys, nk_size_t key_stride, nk_f16_t const *values,
+                                                     nk_size_t value_stride, void *key_value_packed,
+                                                     nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream);
+/** @copydoc nk_attention_packed_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_f16_rocm(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                     nk_size_t depth, nk_u32_t const *query_offsets,
+                                                     nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before,
+                                                     nk_size_t keys_after, nk_f16_t const *queries,
+                                                     nk_size_t query_stride, void const *key_value_packed,
+                                                     nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp,
+                                                     nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,
+                                                     nk_size_t workspace_bytes, nk_stream_t stream);
 /** @copydoc nk_attention_pack_size_e4m3_best */
 NUMKONG_API nk_status_t nk_attention_pack_size_e4m3_rocm(nk_size_t key_value_head_count, nk_size_t depth,
                                                          nk_size_t token_count, nk_size_t segment_count,
@@ -4182,6 +4213,11 @@ NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_rocm(nk_size_t head_c
                                                                 nk_size_t depth, nk_size_t query_token_count,
                                                                 nk_size_t keys_before, nk_size_t keys_after,
                                                                 nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_attention_packed_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_rocm(nk_size_t head_count, nk_size_t key_value_head_count,
+                                                               nk_size_t depth, nk_size_t query_token_count,
+                                                               nk_size_t keys_before, nk_size_t keys_after,
+                                                               nk_workspace_t *workspace, nk_stream_t stream);
 /** @copydoc nk_attention_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_rocm(nk_size_t head_count, nk_size_t key_value_head_count,
                                                                 nk_size_t depth, nk_size_t query_token_count,
@@ -5751,7 +5787,8 @@ NUMKONG_INLINE nk_error_bound_t nk_attention_score_error_bound(nk_dtype_t dtype,
  *  and Blackwell RTX, round to E4M3 and state that coarser rounding in their tests; I8 weights
  *  keep their own quantization. */
 NUMKONG_INLINE nk_error_bound_t nk_attention_weights_error_bound(nk_dtype_t dtype) {
-    nk_error_bound_t const f16 = {0x1p-11, 0, 0x1p-25}, bf16 = {0x1p-8, 0, 0x1p-134}, none = {0, 0, 0};
+    nk_error_bound_t const f16 = {nk_rounding_error_bound(nk_f16_k), 0, 0x1p-25},
+                           bf16 = {nk_rounding_error_bound(nk_bf16_k), 0, 0x1p-134}, none = {0, 0, 0};
     switch (dtype) {
     case nk_f16_k: return f16;
     case nk_e4m3_k: return f16;

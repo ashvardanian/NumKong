@@ -1075,6 +1075,9 @@ nk_define_attention_baseline_rocm_(bf16, rocm, bf16)
 #if NUMKONG_DTYPE_BF16
 nk_define_attention_backward_rocm_(bf16, rocm, bf16)
 #endif
+#if NUMKONG_DTYPE_F16
+nk_define_attention_baseline_rocm_(f16, rocm, f16)
+#endif
 #if NUMKONG_DTYPE_E4M3
 nk_define_attention_baseline_rocm_(e4m3, rocm, e4m3)
 #endif
