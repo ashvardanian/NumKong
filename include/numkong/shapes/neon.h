@@ -581,12 +581,12 @@ NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f16_neon_(nk_shapes_workspace_f16_s
 }
 
 /** Two F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_ moves one: capped,
- *  scaled by the grid's power of two in two halves, and split at 2³¹ into parts that truncate
- *  exactly into 32 bits before they join in 64. */
+ *  scaled by the grid's power of two, and split at 2³¹ into parts that truncate exactly into 32
+ *  bits before they join in 64. */
 NUMKONG_INLINE int64x2_t nk_shapes_fixed_costs_f32x2_neon_(nk_shapes_workspace_f16_serial_t const *views,
                                                            float32x2_t costs_f32x2) {
     float32x2_t const capped_f32x2 = vminnm_f32(costs_f32x2, vdup_n_f32(views->cost_cap));
-    float32x2_t const scaled_f32x2 = vmul_n_f32(vmul_n_f32(capped_f32x2, views->cost_scales[0]), views->cost_scales[1]);
+    float32x2_t const scaled_f32x2 = vmul_n_f32(capped_f32x2, views->cost_scale);
     float32x2_t const high_f32x2 = vrndm_f32(vmul_n_f32(scaled_f32x2, 0x1p-31f));
     float32x2_t const low_f32x2 = vsub_f32(scaled_f32x2, vmul_n_f32(high_f32x2, 0x1p31f));
     int64x2_t const high_i64x2 = vmovl_s32(vcvt_s32_f32(high_f32x2));

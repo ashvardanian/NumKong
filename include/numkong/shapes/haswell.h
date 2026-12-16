@@ -604,14 +604,12 @@ NUMKONG_INLINE __m256i nk_shapes_valid_lanes_i64x4_haswell_(nk_size_t remaining)
 }
 
 /** Four F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_ moves one: capped,
- *  then each mantissa shifted left, then right, by its exponent field plus the exponents of the
- *  grid's two scales, one of the two counts being zero. */
+ *  then each mantissa shifted left, then right, by its exponent field plus the grid's exponent, one
+ *  of the two counts being zero. */
 NUMKONG_INLINE __m256i nk_shapes_fixed_costs_f32x4_haswell_(nk_shapes_workspace_f16_serial_t const *views,
                                                             __m128 costs_f32x4) {
-    nk_fui32_t first_scale, second_scale;
-    first_scale.f = views->cost_scales[0], second_scale.f = views->cost_scales[1];
-    // Scale fields hold 127 past their exponents, and a mantissa's last bit is 150 below its field
-    int const shift = (int)(first_scale.u >> 23) + (int)(second_scale.u >> 23) - 404;
+    // A mantissa's last bit is 150 below its exponent field
+    int const shift = nk_f32_exponent_serial_(views->cost_scale) - 150;
     __m128i const bits_u32x4 = _mm_castps_si128(_mm_min_ps(costs_f32x4, _mm_set1_ps(views->cost_cap)));
     __m128i const normal_u32x4 = _mm_cmpgt_epi32(bits_u32x4, _mm_set1_epi32(0x7FFFFF));
     __m128i const mantissas_u32x4 = _mm_and_si128(

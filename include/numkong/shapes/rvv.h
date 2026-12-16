@@ -777,14 +777,11 @@ NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f16_rvv_(nk_shapes_workspace_f16_se
 }
 
 /** A register group of F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_
- *  moves one: capped, scaled by the grid's power of two in two halves that stay normal and
- *  truncated as they widen, all exact. */
+ *  moves one: capped, scaled by the grid's power of two and truncated as they widen, all exact. */
 NUMKONG_INLINE vint64m2_t nk_shapes_fixed_costs_f32m1_rvv_(nk_shapes_workspace_f16_serial_t const *views,
                                                            vfloat32m1_t costs_f32m1, nk_size_t vector_length) {
     vfloat32m1_t const capped_f32m1 = __riscv_vfmin_vf_f32m1(costs_f32m1, views->cost_cap, vector_length);
-    vfloat32m1_t const scaled_f32m1 = __riscv_vfmul_vf_f32m1(
-        __riscv_vfmul_vf_f32m1(capped_f32m1, views->cost_scales[0], vector_length), views->cost_scales[1],
-        vector_length);
+    vfloat32m1_t const scaled_f32m1 = __riscv_vfmul_vf_f32m1(capped_f32m1, views->cost_scale, vector_length);
     return __riscv_vfwcvt_rtz_x_f_v_i64m2(scaled_f32m1, vector_length);
 }
 

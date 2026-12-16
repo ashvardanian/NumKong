@@ -1318,7 +1318,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
  *  apart for @p row_points × @p column_points, then one block of @p row_points² + @p column_points²
  *  for the distances within each cloud. Its layout function carves one when given memory, leaving
  *  null views without it, and returns the bytes up to the matrices either way. An f16 pair lays its
- *  grid in @c cost_scales and @c cost_cap, as its state is 64-bit fixed point. One transport solve
+ *  grid in @c cost_scale and @c cost_cap, as its state is 64-bit fixed point. One transport solve
  *  of the network simplex, shared by every capability, which prices the tiles it hands out. An arc
  *  costs ‖aᵢ − R × bⱼ‖² between the row points and the rotated column points, or −Gᵢⱼ when a
  *  Gromov-Wasserstein gradient is given, for the exact plan between uniform weights as integer
@@ -1357,7 +1357,7 @@ NUMKONG_INLINE nk_f64_t nk_shapes_infinity_f64_serial_(void) { return NUMKONG_F6
         nk_shapes_state_##input_type##_t *matrices, *potential;                                                        \
         nk_u32_t *tree, *proper_plan, *improper_plan;                                                                  \
         nk_size_t points_stride, tree_stride, plan_stride, matrix_stride, gromov_bytes;                                \
-        nk_f32_t cost_scales[2], cost_cap;                                                                             \
+        nk_f32_t cost_scale, cost_cap;                                                                                 \
     } nk_shapes_workspace_##input_type##_serial_t;                                                                     \
     NUMKONG_INLINE nk_size_t nk_shapes_workspace_##input_type##_serial_(                                               \
         nk_size_t row_points, nk_size_t column_points, nk_u8_t *workspace,                                             \
@@ -1688,28 +1688,28 @@ nk_define_shapes_workspace_(f16, f32)
 nk_define_shapes_workspace_(f64, f64)
 
 /** An F32 cost on an f16 pair's grid: capped, with NaN at the cap, scaled by the grid's power of
- *  two in two halves that stay normal and truncated, all exact. */
+ *  two and truncated, all exact. */
 NUMKONG_INLINE nk_i64_t nk_shapes_fixed_cost_f16_serial_(nk_shapes_workspace_f16_serial_t const *views, nk_f32_t cost) {
     nk_f32_t const capped = cost < views->cost_cap ? cost : views->cost_cap;
-    return (nk_i64_t)(capped * views->cost_scales[0] * views->cost_scales[1]);
+    return (nk_i64_t)(capped * views->cost_scale);
 }
 
 /** Lays the grid of an f16 pair whose radii sum to the root of @p reach_squared, and returns the
- *  pricing tolerance of @p roundings, each 2⁻⁵¹ of that square, on it. With point bits past the
- *  count of @p points, a cost up to that square maps under 2^(59 − point bits) and the cap at
- *  2^(60 − point bits), so no potential, distance or reduced cost passes 2⁶¹. */
+ *  pricing tolerance of @p roundings, each 2⁻⁵¹ of that square, on it. The grid is the 64-bit
+ *  fixed point that transport sums costs in exactly: a cost times 2^grid_exponent, truncated. A
+ *  cost up to that square lies under 2^(reach_exponent + 1), and the cap, 2^(reach_exponent + 2),
+ *  above it. An exponent of 58 − point_bits − reach_exponent puts the cap at 2^(60 − point_bits),
+ *  so as the count of @p points is under 2^point_bits, no potential, distance or reduced cost
+ *  passes 2⁶¹. Zero radii would pass F32's largest power of two, 2¹²⁷, and stop there. */
 NUMKONG_INLINE nk_i64_t nk_shapes_pair_tolerance_f16_serial_(nk_shapes_workspace_f16_serial_t *views,
                                                              nk_f32_t reach_squared, nk_size_t points,
                                                              nk_size_t roundings) {
-    nk_fui32_t bits;
-    bits.f = reach_squared;
     int point_bits = 2;
     while (points >> point_bits) ++point_bits;
-    int const exponent = (int)(bits.u >> 23), scale_exponent = 185 - point_bits - exponent;
-    bits.u = (nk_u32_t)(127 + scale_exponent / 2) << 23, views->cost_scales[0] = bits.f;
-    bits.u = (nk_u32_t)(127 + scale_exponent - scale_exponent / 2) << 23, views->cost_scales[1] = bits.f;
-    bits.u = (nk_u32_t)(exponent + 2 < 254 ? exponent + 2 : 254) << 23;
-    views->cost_cap = bits.f;
+    int const reach_exponent = nk_f32_exponent_serial_(reach_squared);
+    int const grid_exponent = nk_min_of_two(58 - point_bits - reach_exponent, 127);
+    views->cost_scale = nk_f32_power_of_two_serial_(grid_exponent);
+    views->cost_cap = nk_f32_power_of_two_serial_(nk_min_of_two(reach_exponent + 2, 127));
     return (nk_shapes_fixed_cost_f16_serial_(views, reach_squared) * (nk_i64_t)roundings) >> 51;
 }
 

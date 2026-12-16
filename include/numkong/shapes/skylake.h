@@ -638,12 +638,11 @@ NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f16_skylake_(nk_shapes_workspace_f1
 }
 
 /** Eight F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_ moves one: capped,
- *  scaled by the grid's power of two in two halves and truncated, all exact. */
+ *  scaled by the grid's power of two and truncated, all exact. */
 NUMKONG_INLINE __m512i nk_shapes_fixed_costs_f32x8_skylake_(nk_shapes_workspace_f16_serial_t const *views,
                                                             __m256 costs_f32x8) {
     __m256 const capped_f32x8 = _mm256_min_ps(costs_f32x8, _mm256_set1_ps(views->cost_cap));
-    return _mm512_cvttps_epi64(_mm256_mul_ps(_mm256_mul_ps(capped_f32x8, _mm256_set1_ps(views->cost_scales[0])),
-                                             _mm256_set1_ps(views->cost_scales[1])));
+    return _mm512_cvttps_epi64(_mm256_mul_ps(capped_f32x8, _mm256_set1_ps(views->cost_scale)));
 }
 
 /** Relaxes the valid of 8 of an assignment's columns from @p column through its @c row, given their

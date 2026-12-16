@@ -66,7 +66,8 @@ __global__ void walkers_kernel_(void const *const *a_packed, void const *const *
 /** The direct Chamfer and Hausdorff walkers, warp and single-thread, and the transport ones,
  *  between a finite cloud, clouds holding NaN, +Inf and -Inf, and an empty one: the finite cloud
  *  against itself scores zero within each kind's bound, every pair with a non-finite cloud is NaN,
- *  even against the empty cloud, and the empty cloud against the finite one is +Inf.
+ *  even against the empty cloud, and the empty cloud against the finite one is +Inf. Coincident
+ *  clouds of 2 and 3 points, whose zero radii need the widest grid, score zero.
  *  @p walkers_ launches @c walkers_kernel_ over the pairs on the backend and synchronizes. */
 template <typename scalar_type_, typename backend_type_, auto pack_, auto walkers_>
 error_stats_t test_shapes_walkers() {
@@ -82,9 +83,17 @@ error_stats_t test_shapes_walkers() {
     coordinates[3 * points * 3] = narrow<scalar_type_>(-std::numeric_limits<nk_f64_t>::infinity());
     std::vector<std::span<scalar_type_ const>> clouds = back_to_back_clouds(coordinates, 4, points);
     clouds.push_back({});
-    std::size_t const finite = 0, empty = 4;
-    std::size_t const pairs[][2] = {{finite, finite}, {finite, 1}, {finite, 2}, {finite, 3},     {1, finite},
-                                    {empty, 1},       {2, empty},  {empty, 3},  {empty, finite}, {finite, empty}};
+    nk::vector<scalar_type_> coincident = make_vector<scalar_type_>(3 * 3);
+    for (std::size_t index = 0; index != 3 * 3; ++index)
+        coincident[index] = narrow<scalar_type_>(static_cast<nk_f64_t>(index % 3) + 1);
+    clouds.push_back({coincident.values_data(), 2 * 3}), clouds.push_back({coincident.values_data(), 3 * 3});
+    std::size_t const finite = 0, empty = 4, two_coincident = 5, three_coincident = 6;
+    std::size_t const pairs[][2] = {{finite, finite}, {two_coincident, three_coincident},
+                                    {finite, 1},      {finite, 2},
+                                    {finite, 3},      {1, finite},
+                                    {empty, 1},       {2, empty},
+                                    {empty, 3},       {empty, finite},
+                                    {finite, empty}};
     std::vector<std::span<scalar_type_ const>> a_clouds, b_clouds;
     for (auto const &pair : pairs) a_clouds.push_back(clouds[pair[0]]), b_clouds.push_back(clouds[pair[1]]);
     auto const [a_packs, a_status] = device_packs<scalar_type_, pack_>(backend, a_clouds);
@@ -103,7 +112,8 @@ error_stats_t test_shapes_walkers() {
     // Chamfer and Hausdorff bounds scale with the zero a cloud scores against itself
     for (std::size_t walker = 0; walker != 4; ++walker) stats.accumulate_bounded(scores[walker], 0.0, 0);
     stats.accumulate_bounded(scores[4], 0.0, procrustes_bound), stats.accumulate_bounded(scores[5], 0.0, gromov_bound);
-    for (std::size_t pair = 1; pair != std::size(pairs); ++pair) {
+    for (std::size_t walker = 0; walker != 6; ++walker) stats.accumulate_bounded(scores[6 + walker], 0.0, 0);
+    for (std::size_t pair = 2; pair != std::size(pairs); ++pair) {
         bool const finite_pair = pairs[pair][0] % 4 == 0 && pairs[pair][1] % 4 == 0;
         for (std::size_t walker = 0; walker != 6; ++walker) {
             distance_t const actual = scores[pair * 6 + walker];

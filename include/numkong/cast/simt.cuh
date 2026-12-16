@@ -48,6 +48,12 @@ NUMKONG_DEVICE nk_f32_t nk_f32_split_simt_(nk_f32_t value, nk_i32_t *exponent) {
     return __uint_as_float((bits & 0x807FFFFFu) | 0x3F800000u);
 }
 
+/** The exponent of the largest power of two at or below the magnitude of @p value : −127 for zeros
+ *  and subnormals, and 128 for infinities and NaNs. */
+NUMKONG_DEVICE nk_i32_t nk_f32_exponent_simt_(nk_f32_t value) {
+    return (nk_i32_t)((__float_as_uint(value) >> 23) & 0xFF) - 127;
+}
+
 /** The exponents 3 normal F32 powers of two reach together, past which any finite F32 scales to
  *  zero or infinity. */
 enum {

@@ -144,6 +144,27 @@ error_stats_t test_shapes_fast_math(nk_f64_t top, typename scalar_type_::shapes_
     return stats;
 }
 
+/** Coincident clouds of 2 and 3 points pack to zero radii, the tiniest grid transport costs can lie
+ *  on, and the @p transport between them returns, at a zero distance. */
+error_stats_t test_coincident_fast_math(f16_t::shapes_pack_size_kernel_t pack_size, f16_t::shapes_pack_kernel_t pack,
+                                        f16_t::shapes_packed_workspace_kernel_t workspace_query,
+                                        f16_t::wassersteinprocrustes_packed_kernel_t transport) {
+    error_stats_t stats(comparison_family_t::exact_k);
+    nk_f64_t const points[3 * 3] = {1, 2, -3, 1, 2, -3, 1, 2, -3};
+    nk::vector<std::byte> row_storage, column_storage, scratch;
+    void const *row = pack_cloud<f16_t>(points, 2, row_storage, pack_size, pack);
+    void const *column = pack_cloud<f16_t>(points, 3, column_storage, pack_size, pack);
+    if (!stats.expect_true(row && column, "a coincident cloud did not pack")) return stats;
+    nk_workspace_t workspace {};
+    if (!stats.expect_status(workspace_query(2, 3, &workspace, nullptr))) return stats;
+    resize_vector(scratch, workspace.fastest_bytes);
+    nk_f32_t distance = std::numeric_limits<nk_f32_t>::quiet_NaN();
+    stats.expect_status(transport(&row, 1, &column, 1, 2, 3, &distance, sizeof(distance), nullptr,
+                                  scratch.raw_values_data(), workspace.fastest_bytes, nullptr));
+    stats.expect_true(distance == 0, "coincident clouds score above zero");
+    return stats;
+}
+
 /** A compensated sum whose compensation subtracted infinities returns its plain sum, ±∞, as its
  *  NaN test reads the total's bits, which these flags leave alone. */
 error_stats_t test_compensated_sum_fast_math() {
@@ -174,6 +195,21 @@ void run_shapes_fast_math_cases() {
     run_kernel_case("test_shapes_fast_math<f16_t>(nk_hausdorffs_packed_f16_serial)", test_shapes_fast_math<f16_t>,
                     serial, 0x1p15, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
                     nk_shapes_pack_normalized_f16_serial, nk_hausdorffs_packed_f16_serial);
+    run_kernel_case("test_coincident_fast_math(nk_wassersteinprocrustes_packed_f16_serial)", test_coincident_fast_math,
+                    serial, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
+                    nk_wassersteinprocrustes_packed_workspace_f16_serial, nk_wassersteinprocrustes_packed_f16_serial);
+    run_kernel_case("test_coincident_fast_math(nk_gromovwassersteins_packed_f16_serial)", test_coincident_fast_math,
+                    serial, nk_shapes_pack_size_f16_serial, nk_shapes_pack_f16_serial,
+                    nk_gromovwassersteins_packed_workspace_f16_serial, nk_gromovwassersteins_packed_f16_serial);
+#if NUMKONG_TARGET_HASWELL
+    auto const haswell = nk_cap_haswell_k;
+    run_kernel_case("test_coincident_fast_math(nk_wassersteinprocrustes_packed_f16_haswell)", test_coincident_fast_math,
+                    haswell, nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell,
+                    nk_wassersteinprocrustes_packed_workspace_f16_haswell, nk_wassersteinprocrustes_packed_f16_haswell);
+    run_kernel_case("test_coincident_fast_math(nk_gromovwassersteins_packed_f16_haswell)", test_coincident_fast_math,
+                    haswell, nk_shapes_pack_size_f16_haswell, nk_shapes_pack_f16_haswell,
+                    nk_gromovwassersteins_packed_workspace_f16_haswell, nk_gromovwassersteins_packed_f16_haswell);
+#endif // NUMKONG_TARGET_HASWELL
 }
 
 } // namespace ashvardanian::numkong::test

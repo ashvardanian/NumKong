@@ -590,15 +590,14 @@ NUMKONG_INLINE nk_f32_t nk_shapes_point_cost_f16_powervsx_(nk_shapes_workspace_f
 }
 
 /** Four F32 costs on an f16 pair's grid, as @c nk_shapes_fixed_cost_f16_serial_ moves one, as the
- *  low and high pairs: capped, scaled by the grid's power of two in two halves that stay normal,
- *  and split at 2³¹ into parts that truncate exactly into 32 bits before they join in 64. */
+ *  low and high pairs: capped, scaled by the grid's power of two, and split at 2³¹ into parts that
+ *  truncate exactly into 32 bits before they join in 64. */
 NUMKONG_INLINE void nk_shapes_fixed_costs_f32x4_powervsx_(nk_shapes_workspace_f16_serial_t const *views,
                                                           nk_vf32x4_t costs_f32x4, nk_vi64x2_t *low_i64x2,
                                                           nk_vi64x2_t *high_i64x2) {
     nk_vf32x4_t const cap_f32x4 = vec_splats(views->cost_cap);
     nk_vf32x4_t const capped_f32x4 = vec_sel(cap_f32x4, costs_f32x4, vec_cmplt(costs_f32x4, cap_f32x4));
-    nk_vf32x4_t const scaled_f32x4 = vec_mul(vec_mul(capped_f32x4, vec_splats(views->cost_scales[0])),
-                                             vec_splats(views->cost_scales[1]));
+    nk_vf32x4_t const scaled_f32x4 = vec_mul(capped_f32x4, vec_splats(views->cost_scale));
     nk_vf32x4_t const quotient_f32x4 = vec_floor(vec_mul(scaled_f32x4, vec_splats(0x1p-31f)));
     nk_vf32x4_t const remainder_f32x4 = vec_sub(scaled_f32x4, vec_mul(quotient_f32x4, vec_splats(0x1p31f)));
     nk_vi32x4_t const quotient_i32x4 = vec_cts(quotient_f32x4, 0), remainder_i32x4 = vec_cts(remainder_f32x4, 0);

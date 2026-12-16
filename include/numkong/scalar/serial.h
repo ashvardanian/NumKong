@@ -1061,6 +1061,21 @@ NUMKONG_INLINE nk_f32_t nk_split_f32_serial_(nk_f32_t value, nk_i32_t *exponent)
     return bits.f;
 }
 
+/** The exponent of the largest power of two at or below the magnitude of @p value : −127 for zeros
+ *  and subnormals, and 128 for infinities and NaNs. */
+NUMKONG_INLINE nk_i32_t nk_f32_exponent_serial_(nk_f32_t value) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.f = value;
+    return (nk_i32_t)((bits.u >> 23) & 0xFF) - 127;
+}
+
+/** 2^exponent for exponents of normal F32 values, −126 to 127. */
+NUMKONG_INLINE nk_f32_t nk_f32_power_of_two_serial_(nk_i32_t exponent) NUMKONG_STREAMABLE_ {
+    nk_fui32_t bits;
+    bits.u = (nk_u32_t)(exponent + 127) << 23;
+    return bits.f;
+}
+
 /** @p value times two to the power of @p exponent, for any exponent, rounding once: the value's own
  *  exponent folds in first, so subnormal results never round through an intermediate. */
 NUMKONG_INLINE nk_f32_t nk_scale_f32_serial_(nk_f32_t value, nk_i32_t exponent) NUMKONG_STREAMABLE_ {
