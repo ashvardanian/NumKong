@@ -613,7 +613,8 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_powermma(nk_bf16_t const *a, void co
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * sizeof(nk_bf16_t);
     nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *a_rows[8];
@@ -738,7 +739,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f16_powermma(nk_f16_t const *a, void cons
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * sizeof(nk_f16_t);
     nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *a_rows[8];
@@ -842,7 +844,8 @@ NUMKONG_API nk_status_t nk_dots_packed_i8_powermma(nk_i8_t const *a, void const 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * sizeof(nk_i8_t);
     nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *a_rows[8];
@@ -945,7 +948,8 @@ NUMKONG_API nk_status_t nk_dots_packed_u8_powermma(nk_u8_t const *a, void const 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * sizeof(nk_u8_t);
     nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *a_rows[8];
@@ -1269,7 +1273,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e2m1_powermma(nk_e2m1x2_t const *a, void 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *a_rows[8], *staged_rows[8];
@@ -1405,7 +1410,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e2m3_powermma(nk_e2m3_t const *a, void co
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *a_rows[8], *staged_rows[8];
@@ -1541,7 +1547,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e3m2_powermma(nk_e3m2_t const *a, void co
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *a_rows[8], *staged_rows[8];
@@ -1676,7 +1683,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e4m3_powermma(nk_e4m3_t const *a, void co
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *a_rows[8], *staged_rows[8];
@@ -1811,7 +1819,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e5m2_powermma(nk_e5m2_t const *a, void co
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const chunk_values = nk_dots_staged_bytes_powermma_k / 2;
     nk_u8_t staged[8 * nk_dots_staged_bytes_powermma_k];
     nk_u8_t const *a_rows[8], *staged_rows[8];
@@ -1972,7 +1981,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_powermma(nk_f32_t const *a, void cons
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_powermma_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_powermma_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_size_t const panel_bytes = (nk_size_t)header->depth_padded_values * 8 * sizeof(nk_f64_t);
     nk_u8_t const *panels = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *a_rows[4];

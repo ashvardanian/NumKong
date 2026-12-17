@@ -1009,10 +1009,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sme( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
-        ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
+    nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
+    nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
         return nk_pack_mismatch_k;
-    nk_unused_(depth);
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
 
     nk_start_sme_streaming_();
     nk_maxsim_packed_f16_streaming_(query_packed, document_packed, query_count, document_count, result);
@@ -1025,10 +1028,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sme( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
-        ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
+    nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
+    nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
         return nk_pack_mismatch_k;
-    nk_unused_(depth);
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
 
     nk_start_sme_streaming_();
     nk_maxsim_packed_bf16_streaming_(query_packed, document_packed, query_count, document_count, result);
@@ -1192,9 +1198,13 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sme( //
     nk_size_t depth, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sme_packed_header_t const *)query_packed)->capability != nk_cap_sme_k ||
-        ((nk_maxsim_sme_packed_header_t const *)document_packed)->capability != nk_cap_sme_k)
+    nk_maxsim_sme_packed_header_t const *query_header = (nk_maxsim_sme_packed_header_t const *)query_packed;
+    nk_maxsim_sme_packed_header_t const *document_header = (nk_maxsim_sme_packed_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sme_k || document_header->capability != nk_cap_sme_k)
         return nk_pack_mismatch_k;
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
 
     nk_f32_t const residue = 0.5f * nk_sqrt_f32_serial_((nk_f32_t)depth);
     nk_start_sme_streaming_();

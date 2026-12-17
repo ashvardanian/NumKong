@@ -236,7 +236,9 @@ NUMKONG_API nk_status_t nk_hammings_packed_u1_smebi32( //
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_dots_smebi32_packed_header_t const *)b_packed)->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
+    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
+    if (header->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
+    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
     nk_hammings_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
     nk_stop_sme_streaming_();
@@ -744,7 +746,9 @@ NUMKONG_API nk_status_t nk_jaccards_packed_u1_smebi32( //
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_dots_smebi32_packed_header_t const *)b_packed)->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
+    nk_dots_smebi32_packed_header_t const *header = (nk_dots_smebi32_packed_header_t const *)b_packed;
+    if (header->capability != nk_cap_smebi32_k) return nk_pack_mismatch_k;
+    if (header->rows != row_count_b || header->depth_bits != depth_bits) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
     nk_jaccards_packed_u1_smebi32_streaming_(a, b_packed, c, row_count_a, row_count_b, depth_bits, a_stride, c_stride);
     nk_stop_sme_streaming_();

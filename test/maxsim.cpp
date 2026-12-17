@@ -88,8 +88,17 @@ error_stats_t test_maxsim_packed(pack_size_kernel_type_ packed_size_fn, packed_s
                               document_depth == depth,
                           "packed_shape disagrees with the pack");
         result_t result;
-        stats.expect_status(maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), query_count,
-                                      document_count, depth, &result.raw_, nullptr));
+        auto const score = [&](std::size_t queries, std::size_t documents, std::size_t dimensions) {
+            return maxsim_fn(query_packed.raw_values_data(), document_packed.raw_values_data(), queries, documents,
+                             dimensions, &result.raw_, nullptr);
+        };
+        stats.expect_true(score(query_count - 1, document_count, depth) == nk_unexpected_dimensions_k,
+                          "accepted a wrong query count");
+        stats.expect_true(score(query_count, document_count - 1, depth) == nk_unexpected_dimensions_k,
+                          "accepted a wrong document count");
+        stats.expect_true(score(query_count, document_count, depth - 1) == nk_unexpected_dimensions_k,
+                          "accepted a wrong depth");
+        stats.expect_status(score(query_count, document_count, depth));
 
         reference_t const reference = maxsim_reference<scalar_t, reference_t>(
             queries.values_data(), query_count, stride, documents.values_data(), document_count, stride, depth);

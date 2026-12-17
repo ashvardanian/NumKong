@@ -936,11 +936,10 @@ NUMKONG_INLINE void nk_dots_zero_results_b32_sapphireamx_(void *c, nk_size_t row
 NUMKONG_INLINE nk_status_t nk_gemm_packed_bf16_sapphireamx_( //
     nk_bf16_t const *a, void const *b_packed, nk_f32_t *c,   //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     // Parse packed B header
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -1364,11 +1363,10 @@ NUMKONG_INLINE nk_size_t nk_dots_packed_bytes_i8_sapphireamx_(nk_size_t column_c
 NUMKONG_INLINE nk_status_t nk_gemm_packed_i8_sapphireamx_( //
     nk_i8_t const *a, void const *b_packed, nk_i32_t *c,   //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     // Parse packed B header
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -1754,11 +1752,10 @@ NUMKONG_INLINE nk_status_t nk_gram_i8_sapphireamx_(                  //
 NUMKONG_INLINE nk_status_t nk_gemm_packed_u8_sapphireamx_( //
     nk_u8_t const *a, void const *b_packed, nk_u32_t *c,   //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     // Parse packed B header
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -2756,6 +2753,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e4m3_sapphireamx_( //
     nk_size_t rows, nk_size_t columns_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != columns_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -2935,6 +2933,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_sapphireamx_( //
     nk_size_t rows, nk_size_t columns_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != columns_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -3292,6 +3291,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_nvfp4_sapphireamx_(                   
     nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != columns_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_nvfp4_sapphireamx_(b_packed, header->columns,
                                                                                           depth);
     nk_size_t const column_tiles = view.padded / 16, pairs = nk_size_divide_round_up_(column_tiles, 2);
@@ -3725,6 +3725,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_mxfp4_sapphireamx_(                   
     nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != columns_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_mxfp4_sapphireamx_(b_packed, header->columns,
                                                                                           depth);
     nk_size_t const column_tiles = view.padded / 16, pairs = nk_size_divide_round_up_(column_tiles, 2);
@@ -4327,6 +4328,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_ue8m0_sapphireamx_(                   
     nk_size_t c_stride) {
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != columns_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_dots_scaled_view_sapphireamx_t const view = nk_dots_scaled_view_ue8m0_sapphireamx_(b_packed, header->columns,
                                                                                           depth);
     nk_size_t const pairs = nk_size_divide_round_up_(view.padded / 16, 2);
@@ -4717,10 +4719,9 @@ NUMKONG_INLINE void nk_dots_e2m3_output2x2_sapphireamx_( //
 NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m3_sapphireamx_( //
     nk_e2m3_t const *a, void const *b_packed, nk_f32_t *c,   //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -5073,10 +5074,9 @@ NUMKONG_INLINE void nk_dots_e2m1_output2x2_sapphireamx_( //
 NUMKONG_INLINE nk_status_t nk_gemm_packed_e2m1_sapphireamx_( //
     nk_e2m1x2_t const *a, void const *b_packed, nk_f32_t *c, //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -5371,10 +5371,9 @@ NUMKONG_INLINE void nk_dots_e3m2_load_a_sapphireamx_( //
 NUMKONG_INLINE nk_status_t nk_gemm_packed_e3m2_sapphireamx_( //
     nk_e3m2_t const *a, void const *b_packed, nk_f32_t *c,   //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_sapphireamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;

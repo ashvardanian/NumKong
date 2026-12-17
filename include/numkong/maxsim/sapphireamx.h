@@ -593,9 +593,14 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_sapphireamx( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
 
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sapphireamx_i8_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
-        ((nk_maxsim_sapphireamx_i8_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
+    nk_maxsim_sapphireamx_i8_header_t const *query_header = (nk_maxsim_sapphireamx_i8_header_t const *)query_packed;
+    nk_maxsim_sapphireamx_i8_header_t const *document_header =
+        (nk_maxsim_sapphireamx_i8_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
         return nk_pack_mismatch_k;
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
     *result = nk_maxsim_packed_f32_sapphireamx_(query_packed, document_packed, query_count, document_count, depth);
     return nk_success_k;
 }
@@ -683,9 +688,14 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_sapphireamx( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sapphireamx_i8_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
-        ((nk_maxsim_sapphireamx_i8_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
+    nk_maxsim_sapphireamx_i8_header_t const *query_header = (nk_maxsim_sapphireamx_i8_header_t const *)query_packed;
+    nk_maxsim_sapphireamx_i8_header_t const *document_header =
+        (nk_maxsim_sapphireamx_i8_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
         return nk_pack_mismatch_k;
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
     *result = nk_maxsim_packed_f16_sapphireamx_(query_packed, document_packed, query_count, document_count, depth);
     return nk_success_k;
 }
@@ -799,15 +809,14 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_sapphireamx( //
     nk_size_t depth, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_maxsim_sapphireamx_bf16_header_t const *)query_packed)->capability != nk_cap_sapphireamx_k ||
-        ((nk_maxsim_sapphireamx_bf16_header_t const *)document_packed)->capability != nk_cap_sapphireamx_k)
-        return nk_pack_mismatch_k;
-
-    nk_unused_(depth); // tile counts from header encode depth
-
     nk_maxsim_sapphireamx_bf16_header_t const *query_header = (nk_maxsim_sapphireamx_bf16_header_t const *)query_packed;
     nk_maxsim_sapphireamx_bf16_header_t const *document_header =
         (nk_maxsim_sapphireamx_bf16_header_t const *)document_packed;
+    if (query_header->capability != nk_cap_sapphireamx_k || document_header->capability != nk_cap_sapphireamx_k)
+        return nk_pack_mismatch_k;
+    if (query_header->columns != query_count || document_header->columns != document_count ||
+        query_header->depth != depth || document_header->depth != depth)
+        return nk_unexpected_dimensions_k;
 
     nk_size_t const depth_tile_count = query_header->depth_tile_count;
     nk_size_t const query_column_tile_count = query_header->column_tile_count;

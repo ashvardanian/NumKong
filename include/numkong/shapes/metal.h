@@ -147,8 +147,8 @@ NUMKONG_INLINE nk_size_t nk_shapes_head_bytes_metal_(nk_size_t plan_words) {
 NUMKONG_INLINE nk_size_t nk_shapes_largest_points_metal_(void const *const *a_packed, nk_size_t rows,
                                                          void const *const *b_packed, nk_size_t columns,
                                                          nk_size_t row_points, nk_size_t column_points) {
-    if (nk_shapes_largest_cloud_f32_serial_(a_packed, rows) > row_points ||
-        nk_shapes_largest_cloud_f32_serial_(b_packed, columns) > column_points)
+    if (!nk_shapes_points_in_range_u32_serial_(a_packed, rows, 0, row_points) ||
+        !nk_shapes_points_in_range_u32_serial_(b_packed, columns, 0, column_points))
         return 0;
     nk_size_t const largest = row_points > column_points ? row_points : column_points;
     return largest ? largest : 1;

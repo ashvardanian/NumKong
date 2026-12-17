@@ -2132,7 +2132,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_rvv(nk_f32_t const *a, void const *b_
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_f32_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -2248,7 +2249,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_rvv(nk_f64_t const *a, void const *b_
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_f64_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -2371,7 +2373,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e2m3_rvv(nk_e2m3_t const *a, void const *
     if (!NUMKONG_DTYPE_E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_e2m3_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -2499,7 +2502,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e2m1_rvv(nk_e2m1x2_t const *a, void const
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_e2m1_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -2604,7 +2608,8 @@ NUMKONG_API nk_status_t nk_dots_packed_nvfp4_rvv(nk_nvfp4_cref_t const *a, void 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;
-    if (header->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_u8_t const *b_codes = (nk_u8_t const *)b_packed + sizeof(nk_cross_packed_buffer_header_t);
     nk_u8_t const *b_scales = b_codes + (nk_size_t)header->column_count * header->depth_padded_values;
     nk_size_t const blocks = depth / 16, a_scales_stride = a_stride / 8;
@@ -3239,7 +3244,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e3m2_rvv(nk_e3m2_t const *a, void const *
     if (!NUMKONG_DTYPE_E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_e3m2_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3361,7 +3367,8 @@ NUMKONG_API nk_status_t nk_dots_packed_bf16_rvv(nk_bf16_t const *a, void const *
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_bf16_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3482,7 +3489,8 @@ NUMKONG_API nk_status_t nk_dots_packed_f16_rvv(nk_f16_t const *a, void const *b_
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_f16_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3599,7 +3607,8 @@ NUMKONG_API nk_status_t nk_dots_packed_i8_rvv(nk_i8_t const *a, void const *b_pa
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_i8_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3716,7 +3725,8 @@ NUMKONG_API nk_status_t nk_dots_packed_u8_rvv(nk_u8_t const *a, void const *b_pa
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_u8_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3811,7 +3821,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e4m3_rvv(nk_e4m3_t const *a, void const *
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_e4m3_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }
@@ -3907,7 +3918,8 @@ NUMKONG_API nk_status_t nk_dots_packed_e5m2_rvv(nk_e5m2_t const *a, void const *
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    if (((nk_cross_packed_buffer_header_t const *)b_packed)->capability != nk_cap_rvv_k) return nk_pack_mismatch_k;
+    nk_status_t const packed_status = nk_cross_check_serial_(b_packed, columns, depth, nk_cap_rvv_k);
+    if (packed_status != nk_success_k) return packed_status;
     nk_dots_packed_aligned_e5m2_rvv_(a, b_packed, c, rows, columns, depth, a_stride, c_stride);
     return nk_success_k;
 }

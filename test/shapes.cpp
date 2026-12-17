@@ -936,6 +936,12 @@ error_stats_t test_shapes_packed(pack_size_type_ pack_size, pack_type_ pack, pac
         raw_distance_t exact = 0, swapped = 0, bounded = 0;
         stats.expect_true(score(&first, 1, &second, 1, &exact, nullptr, infinity, points, points + 1) == nk_success_k,
                           "an unbounded pair failed");
+        stats.expect_true(
+            score(&first, 1, &second, 1, &bounded, nullptr, infinity, points + 1, points + 1) == nk_success_k,
+            "a row window below its batch bound failed");
+        stats.expect_true(
+            score(&first, 1, &second, 1, &bounded, nullptr, infinity, points, points) == nk_unexpected_dimensions_k,
+            "a column above its bound was accepted");
         stats.expect_true(score(&second, 1, &first, 1, &swapped, nullptr, infinity, points + 1, points) == nk_success_k,
                           "a swapped pair failed");
         nk_f64_t const rerun_bound = shapes_distance_bound<scalar_type_, kind_>(
@@ -1327,6 +1333,13 @@ error_stats_t test_rmsds_packed(pack_size_type_ pack_size, pack_type_ pack, kern
                               "empty frames score above zero");
         stats.expect_true(run(nk::shapes_packed<scalar_t> {}, mixed_packs, results) == nk_success_k,
                           "an empty grid failed");
+        raw_distance_t single {};
+        stats.expect_true(kernel(mixed_packs.data(), 1, mixed_packs.data(), 1, n + 1, n + 1, &single, sizeof(single),
+                                 nullptr) == nk_success_k,
+                          "a frame window below its batch bound failed");
+        stats.expect_true(kernel(mixed_packs.data() + 1, 1, mixed_packs.data() + 1, 1, n, n + 1, &single,
+                                 sizeof(single), nullptr) == nk_unexpected_dimensions_k,
+                          "a frame above its bound was accepted");
         stats.expect_true(run(mixed_packs, mixed_packs, results) == nk_unexpected_dimensions_k,
                           "frames of other sizes were not refused");
     }

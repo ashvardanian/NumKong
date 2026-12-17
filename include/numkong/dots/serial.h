@@ -133,6 +133,14 @@ typedef struct {
     nk_capability_t capability;
 } nk_cross_packed_buffer_header_t;
 
+NUMKONG_INLINE nk_status_t nk_cross_check_serial_(void const *packed, nk_size_t columns, nk_size_t depth,
+                                                  nk_capability_t capability) {
+    nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)packed;
+    if (header->capability != capability) return nk_pack_mismatch_k;
+    if (header->column_count != columns || header->depth_dimensions != depth) return nk_unexpected_dimensions_k;
+    return nk_success_k;
+}
+
 /** Values one packed row spans: @p depth rounded up to @p depth_simd_dimensions, in values of
  *  @p dimensions_per_value, plus one more step when that lands on a power-of-two byte stride, as
  *  @c nk_define_cross_pack_size_ pads. The Metal packs size their rows with it, while the CUDA and
@@ -1593,9 +1601,10 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {             \
         /* Read padded depth from header for correct stride calculation */                                             \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;      \
-        if (header->capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                                  \
-        nk_assert_(header->column_count == column_count && header->depth_dimensions == depth &&                        \
-                   depth % dimensions_per_value == 0 &&                                                                \
+        nk_status_t const packed_status = nk_cross_check_serial_(header, column_count, depth,                          \
+                                                                 nk_cap_##isa_suffix##_k);                             \
+        if (packed_status != nk_success_k) return packed_status;                                                       \
+        nk_assert_(depth % dimensions_per_value == 0 &&                                                                \
                    nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth));                                    \
         nk_size_t const depth_padded = header->depth_padded_values;                                                    \
                                                                                                                        \
@@ -2057,7 +2066,9 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
         if (stream) return nk_device_memory_mismatch_k;                                                                \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed_buffer;      \
-        if (header->capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                                  \
+        nk_status_t const packed_status = nk_cross_check_serial_(header, column_count, depth,                          \
+                                                                 nk_cap_##isa_suffix##_k);                             \
+        if (packed_status != nk_success_k) return packed_status;                                                       \
         nk_size_t const depth_padded = header->depth_padded_values;                                                    \
         nk_size_t const row_block_size = 128;                                                                          \
         nk_size_t const column_block_size = 2048;                                                                      \
@@ -3452,7 +3463,8 @@ NUMKONG_INLINE nk_i32_t nk_dots_reduce_sum_stub_i4_serial_(nk_i4x2_t const *d, n
         if (stream) return nk_device_memory_mismatch_k;                                                                \
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##input_type_name##_k, a_operand, a_stride);          \
         nk_cross_packed_buffer_header_t const *header = (nk_cross_packed_buffer_header_t const *)b_packed;             \
-        if (header->capability != nk_cap_##isa_suffix##_k) return nk_pack_mismatch_k;                                  \
+        nk_status_t const packed_status = nk_cross_check_serial_(header, columns, depth, nk_cap_##isa_suffix##_k);     \
+        if (packed_status != nk_success_k) return packed_status;                                                       \
         nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k);             \
         nk_f32_t const a_tensor_scale = nk_cross_tensor_scale_serial_(a.tensor_scale),                                 \
                        b_tensor_scale = header->tensor_scale;                                                          \

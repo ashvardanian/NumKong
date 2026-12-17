@@ -381,11 +381,10 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_graniteamx(nk_f16_t const *b
 NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
     nk_f16_t const *a, void const *b_packed, nk_f32_t *c,  //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     // Parse packed B header
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;
@@ -998,10 +997,9 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_graniteamx(            //
 NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
     nk_e5m2_t const *a, void const *b_packed, nk_f32_t *c,  //
     nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride) {
-    nk_unused_(column_count);
-
     nk_dots_amx_packed_header_t const *header = (nk_dots_amx_packed_header_t const *)b_packed;
     if (header->capability != nk_cap_graniteamx_k) return nk_pack_mismatch_k;
+    if (header->columns != column_count || header->depth != depth) return nk_unexpected_dimensions_k;
     nk_size_t const column_tiles_count = header->full_column_tiles;
     nk_size_t const depth_tiles_count = header->full_depth_tiles;
     nk_size_t const column_remainder_count = header->column_remainder_count;

@@ -1684,6 +1684,17 @@ error_stats_t test_dots_packed(backend_type_ backend, pack_size_kernel_type_ pac
             };
             if (!expect_workspace_sizes(stats, workspace, scratch.raw_values_data(), launch, check)) return stats;
 
+            if constexpr (host) {
+                auto const rejects = [&](std::size_t n, std::size_t k) {
+                    backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                                 c.raw_values_data(), rows, n, k, a_stride, c_stride, scratch.raw_values_data(),
+                                 workspace.fastest_bytes);
+                    return backend.synchronize() == nk_unexpected_dimensions_k;
+                };
+                stats.expect_true(rejects(columns + 1, depth), "packed dots accepted a different column count");
+                stats.expect_true(rejects(columns, depth + 1), "packed dots accepted a different depth");
+            }
+
             // A header no capability stamped is refused, and so is a stream given to a CPU
             if (!stats.expect_status(backend.zero(b_windows.raw_values_data(), packed_bytes))) return stats;
             backend.call(kernel_of(dots_fn), a_scales.operand(a.raw_values_data()), b_windows.raw_values_data(),
@@ -2178,6 +2189,10 @@ error_stats_t test_sets_packed(pack_size_kernel_type_ packed_size_fn, pack_kerne
 
             nk_workspace_t const workspace = workspace_of(stats, host_backend_t {}, sets_fn, rows, columns, depth);
             auto scratch = make_vector<std::byte>(workspace.fastest_bytes + (workspace.fastest_bytes != 0));
+            stats.expect_true(kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(),
+                                                 rows, columns + 1, depth, stride, c_stride, scratch.raw_values_data(),
+                                                 workspace.fastest_bytes, nullptr) == nk_unexpected_dimensions_k,
+                              "packed distances accepted a different column count");
             auto const launch = [&](void *scratch_data, std::size_t bytes) {
                 fill_canary(c);
                 return kernel_of(sets_fn)(a.raw_values_data(), b_packed.raw_values_data(), c.raw_values_data(), rows,
@@ -2476,6 +2491,13 @@ error_stats_t test_spatials_packed(pack_size_kernel_type_ packed_size_fn, pack_k
                 dots_symmetric_reference<scalar_type_, reference_t>(
                     b_scales.operand(b.values_data() + column * stride_values, column), 1, depth, stride,
                     b_squared_norms.values_data() + column, sizeof(reference_t), 0, 1);
+            if constexpr (std::is_same_v<backend_type_, host_backend_t>) {
+                backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
+                             c.raw_values_data(), rows, columns + 1, depth, stride, columns * sizeof(result_t),
+                             scratch.raw_values_data(), workspace.fastest_bytes);
+                stats.expect_true(backend.synchronize() == nk_unexpected_dimensions_k,
+                                  "packed distances accepted a different column count");
+            }
             auto const launch = [&](void *scratch_data, std::size_t bytes) {
                 fill_canary(c);
                 backend.call(kernel_of(spatials_fn), a_scales.operand(a.raw_values_data()), b_packed.raw_values_data(),
