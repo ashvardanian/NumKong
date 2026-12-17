@@ -69,6 +69,16 @@ error_stats_t test_bilinear(typename scalar_type_::curved_kernel_t kernel) {
     using reference_t = tracked<reference_for<scalar_t>>;
 
     error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
+    // (1 + step)(1 − step) − 1 leaves only the rounding error of the outer product.
+    using component_t = typename scalar_t::component_t;
+    double const step = std::ldexp(1.0, -int(component_t::mantissa_bits() / 2 + 1));
+    auto const raw = [](double value) { return scalar_t(narrow<component_t>(value)).raw_; };
+    raw_t const left[] = {raw(1 + step), raw(1)}, right[] = {raw(1), raw(1)};
+    raw_t const diagonal[] = {raw(1 - step), raw(0), raw(0), raw(-1)};
+    result_t residual;
+    if (!stats.expect_status(kernel(left, right, diagonal, 2, &residual.raw_, nullptr))) return stats;
+    stats.accumulate(residual, result_t(narrow<typename result_t::component_t>(-step * step)));
+
     split_mix_generator_t generator(case_stream_key());
 
     auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),
@@ -102,6 +112,16 @@ error_stats_t test_mahalanobis(typename scalar_type_::curved_kernel_t kernel) {
     using reference_t = tracked<reference_for<scalar_t>>;
 
     error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype(), test_run.settings.curved_dimensions));
+    // The all-ones matrix gives the absolute sum, including the term lost between 1 and −1.
+    double const remainder = half_ulp<scalar_t>(1.0) / 2;
+    raw_t const point[] = {scalar_t::one().raw_, narrow<scalar_t>(remainder).raw_, narrow<scalar_t>(-1).raw_};
+    raw_t const origin[3] = {};
+    raw_t ones[9];
+    std::fill_n(ones, 9, scalar_t::one().raw_);
+    result_t distance;
+    if (!stats.expect_status(kernel(point, origin, ones, 3, &distance.raw_, nullptr))) return stats;
+    stats.accumulate(distance, remainder);
+
     split_mix_generator_t generator(case_stream_key());
 
     auto a = make_vector<scalar_t>(test_run.settings.curved_dimensions),
@@ -202,6 +222,11 @@ void run_curved_cases() {
     run_kernel_case("nk_bilinear_bf16c_genoa", test_bilinear<bf16c_t>, nk_cap_genoa_k, nk_bilinear_bf16c_genoa);
     run_kernel_case("nk_mahalanobis_bf16_genoa", test_mahalanobis<bf16_t>, nk_cap_genoa_k, nk_mahalanobis_bf16_genoa);
 #endif // NUMKONG_TARGET_GENOA
+
+#if NUMKONG_TARGET_RVV
+    run_kernel_case("nk_bilinear_f64_rvv", test_bilinear<f64_t>, nk_cap_rvv_k, nk_bilinear_f64_rvv);
+    run_kernel_case("nk_mahalanobis_f64_rvv", test_mahalanobis<f64_t>, nk_cap_rvv_k, nk_mahalanobis_f64_rvv);
+#endif // NUMKONG_TARGET_RVV
 
 #if NUMKONG_TARGET_SMEF64
     run_kernel_case("nk_bilinear_f32_smef64", test_bilinear<f32_t>, nk_cap_smef64_k, nk_bilinear_f32_smef64);
