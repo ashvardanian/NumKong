@@ -18,7 +18,7 @@
 
 #include "numkong/types.h"
 #include "numkong/cast/serial.h"       // `nk_f16_to_f32_serial_`, `nk_f32_to_f16_serial_`
-#include "numkong/scalar/serial.h"     // `nk_sqrt_f32_serial_`, `nk_rsqrt_f64_serial_`
+#include "numkong/scalar/serial.h"     // `nk_sqrt_f32_serial_`, `nk_rsqrt_f64_serial_`, `nk_f64_two_sum_serial_`
 #include "numkong/alignments/serial.h" // `nk_svd3x3_f64_serial_`, `nk_warping_row_serial_`
 
 #if defined(__cplusplus)
@@ -1728,13 +1728,6 @@ NUMKONG_INLINE nk_f64_t nk_shapes_pair_tolerance_f64_serial_(nk_shapes_workspace
     return reach_squared * (nk_f64_t)roundings * nk_accumulation_error_bound(nk_f64_k);
 }
 
-/** Adds @p addend to a compensated sum by TwoSum, with no product for an emulated FMA to split. */
-NUMKONG_INLINE void nk_shapes_two_sum_f64_serial_(nk_f64_t *sum, nk_f64_t *compensation, nk_f64_t addend) {
-    nk_f64_t const running_sum = *sum + addend, recovered_addend = running_sum - *sum;
-    *compensation += (*sum - (running_sum - recovered_addend)) + (addend - recovered_addend);
-    *sum = running_sum;
-}
-
 /** Like @c nk_shapes_tree_potentials_f64_serial_ with each path's sum compensated, for @c f64
  *  clouds: the low parts of the @p rows + @p columns potentials follow them. */
 NUMKONG_INLINE void nk_shapes_tree_potentials_compensated_serial_(nk_u32_t const *tree, nk_size_t tree_stride,
@@ -1755,7 +1748,7 @@ NUMKONG_INLINE void nk_shapes_tree_potentials_compensated_serial_(nk_u32_t const
         nk_u32_t const above = parent[node];
         nk_f64_t const arc_cost = node < row_nodes ? potential[node] : -potential[node];
         potential[node] = potential[above], compensation[node] = compensation[above];
-        nk_shapes_two_sum_f64_serial_(&potential[node], &compensation[node], arc_cost);
+        nk_f64_two_sum_serial_(&potential[node], &compensation[node], arc_cost);
     }
 }
 
@@ -1858,8 +1851,8 @@ NUMKONG_INLINE void nk_shapes_price_tile_compensated_f64_serial_(nk_shapes_works
         nk_f64_t reduced_cost = gradient ? -gradient[row * columns + column]
                                          : nk_shapes_point_cost_f64_serial_(views, row, column);
         nk_f64_t reduced_compensation = compensation[rows + column] - compensation[row];
-        nk_shapes_two_sum_f64_serial_(&reduced_cost, &reduced_compensation, -potential[row]);
-        nk_shapes_two_sum_f64_serial_(&reduced_cost, &reduced_compensation, potential[rows + column]);
+        nk_f64_two_sum_serial_(&reduced_cost, &reduced_compensation, -potential[row]);
+        nk_f64_two_sum_serial_(&reduced_cost, &reduced_compensation, potential[rows + column]);
         reduced_cost += reduced_compensation;
         if (reduced_cost < *entering_cost)
             *entering_cost = reduced_cost, *entering_row = row, *entering_column = column;

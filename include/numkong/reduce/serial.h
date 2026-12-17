@@ -140,6 +140,19 @@ NUMKONG_INLINE void nk_reduce_moments_strided_f64_serial_(   //
     *sumsq_ptr = nk_f64_compensated_sum_(running_sumsq, sumsq_compensation);
 }
 
+/** The compensated sum of F64 values @p stride apart, accumulated in units of 2⁶⁴, so it overflows
+ *  only where the exact sum does. */
+NUMKONG_INLINE nk_f64_t nk_reduce_sum_rescaled_f64_serial_(nk_f64_t const *data, nk_size_t count, nk_size_t stride) {
+    nk_byte_t const *source = (nk_byte_t const *)data;
+    nk_f64_t sum = 0, compensation = 0;
+    for (nk_size_t i = 0; i != count; ++i) {
+        nk_f64_t value;
+        nk_copy_bytes_(&value, source + i * stride, sizeof(value));
+        nk_f64_two_sum_serial_(&sum, &compensation, value * 0x1p-64);
+    }
+    return nk_f64_compensated_sum_(sum, compensation) * 0x1p64;
+}
+
 /** Sums I8 values @p stride apart, and their squares, in 64-bit integers. */
 NUMKONG_INLINE void nk_reduce_moments_strided_i8_serial_(   //
     nk_i8_t const *data, nk_size_t count, nk_size_t stride, //
@@ -1033,6 +1046,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_f64_serial(        //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_reduce_moments_strided_f64_serial_(data, count, stride, sum_ptr, sumsq_ptr);
+    if (!nk_f64_is_finite_serial_(*sum_ptr)) *sum_ptr = nk_reduce_sum_rescaled_f64_serial_(data, count, stride);
     return nk_success_k;
 }
 
