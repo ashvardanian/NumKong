@@ -1221,34 +1221,75 @@ NUMKONG_INLINE nk_status_t nk_cross_accessible_rocm_(nk_cross_operand_t const *a
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
 }
 
-/** @c nk_cross_depth_slices_simt_ on the stream's device, @p multiprocessors_per_tile to each
- *  resident tile. */
-NUMKONG_INLINE nk_status_t nk_cross_depth_slices_rocm_(nk_size_t rows, nk_size_t column_count, nk_size_t depth_bytes,
-                                                       nk_size_t tile_rows, nk_size_t tile_columns,
-                                                       nk_size_t slab_bytes, unsigned multiprocessors_per_tile,
-                                                       nk_stream_t stream, nk_size_t *slices) {
-    *slices = 1;
-    if (!rows || !column_count || !depth_bytes) return nk_success_k;
-    int multiprocessors = 0;
-    nk_status_t const status = nk_device_attribute_rocm_(hipDeviceAttributeMultiprocessorCount, &multiprocessors,
-                                                         stream);
-    if (status != nk_success_k) return status;
-    return nk_cross_depth_slices_simt_(rows, column_count, depth_bytes, tile_rows, tile_columns, slab_bytes,
-                                       (nk_size_t)multiprocessors / multiprocessors_per_tile, slices);
+/** Dense 16-bit matrix multiply-adds per clock of one compute unit of gfx major @p major, minor
+ *  @p minor, or zero where unknown. */
+NUMKONG_INLINE nk_u32_t nk_multiply_adds_per_clock_rocm_(int major, int minor) {
+    if (major != 9) return 0;
+    switch (minor) {
+    case 4: return 1024; // MI300X datasheet: 1307.4 dense FP16 TFLOPS over 304 CUs at 2.1 GHz
+    case 5: return 2048; // CDNA4 whitepaper: twice CDNA3's dense 16-bit matrix rate per CU per clock
+    default: return 0;
+    }
 }
 
-/** Sums with @p kernel, a fold kernel of the entry that split its depth, the @p slices partial
- *  outputs of @p rows by @p column_count in @p partials, padded to tiles of @p tile_rows, into the
+/** The multiply-adds one compute unit of @p device issues while its memory moves a byte, or zero
+ *  where unknown, read once per device: each clock attribute costs the driver about 0.3 ms. */
+NUMKONG_INLINE nk_f32_t nk_multiply_adds_per_byte_rocm_(int device) {
+    static nk_u64_t known[64];
+    if (device < 0 || device >= 64) return 0;
+    nk_fui32_t cached;
+    cached.u = (nk_u32_t)nk_load_relaxed_u64_rocm_(&known[device]);
+    if (cached.u) return cached.f;
+    int major = 0, minor = 0, clock = 0, memory_clock = 0, bus = 0;
+    if (hipDeviceGetAttribute(&major, hipDeviceAttributeComputeCapabilityMajor, device) != hipSuccess ||
+        hipDeviceGetAttribute(&minor, hipDeviceAttributeComputeCapabilityMinor, device) != hipSuccess)
+        return 0;
+    nk_u32_t const rate = nk_multiply_adds_per_clock_rocm_(major, minor);
+    if (!rate || hipDeviceGetAttribute(&clock, hipDeviceAttributeClockRate, device) != hipSuccess ||
+        hipDeviceGetAttribute(&memory_clock, hipDeviceAttributeMemoryClockRate, device) != hipSuccess ||
+        hipDeviceGetAttribute(&bus, hipDeviceAttributeMemoryBusWidth, device) != hipSuccess || !clock ||
+        !memory_clock || bus < 8)
+        return 0;
+    // Double data rate memory moves the bus twice per memory clock, both clocks in kilohertz.
+    cached.f = (nk_f32_t)rate * (nk_f32_t)clock / (2.0f * (nk_f32_t)memory_clock * (nk_f32_t)(bus / 8));
+    nk_store_relaxed_u64_rocm_(&known[device], cached.u);
+    return cached.f;
+}
+
+/** @c nk_cross_depth_slices_simt_ on the stream's device for the tiles a launch over rows
+ *  @p rows_begin to @p rows_end of @p column_count columns visits, of a Gram matrix's upper
+ *  triangle when @p symmetric, @p multiprocessors_per_tile to each tile. */
+NUMKONG_INLINE nk_status_t nk_cross_depth_slices_rocm_(nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
+                                                       int symmetric, nk_size_t depth_bytes, nk_size_t tile_rows,
+                                                       nk_size_t tile_columns, nk_size_t slab_bytes,
+                                                       nk_size_t partial_bytes, unsigned multiprocessors_per_tile,
+                                                       nk_size_t slices_max, nk_stream_t stream, nk_size_t *slices) {
+    *slices = 1;
+    nk_size_t output_tiles = 0;
+    nk_status_t status = nk_cross_output_tiles_simt_(rows_begin, rows_end, column_count, tile_rows, tile_columns,
+                                                     symmetric, &output_tiles);
+    if (status != nk_success_k || !output_tiles || !depth_bytes) return status;
+    int device = 0, multiprocessors = 0;
+    if (nk_stream_device_rocm_(stream, &device) != hipSuccess ||
+        hipDeviceGetAttribute(&multiprocessors, hipDeviceAttributeMultiprocessorCount, device) != hipSuccess)
+        return nk_device_code_mismatch_k;
+    return nk_cross_depth_slices_simt_(output_tiles, depth_bytes, tile_rows, tile_columns, slab_bytes, partial_bytes,
+                                       (nk_size_t)multiprocessors / multiprocessors_per_tile,
+                                       multiprocessors_per_tile * nk_multiply_adds_per_byte_rocm_(device), slices_max,
+                                       slices);
+}
+
+/** Sums with @p kernel, a fold kernel of the entry that split its depth, the partial outputs inside
+ *  @p band its launch of @p arguments, over tiles of @p tile_rows, left in the workspace, into the
  *  output @p c. */
-NUMKONG_INLINE nk_status_t nk_cross_fold_slices_rocm_(void const *kernel, nk_byte_t const *partials, nk_size_t slices,
-                                                      nk_size_t tile_rows, void *c, nk_size_t c_stride, nk_size_t rows,
-                                                      nk_size_t column_count, nk_stream_t stream) {
-    nk_size_t partials_stride = nk_size_round_up_to_multiple_(column_count * sizeof(nk_f32_t), 16);
-    nk_size_t slice_rows = nk_size_round_up_to_multiple_(rows, tile_rows);
-    nk_size_t const outputs_blocks = nk_size_divide_round_up_(rows * column_count, nk_cross_threads_simt_k);
-    void *arguments[8] = {&partials, &partials_stride, &slice_rows, &slices, &c, &c_stride, &rows, &column_count};
-    return nk_launch_rocm_(kernel, outputs_blocks < 1024 ? outputs_blocks : 1024, nk_cross_threads_simt_k, arguments, 0,
-                           stream);
+NUMKONG_INLINE nk_status_t nk_cross_fold_slices_rocm_(void const *kernel, nk_cross_tile_arguments_t *arguments,
+                                                      nk_diagonal_band_t band, nk_size_t tile_rows, void *c,
+                                                      nk_size_t c_stride, nk_stream_t stream) {
+    nk_size_t const outputs_blocks = nk_size_divide_round_up_(
+        (arguments->rows_end - arguments->rows_begin) * arguments->column_count, nk_cross_threads_simt_k);
+    void *launch_arguments[5] = {arguments, &band, &tile_rows, &c, &c_stride};
+    return nk_launch_rocm_(kernel, outputs_blocks < 1024 ? outputs_blocks : 1024, nk_cross_threads_simt_k,
+                           launch_arguments, 0, stream);
 }
 
 /** Validates the contract and launches as many blocks of @p kernel as stay resident, each walking
@@ -1257,24 +1298,24 @@ NUMKONG_INLINE nk_status_t nk_cross_fold_slices_rocm_(void const *kernel, nk_byt
  *  whose @p depth it must divide and whose operands must carry scales, or zero for plain dtypes.
  *  Codes need 16-byte rows, while scales may sit at any byte, as dense rows of them do. More than
  *  one of @p slices splits the depth into slabs of @p slab_bytes: unless the @p workspace is empty,
- *  each slice's 32-bit partials land there, and the @p fold kernel sums them into @p c. */
-NUMKONG_INLINE nk_status_t nk_cross_launch_rocm_(void const *kernel, unsigned tile, unsigned threads,
-                                                 nk_cross_operand_t const *a, nk_cross_operand_t const *b,
-                                                 void const *b_norms, void *c, nk_size_t result_bytes,
-                                                 nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
-                                                 nk_size_t depth, nk_size_t block_size, nk_size_t depth_bytes,
-                                                 nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride,
-                                                 nk_size_t slab_bytes, nk_size_t slices, void const *fold,
-                                                 void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
+ *  each slice's partials land there, and the @p fold kernel sums them inside @p band into @p c. */
+NUMKONG_INLINE nk_status_t nk_cross_launch_rocm_(
+    void const *kernel, unsigned tile, unsigned threads, nk_cross_operand_t const *a, nk_cross_operand_t const *b,
+    void const *b_norms, void *c, nk_size_t result_bytes, nk_size_t rows_begin, nk_size_t rows_end,
+    nk_size_t column_count, nk_size_t depth, nk_size_t block_size, nk_size_t depth_bytes, nk_size_t a_stride,
+    nk_size_t b_stride, nk_size_t c_stride, nk_size_t slab_bytes, nk_diagonal_band_t band, nk_size_t slices,
+    void const *fold, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
     if (block_size && (depth % block_size || !a->scales || !b->scales)) return nk_unexpected_dimensions_k;
     if ((((nk_size_t)a->elements) | a_stride | ((nk_size_t)b->elements) | b_stride) & 15 ||
         (((nk_size_t)c) | c_stride) & (result_bytes - 1))
         return nk_misaligned_k;
     if (rows_end <= rows_begin || column_count == 0) return nk_success_k;
     // A split depth stores each slice's partials into the workspace, and an empty one runs whole.
+    nk_size_t const partial_bytes = nk_cross_partial_bytes_simt_(block_size);
+    nk_size_t const partials_bytes = nk_cross_slices_bytes_simt_(slices, rows_end - rows_begin, column_count, tile,
+                                                                 partial_bytes);
     if (!workspace_bytes) slices = 1;
-    else if (workspace_bytes < nk_cross_slices_bytes_simt_(slices, rows_end, column_count, tile))
-        return nk_unexpected_dimensions_k;
+    else if (workspace_bytes < partials_bytes) return nk_unexpected_dimensions_k;
     else if (slices > 1 && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
     nk_size_t const column_tiles = nk_size_divide_round_up_(column_count, tile);
     nk_size_t const tiles = nk_size_divide_round_up_(rows_end - rows_begin, tile) * column_tiles;
@@ -1284,18 +1325,18 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_rocm_(void const *kernel, unsigned ti
     arguments.rows_begin = rows_begin, arguments.rows_end = rows_end, arguments.column_count = column_count;
     arguments.depth = depth, arguments.depth_bytes = depth_bytes, arguments.a_stride = a_stride;
     arguments.b_stride = b_stride;
-    arguments.c_stride = slices > 1 ? nk_size_round_up_to_multiple_(column_count * sizeof(nk_f32_t), 16) : c_stride;
+    arguments.c_stride = slices > 1 ? nk_size_round_up_to_multiple_(column_count * partial_bytes, 16) : c_stride;
     arguments.column_tiles = column_tiles, arguments.tiles = tiles * slices, arguments.slice_tiles = tiles;
     arguments.depth_slabs = slab_bytes ? nk_size_divide_round_up_(depth_bytes, slab_bytes) : 0;
     arguments.slice_slabs = nk_size_divide_round_up_(arguments.depth_slabs, slices);
     arguments.b_norms = b_norms;
+    arguments.norms = NUMKONG_NULL;
     arguments.a_scales = a->scales, arguments.b_scales = b->scales;
     arguments.a_scales_stride = a->scales_stride, arguments.b_scales_stride = b->scales_stride;
     arguments.a_tensor_scale = a->tensor_scale, arguments.b_tensor_scale = b->tensor_scale;
     nk_status_t const launched = nk_launch_resident_rocm_(kernel, threads, 0, 0, arguments.tiles, &arguments, stream);
     if (launched != nk_success_k || slices == 1) return launched;
-    return nk_cross_fold_slices_rocm_(fold, (nk_byte_t const *)workspace, slices, tile, c, c_stride, rows_end,
-                                      column_count, stream);
+    return nk_cross_fold_slices_rocm_(fold, &arguments, band, tile, c, c_stride, stream);
 }
 
 /** Launches @p kernel with one 32-lane group per packed column, walked with a grid stride, which
@@ -1443,49 +1484,49 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
         nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);             \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_cross_threads_simt_k, 1)                                               \
-        nk_##metric##s_packed_fold_##input_type_name##_##isa_suffix##_kernel_(                                         \
-            nk_byte_t const *partials, nk_size_t partials_stride, nk_size_t slice_rows, nk_size_t slices, void *c,     \
-            nk_size_t c_stride, nk_size_t rows, nk_size_t column_count) {                                              \
-        switch (nk_##result_value_type##_k) {                                                                          \
-        case nk_f32_k:                                                                                                 \
-            nk_cross_fold_slices_f32_simt_(partials, partials_stride, slice_rows, slices, (nk_f32_t *)c, c_stride,     \
-                                           rows, column_count);                                                        \
-            break;                                                                                                     \
-        case nk_i32_k:                                                                                                 \
-        case nk_u32_k:                                                                                                 \
-            nk_cross_fold_slices_u32_simt_(partials, partials_stride, slice_rows, slices, (nk_u32_t *)c, c_stride,     \
-                                           rows, column_count);                                                        \
-            break;                                                                                                     \
-        default: break; /* Wider outputs never split their depth. */                                                   \
-        }                                                                                                              \
+        nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments,            \
+                                                                       nk_diagonal_band_t band, nk_size_t tile_rows,   \
+                                                                       void *c, nk_size_t c_stride) {                  \
+        if (nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size)                                      \
+            nk_cross_fold_slices_wide_rocm_(band, &arguments, tile_rows, (nk_f32_t *)c, c_stride);                     \
+        else if (nk_##result_value_type##_k == nk_f32_k)                                                               \
+            nk_cross_fold_slices_f32_simt_(band, &arguments, tile_rows, (nk_f32_t *)c, c_stride);                      \
+        else if (sizeof(nk_##result_value_type##_t) == sizeof(nk_u32_t))                                               \
+            nk_cross_fold_slices_u32_simt_(band, &arguments, tile_rows, (nk_u32_t *)c, c_stride);                      \
     }                                                                                                                  \
     NUMKONG_INLINE nk_status_t nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                       \
-        nk_cross_metric_t metric, nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_stream_t stream,         \
-        nk_size_t *slices) {                                                                                           \
-        *slices = 1;                                                                                                   \
-        if (!nk_cross_slab_bytes_##tile##_k || metric != nk_cross_metric_dot_k ||                                      \
-            sizeof(nk_##result_value_type##_t) != sizeof(nk_f32_t))                                                    \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t workspace_bytes, nk_stream_t stream,        \
+        nk_size_t *slices, nk_size_t *slice_bytes) {                                                                   \
+        nk_size_t const block_size = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size;             \
+        *slices = 1, *slice_bytes = 0;                                                                                 \
+        if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k ||                                                   \
+            !nk_cross_splits_simt_(nk_cross_metric_##metric##_k, block_size, nk_cross_slab_bytes_##tile##_k,           \
+                                   sizeof(nk_##result_value_type##_t)))                                                \
             return nk_success_k;                                                                                       \
-        return nk_cross_depth_slices_rocm_(                                                                            \
-            rows, column_count, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),                      \
-            nk_cross_tile_##tile##_k, nk_cross_tile_##tile##_k, nk_cross_slab_bytes_##tile##_k, 1, stream, slices);    \
+        *slice_bytes = nk_cross_slice_bytes_simt_(nk_cross_metric_##metric##_k, 0, rows, column_count,                 \
+                                                  nk_cross_tile_##tile##_k, nk_cross_partial_bytes_simt_(block_size)); \
+        return nk_cross_depth_slices_rocm_(0, rows, column_count, 0,                                                   \
+                                           depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),           \
+                                           nk_cross_tile_##tile##_k, nk_cross_tile_##tile##_k,                         \
+                                           nk_cross_slab_bytes_##tile##_k, nk_cross_partial_bytes_simt_(block_size),   \
+                                           1, *slice_bytes ? workspace_bytes / *slice_bytes : 0, stream, slices);      \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##isa_suffix(                          \
         nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
-        nk_size_t slices = 1;                                                                                          \
+        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
         nk_status_t const status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                   \
-            nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                 \
-        workspace->fastest_bytes = nk_cross_slices_bytes_simt_(slices, rows, column_count, nk_cross_tile_##tile##_k);  \
-        workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                                                  \
+            rows, column_count, depth, NUMKONG_SIZE_MAX, stream, &slices, &slice_bytes);                               \
+        workspace->bytes_per_slot = slices > 1 ? slice_bytes : 0;                                                      \
+        workspace->fastest_bytes = slices * workspace->bytes_per_slot, workspace->smallest_bytes = 0;                  \
         return status;                                                                                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##isa_suffix(                                    \
         nk_cross_##input_type_name##_operand_t const *a_operand, void const *b_packed_buffer,                          \
         nk_##result_value_type##_t *c_matrix, nk_size_t rows, nk_size_t column_count, nk_size_t depth,                 \
         nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {      \
-        nk_size_t slices = 1;                                                                                          \
+        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
         nk_status_t status = nk_##metric##s_packed_slices_##input_type_name##_##isa_suffix##_(                         \
-            nk_cross_metric_##metric##_k, rows, column_count, depth, stream, &slices);                                 \
+            rows, column_count, depth, workspace_bytes, stream, &slices, &slice_bytes);                                \
         if (status != nk_success_k) return status;                                                                     \
         nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value,   \
                                                                  sizeof(nk_##packed_value_type##_t)) *                 \
@@ -1511,27 +1552,52 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
             sizeof(nk_##result_value_type##_t), 0, rows, column_count, depth,                                          \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                      \
             depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), a_stride, row_bytes, c_stride,           \
-            nk_cross_slab_bytes_##tile##_k, slices,                                                                    \
-            (void const *)nk_##metric##s_packed_fold_##input_type_name##_##isa_suffix##_kernel_, workspace,            \
-            workspace_bytes, stream);                                                                                  \
+            nk_cross_slab_bytes_##tile##_k, nk_diagonal_band_packed_simt_(), slices,                                   \
+            (void const *)nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_, workspace, workspace_bytes,  \
+            stream);                                                                                                   \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_cross_threads_##tile##_k, 1)                                           \
         nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_(nk_cross_tile_arguments_t arguments) {     \
         nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
         nk_cross_tile_##input_type_name##_##isa_suffix##_(nk_cross_metric_##metric##_k, band, &arguments);             \
     }                                                                                                                  \
+    NUMKONG_INLINE nk_status_t nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                    \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_size_t workspace_bytes,  \
+        nk_stream_t stream, nk_size_t *slices, nk_size_t *slice_bytes) {                                               \
+        nk_size_t const block_size = nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size;             \
+        *slices = 1, *slice_bytes = 0;                                                                                 \
+        if (nk_cross_metric_##metric##_k != nk_cross_metric_dot_k ||                                                   \
+            !nk_cross_splits_simt_(nk_cross_metric_##metric##_k, block_size, nk_cross_slab_bytes_##tile##_k,           \
+                                   sizeof(nk_##result_value_type##_t)))                                                \
+            return nk_success_k;                                                                                       \
+        rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
+        *slice_bytes = nk_cross_slice_bytes_simt_(nk_cross_metric_##metric##_k, 1,                                     \
+                                                  rows_end > rows_begin ? rows_end - rows_begin : 0, vector_count,     \
+                                                  nk_cross_tile_##tile##_k, nk_cross_partial_bytes_simt_(block_size)); \
+        return nk_cross_depth_slices_rocm_(rows_begin, rows_end, vector_count, 1,                                      \
+                                           depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),           \
+                                           nk_cross_tile_##tile##_k, nk_cross_tile_##tile##_k,                         \
+                                           nk_cross_slab_bytes_##tile##_k, nk_cross_partial_bytes_simt_(block_size),   \
+                                           1, *slice_bytes ? workspace_bytes / *slice_bytes : 0, stream, slices);      \
+    }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##isa_suffix(                       \
         nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
         nk_stream_t stream) {                                                                                          \
-        nk_unused_(vector_count), nk_unused_(depth), nk_unused_(rows_begin), nk_unused_(rows_end), nk_unused_(stream); \
-        workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;                    \
-        return nk_success_k;                                                                                           \
+        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
+        nk_status_t const status = nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                \
+            vector_count, depth, rows_begin, rows_end, NUMKONG_SIZE_MAX, stream, &slices, &slice_bytes);               \
+        workspace->bytes_per_slot = slices > 1 ? slice_bytes : 0;                                                      \
+        workspace->fastest_bytes = slices * workspace->bytes_per_slot, workspace->smallest_bytes = 0;                  \
+        return status;                                                                                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##isa_suffix(                                 \
         nk_cross_##input_type_name##_operand_t const *vectors_operand, nk_size_t vector_count, nk_size_t depth,        \
         nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,           \
         nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                          \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                            \
+        nk_size_t slices = 1, slice_bytes = 0;                                                                         \
+        nk_status_t const sliced = nk_##metric##s_symmetric_slices_##input_type_name##_##isa_suffix##_(                \
+            vector_count, depth, rows_begin, rows_end, workspace_bytes, stream, &slices, &slice_bytes);                \
+        if (sliced != nk_success_k) return sliced;                                                                     \
         rows_end = nk_min_of_two(rows_end, vector_count);                                                              \
         nk_cross_operand_t const vectors = nk_cross_operand_serial_(nk_##input_type_name##_k, vectors_operand,         \
                                                                     stride);                                           \
@@ -1539,7 +1605,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
             &vectors, vector_count, stride, depth / dimensions_per_value * sizeof(nk_##input_value_type##_t),          \
             nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth), NUMKONG_NULL, 0, result,                   \
             rows_end > rows_begin ? rows_end : 0, result_stride, vector_count * sizeof(nk_##result_value_type##_t),    \
-            NUMKONG_NULL, 0, stream);                                                                                  \
+            workspace, workspace_bytes, stream);                                                                       \
         if (reached != nk_success_k) return reached;                                                                   \
         return nk_cross_launch_rocm_(                                                                                  \
             (void const *)nk_##metric##s_symmetric_##input_type_name##_##isa_suffix##_kernel_,                         \
@@ -1547,7 +1613,9 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
             sizeof(nk_##result_value_type##_t), rows_begin, rows_end, vector_count, depth,                             \
             nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,                                      \
             depth / dimensions_per_value * sizeof(nk_##input_value_type##_t), stride, stride, result_stride,           \
-            nk_cross_slab_bytes_##tile##_k, 1, NUMKONG_NULL, NUMKONG_NULL, 0, stream);                                 \
+            nk_cross_slab_bytes_##tile##_k, nk_diagonal_band_symmetric_simt_(), slices,                                \
+            (void const *)nk_##metric##s_fold_##input_type_name##_##isa_suffix##_kernel_, workspace, workspace_bytes,  \
+            stream);                                                                                                   \
     }
 
 #pragma endregion Cross Macros

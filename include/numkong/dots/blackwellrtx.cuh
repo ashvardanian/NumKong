@@ -724,23 +724,23 @@ NUMKONG_DEVICE void nk_cross_tile_stage_blackwellrtx_(nk_f32_t *staged, nk_fui32
     __syncthreads();
 }
 
-/** The output of the staged @p total at row @p tile_row and column @p tile_column of the tile,
- *  zero for a UE8M0 cell whose exact dot the first of the depth slices alone holds. */
-NUMKONG_DEVICE nk_f32_t nk_cross_scaled_output_blackwellrtx_(nk_cross_scaled_shared_ampere_t const *shared,
-                                                             nk_cross_scaled_factors_simt_t const *factors,
-                                                             nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k],
-                                                             nk_cross_metric_t metric, nk_f32_t total,
-                                                             unsigned tile_row, unsigned tile_column, nk_size_t slice) {
-    nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+/** The wide dot and squared norms of the staged @p total at row @p tile_row and column
+ *  @p tile_column of the tile, the dot zero for a UE8M0 cell whose exact dot the first of the depth
+ *  slices alone holds. */
+NUMKONG_DEVICE void nk_cross_scaled_wide_blackwellrtx_(nk_cross_scaled_shared_ampere_t const *shared,
+                                                       nk_cross_scaled_factors_simt_t const *factors,
+                                                       nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k],
+                                                       nk_cross_metric_t metric, nk_f32_t total, unsigned tile_row,
+                                                       unsigned tile_column, nk_size_t slice, nk_cross_wide_sum_t *dot,
+                                                       nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
     nk_cross_scaled_wide_simt_(total, norms ? 0 : shared->bases[0][tile_row], norms ? 0 : shared->bases[1][tile_column],
-                               0, 0, factors, &dot, &a_sumsq, &b_sumsq);
+                               0, 0, factors, dot, a_sumsq, b_sumsq);
     if (norms && metric != nk_cross_metric_dot_k)
-        a_sumsq = nk_cross_wide_times_cuda_(norms[0][tile_row], factors->a_squares),
-        b_sumsq = nk_cross_wide_times_cuda_(norms[1][tile_column], factors->b_squares);
+        *a_sumsq = nk_cross_wide_times_cuda_(norms[0][tile_row], factors->a_squares),
+        *b_sumsq = nk_cross_wide_times_cuda_(norms[1][tile_column], factors->b_squares);
     if (!norms && slice &&
         nk_cross_scaled_exceeds_simt_(shared->spreads[0][tile_row], shared->spreads[1][tile_column], 0))
-        dot.sum = 0, dot.exponent = 0;
-    return nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+        dot->sum = 0, dot->exponent = 0;
 }
 
 /** Writes the 4 @p results from @p column on into @p output, those inside the band columns from
@@ -754,6 +754,25 @@ NUMKONG_DEVICE void nk_cross_scaled_write_blackwellrtx_(nk_f32_t *output, nk_f32
 #pragma unroll 4
     for (unsigned lane = 0; lane != 4; ++lane)
         if (column + lane >= column_begin && column + lane < column_end) output[lane] = results[lane];
+}
+
+/** The 4 outputs of the staged @p lanes of row @p tile_row from @p first_tile_column on, the first
+ *  at @p column: their metrics into @p results for a whole depth, else each wide partial inside
+ *  @p column_begin to @p column_end stored into the @p output row. */
+NUMKONG_DEVICE void nk_cross_scaled_lanes_blackwellrtx_(
+    nk_cross_scaled_shared_ampere_t const *shared, nk_cross_scaled_factors_simt_t const *factors,
+    nk_cross_wide_sum_t const (*norms)[nk_cross_tile_ampere_k], nk_cross_metric_t metric, nk_f32_t const lanes[4],
+    unsigned tile_row, unsigned first_tile_column, nk_size_t slice, int split, nk_size_t column, nk_size_t column_begin,
+    nk_size_t column_end, nk_byte_t *output, nk_cross_tile_arguments_t const *arguments, nk_f32_t results[4]) {
+#pragma unroll 4
+    for (unsigned lane = 0; lane != 4; ++lane) {
+        nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;
+        nk_cross_scaled_wide_blackwellrtx_(shared, factors, norms, metric, lanes[lane], tile_row,
+                                           first_tile_column + lane, slice, &dot, &a_sumsq, &b_sumsq);
+        if (!split) results[lane] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+        else if (column + lane >= column_begin && column + lane < column_end)
+            nk_cross_store_scaled_cuda_(arguments, output, column + lane, metric, dot, a_sumsq, b_sumsq);
+    }
 }
 
 /**
@@ -775,7 +794,7 @@ NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(
     unsigned const first_tile_column = (threadIdx.x & 31) * 4;
     nk_size_t const column = first_column + first_tile_column;
     int const vectors = ((((nk_size_t)arguments->c) | arguments->c_stride) & 15) == 0;
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
+    int const split = nk_cross_split_simt_(arguments);
     // Kept rolled: each half restages the ring, and unrolled copies would only grow the kernel.
 #pragma unroll 1
     for (unsigned half = 0; half != 2; ++half) {
@@ -791,14 +810,16 @@ NUMKONG_DEVICE void nk_cross_tile_store_scaled_blackwellrtx_(
             float4 const totals = *(
                 float4 const *)&staged[nk_cross_staged_index_blackwellrtx_(tile_row, first_tile_column)];
             nk_f32_t const lanes[4] = {totals.x, totals.y, totals.z, totals.w};
+            nk_byte_t *output = (nk_byte_t *)arguments->c +
+                                nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) *
+                                    arguments->c_stride;
             nk_f32_t results[4];
-#pragma unroll 4
-            for (unsigned lane = 0; lane != 4; ++lane)
-                results[lane] = nk_cross_scaled_output_blackwellrtx_(shared, factors, norms, metric, lanes[lane],
-                                                                     tile_row, first_tile_column + lane, slice);
-            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride) +
-                               column;
-            nk_cross_scaled_write_blackwellrtx_(output, results, column, column_begin, column_end, vectors);
+            nk_cross_scaled_lanes_blackwellrtx_(shared, factors, norms, metric, lanes, tile_row, first_tile_column,
+                                                slice, split, column, column_begin, column_end, output, arguments,
+                                                results);
+            if (!split)
+                nk_cross_scaled_write_blackwellrtx_((nk_f32_t *)output + column, results, column, column_begin,
+                                                    column_end, vectors);
         }
     }
 }

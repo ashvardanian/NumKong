@@ -560,9 +560,17 @@ NUMKONG_DEVICE void nk_cross_tile_store_hopper_(nk_cross_shared_ampere_t *shared
                                                 nk_cross_tile_arguments_t const *arguments) {
     unsigned const lane = threadIdx.x & 31, warp = (threadIdx.x >> 5) & 3;
     unsigned const warpgroup_row = (threadIdx.x >> 7) * nk_cross_warpgroup_rows_hopper_k;
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
     nk_fui32_t *norms = shared->norms;
-    if (metric != nk_cross_metric_dot_k) {
+    // A split metric stores its partial norms and dots, which its fold turns into the metric.
+    int const split = nk_cross_split_simt_(arguments);
+    if (metric != nk_cross_metric_dot_k && split) {
+        unsigned const side = threadIdx.x >= nk_cross_tile_ampere_k;
+        if (squares)
+            nk_cross_store_norm_simt_(
+                arguments, nk_cross_tile_ampere_k, slice, side,
+                side ? first_column + threadIdx.x - nk_cross_tile_ampere_k : first_row + threadIdx.x, norm_value);
+    }
+    else if (metric != nk_cross_metric_dot_k) {
         __syncthreads();
         nk_size_t const column = first_column + threadIdx.x - nk_cross_tile_ampere_k;
         nk_u32_t const *column_norms = (nk_u32_t const *)arguments->b_norms;
@@ -579,11 +587,13 @@ NUMKONG_DEVICE void nk_cross_tile_store_hopper_(nk_cross_shared_ampere_t *shared
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_byte_t *output = (nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride;
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) *
+                                arguments->c_stride;
         nk_f32_t *output_f32 = (nk_f32_t *)output;
         nk_u32_t *output_u32 = (nk_u32_t *)output;
         nk_fui32_t row_norm;
-        row_norm.u = metric == nk_cross_metric_dot_k ? 0 : norms[tile_row].u;
+        row_norm.u = metric == nk_cross_metric_dot_k || split ? 0 : norms[tile_row].u;
 #pragma unroll nk_cross_tile_ampere_k / 8
         for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -592,7 +602,7 @@ NUMKONG_DEVICE void nk_cross_tile_store_hopper_(nk_cross_shared_ampere_t *shared
                 nk_size_t const column = first_column + tile_column;
                 if (column < column_begin || column >= column_end) continue;
                 nk_fui32_t const sum = accumulators[column_tile * 4 + half * 2 + pair];
-                if (metric == nk_cross_metric_dot_k) {
+                if (metric == nk_cross_metric_dot_k || split) {
                     if (epilogue == nk_cross_epilogue_f32_k) output_f32[column] = sum.f * output_scale;
                     else if (epilogue == nk_cross_epilogue_i32_k) output_u32[column] = sum.u;
                     else output_f32[column] = (nk_f32_t)sum.i * output_scale;
@@ -650,7 +660,7 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_hopper_(nk_cross_metric_t metric, nk_diag
             read_stage = read_stage + 1 == nk_cross_stages_ampere_k ? 0 : read_stage + 1;
             write_stage = write_stage + 1 == nk_cross_stages_ampere_k ? 0 : write_stage + 1;
         }
-        if (squares)
+        if (squares && !nk_cross_split_simt_(arguments))
             real_norm = threadIdx.x < nk_cross_tile_ampere_k
                             ? nk_cross_line_norm_bf16_simt_(arguments->a, arguments->a_stride, first_row + threadIdx.x,
                                                             arguments->rows_end, arguments->depth, real_norm)
@@ -1106,8 +1116,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(nk_cross_metric_t metric, 
     int const normalized = metric != nk_cross_metric_dot_k;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1121,7 +1131,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_nvfp4_hopper_(nk_cross_metric_t metric, 
             if (normalized)
                 a_sumsq = nk_cross_wide_times_cuda_(norms[0][tile_row], factors->a_squares),
                 b_sumsq = nk_cross_wide_times_cuda_(norms[1][tile_column], factors->b_squares);
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1208,8 +1218,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp4_hopper_(nk_cross_metric_t metric, 
     unsigned const quad = threadIdx.x & 3;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1231,7 +1241,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp4_hopper_(nk_cross_metric_t metric, 
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1326,8 +1336,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e4m3_hopper_(nk_cross_metric_t metr
     unsigned const quad = threadIdx.x & 3;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1349,7 +1359,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e4m3_hopper_(nk_cross_metric_t metr
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1444,8 +1454,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e2m3_hopper_(nk_cross_metric_t metr
     unsigned const quad = threadIdx.x & 3;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1467,7 +1477,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e2m3_hopper_(nk_cross_metric_t metr
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1562,8 +1572,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e3m2_hopper_(nk_cross_metric_t metr
     unsigned const quad = threadIdx.x & 3;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1585,7 +1595,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp6e3m2_hopper_(nk_cross_metric_t metr
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 
@@ -1679,8 +1689,8 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e5m2_hopper_(nk_cross_metric_t metr
     unsigned const quad = threadIdx.x & 3;
     nk_size_t column_begin, column_end;
     nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_ampere_k);
-    nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+    nk_byte_t *output = (nk_byte_t *)arguments->c +
+                        nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_ampere_k) * arguments->c_stride;
 #pragma unroll nk_cross_tile_ampere_k / 8
     for (unsigned column_tile = 0; column_tile != nk_cross_tile_ampere_k / 8; ++column_tile)
 #pragma unroll 2
@@ -1702,7 +1712,7 @@ NUMKONG_DEVICE void nk_cross_scaled_row_mxfp8e5m2_hopper_(nk_cross_metric_t metr
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_cuda_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_cuda_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_cuda_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
 }
 

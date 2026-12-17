@@ -145,6 +145,10 @@ typedef struct {
 
     /** Column norms past the packed rows, which only a @c packed metric reads. */
     void const *b_norms;
+
+    /** A split metric's partial squared norms: each slice's of the output rows, laid out as its
+     *  partial outputs are, then each slice's of the columns of a Gram matrix; or NULL. */
+    nk_fui32_t *norms;
 } nk_cross_tile_arguments_t;
 
 /** What the accumulators hold and how they reach the output. */
@@ -1513,6 +1517,7 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
         nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,                 \
         nk_size_t first_row, nk_size_t first_column, unsigned side, nk_fui32_t const *row_norms,                       \
         nk_fui32_t const *column_norms) {                                                                              \
+        if (nk_cross_split_simt_(arguments)) return;                                                                   \
         int outside = 0;                                                                                               \
         for (unsigned line = threadIdx.x; line < side; line += blockDim.x)                                             \
             outside |= !nk_cross_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f,                  \
@@ -1521,6 +1526,64 @@ NUMKONG_DEVICE void nk_cross_store_tile_f32_simt_(
         if (__syncthreads_or(outside))                                                                                 \
             nk_cross_recount_cells_bf16_##vendor##_(band, metric, arguments, first_row, first_column, side, row_norms, \
                                                     column_norms);                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* Adds slice after slice the partial dots and squared norms inside @p band that a split launch                    \
+     *  of the @p metric left over tiles of @p tile_rows, norms stored as @p norm says, then writes                    \
+     *  the metric into the F32 output @p c, zero on the diagonal of a Gram matrix. BF16 rows whose                    \
+     *  norms near F32's range rescan as @c nk_cross_rescan_cells_bf16_<vendor>_ does for a tile. */                   \
+    NUMKONG_DEVICE void nk_cross_fold_slices_metric_##vendor##_(                                                       \
+        nk_cross_metric_t metric, nk_cross_norm_t norm, int bf16, nk_diagonal_band_t band,                             \
+        nk_cross_tile_arguments_t const *arguments, nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {            \
+        int const symmetric = nk_cross_symmetric_simt_(band), real = norm == nk_cross_norm_f32_k;                      \
+        nk_size_t const slices = arguments->tiles / arguments->slice_tiles;                                            \
+        nk_size_t const outputs = nk_cross_fold_outputs_simt_(arguments);                                              \
+        nk_u32_t const *packed_norms = (nk_u32_t const *)arguments->b_norms;                                           \
+        for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;                      \
+             index += gridDim.x * (nk_size_t)blockDim.x) {                                                             \
+            nk_size_t row, column;                                                                                     \
+            if (!nk_cross_fold_cell_simt_(band, arguments, index, &row, &column)) continue;                            \
+            nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)c + row * c_stride) + column;                                 \
+            if (symmetric && column == row) {                                                                          \
+                *output = 0;                                                                                           \
+                continue;                                                                                              \
+            }                                                                                                          \
+            nk_fui32_t dot, row_norm, column_norm;                                                                     \
+            dot.u = 0, row_norm.u = 0, column_norm.u = symmetric ? 0 : packed_norms[column];                           \
+            for (nk_size_t slice = 0; slice < slices; ++slice) {                                                       \
+                nk_fui32_t const partial = ((nk_fui32_t const *)nk_cross_partials_row_simt_(arguments, tile_rows,      \
+                                                                                            slice, row))[column];      \
+                nk_fui32_t const row_partial = *nk_cross_norm_partial_simt_(arguments, tile_rows, slice, 0, row);      \
+                nk_fui32_t const column_partial =                                                                      \
+                    symmetric ? *nk_cross_norm_partial_simt_(arguments, tile_rows, slice, 1, column) : column_norm;    \
+                if (real) dot.f = slice ? dot.f + partial.f : partial.f;                                               \
+                else dot.u += partial.u;                                                                               \
+                if (real) row_norm.f = slice ? row_norm.f + row_partial.f : row_partial.f;                             \
+                else row_norm.u += row_partial.u;                                                                      \
+                if (symmetric && real) column_norm.f = slice ? column_norm.f + column_partial.f : column_partial.f;    \
+                else if (symmetric) column_norm.u += column_partial.u;                                                 \
+            }                                                                                                          \
+            if (bf16) {                                                                                                \
+                row_norm.f = nk_cross_line_norm_bf16_simt_(arguments->a, arguments->a_stride, row,                     \
+                                                           arguments->rows_end, arguments->depth, row_norm.f);         \
+                if (symmetric)                                                                                         \
+                    column_norm.f = nk_cross_line_norm_bf16_simt_(arguments->b, arguments->b_stride, column,           \
+                                                                  arguments->column_count, arguments->depth,           \
+                                                                  column_norm.f);                                      \
+                if (!nk_cross_norms_in_range_bf16_serial_(row_norm.f, column_norm.f, arguments->depth)) {              \
+                    nk_byte_t const *a_row = arguments->a + row * arguments->a_stride;                                 \
+                    nk_byte_t const *b_row = arguments->b + column * arguments->b_stride;                              \
+                    *output = metric == nk_cross_metric_angular_k                                                      \
+                                  ? nk_angular_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth)               \
+                                  : nk_euclidean_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth);            \
+                    continue;                                                                                          \
+                }                                                                                                      \
+            }                                                                                                          \
+            if (!real) *output = nk_cross_integer_metric_simt_(metric, norm, dot.u, row_norm.u, column_norm.u);        \
+            else if (metric == nk_cross_metric_angular_k)                                                              \
+                *output = nk_f32_angular_simt_(dot.f, row_norm.f, column_norm.f);                                      \
+            else *output = nk_f32_euclidean_simt_(dot.f, row_norm.f, column_norm.f);                                   \
+        }                                                                                                              \
     }
 
 /** Writes this thread's outputs of a tile of wrapping integer sums, signed or unsigned as @p norm
@@ -2083,6 +2146,40 @@ NUMKONG_DEVICE void nk_cross_exact_cell_simt_(nk_size_t first_row, nk_size_t fir
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
+    /* Stores at @p column of @p output, a row of the launch of @p arguments, the wide @p dot as a                     \
+     *  partial when the depth is split, else the @p metric rounded once. */                                           \
+    NUMKONG_DEVICE void nk_cross_store_scaled_##vendor##_(                                                             \
+        nk_cross_tile_arguments_t const *arguments, nk_byte_t *output, nk_size_t column, nk_cross_metric_t metric,     \
+        nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {                           \
+        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)output;                                                 \
+        nk_f32_t *results = (nk_f32_t *)output;                                                                        \
+        if (nk_cross_split_simt_(arguments)) partials[column] = dot;                                                   \
+        else results[column] = nk_cross_scaled_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                      \
+    }                                                                                                                  \
+                                                                                                                       \
+    /* Adds slice after slice the wide partials inside @p band that a split launch of @p arguments,                    \
+     *  over tiles of @p tile_rows, left in its workspace, and rounds each sum once into the F32                       \
+     *  output @p c. */                                                                                                \
+    NUMKONG_DEVICE void nk_cross_fold_slices_wide_##vendor##_(nk_diagonal_band_t band,                                 \
+                                                              nk_cross_tile_arguments_t const *arguments,              \
+                                                              nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {  \
+        nk_size_t const slices = arguments->tiles / arguments->slice_tiles;                                            \
+        nk_size_t const outputs = nk_cross_fold_outputs_simt_(arguments);                                              \
+        for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;                      \
+             index += gridDim.x * (nk_size_t)blockDim.x) {                                                             \
+            nk_size_t row, column;                                                                                     \
+            if (!nk_cross_fold_cell_simt_(band, arguments, index, &row, &column)) continue;                            \
+            nk_cross_wide_sum_t total = {0, 0};                                                                        \
+            for (nk_size_t slice = 0; slice < slices; ++slice) {                                                       \
+                nk_cross_wide_sum_t const *partials = (nk_cross_wide_sum_t const *)nk_cross_partials_row_simt_(        \
+                    arguments, tile_rows, slice, row);                                                                 \
+                nk_cross_wide_add_##vendor##_(&total, partials[column].sum, partials[column].exponent);                \
+            }                                                                                                          \
+            nk_f32_t *results = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);                                         \
+            results[column] = nk_f32_scale_simt_(total.sum, total.exponent);                                           \
+        }                                                                                                              \
+    }                                                                                                                  \
+                                                                                                                       \
     /* Stages the UE8M0 scales of block @p block of the first 64 rows and columns relative to their                    \
      *  bases, zeros past the rows. */                                                                                 \
     NUMKONG_DEVICE void nk_cross_stage_scales_ue8m0_##vendor##_(                                                       \
@@ -2455,8 +2552,8 @@ NUMKONG_DEVICE void nk_cross_exact_cell_simt_(nk_size_t first_row, nk_size_t fir
         nk_cross_scaled_factors_simt_t const *factors, nk_size_t row, nk_size_t column, nk_cross_wide_sum_t dot,       \
         nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {                                                    \
         nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                  \
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + row * arguments->c_stride);                        \
-        output[column] = nk_cross_scaled_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                            \
+        nk_cross_store_scaled_##vendor##_(arguments, (nk_byte_t *)arguments->c + row * arguments->c_stride, column,    \
+                                          metric, dot, a_sumsq, b_sumsq);                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* Writes this thread's outputs of one mxfp4 tile through                                                          \
@@ -2588,75 +2685,216 @@ NUMKONG_DEVICE nk_size_t nk_cross_tile_slice_simt_(nk_cross_tile_arguments_t con
     return slice;
 }
 
-/** The depth slices each output tile of a @c packed dot product of @p rows by @p column_count
- *  splits into, so the tiles of all slices together fill the @p resident_tiles the device keeps.
- *  Every slice takes as many slabs of @p slab_bytes, the last one alone reaching past the depth,
- *  and enough of them to outweigh its partials' traffic. Distances never ask, since their
- *  epilogues need the whole depth. */
-NUMKONG_INLINE nk_status_t nk_cross_depth_slices_simt_(nk_size_t rows, nk_size_t column_count, nk_size_t depth_bytes,
-                                                       nk_size_t tile_rows, nk_size_t tile_columns,
-                                                       nk_size_t slab_bytes, nk_size_t resident_tiles,
-                                                       nk_size_t *slices) {
-    *slices = 1;
-    nk_size_t output_tiles = 0;
-    if (rows > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1) ||
-        depth_bytes > NUMKONG_SIZE_MAX - (slab_bytes - 1) ||
-        !nk_size_mul_checked_(nk_size_divide_round_up_(rows, tile_rows),
-                              nk_size_divide_round_up_(column_count, tile_columns), &output_tiles))
+/** The output tiles of @p tile_rows by @p tile_columns that a launch over rows @p rows_begin to
+ *  @p rows_end of @p column_count columns visits: all of them, or for a @p symmetric Gram matrix
+ *  those reaching its upper triangle, as @c nk_cross_tile_origin_simt_ keeps them. */
+NUMKONG_INLINE nk_status_t nk_cross_output_tiles_simt_(nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
+                                                       nk_size_t tile_rows, nk_size_t tile_columns, int symmetric,
+                                                       nk_size_t *tiles) {
+    *tiles = 0;
+    if (rows_end <= rows_begin || !column_count) return nk_success_k;
+    if (rows_end > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1))
         return nk_unexpected_dimensions_k;
-    nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, slab_bytes);
-    // A slice's partials cost each output a write and a fold read, outweighed by its operands.
-    nk_size_t const partial_bytes_per_tile = 2 * sizeof(nk_f32_t) * tile_rows * tile_columns;
-    nk_size_t const operand_bytes_per_slab = slab_bytes * (tile_rows + tile_columns);
-    nk_size_t const slice_slabs_min = nk_size_divide_round_up_(partial_bytes_per_tile, operand_bytes_per_slab);
-    nk_size_t const deepest = depth_slabs / slice_slabs_min;
-    nk_size_t const wanted = resident_tiles / output_tiles < deepest ? resident_tiles / output_tiles : deepest;
-    if (wanted > 1) *slices = nk_size_divide_round_up_(depth_slabs, nk_size_divide_round_up_(depth_slabs, wanted));
+    nk_size_t const row_tiles = nk_size_divide_round_up_(rows_end - rows_begin, tile_rows);
+    nk_size_t const column_tiles = nk_size_divide_round_up_(column_count, tile_columns);
+    if (!symmetric)
+        return nk_size_mul_checked_(row_tiles, column_tiles, tiles) ? nk_success_k : nk_unexpected_dimensions_k;
+    for (nk_size_t row_tile = 0; row_tile != row_tiles; ++row_tile) {
+        nk_size_t const below = (rows_begin + row_tile * tile_rows) / tile_columns;
+        *tiles += below < column_tiles ? column_tiles - below : 0;
+    }
     return nk_success_k;
 }
 
-/** The workspace of @p slices partial outputs of @p rows by @p column_count F32 sums, each slice a
- *  block of rows padded to whole tiles of @p tile_rows, in rows padded to 16 bytes. */
+/** The depth slices, at most @p slices_max, each of @p output_tiles tiles of @p tile_rows by
+ *  @p tile_columns splits into: enough to fill the @p multiprocessors the tiles leave idle, or more
+ *  if that finishes sooner. Every slice takes at least the slabs of @p slab_bytes whose operands
+ *  outweigh its partials of @p partial_bytes. A slab of a tile costs its busiest multiprocessor one
+ *  16-bit multiply-add per two operand bytes, and a split costs each slice's partials written and
+ *  folded back, at @p multiply_adds_per_byte of memory traffic. Zero, for an unknown device, keeps
+ *  the idle fill. Ties keep fewer slices. */
+NUMKONG_INLINE nk_status_t nk_cross_depth_slices_simt_(nk_size_t output_tiles, nk_size_t depth_bytes,
+                                                       nk_size_t tile_rows, nk_size_t tile_columns,
+                                                       nk_size_t slab_bytes, nk_size_t partial_bytes,
+                                                       nk_size_t multiprocessors, nk_f32_t multiply_adds_per_byte,
+                                                       nk_size_t slices_max, nk_size_t *slices) {
+    *slices = 1;
+    if (!output_tiles || !depth_bytes || !multiprocessors) return nk_success_k;
+    if (depth_bytes > NUMKONG_SIZE_MAX - (slab_bytes - 1)) return nk_unexpected_dimensions_k;
+    nk_size_t const depth_slabs = nk_size_divide_round_up_(depth_bytes, slab_bytes);
+    nk_size_t const partial_bytes_per_tile = 2 * partial_bytes * tile_rows * tile_columns;
+    nk_size_t const operand_bytes_per_slab = slab_bytes * (tile_rows + tile_columns);
+    nk_size_t const slice_slabs_min = nk_size_divide_round_up_(partial_bytes_per_tile, operand_bytes_per_slab);
+    nk_size_t const deepest = depth_slabs / slice_slabs_min < slices_max ? depth_slabs / slice_slabs_min : slices_max;
+    nk_size_t const idle = multiprocessors / output_tiles < deepest ? multiprocessors / output_tiles : deepest;
+    if (idle > 1) *slices = nk_size_divide_round_up_(depth_slabs, nk_size_divide_round_up_(depth_slabs, idle));
+    if (!(multiply_adds_per_byte > 0)) return nk_success_k;
+    nk_f32_t const slab_multiply_adds = 0.5f * (nk_f32_t)(tile_rows * tile_columns * slab_bytes);
+    nk_f32_t const fold_multiply_adds = multiply_adds_per_byte * (nk_f32_t)partial_bytes_per_tile *
+                                        (nk_f32_t)output_tiles;
+    nk_size_t const first = *slices;
+    nk_f32_t cost_min = 0;
+    for (nk_size_t candidate = first; candidate == first || candidate <= deepest; ++candidate) {
+        nk_size_t const slice_slabs = nk_size_divide_round_up_(depth_slabs, candidate);
+        if (nk_size_divide_round_up_(depth_slabs, slice_slabs) != candidate) continue;
+        nk_size_t const busiest = nk_size_divide_round_up_(candidate * output_tiles, multiprocessors);
+        nk_f32_t const cost = (nk_f32_t)(busiest * slice_slabs) * slab_multiply_adds +
+                              (candidate > 1 ? (nk_f32_t)candidate * fold_multiply_adds : 0);
+        if (candidate == first || cost < cost_min) cost_min = cost, *slices = candidate;
+    }
+    return nk_success_k;
+}
+
+/** The band of a @c packed launch, every column of every row. */
+NUMKONG_INLINE nk_diagonal_band_t nk_diagonal_band_packed_simt_(void) {
+    nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};
+    return band;
+}
+
+/** The band of a @c symmetric launch, the upper triangle with its diagonal. */
+NUMKONG_INLINE nk_diagonal_band_t nk_diagonal_band_symmetric_simt_(void) {
+    nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};
+    return band;
+}
+
+/** Whether a launch may split its depth: its tiles walk slabs of @p slab_bytes, its outputs take
+ *  @p result_bytes of 32 bits, and a @p metric's norms are plain 32-bit sums, which those of a
+ *  dtype of @p block_size, wide sums over the whole depth, are not. */
+NUMKONG_INLINE int nk_cross_splits_simt_(nk_cross_metric_t metric, nk_size_t block_size, nk_size_t slab_bytes,
+                                         nk_size_t result_bytes) {
+    return slab_bytes && result_bytes == sizeof(nk_f32_t) && (metric == nk_cross_metric_dot_k || !block_size);
+}
+
+/** The bytes of one partial output of a dtype of @p block_size, or zero: block-scaled dtypes keep
+ *  wide sums, whose slices may cancel past F32's range, and others 32 bits. */
+NUMKONG_INLINE nk_size_t nk_cross_partial_bytes_simt_(nk_size_t block_size) {
+    return block_size ? sizeof(nk_cross_wide_sum_t) : sizeof(nk_f32_t);
+}
+
+/** The workspace of @p slices partial outputs of @p rows by @p column_count, @p partial_bytes each,
+ *  each slice a block of rows padded to whole tiles of @p tile_rows, in rows padded to 16 bytes. */
 NUMKONG_INLINE nk_size_t nk_cross_slices_bytes_simt_(nk_size_t slices, nk_size_t rows, nk_size_t column_count,
-                                                     nk_size_t tile_rows) {
+                                                     nk_size_t tile_rows, nk_size_t partial_bytes) {
     return slices > 1 ? slices * nk_size_round_up_to_multiple_(rows, tile_rows) *
-                            nk_size_round_up_to_multiple_(column_count * sizeof(nk_f32_t), 16)
+                            nk_size_round_up_to_multiple_(column_count * partial_bytes, 16)
                       : 0;
 }
 
-/** Adds slice after slice the @p slices partial outputs a split depth left in @p partials,
- *  blocks of @p slice_rows rows each, into the F32 output @p c, so every run sums them alike. */
-NUMKONG_DEVICE void nk_cross_fold_slices_f32_simt_(nk_byte_t const *partials, nk_size_t partials_stride,
-                                                   nk_size_t slice_rows, nk_size_t slices, nk_f32_t *c,
-                                                   nk_size_t c_stride, nk_size_t rows, nk_size_t column_count) {
-    nk_size_t const outputs = rows * column_count;
+/** The bytes a split @p metric adds past its partial outputs: each slice's 32-bit partial norms of
+ *  @p rows rows padded to whole tiles of @p tile_rows, then of the @p column_count columns of a
+ *  @p symmetric Gram matrix. */
+NUMKONG_INLINE nk_size_t nk_cross_norms_bytes_simt_(nk_cross_metric_t metric, int symmetric, nk_size_t slices,
+                                                    nk_size_t rows, nk_size_t column_count, nk_size_t tile_rows) {
+    if (slices < 2 || metric == nk_cross_metric_dot_k) return 0;
+    nk_size_t const lines = nk_size_round_up_to_multiple_(rows, tile_rows) + (symmetric ? column_count : 0);
+    return nk_size_round_up_to_multiple_(slices * lines * sizeof(nk_u32_t), 16);
+}
+
+/** The workspace each depth slice adds: its partial outputs, as @c nk_cross_slices_bytes_simt_
+ *  counts them, and a @p metric's partial norms, as @c nk_cross_norms_bytes_simt_ does, so that
+ *  @p slices of these hold both totals. */
+NUMKONG_INLINE nk_size_t nk_cross_slice_bytes_simt_(nk_cross_metric_t metric, int symmetric, nk_size_t rows,
+                                                    nk_size_t column_count, nk_size_t tile_rows,
+                                                    nk_size_t partial_bytes) {
+    nk_size_t const padded_rows = nk_size_round_up_to_multiple_(rows, tile_rows);
+    nk_size_t const lines = padded_rows + (symmetric ? column_count : 0);
+    return padded_rows * nk_size_round_up_to_multiple_(column_count * partial_bytes, 16) +
+           (metric == nk_cross_metric_dot_k ? 0 : nk_size_round_up_to_multiple_(lines * sizeof(nk_u32_t), 16));
+}
+
+/** Whether the launch of @p arguments splits the depth, its tiles writing partials, not C. */
+NUMKONG_DEVICE int nk_cross_split_simt_(nk_cross_tile_arguments_t const *arguments) {
+    return arguments->slice_tiles != arguments->tiles;
+}
+
+/** The row depth slice @p slice writes output row @p row to: of C for a whole depth, else of the
+ *  slice's own block of the workspace, counted from the launch's first row, with the rows padded
+ *  to whole tiles of @p tile_rows. */
+NUMKONG_DEVICE nk_size_t nk_cross_output_row_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t slice,
+                                                   nk_size_t row, nk_size_t tile_rows) {
+    if (!nk_cross_split_simt_(arguments)) return row;
+    return slice * nk_size_round_up_to_multiple_(arguments->rows_end - arguments->rows_begin, tile_rows) + row -
+           arguments->rows_begin;
+}
+
+/** Where depth slice @p slice keeps its partial squared norm of row @p line, or for @p side 1 of
+ *  column @p line of a Gram matrix, in a split metric over tiles of @p tile_rows. */
+NUMKONG_DEVICE nk_fui32_t *nk_cross_norm_partial_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t tile_rows,
+                                                       nk_size_t slice, unsigned side, nk_size_t line) {
+    if (!side) return arguments->norms + nk_cross_output_row_simt_(arguments, slice, line, tile_rows);
+    nk_size_t const slices = arguments->tiles / arguments->slice_tiles;
+    return arguments->norms + nk_cross_output_row_simt_(arguments, slices, arguments->rows_begin, tile_rows) +
+           slice * arguments->column_count + line;
+}
+
+/** Stores a split metric's partial squared @p norm of row @p line, or for @p side 1 of column
+ *  @p line of a Gram matrix, when the line exists. */
+NUMKONG_DEVICE void nk_cross_store_norm_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t tile_rows,
+                                              nk_size_t slice, unsigned side, nk_size_t line, nk_fui32_t norm) {
+    if (line < (side ? arguments->column_count : arguments->rows_end))
+        *nk_cross_norm_partial_simt_(arguments, tile_rows, slice, side, line) = norm;
+}
+
+/** Slice @p slice's partial outputs of row @p row in the workspace a split launch filled. */
+NUMKONG_DEVICE nk_byte_t const *nk_cross_partials_row_simt_(nk_cross_tile_arguments_t const *arguments,
+                                                            nk_size_t tile_rows, nk_size_t slice, nk_size_t row) {
+    return (nk_byte_t const *)arguments->c +
+           nk_cross_output_row_simt_(arguments, slice, row, tile_rows) * arguments->c_stride;
+}
+
+/** The @p row and @p column of fold output @p index, counted from the launch's first row, and
+ *  whether they fall inside @p band. */
+NUMKONG_DEVICE int nk_cross_fold_cell_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                            nk_size_t index, nk_size_t *row, nk_size_t *column) {
+    nk_size_t column_begin, column_end;
+    *row = arguments->rows_begin + index / arguments->column_count, *column = index % arguments->column_count;
+    nk_diagonal_band_row_range_simt_(band, (nk_i64_t)*row, arguments->column_count, &column_begin, &column_end);
+    return *column >= column_begin && *column < column_end;
+}
+
+/** The outputs a fold of the launch of @p arguments walks with a stride of its grid. */
+NUMKONG_DEVICE nk_size_t nk_cross_fold_outputs_simt_(nk_cross_tile_arguments_t const *arguments) {
+    return (arguments->rows_end - arguments->rows_begin) * arguments->column_count;
+}
+
+/** Adds slice after slice the partial outputs inside @p band that a split launch of @p arguments,
+ *  over tiles of @p tile_rows, left in its workspace, into the F32 output @p c, so every run adds
+ *  the same terms in the same order. */
+NUMKONG_DEVICE void nk_cross_fold_slices_f32_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {
+    nk_size_t const slices = arguments->tiles / arguments->slice_tiles,
+                    outputs = nk_cross_fold_outputs_simt_(arguments);
     for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
          index += gridDim.x * (nk_size_t)blockDim.x) {
-        nk_size_t const row = index / column_count, column = index % column_count;
-        nk_f32_t const *const first = (nk_f32_t const *)(partials + row * partials_stride);
-        nk_size_t const slice_stride = slice_rows * partials_stride / sizeof(nk_f32_t);
-        nk_f32_t sum = first[column];
-        for (nk_size_t slice = 1; slice < slices; ++slice) sum += first[slice * slice_stride + column];
-        nk_f32_t *const output = (nk_f32_t *)((nk_byte_t *)c + row * c_stride);
-        output[column] = sum;
+        nk_size_t row, column;
+        if (!nk_cross_fold_cell_simt_(band, arguments, index, &row, &column)) continue;
+        nk_f32_t const *partials = (nk_f32_t const *)nk_cross_partials_row_simt_(arguments, tile_rows, 0, row);
+        nk_f32_t sum = partials[column];
+        for (nk_size_t slice = 1; slice < slices; ++slice) {
+            partials = (nk_f32_t const *)nk_cross_partials_row_simt_(arguments, tile_rows, slice, row);
+            sum += partials[column];
+        }
+        ((nk_f32_t *)((nk_byte_t *)c + row * c_stride))[column] = sum;
     }
 }
 
-/** Adds the @p slices partial outputs a split depth left in @p partials, blocks of @p slice_rows
- *  rows each, into the I32 or U32 output @p c, wrapping as their tiles do. */
-NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_byte_t const *partials, nk_size_t partials_stride,
-                                                   nk_size_t slice_rows, nk_size_t slices, nk_u32_t *c,
-                                                   nk_size_t c_stride, nk_size_t rows, nk_size_t column_count) {
-    nk_size_t const outputs = rows * column_count;
+/** Adds the partial outputs as @c nk_cross_fold_slices_f32_simt_ does, into the I32 or U32 output
+ *  @p c, wrapping as their tiles do. */
+NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_size_t tile_rows, nk_u32_t *c, nk_size_t c_stride) {
+    nk_size_t const slices = arguments->tiles / arguments->slice_tiles,
+                    outputs = nk_cross_fold_outputs_simt_(arguments);
     for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
          index += gridDim.x * (nk_size_t)blockDim.x) {
-        nk_size_t const row = index / column_count, column = index % column_count;
-        nk_u32_t const *const first = (nk_u32_t const *)(partials + row * partials_stride);
-        nk_size_t const slice_stride = slice_rows * partials_stride / sizeof(nk_u32_t);
-        nk_u32_t sum = first[column];
-        for (nk_size_t slice = 1; slice < slices; ++slice) sum += first[slice * slice_stride + column];
-        nk_u32_t *const output = (nk_u32_t *)((nk_byte_t *)c + row * c_stride);
-        output[column] = sum;
+        nk_size_t row, column;
+        if (!nk_cross_fold_cell_simt_(band, arguments, index, &row, &column)) continue;
+        nk_u32_t const *partials = (nk_u32_t const *)nk_cross_partials_row_simt_(arguments, tile_rows, 0, row);
+        nk_u32_t sum = partials[column];
+        for (nk_size_t slice = 1; slice < slices; ++slice) {
+            partials = (nk_u32_t const *)nk_cross_partials_row_simt_(arguments, tile_rows, slice, row);
+            sum += partials[column];
+        }
+        ((nk_u32_t *)((nk_byte_t *)c + row * c_stride))[column] = sum;
     }
 }
 

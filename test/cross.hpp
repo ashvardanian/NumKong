@@ -996,7 +996,7 @@ std::vector<dots_packed_case_t> dots_packed_cases() {
         cases.push_back({32, 48, 1536, padded, dots_operands_t::non_finite_k});
     }
     if constexpr (nk_block_scaled_format_of_dtype(scalar_type_::dtype()).block_size != 0) {
-        cases.push_back({48, 100, 1536, padded, dots_operands_t::wide_scales_k});
+        cases.push_back({48, 100, 8192, padded, dots_operands_t::wide_scales_k});
         cases.push_back({1, 1, 1, tight, dots_operands_t::largest_k});
     }
     return cases;
@@ -1443,6 +1443,53 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
                 for (std::size_t column = 0; column < columns; ++column)
                     stats.accumulate(result[row * columns + column], expected[row * columns + column]);
         }
+    }
+    {
+        // Blocks at both ends of a deep row, in the first and last depth slices of a split,
+        // multiply to sums near ±2²⁰⁰ that cancel to zero, past F32's range in either slice alone
+        constexpr std::size_t blocks = 256, block_size = scalar_type_::dimensions_per_value();
+        constexpr std::size_t depth = blocks * block_size;
+        std::size_t const row_bytes = depth / dimensions_per_value * sizeof(scalar_t);
+        auto codes = make_vector<scalar_t>(backend, 2 * depth);
+        auto scales = make_vector<scale_t>(backend, 2 * blocks);
+        auto tensor = make_vector<f32_t>(backend, 1);
+        typename scalar_type_::ref_t target {codes.raw_values_data(), scales.raw_values_data()};
+        nk::matrix<nk_f32_t> values;
+        nk::matrix_span<nk_f32_t> const values_view = resize_matrix(values, 2, depth);
+        std::fill_n(values.data(), values.numel(), 0.0f);
+        for (std::size_t row = 0; row != 2; ++row) {
+            std::fill_n(values_view.row(row).data(), block_size, 6.0f);
+            std::fill_n(values_view.row(row).data() + depth - block_size, block_size, row ? 6.0f : -6.0f);
+        }
+        block_scaled_encode_reference<scalar_type_>(values.data(), values.numel(), target.elements, target.scales,
+                                                    nullptr);
+        // Every UE8M0 block takes the end blocks' scale times 2¹⁰⁰, so no spread sends the row to
+        // an exact path, and NVFP4's tensor scale raises everything as much
+        nk_u8_t *raw_scales = reinterpret_cast<nk_u8_t *>(scales.raw_values_data());
+        tensor[0] = f32_t(format.tensor_scale_dtype == nk_f32_k ? 0x1p100f : 1.0f);
+        if constexpr (format.scale_dtype == nk_ue8m0_k)
+            for (std::size_t row = 0; row != 2; ++row)
+                std::fill_n(raw_scales + row * blocks, blocks, static_cast<nk_u8_t>(raw_scales[row * blocks] + 100));
+        typename scalar_type_::cref_t first {};
+        first.elements = reinterpret_cast<typename scalar_type_::element_t::raw_t const *>(codes.raw_values_data());
+        first.scales = reinterpret_cast<typename scalar_type_::scale_t::raw_t const *>(raw_scales);
+        if constexpr (format.tensor_scale_dtype == nk_f32_k) first.tensor_scale = tensor.raw_values_data();
+        nk::scaled_matrix_view<scalar_type_> const operands {first, 2, depth, row_bytes};
+        nk::scaled_matrix_view<scalar_type_> const a {operands.row(0), 1, depth, row_bytes},
+            b {operands.row(1), 1, depth, row_bytes};
+        auto packed = make_vector<std::byte>(backend, pack_size_bytes(stats, packed_size_fn, 1, depth));
+        nk_workspace_t const workspace = workspace_of(stats, backend, dots_fn, 1, 1, depth);
+        auto scratch = make_vector<std::byte>(backend, workspace.fastest_bytes + 1);
+        auto result = make_vector<result_t>(backend, 1);
+        backend.call(pack_fn, &b.cref(), 1, depth, row_bytes, packed.raw_values_data(), 0, 1);
+        backend.call(kernel_of(dots_fn), &a.cref(), packed.raw_values_data(), result.raw_values_data(), 1, 1, depth,
+                     row_bytes, sizeof(result_t), scratch.raw_values_data(), workspace.fastest_bytes);
+        if (!stats.expect_status(backend.synchronize())) return;
+        std::vector<reference_t> expected(1);
+        dots_reference<scalar_type_, reference_t>(&a.cref(), &b.cref(), expected.data(), 1, 1, depth, row_bytes,
+                                                  row_bytes, sizeof(reference_t));
+        stats.error_bound = nk_dot_error_bound(scalar_type_::dtype(), depth);
+        stats.accumulate(result[0], expected[0]);
     }
     {
         // A zero block scale zeroes its block, though UE8M0 spells it as the exponent code 0,

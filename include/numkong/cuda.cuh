@@ -155,6 +155,24 @@ NUMKONG_INLINE void *nk_compare_exchange_pointer_cuda_(void **slot, void *expect
 #endif
 }
 
+/** Reads the 64-bit @p slot other host threads may write, ordering nothing else. */
+NUMKONG_INLINE nk_u64_t nk_load_relaxed_u64_cuda_(nk_u64_t const *slot) {
+#if defined(_MSC_VER)
+    return (nk_u64_t)__iso_volatile_load64((__int64 const volatile *)slot);
+#else
+    return __atomic_load_n(slot, __ATOMIC_RELAXED);
+#endif
+}
+
+/** Writes @p value to the 64-bit @p slot other host threads may read, ordering nothing else. */
+NUMKONG_INLINE void nk_store_relaxed_u64_cuda_(nk_u64_t *slot, nk_u64_t value) {
+#if defined(_MSC_VER)
+    __iso_volatile_store64((__int64 volatile *)slot, (__int64)value);
+#else
+    __atomic_store_n(slot, value, __ATOMIC_RELAXED);
+#endif
+}
+
 /** The current device's default managed memory pool, or null where a device lacks concurrent
  *  managed access, as on Windows, so blocks fall back to @c cudaMallocManaged. */
 NUMKONG_INLINE cudaMemPool_t nk_managed_pool_cuda_(void) {

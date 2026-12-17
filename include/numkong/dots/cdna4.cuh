@@ -1060,7 +1060,6 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_cdna4_(nk_cross_metric_t metric,
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
     int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna3_k);
 #pragma unroll 16
     for (unsigned cell = 0; cell != 16; ++cell) {
         unsigned const row_tile = cell >> 2, element = cell & 3;
@@ -1069,14 +1068,17 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_cdna4_(nk_cross_metric_t metric,
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna3_k) *
+                                arguments->c_stride;
+        nk_f32_t *results = (nk_f32_t *)output;
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             if (!packed && normalized && column == row) {
-                output[column] = 0;
+                results[column] = 0;
                 continue;
             }
             nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
@@ -1094,7 +1096,7 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp4_cdna4_(nk_cross_metric_t metric,
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_rocm_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1195,7 +1197,6 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e2m3_cdna4_(nk_cross_metric_t met
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
     int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna3_k);
 #pragma unroll 16
     for (unsigned cell = 0; cell != 16; ++cell) {
         unsigned const row_tile = cell >> 2, element = cell & 3;
@@ -1204,14 +1205,17 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e2m3_cdna4_(nk_cross_metric_t met
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna3_k) *
+                                arguments->c_stride;
+        nk_f32_t *results = (nk_f32_t *)output;
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             if (!packed && normalized && column == row) {
-                output[column] = 0;
+                results[column] = 0;
                 continue;
             }
             nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
@@ -1229,7 +1233,7 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e2m3_cdna4_(nk_cross_metric_t met
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_rocm_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1328,7 +1332,6 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e3m2_cdna4_(nk_cross_metric_t met
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
     int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna3_k);
 #pragma unroll 16
     for (unsigned cell = 0; cell != 16; ++cell) {
         unsigned const row_tile = cell >> 2, element = cell & 3;
@@ -1337,14 +1340,17 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e3m2_cdna4_(nk_cross_metric_t met
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna3_k) *
+                                arguments->c_stride;
+        nk_f32_t *results = (nk_f32_t *)output;
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             if (!packed && normalized && column == row) {
-                output[column] = 0;
+                results[column] = 0;
                 continue;
             }
             nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
@@ -1362,7 +1368,7 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp6e3m2_cdna4_(nk_cross_metric_t met
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_rocm_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1461,7 +1467,6 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_cdna4_(nk_cross_metric_t met
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
     int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna3_k);
 #pragma unroll 16
     for (unsigned cell = 0; cell != 16; ++cell) {
         unsigned const row_tile = cell >> 2, element = cell & 3;
@@ -1470,14 +1475,17 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_cdna4_(nk_cross_metric_t met
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna3_k) *
+                                arguments->c_stride;
+        nk_f32_t *results = (nk_f32_t *)output;
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             if (!packed && normalized && column == row) {
-                output[column] = 0;
+                results[column] = 0;
                 continue;
             }
             nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
@@ -1495,7 +1503,7 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e4m3_cdna4_(nk_cross_metric_t met
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_rocm_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
     }
 }
@@ -1591,7 +1599,6 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_cdna4_(nk_cross_metric_t met
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
     int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna3_k);
 #pragma unroll 16
     for (unsigned cell = 0; cell != 16; ++cell) {
         unsigned const row_tile = cell >> 2, element = cell & 3;
@@ -1600,14 +1607,17 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_cdna4_(nk_cross_metric_t met
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-        nk_f32_t *output = (nk_f32_t *)((nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride);
+        nk_byte_t *output = (nk_byte_t *)arguments->c +
+                            nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna3_k) *
+                                arguments->c_stride;
+        nk_f32_t *results = (nk_f32_t *)output;
 #pragma unroll 4
         for (unsigned column_tile = 0; column_tile != 4; ++column_tile) {
             unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             if (!packed && normalized && column == row) {
-                output[column] = 0;
+                results[column] = 0;
                 continue;
             }
             nk_i32_t const row_spread = shared->spreads[0][tile_row], column_spread = shared->spreads[1][tile_column];
@@ -1625,7 +1635,7 @@ NUMKONG_DEVICE void nk_cross_scaled_store_mxfp8e5m2_cdna4_(nk_cross_metric_t met
                     arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);
                 nk_cross_scaled_apply_factors_rocm_(factors, &dot, &a_sumsq, &b_sumsq);
             }
-            output[column] = nk_cross_scaled_metric_rocm_(metric, dot, a_sumsq, b_sumsq);
+            nk_cross_store_scaled_rocm_(arguments, output, column, metric, dot, a_sumsq, b_sumsq);
         }
     }
 }

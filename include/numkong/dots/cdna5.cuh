@@ -299,7 +299,6 @@ NUMKONG_DEVICE void nk_cross_finish_tile_cdna5_(
         __syncthreads();
     }
     nk_u32_t const offset_correction = (nk_u32_t)(slabs * nk_cross_slab_bytes_cdna3_k * 16384u);
-    nk_size_t const slice_rows = slice * nk_size_round_up_to_multiple_(arguments->rows_end, nk_cross_tile_cdna5_k);
 
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
@@ -310,7 +309,9 @@ NUMKONG_DEVICE void nk_cross_finish_tile_cdna5_(
             if (row >= arguments->rows_end) continue;
             nk_size_t column_begin, column_end;
             nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
-            nk_byte_t *output = (nk_byte_t *)arguments->c + (slice_rows + row) * arguments->c_stride;
+            nk_byte_t *output = (nk_byte_t *)arguments->c +
+                                nk_cross_output_row_simt_(arguments, slice, row, nk_cross_tile_cdna5_k) *
+                                    arguments->c_stride;
 #pragma unroll 2
             for (unsigned column_tile = 0; column_tile != 2; ++column_tile) {
                 unsigned const tile_column = wave_column + column_tile * 16 + lane_row;
