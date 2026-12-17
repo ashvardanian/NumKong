@@ -136,15 +136,26 @@ NUMKONG_INLINE nk_status_t nk_launch_cooperative_rocm_(void const *kernel, unsig
     return status == hipSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
-/** Accepts @p address when the current device addresses it: managed memory, its own allocation, or
- *  registered host memory it reads over the bus, whose device address the driver reports. */
+/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
+ *  and write, as @c hipMemSetAccess grants for peer views. */
+NUMKONG_INLINE int nk_mapped_read_write_rocm_(void const *address, int device) {
+    unsigned long long flags = 0;
+    hipMemLocation location;
+    location.type = hipMemLocationTypeDevice, location.id = device;
+    return hipMemGetAccess(&flags, &location, (void *)address) == hipSuccess && flags == hipMemAccessFlagsProtReadWrite;
+}
+
+/** Accepts @p address when the current device addresses it: managed memory, its own allocation, a
+ *  peer's virtual-memory range mapped read-write for it, or registered host memory it reads over
+ *  the bus, whose device address the driver reports. */
 NUMKONG_INLINE int nk_address_accessible_rocm_(void const *address) {
     int device = 0;
     hipPointerAttribute_t attributes;
     if (hipPointerGetAttributes(&attributes, address) != hipSuccess || hipGetDevice(&device) != hipSuccess) return 0;
     if (attributes.isManaged || attributes.type == hipMemoryTypeManaged) return 1;
     if (attributes.type == hipMemoryTypeHost) return attributes.devicePointer != NUMKONG_NULL;
-    return attributes.type == hipMemoryTypeDevice && attributes.device == device;
+    if (attributes.type != hipMemoryTypeDevice) return 0;
+    return attributes.device == device || nk_mapped_read_write_rocm_(address, device);
 }
 
 /** Whether the current device reaches both ends of @p bytes at @p pointer, or nothing to reach. */

@@ -19,6 +19,8 @@
 
 #if NUMKONG_ARCH_CUDA_
 
+#include <cuda.h> // `CUmemLocation`, `CU_MEM_ACCESS_FLAGS_PROT_READWRITE`
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
@@ -104,8 +106,33 @@ NUMKONG_INLINE nk_status_t nk_launch_resident_cuda_(void const *kernel, unsigned
     return status == cudaSuccess ? nk_success_k : nk_device_code_mismatch_k;
 }
 
-/** Accepts @p address when the current device addresses it: managed memory, its own allocation, or
- *  registered host memory it reads over the bus, whose device address the driver reports. */
+typedef CUresult (*nk_memory_access_cuda_t)(unsigned long long *, CUmemLocation const *, CUdeviceptr);
+
+/** The driver's @c cuMemGetAccess, resolved through the runtime so nothing links against the driver
+ *  library, or null when the driver lacks it. */
+NUMKONG_INLINE nk_memory_access_cuda_t nk_memory_access_resolve_cuda_(void) {
+    void *entry = 0;
+    enum cudaDriverEntryPointQueryResult found;
+    if (cudaGetDriverEntryPointByVersion("cuMemGetAccess", &entry, 12000, cudaEnableDefault, &found) != cudaSuccess ||
+        found != cudaDriverEntryPointSuccess)
+        return 0;
+    return (nk_memory_access_cuda_t)entry;
+}
+
+/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
+ *  and write, as @c cuMemSetAccess grants for peer views. */
+NUMKONG_INLINE int nk_mapped_read_write_cuda_(void const *address, int device) {
+    static nk_memory_access_cuda_t const access = nk_memory_access_resolve_cuda_();
+    unsigned long long flags = 0;
+    CUmemLocation location;
+    location.type = CU_MEM_LOCATION_TYPE_DEVICE, location.id = device;
+    return access && access(&flags, &location, (CUdeviceptr)address) == CUDA_SUCCESS &&
+           flags == CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+}
+
+/** Accepts @p address when the current device addresses it: managed memory, its own allocation, a
+ *  peer's virtual-memory range mapped read-write for it, or registered host memory it reads over
+ *  the bus, whose device address the driver reports. */
 NUMKONG_INLINE int nk_address_accessible_cuda_(void const *address) {
     int device = 0;
     struct cudaPointerAttributes attributes;
@@ -113,7 +140,8 @@ NUMKONG_INLINE int nk_address_accessible_cuda_(void const *address) {
         return 0;
     if (attributes.type == cudaMemoryTypeManaged) return 1;
     if (attributes.type == cudaMemoryTypeHost) return attributes.devicePointer != NUMKONG_NULL;
-    return attributes.type == cudaMemoryTypeDevice && attributes.device == device;
+    if (attributes.type != cudaMemoryTypeDevice) return 0;
+    return attributes.device == device || nk_mapped_read_write_cuda_(address, device);
 }
 
 /** Whether the current device reaches both ends of @p bytes at @p pointer, or nothing to reach. */
