@@ -29,7 +29,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_f64_rocm, nk_dots_symmetric_workspace_f64_rocm));
     run_kernel_case("nk_dots_packed_f32_rocm", test_dots_packed<f32_t, rocm_backend_t>, rocm,
                     nk_dots_pack_size_f32_rocm, nk_dots_packed_shape_f32_rocm, nk_dots_pack_f32_rocm,
-                    with_workspace(nk_dots_packed_f32_rocm, nk_dots_packed_workspace_f32_rocm));
+                    with_workspace(nk_dots_packed_f32_rocm, nk_dots_packed_workspace_f32_rocm),
+                    nk_dots_pack_transposed_f32_rocm, nk_angulars_packed_f32_rocm);
     run_kernel_case("test_dots_launch_contract<f32_t, rocm_backend_t>(nk_dots_packed_f32_rocm)",
                     test_dots_launch_contract<f32_t, rocm_backend_t>, rocm, nk_dots_pack_size_f32_rocm,
                     nk_dots_packed_f32_rocm, nk_dots_symmetric_f32_rocm);
@@ -37,7 +38,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_f32_rocm, nk_dots_symmetric_workspace_f32_rocm));
     run_kernel_case("nk_dots_packed_bf16_rocm", test_dots_packed<bf16_t, rocm_backend_t>, rocm,
                     nk_dots_pack_size_bf16_rocm, nk_dots_packed_shape_bf16_rocm, nk_dots_pack_bf16_rocm,
-                    with_workspace(nk_dots_packed_bf16_rocm, nk_dots_packed_workspace_bf16_rocm));
+                    with_workspace(nk_dots_packed_bf16_rocm, nk_dots_packed_workspace_bf16_rocm),
+                    nk_dots_pack_transposed_bf16_rocm, nk_angulars_packed_bf16_rocm);
     run_kernel_case("test_dots_launch_contract<bf16_t, rocm_backend_t>(nk_dots_packed_bf16_rocm)",
                     test_dots_launch_contract<bf16_t, rocm_backend_t>, rocm, nk_dots_pack_size_bf16_rocm,
                     nk_dots_packed_bf16_rocm, nk_dots_symmetric_bf16_rocm);
@@ -45,7 +47,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_bf16_rocm, nk_dots_symmetric_workspace_bf16_rocm));
     run_kernel_case("nk_dots_packed_f16_rocm", test_dots_packed<f16_t, rocm_backend_t>, rocm,
                     nk_dots_pack_size_f16_rocm, nk_dots_packed_shape_f16_rocm, nk_dots_pack_f16_rocm,
-                    with_workspace(nk_dots_packed_f16_rocm, nk_dots_packed_workspace_f16_rocm));
+                    with_workspace(nk_dots_packed_f16_rocm, nk_dots_packed_workspace_f16_rocm),
+                    nk_dots_pack_transposed_f16_rocm, nk_angulars_packed_f16_rocm);
     run_kernel_case("test_dots_launch_contract<f16_t, rocm_backend_t>(nk_dots_packed_f16_rocm)",
                     test_dots_launch_contract<f16_t, rocm_backend_t>, rocm, nk_dots_pack_size_f16_rocm,
                     nk_dots_packed_f16_rocm, nk_dots_symmetric_f16_rocm);
@@ -522,7 +525,8 @@ void run_cross_rocm_cases() {
     auto const cdna3 = nk_cap_cdna3_k;
     run_kernel_case("nk_dots_packed_bf16_cdna3", test_dots_packed<bf16_t, rocm_backend_t>, cdna3,
                     nk_dots_pack_size_bf16_cdna3, nk_dots_packed_shape_bf16_cdna3, nk_dots_pack_bf16_cdna3,
-                    with_workspace(nk_dots_packed_bf16_cdna3, nk_dots_packed_workspace_bf16_cdna3));
+                    with_workspace(nk_dots_packed_bf16_cdna3, nk_dots_packed_workspace_bf16_cdna3),
+                    nk_dots_pack_transposed_bf16_cdna3, nk_angulars_packed_bf16_cdna3);
     run_kernel_case("test_dots_launch_contract<bf16_t, rocm_backend_t>(nk_dots_packed_bf16_cdna3)",
                     test_dots_launch_contract<bf16_t, rocm_backend_t>, cdna3, nk_dots_pack_size_bf16_cdna3,
                     nk_dots_packed_bf16_cdna3, nk_dots_symmetric_bf16_cdna3);
@@ -530,7 +534,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_bf16_cdna3, nk_dots_symmetric_workspace_bf16_cdna3));
     run_kernel_case("nk_dots_packed_f16_cdna3", test_dots_packed<f16_t, rocm_backend_t>, cdna3,
                     nk_dots_pack_size_f16_cdna3, nk_dots_packed_shape_f16_cdna3, nk_dots_pack_f16_cdna3,
-                    with_workspace(nk_dots_packed_f16_cdna3, nk_dots_packed_workspace_f16_cdna3));
+                    with_workspace(nk_dots_packed_f16_cdna3, nk_dots_packed_workspace_f16_cdna3),
+                    nk_dots_pack_transposed_f16_cdna3, nk_angulars_packed_f16_cdna3);
     run_kernel_case("test_dots_launch_contract<f16_t, rocm_backend_t>(nk_dots_packed_f16_cdna3)",
                     test_dots_launch_contract<f16_t, rocm_backend_t>, cdna3, nk_dots_pack_size_f16_cdna3,
                     nk_dots_packed_f16_cdna3, nk_dots_symmetric_f16_cdna3);
@@ -872,7 +877,8 @@ void run_cross_rocm_cases() {
     auto const cdna4 = nk_cap_cdna4_k;
     run_kernel_case("nk_dots_packed_bf16_cdna4", test_dots_packed<bf16_t, rocm_backend_t>, cdna4,
                     nk_dots_pack_size_bf16_cdna4, nk_dots_packed_shape_bf16_cdna4, nk_dots_pack_bf16_cdna4,
-                    with_workspace(nk_dots_packed_bf16_cdna4, nk_dots_packed_workspace_bf16_cdna4));
+                    with_workspace(nk_dots_packed_bf16_cdna4, nk_dots_packed_workspace_bf16_cdna4),
+                    nk_dots_pack_transposed_bf16_cdna4, nk_angulars_packed_bf16_cdna4);
     run_kernel_case("test_dots_launch_contract<bf16_t, rocm_backend_t>(nk_dots_packed_bf16_cdna4)",
                     test_dots_launch_contract<bf16_t, rocm_backend_t>, cdna4, nk_dots_pack_size_bf16_cdna4,
                     nk_dots_packed_bf16_cdna4, nk_dots_symmetric_bf16_cdna4);
@@ -880,7 +886,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_bf16_cdna4, nk_dots_symmetric_workspace_bf16_cdna4));
     run_kernel_case("nk_dots_packed_f16_cdna4", test_dots_packed<f16_t, rocm_backend_t>, cdna4,
                     nk_dots_pack_size_f16_cdna4, nk_dots_packed_shape_f16_cdna4, nk_dots_pack_f16_cdna4,
-                    with_workspace(nk_dots_packed_f16_cdna4, nk_dots_packed_workspace_f16_cdna4));
+                    with_workspace(nk_dots_packed_f16_cdna4, nk_dots_packed_workspace_f16_cdna4),
+                    nk_dots_pack_transposed_f16_cdna4, nk_angulars_packed_f16_cdna4);
     run_kernel_case("test_dots_launch_contract<f16_t, rocm_backend_t>(nk_dots_packed_f16_cdna4)",
                     test_dots_launch_contract<f16_t, rocm_backend_t>, cdna4, nk_dots_pack_size_f16_cdna4,
                     nk_dots_packed_f16_cdna4, nk_dots_symmetric_f16_cdna4);
@@ -1229,7 +1236,8 @@ void run_cross_rocm_cases() {
     auto const cdna5 = nk_cap_cdna5_k;
     run_kernel_case("nk_dots_packed_bf16_cdna5", test_dots_packed<bf16_t, rocm_backend_t>, cdna5,
                     nk_dots_pack_size_bf16_cdna5, nk_dots_packed_shape_bf16_cdna5, nk_dots_pack_bf16_cdna5,
-                    with_workspace(nk_dots_packed_bf16_cdna5, nk_dots_packed_workspace_bf16_cdna5));
+                    with_workspace(nk_dots_packed_bf16_cdna5, nk_dots_packed_workspace_bf16_cdna5),
+                    nk_dots_pack_transposed_bf16_cdna5, nk_angulars_packed_bf16_cdna5);
     run_kernel_case("test_dots_launch_contract<bf16_t, rocm_backend_t>(nk_dots_packed_bf16_cdna5)",
                     test_dots_launch_contract<bf16_t, rocm_backend_t>, cdna5, nk_dots_pack_size_bf16_cdna5,
                     nk_dots_packed_bf16_cdna5, nk_dots_symmetric_bf16_cdna5);
@@ -1237,7 +1245,8 @@ void run_cross_rocm_cases() {
                     with_workspace(nk_dots_symmetric_bf16_cdna5, nk_dots_symmetric_workspace_bf16_cdna5));
     run_kernel_case("nk_dots_packed_f16_cdna5", test_dots_packed<f16_t, rocm_backend_t>, cdna5,
                     nk_dots_pack_size_f16_cdna5, nk_dots_packed_shape_f16_cdna5, nk_dots_pack_f16_cdna5,
-                    with_workspace(nk_dots_packed_f16_cdna5, nk_dots_packed_workspace_f16_cdna5));
+                    with_workspace(nk_dots_packed_f16_cdna5, nk_dots_packed_workspace_f16_cdna5),
+                    nk_dots_pack_transposed_f16_cdna5, nk_angulars_packed_f16_cdna5);
     run_kernel_case("test_dots_launch_contract<f16_t, rocm_backend_t>(nk_dots_packed_f16_cdna5)",
                     test_dots_launch_contract<f16_t, rocm_backend_t>, cdna5, nk_dots_pack_size_f16_cdna5,
                     nk_dots_packed_f16_cdna5, nk_dots_symmetric_f16_cdna5);

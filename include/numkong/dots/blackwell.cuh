@@ -4221,6 +4221,8 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
 nk_define_cross_pack_cuda_(bf16, blackwell, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                            (void const *)nk_dots_pack_bf16_blackwell_finish_kernel_)
+nk_define_cross_pack_transposed_simt_(bf16, blackwell, /*depth_simd_dimensions=*/8,
+                                      (void const *)nk_dots_pack_bf16_blackwell_finish_kernel_, cuda)
 nk_define_cross_tma_blackwell_(dot, bf16, blackwell, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
 #endif
@@ -4232,6 +4234,7 @@ nk_define_cross_tma_blackwell_(dot, bf16, blackwell, bf16, bf16, f32, /*depth_si
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_cuda_(f16, blackwell, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f16, blackwell, /*depth_simd_dimensions=*/8, NUMKONG_NULL, cuda)
 nk_define_cross_tma_blackwell_(dot, f16, blackwell, f16, f16, f32, /*depth_simd_dimensions=*/8,
                                /*dimensions_per_value=*/1, /*box_bytes=*/128, /*pair_columns=*/256)
 #endif

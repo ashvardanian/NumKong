@@ -1108,9 +1108,9 @@ void fill_non_finite(vector_type_ &a, std::size_t a_stride_values, vector_type_ 
 /** Packs B of one @c test_dots_packed case from its transpose, rows of @p columns plus 3 values
  *  and one odd byte apart, in two column windows, and expects the pack to read back B's shape, to
  *  multiply A within the dots bound of @p c_reference, and to carry norms whose angulars stay
- *  within their bound of those of @p b_packed, the plain pack. A @p special sweep case expects
- *  the products of the plain pack instead, special values included: @p c_plain, rows
- *  @p c_plain_stride_values apart. */
+ *  within their bound of those of @p b_packed, the plain pack, which a device pack matches byte
+ *  for byte. A @p special sweep case expects the products of the plain pack instead, special
+ *  values included: @p c_plain, rows @p c_plain_stride_values apart. */
 template <typename scalar_type_, typename backend_type_, typename pack_size_kernel_type_, typename dots_kernel_type_,
           typename packed_shape_kernel_type_, typename pack_transposed_kernel_type_, typename angulars_kernel_type_,
           typename vector_type_, typename packed_type_, typename reference_type_, typename result_vector_type_>
@@ -1157,6 +1157,9 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     if (!stats.expect_status(backend.synchronize())) return;
     stats.expect_true(shape_columns == columns && shape_depth == depth,
                       "packed_shape disagrees with the pack from the transpose");
+    if constexpr (!std::is_same_v<backend_type_, host_backend_t>)
+        stats.expect_true(std::memcmp(packed.raw_values_data(), b_packed.raw_values_data(), packed.size_bytes()) == 0,
+                          "the pack from the transpose differs from the pack");
     for (std::size_t index = 0; special && index < rows * columns; ++index) {
         double const plain = to_double(c_plain[index / columns * c_plain_stride_values + index % columns]);
         if (special_value_holds(c[index], plain, 0)) continue;
@@ -3200,6 +3203,7 @@ error_stats_t test_attention_packed_gradients(pack_size_kernel_type_ packed_size
     for (std::size_t keys_before : {all, std::size_t(0), std::size_t(32)})
         cases.push_back({130, 2, 65, keys_before, 0});
     cases.push_back({130, 2, 65, 3, 5});
+    cases.push_back({130, 2, 64, 3, 5});
     cases.push_back({130, 2, 192, 32, 0});
     auto const segments = make_attention_segments(backend, {60, 130, 0, 33, 5}, {60, 24, 2, 1, 9});
     std::size_t const query_tokens = segments.query_tokens(), key_tokens = segments.key_tokens();

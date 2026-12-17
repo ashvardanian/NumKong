@@ -3858,6 +3858,7 @@ nk_define_cross_pack_size_simt_(f32, ampere, f32, f64, /*depth_simd_dimensions=*
 nk_define_cross_packed_shape_cuda_(f32, ampere)
 nk_define_cross_pack_rows_cuda_(f32, ampere, f32, f32, nk_load_b8_simt_, f64, nk_f32_lane_sumsq_cuda_,
                                 /*depth_simd_dimensions=*/4, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f32, ampere, /*depth_simd_dimensions=*/4, NUMKONG_NULL, cuda)
 nk_define_cross_cuda_(dot, f32, ampere, f32_ampere, f32, f32, f64, /*depth_simd_dimensions=*/4,
                       /*dimensions_per_value=*/1)
 #endif
@@ -3880,6 +3881,8 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
 nk_define_cross_pack_cuda_(bf16, ampere, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                            (void const *)nk_dots_pack_bf16_ampere_finish_kernel_)
+nk_define_cross_pack_transposed_simt_(bf16, ampere, /*depth_simd_dimensions=*/8,
+                                      (void const *)nk_dots_pack_bf16_ampere_finish_kernel_, cuda)
 nk_define_cross_cuda_(dot, bf16, ampere, bf16_ampere, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 #endif
@@ -3893,6 +3896,7 @@ nk_define_cross_cuda_(dot, bf16, ampere, bf16_ampere, bf16, bf16, f32, /*depth_s
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_cuda_(f16, ampere, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f16, ampere, /*depth_simd_dimensions=*/8, NUMKONG_NULL, cuda)
 nk_define_cross_cuda_(dot, f16, ampere, f16_ampere, f16, f16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 #endif

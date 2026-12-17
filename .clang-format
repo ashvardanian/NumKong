@@ -173,6 +173,7 @@ StatementMacros:
   - nk_define_cross_pack_rows_cuda_
   - nk_define_cross_pack_cuda_
   - nk_define_cross_pack_rocm_
+  - nk_define_cross_pack_transposed_simt_
   - nk_define_cross_packed_cuda_
   - nk_define_cross_symmetric_cuda_
   - nk_define_cross_cuda_

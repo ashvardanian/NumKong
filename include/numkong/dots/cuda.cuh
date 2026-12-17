@@ -1407,7 +1407,8 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
  *
  *  The header is written only when @p columns_begin is zero, and each packed column gets its row
  *  and its norm, so disjoint column ranges may be packed by separate calls, exactly as with
- *  @c nk_define_cross_pack_.
+ *  @c nk_define_cross_pack_. Rows already in place, as a pack from the transpose leaves them, only
+ *  get their norms.
  *
  *  @param[in] load_fn Device map from an input byte to its packed byte, the identity unless the
  *      multiply wants a remap.
@@ -1457,15 +1458,16 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_cuda_(void const *kernel, void c
             unsigned char *destination = rows + column * row_bytes;                                                    \
             unsigned char const *source_scales = b_scales + column * b_scales_stride;                                  \
             int const aligned = (((nk_size_t)source | (nk_size_t)destination) & 15) == 0;                              \
+            nk_size_t const copied_bytes = source != destination ? row_bytes : 0;                                      \
             for (nk_size_t byte = threadIdx.x; byte < scales_stride; byte += blockDim.x)                               \
                 scales[column * scales_stride + byte] =                                                                \
                     byte < nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, depth) ? source_scales[byte] : 0;   \
             nk_##norm_value_type##_t warp_norm = {0};                                                                  \
             for (nk_size_t span = warp; span < spans; span += warps) {                                                 \
                 nk_size_t const span_first = span * nk_cross_pack_span_bytes_k;                                        \
-                nk_size_t const span_end = span_first + nk_cross_pack_span_bytes_k < row_bytes                         \
+                nk_size_t const span_end = span_first + nk_cross_pack_span_bytes_k < copied_bytes                      \
                                                ? span_first + nk_cross_pack_span_bytes_k                               \
-                                               : row_bytes;                                                            \
+                                               : copied_bytes;                                                         \
                 if (aligned)                                                                                           \
                     for (nk_size_t first = span_first + (nk_size_t)lane * 16; first < span_end; first += 32 * 16) {    \
                         nk_b128_vec_t chunk;                                                                           \
@@ -1736,6 +1738,7 @@ nk_define_cross_cuda_(dot, f64, cuda, f64_cuda, f64, f64, f64, 2, 1)
 nk_define_cross_pack_size_simt_(f32, cuda, f32, f64, 4, 1)
 nk_define_cross_packed_shape_cuda_(f32, cuda)
 nk_define_cross_pack_rows_cuda_(f32, cuda, f32, f32, nk_load_b8_simt_, f64, nk_f32_lane_sumsq_cuda_, 4, 1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f32, cuda, 4, NUMKONG_NULL, cuda)
 nk_define_cross_cuda_(dot, f32, cuda, f32_cuda, f32, f32, f64, 4, 1)
 #endif
 
@@ -1750,10 +1753,12 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_cuda_k, 1)
 }
 nk_define_cross_pack_cuda_(bf16, cuda, bf16, bf16, nk_load_b8_simt_, f32, 8, 1,
                            (void const *)nk_dots_pack_bf16_cuda_finish_kernel_)
+nk_define_cross_pack_transposed_simt_(bf16, cuda, 8, (void const *)nk_dots_pack_bf16_cuda_finish_kernel_, cuda)
 nk_define_cross_cuda_(dot, bf16, cuda, bf16_cuda, bf16, bf16, f32, 8, 1)
 #endif
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_cuda_(f16, cuda, f16, f16, nk_load_b8_simt_, f32, 8, 1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f16, cuda, 8, NUMKONG_NULL, cuda)
 nk_define_cross_cuda_(dot, f16, cuda, f16_cuda, f16, f16, f32, 8, 1)
 #endif
 #if NUMKONG_DTYPE_E5M2

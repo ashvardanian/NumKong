@@ -937,6 +937,8 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
 nk_define_cross_pack_rocm_(bf16, cdna5, bf16, bf16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_bf16_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1,
                            (void const *)nk_dots_pack_bf16_cdna5_finish_kernel_)
+nk_define_cross_pack_transposed_simt_(bf16, cdna5, /*depth_simd_dimensions=*/8,
+                                      (void const *)nk_dots_pack_bf16_cdna5_finish_kernel_, rocm)
 nk_define_cross_rocm_(dot, bf16, cdna5, cdna5, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 #endif
@@ -948,6 +950,7 @@ nk_define_cross_rocm_(dot, bf16, cdna5, cdna5, bf16, bf16, f32, /*depth_simd_dim
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_rocm_(f16, cdna5, f16, f16, nk_load_b8_simt_, /*norm_value_type=*/f32, nk_f16_lane_sumsq_rocm_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f16, cdna5, /*depth_simd_dimensions=*/8, NUMKONG_NULL, rocm)
 nk_define_cross_rocm_(dot, f16, cdna5, cdna5, f16, f16, f32, /*depth_simd_dimensions=*/8,
                       /*dimensions_per_value=*/1)
 #endif

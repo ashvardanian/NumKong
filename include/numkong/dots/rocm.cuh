@@ -1376,7 +1376,8 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
  *
  *  The kernel gives one 32-lane group to each column. The header is written only when
  *  @p columns_begin is zero, and each packed column gets its row and its norm, so disjoint column
- *  ranges may be packed by separate calls, exactly as with @c nk_define_cross_pack_.
+ *  ranges may be packed by separate calls, exactly as with @c nk_define_cross_pack_. Rows already
+ *  in place, as a pack from the transpose leaves them, only get their norms.
  *
  *  @param[in] load_fn Device map from an input byte to its packed byte, the identity unless the
  *      multiply wants a remap.
@@ -1431,7 +1432,7 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_rocm_(void const *kernel, void c
              column < columns_end; column += groups) {                                                               \
             unsigned char const *source = b + column * b_stride;                                                     \
             unsigned char *destination = rows + column * row_bytes;                                                  \
-            for (nk_size_t byte = lane; byte < row_bytes; byte += 32)                                                \
+            for (nk_size_t byte = lane; byte < row_bytes && source != destination; byte += 32)                       \
                 destination[byte] = byte < depth_bytes ? load_fn(source[byte]) : 0;                                  \
             unsigned char const *source_scales = b_scales + column * b_scales_stride;                                \
             for (nk_size_t byte = lane; byte < scales_stride; byte += 32)                                            \
@@ -1630,6 +1631,7 @@ nk_define_cross_rocm_(dot, f64, rocm, f64_rocm, f64, f64, f64, 2, 1)
 #endif
 #if NUMKONG_DTYPE_F32
 nk_define_cross_pack_rocm_(f32, rocm, f32, f32, nk_load_b8_simt_, f64, nk_f32_lane_sumsq_rocm_, 4, 1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f32, rocm, 4, NUMKONG_NULL, rocm)
 nk_define_cross_rocm_(dot, f32, rocm, f64_rocm, f32, f32, f64, 4, 1)
 #endif
 
@@ -1644,10 +1646,12 @@ static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)
 }
 nk_define_cross_pack_rocm_(bf16, rocm, bf16, bf16, nk_load_b8_simt_, f32, nk_bf16_lane_sumsq_rocm_, 8, 1,
                            (void const *)nk_dots_pack_bf16_rocm_finish_kernel_)
+nk_define_cross_pack_transposed_simt_(bf16, rocm, 8, (void const *)nk_dots_pack_bf16_rocm_finish_kernel_, rocm)
 nk_define_cross_rocm_(dot, bf16, rocm, b32_rocm, bf16, bf16, f32, 8, 1)
 #endif
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_rocm_(f16, rocm, f16, f16, nk_load_b8_simt_, f32, nk_f16_lane_sumsq_rocm_, 8, 1, NUMKONG_NULL)
+nk_define_cross_pack_transposed_simt_(f16, rocm, 8, NUMKONG_NULL, rocm)
 nk_define_cross_rocm_(dot, f16, rocm, b32_rocm, f16, f16, f32, 8, 1)
 #endif
 #if NUMKONG_DTYPE_E5M2

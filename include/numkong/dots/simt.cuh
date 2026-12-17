@@ -39,7 +39,8 @@ extern "C" {
 /*  The baseline tiles' launch shape, the same on every vendor. AMD blocks stay whole multiples of
  *  64 threads, so they hold whole wavefronts of either width. The grid side counts the threads
  *  along each side of a tile, and each block of a device pack holds 8 groups of 32 lanes, the
- *  threads its launch passes and its kernel is bounded by. */
+ *  threads its launch passes and its kernel is bounded by. A pack from the transpose stages tiles
+ *  of 128 bytes of columns by a depth of 128 rows in shared memory. */
 #pragma region Configuration
 
 enum {
@@ -52,6 +53,7 @@ enum {
     nk_cross_grid_side_simt_k = nk_cross_tile_simt_k / nk_cross_thread_tile_simt_k,
     nk_cross_pack_groups_k = 8,
     nk_cross_pack_threads_simt_k = nk_cross_pack_groups_k * 32,
+    nk_cross_pack_transpose_depth_k = 128,
 };
 
 nk_static_assert_(nk_cross_grid_side_simt_k *nk_cross_grid_side_simt_k == nk_cross_threads_simt_k,
@@ -386,6 +388,60 @@ NUMKONG_DEVICE void nk_cross_pack_finish_bf16_simt_(nk_byte_t const *b, nk_size_
          column += (nk_size_t)gridDim.x * blockDim.x)
         if (!nk_reduce_moments_in_range_bf16_serial_(norms[column], depth))
             norms[column] = nk_bf16_sumsq_fixed_simt_(b + column * b_stride, depth);
+}
+
+/** The @p bytes, at most 4, at @p source as one little-endian word, read at once when @p aligned
+ *  and all 4 are there. */
+NUMKONG_DEVICE nk_u32_t nk_cross_pack_word_simt_(nk_byte_t const *source, nk_size_t bytes, int aligned) {
+    if (aligned && bytes == 4) return *(nk_u32_t const *)source;
+    nk_u32_t word = 0;
+    for (unsigned byte = 0; byte < bytes; ++byte) word |= (nk_u32_t)source[byte] << (8 * byte);
+    return word;
+}
+
+/** Copies columns @p columns_begin to @p columns_end of the @p depth rows of @p b, values of
+ *  @p value_bytes, 2 or 4, at any byte, into rows of @p row_values zero-padded values at @p rows,
+ *  which hold whole words. Each tile spans 128 bytes of the source rows, staged in shared memory,
+ *  so every lane reads and writes one 32-bit word along a row. */
+NUMKONG_DEVICE void nk_cross_pack_transpose_simt_(nk_byte_t const *b, nk_size_t value_bytes, nk_size_t depth,
+                                                  nk_size_t b_stride, nk_byte_t *rows, nk_size_t row_values,
+                                                  nk_size_t columns_begin, nk_size_t columns_end) {
+    __shared__ nk_u32_t tile[nk_cross_pack_transpose_depth_k][33];
+    unsigned const lane = threadIdx.x & 31, group = threadIdx.x >> 5, groups = blockDim.x >> 5;
+    unsigned const values_per_word = 4 / (unsigned)value_bytes, value_bits = 8 * (unsigned)value_bytes;
+    nk_u32_t const value_mask = value_bytes == 4 ? 0xFFFFFFFFu : 0xFFFFu;
+    int const aligned = (((nk_size_t)b | b_stride | columns_begin * value_bytes) & 3) == 0;
+    nk_size_t const tile_columns = 32 * values_per_word;
+    nk_size_t const column_tiles = nk_size_divide_round_up_(columns_end - columns_begin, tile_columns);
+    nk_size_t const tiles = column_tiles * nk_size_divide_round_up_(row_values, nk_cross_pack_transpose_depth_k);
+    for (nk_size_t index = blockIdx.x; index < tiles; index += gridDim.x) {
+        nk_size_t const first_column = columns_begin + index % column_tiles * tile_columns;
+        nk_size_t const first_depth = index / column_tiles * nk_cross_pack_transpose_depth_k;
+        nk_size_t const column = first_column + lane * values_per_word;
+        nk_size_t const word_bytes = column >= columns_end                      ? 0
+                                     : (columns_end - column) * value_bytes < 4 ? (columns_end - column) * value_bytes
+                                                                                : 4;
+        for (unsigned row = group; row < nk_cross_pack_transpose_depth_k; row += groups)
+            tile[row][lane] = first_depth + row < depth
+                                  ? nk_cross_pack_word_simt_(b + (first_depth + row) * b_stride + column * value_bytes,
+                                                             word_bytes, aligned)
+                                  : 0;
+        __syncthreads();
+        unsigned const column_words = nk_cross_pack_transpose_depth_k / values_per_word;
+        for (unsigned item = threadIdx.x; item < tile_columns * column_words; item += blockDim.x) {
+            unsigned const offset = item / column_words, word = item % column_words;
+            if (first_column + offset >= columns_end || first_depth + word * values_per_word >= row_values) continue;
+            unsigned const word_column = offset / values_per_word, shift = offset % values_per_word * value_bits;
+            nk_u32_t packed = 0;
+            for (unsigned part = 0; part < values_per_word; ++part)
+                packed |= (tile[word * values_per_word + part][word_column] >> shift & value_mask)
+                          << (part * value_bits);
+            nk_u32_t *destination = (nk_u32_t *)(rows +
+                                                 ((first_column + offset) * row_values + first_depth) * value_bytes);
+            destination[word] = packed;
+        }
+        __syncthreads();
+    }
 }
 
 /** Generates the lane shares of the narrow floats and integers, the rescaled BF16 distances and
@@ -2922,6 +2978,54 @@ NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_c
                  column_count * (row_bytes + nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) +       \
                                  sizeof(nk_##norm_value_type##_t));                                                  \
         return nk_success_k;                                                                                         \
+    }
+
+/**
+ *  @brief Generates a pack of B from its transpose on the device of @p vendor : a kernel moving the
+ *      transpose into the packed rows through @c nk_cross_pack_transpose_simt_, then the row pack's
+ *      own kernel and @p finish_kernel over those rows, which writes the header and the norms.
+ *
+ *  Its bytes are those of @c nk_dots_pack_<input_type_name>_<isa_suffix> over B itself, norms
+ *  included, so either pack multiplies alike. It serves the types packed unchanged.
+ */
+#define nk_define_cross_pack_transposed_simt_(input_type_name, isa_suffix, depth_simd_dimensions, finish_kernel,       \
+                                              vendor)                                                                  \
+    static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)                                          \
+        nk_dots_pack_transposed_##input_type_name##_##isa_suffix##_kernel_(                                            \
+            nk_byte_t const *b, nk_size_t depth, nk_size_t b_stride, nk_byte_t *rows, nk_size_t row_values,            \
+            nk_size_t columns_begin, nk_size_t columns_end) {                                                          \
+        nk_cross_pack_transpose_simt_(b, sizeof(nk_##input_type_name##_t), depth, b_stride, rows, row_values,          \
+                                      columns_begin, columns_end);                                                     \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_dots_pack_transposed_##input_type_name##_##isa_suffix(                                  \
+        nk_##input_type_name##_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t b_stride,                \
+        void *b_packed, nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {                          \
+        nk_size_t const value_bytes = sizeof(nk_##input_type_name##_t);                                                \
+        if ((nk_size_t)b_packed & 15) return nk_misaligned_k;                                                          \
+        nk_size_t row_values = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, 1, value_bytes);             \
+        nk_size_t packed_bytes = 0;                                                                                    \
+        nk_cross_operand_t const source = {b, NUMKONG_NULL, 0, NUMKONG_NULL};                                          \
+        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &packed_bytes);   \
+        if (status == nk_success_k)                                                                                    \
+            status = nk_cross_accessible_##vendor##_(&source, depth, b_stride, columns_end * value_bytes, 0, b_packed, \
+                                                     packed_bytes, NUMKONG_NULL, 0, 0, 0, NUMKONG_NULL, 0, stream);    \
+        nk_byte_t const *elements = (nk_byte_t const *)b;                                                              \
+        nk_byte_t *rows = (nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);                             \
+        nk_size_t const tiles = columns_end > columns_begin                                                            \
+                                    ? nk_size_divide_round_up_((columns_end - columns_begin) * value_bytes, 128) *     \
+                                          nk_size_divide_round_up_(row_values, nk_cross_pack_transpose_depth_k)        \
+                                    : 0;                                                                               \
+        void *arguments[7] = {&elements, &depth, &b_stride, &rows, &row_values, &columns_begin, &columns_end};         \
+        if (status == nk_success_k && tiles)                                                                           \
+            status = nk_launch_##vendor##_(                                                                            \
+                (void const *)nk_dots_pack_transposed_##input_type_name##_##isa_suffix##_kernel_,                      \
+                tiles < 65535 ? tiles : 65535, nk_cross_pack_threads_simt_k, arguments, 0, stream);                    \
+        if (status != nk_success_k) return status;                                                                     \
+        nk_cross_operand_t const packed_rows = {rows, NUMKONG_NULL, 0, NUMKONG_NULL};                                  \
+        return nk_cross_pack_launch_##vendor##_((void const *)nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_, \
+                                                finish_kernel, &packed_rows, column_count, depth, depth * value_bytes, \
+                                                row_values * value_bytes, b_packed, columns_begin, columns_end,        \
+                                                row_values, nk_cap_##isa_suffix##_k, 0, stream);                       \
     }
 
 #pragma endregion Cross Macros

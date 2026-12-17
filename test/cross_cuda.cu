@@ -490,7 +490,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_f64_cuda, nk_dots_symmetric_workspace_f64_cuda));
     run_kernel_case("nk_dots_packed_f32_cuda", test_dots_packed<f32_t, cuda_backend_t>, cuda,
                     nk_dots_pack_size_f32_cuda, nk_dots_packed_shape_f32_cuda, nk_dots_pack_f32_cuda,
-                    with_workspace(nk_dots_packed_f32_cuda, nk_dots_packed_workspace_f32_cuda));
+                    with_workspace(nk_dots_packed_f32_cuda, nk_dots_packed_workspace_f32_cuda),
+                    nk_dots_pack_transposed_f32_cuda, nk_angulars_packed_f32_cuda);
     run_kernel_case("test_dots_launch_contract<f32_t, cuda_backend_t>(nk_dots_packed_f32_cuda)",
                     test_dots_launch_contract<f32_t, cuda_backend_t>, cuda, nk_dots_pack_size_f32_cuda,
                     nk_dots_packed_f32_cuda, nk_dots_symmetric_f32_cuda);
@@ -498,7 +499,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_f32_cuda, nk_dots_symmetric_workspace_f32_cuda));
     run_kernel_case("nk_dots_packed_bf16_cuda", test_dots_packed<bf16_t, cuda_backend_t>, cuda,
                     nk_dots_pack_size_bf16_cuda, nk_dots_packed_shape_bf16_cuda, nk_dots_pack_bf16_cuda,
-                    with_workspace(nk_dots_packed_bf16_cuda, nk_dots_packed_workspace_bf16_cuda));
+                    with_workspace(nk_dots_packed_bf16_cuda, nk_dots_packed_workspace_bf16_cuda),
+                    nk_dots_pack_transposed_bf16_cuda, nk_angulars_packed_bf16_cuda);
     run_kernel_case("test_dots_launch_contract<bf16_t, cuda_backend_t>(nk_dots_packed_bf16_cuda)",
                     test_dots_launch_contract<bf16_t, cuda_backend_t>, cuda, nk_dots_pack_size_bf16_cuda,
                     nk_dots_packed_bf16_cuda, nk_dots_symmetric_bf16_cuda);
@@ -506,7 +508,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_bf16_cuda, nk_dots_symmetric_workspace_bf16_cuda));
     run_kernel_case("nk_dots_packed_f16_cuda", test_dots_packed<f16_t, cuda_backend_t>, cuda,
                     nk_dots_pack_size_f16_cuda, nk_dots_packed_shape_f16_cuda, nk_dots_pack_f16_cuda,
-                    with_workspace(nk_dots_packed_f16_cuda, nk_dots_packed_workspace_f16_cuda));
+                    with_workspace(nk_dots_packed_f16_cuda, nk_dots_packed_workspace_f16_cuda),
+                    nk_dots_pack_transposed_f16_cuda, nk_angulars_packed_f16_cuda);
     run_kernel_case("test_dots_launch_contract<f16_t, cuda_backend_t>(nk_dots_packed_f16_cuda)",
                     test_dots_launch_contract<f16_t, cuda_backend_t>, cuda, nk_dots_pack_size_f16_cuda,
                     nk_dots_packed_f16_cuda, nk_dots_symmetric_f16_cuda);
@@ -937,7 +940,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_f64_ampere, nk_dots_symmetric_workspace_f64_ampere));
     run_kernel_case("nk_dots_packed_f32_ampere", test_dots_packed<f32_t, cuda_backend_t>, ampere,
                     nk_dots_pack_size_f32_ampere, nk_dots_packed_shape_f32_ampere, nk_dots_pack_f32_ampere,
-                    with_workspace(nk_dots_packed_f32_ampere, nk_dots_packed_workspace_f32_ampere));
+                    with_workspace(nk_dots_packed_f32_ampere, nk_dots_packed_workspace_f32_ampere),
+                    nk_dots_pack_transposed_f32_ampere, nk_angulars_packed_f32_ampere);
     run_kernel_case("test_dots_launch_contract<f32_t, cuda_backend_t>(nk_dots_packed_f32_ampere)",
                     test_dots_launch_contract<f32_t, cuda_backend_t>, ampere, nk_dots_pack_size_f32_ampere,
                     nk_dots_packed_f32_ampere, nk_dots_symmetric_f32_ampere);
@@ -945,7 +949,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_f32_ampere, nk_dots_symmetric_workspace_f32_ampere));
     run_kernel_case("nk_dots_packed_bf16_ampere", test_dots_packed<bf16_t, cuda_backend_t>, ampere,
                     nk_dots_pack_size_bf16_ampere, nk_dots_packed_shape_bf16_ampere, nk_dots_pack_bf16_ampere,
-                    with_workspace(nk_dots_packed_bf16_ampere, nk_dots_packed_workspace_bf16_ampere));
+                    with_workspace(nk_dots_packed_bf16_ampere, nk_dots_packed_workspace_bf16_ampere),
+                    nk_dots_pack_transposed_bf16_ampere, nk_angulars_packed_bf16_ampere);
     run_kernel_case("test_dots_launch_contract<bf16_t, cuda_backend_t>(nk_dots_packed_bf16_ampere)",
                     test_dots_launch_contract<bf16_t, cuda_backend_t>, ampere, nk_dots_pack_size_bf16_ampere,
                     nk_dots_packed_bf16_ampere, nk_dots_symmetric_bf16_ampere);
@@ -953,7 +958,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_bf16_ampere, nk_dots_symmetric_workspace_bf16_ampere));
     run_kernel_case("nk_dots_packed_f16_ampere", test_dots_packed<f16_t, cuda_backend_t>, ampere,
                     nk_dots_pack_size_f16_ampere, nk_dots_packed_shape_f16_ampere, nk_dots_pack_f16_ampere,
-                    with_workspace(nk_dots_packed_f16_ampere, nk_dots_packed_workspace_f16_ampere));
+                    with_workspace(nk_dots_packed_f16_ampere, nk_dots_packed_workspace_f16_ampere),
+                    nk_dots_pack_transposed_f16_ampere, nk_angulars_packed_f16_ampere);
     run_kernel_case("test_dots_launch_contract<f16_t, cuda_backend_t>(nk_dots_packed_f16_ampere)",
                     test_dots_launch_contract<f16_t, cuda_backend_t>, ampere, nk_dots_pack_size_f16_ampere,
                     nk_dots_packed_f16_ampere, nk_dots_symmetric_f16_ampere);
@@ -1283,7 +1289,8 @@ void run_cross_cuda_cases() {
     auto const hopper = nk_cap_hopper_k;
     run_kernel_case("nk_dots_packed_bf16_hopper", test_dots_packed<bf16_t, cuda_backend_t>, hopper,
                     nk_dots_pack_size_bf16_hopper, nk_dots_packed_shape_bf16_hopper, nk_dots_pack_bf16_hopper,
-                    with_workspace(nk_dots_packed_bf16_hopper, nk_dots_packed_workspace_bf16_hopper));
+                    with_workspace(nk_dots_packed_bf16_hopper, nk_dots_packed_workspace_bf16_hopper),
+                    nk_dots_pack_transposed_bf16_hopper, nk_angulars_packed_bf16_hopper);
     run_kernel_case("test_dots_launch_contract<bf16_t, cuda_backend_t>(nk_dots_packed_bf16_hopper)",
                     test_dots_launch_contract<bf16_t, cuda_backend_t>, hopper, nk_dots_pack_size_bf16_hopper,
                     nk_dots_packed_bf16_hopper, nk_dots_symmetric_bf16_hopper);
@@ -1291,7 +1298,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_bf16_hopper, nk_dots_symmetric_workspace_bf16_hopper));
     run_kernel_case("nk_dots_packed_f16_hopper", test_dots_packed<f16_t, cuda_backend_t>, hopper,
                     nk_dots_pack_size_f16_hopper, nk_dots_packed_shape_f16_hopper, nk_dots_pack_f16_hopper,
-                    with_workspace(nk_dots_packed_f16_hopper, nk_dots_packed_workspace_f16_hopper));
+                    with_workspace(nk_dots_packed_f16_hopper, nk_dots_packed_workspace_f16_hopper),
+                    nk_dots_pack_transposed_f16_hopper, nk_angulars_packed_f16_hopper);
     run_kernel_case("test_dots_launch_contract<f16_t, cuda_backend_t>(nk_dots_packed_f16_hopper)",
                     test_dots_launch_contract<f16_t, cuda_backend_t>, hopper, nk_dots_pack_size_f16_hopper,
                     nk_dots_packed_f16_hopper, nk_dots_symmetric_f16_hopper);
@@ -1525,7 +1533,8 @@ void run_cross_cuda_cases() {
     auto const blackwell = nk_cap_blackwell_k;
     run_kernel_case("nk_dots_packed_bf16_blackwell", test_dots_packed<bf16_t, cuda_backend_t>, blackwell,
                     nk_dots_pack_size_bf16_blackwell, nk_dots_packed_shape_bf16_blackwell, nk_dots_pack_bf16_blackwell,
-                    with_workspace(nk_dots_packed_bf16_blackwell, nk_dots_packed_workspace_bf16_blackwell));
+                    with_workspace(nk_dots_packed_bf16_blackwell, nk_dots_packed_workspace_bf16_blackwell),
+                    nk_dots_pack_transposed_bf16_blackwell, nk_angulars_packed_bf16_blackwell);
     run_kernel_case("test_dots_launch_contract<bf16_t, cuda_backend_t>(nk_dots_packed_bf16_blackwell)",
                     test_dots_launch_contract<bf16_t, cuda_backend_t>, blackwell, nk_dots_pack_size_bf16_blackwell,
                     nk_dots_packed_bf16_blackwell, nk_dots_symmetric_bf16_blackwell);
@@ -1533,7 +1542,8 @@ void run_cross_cuda_cases() {
                     with_workspace(nk_dots_symmetric_bf16_blackwell, nk_dots_symmetric_workspace_bf16_blackwell));
     run_kernel_case("nk_dots_packed_f16_blackwell", test_dots_packed<f16_t, cuda_backend_t>, blackwell,
                     nk_dots_pack_size_f16_blackwell, nk_dots_packed_shape_f16_blackwell, nk_dots_pack_f16_blackwell,
-                    with_workspace(nk_dots_packed_f16_blackwell, nk_dots_packed_workspace_f16_blackwell));
+                    with_workspace(nk_dots_packed_f16_blackwell, nk_dots_packed_workspace_f16_blackwell),
+                    nk_dots_pack_transposed_f16_blackwell, nk_angulars_packed_f16_blackwell);
     run_kernel_case("test_dots_launch_contract<f16_t, cuda_backend_t>(nk_dots_packed_f16_blackwell)",
                     test_dots_launch_contract<f16_t, cuda_backend_t>, blackwell, nk_dots_pack_size_f16_blackwell,
                     nk_dots_packed_f16_blackwell, nk_dots_symmetric_f16_blackwell);
